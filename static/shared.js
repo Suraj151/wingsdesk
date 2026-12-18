@@ -395,6 +395,11 @@
     /** Adds the shared icon to a tab or sidebar row. */
     function mark(row, name) {
         row.title = tooltip(name);
+        // Two channels can have the same name, such as everyone's #general: then the host's name tells them apart.
+        const c = joined.get(name);
+        if (c && [...channelList, ...[...joined.values()].filter(x => x !== c).map(x => x.channel)].includes(c.channel)) {
+            row.firstElementChild.append(el('span', 'tab-host', ' · ' + c.owner));
+        }
         if (joined.has(name) || hosted.has(name)) row.firstElementChild.after(html(ICON));
     }
 

@@ -1,9 +1,11 @@
 """Unit tests for desktop_ui (no GUI: fake window, fake tray, fake HTTP)."""
 import io
 import json
+import os
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 from wingsdesk.desktop import ui as du
 
@@ -260,6 +262,14 @@ class WindowTests(unittest.TestCase):
         snap, messages = ui.tray.updates[-1]
         self.assertEqual(messages, ["Claude is waiting for your approval in its terminal."])
         self.assertIn("Claude (claude-opus-5-5): approval", du.tooltip(snap))
+
+    def test_an_additional_window_names_its_folder(self):
+        snap = du.Snapshot(ok=False)
+        with mock.patch.dict(os.environ, {"AGENTCHATTR_WORKSPACE": "/work/asha-window"}):
+            self.assertEqual(du.app_title(), "asha-window – WingsDesk")
+            self.assertEqual(du.tooltip(snap), "asha-window – WingsDesk: server not reachable")
+        with mock.patch.dict(os.environ, {"AGENTCHATTR_WORKSPACE": ""}):
+            self.assertEqual(du.app_title(), "WingsDesk")
 
     def test_close_hides_to_tray(self):
         ui, _ = make()

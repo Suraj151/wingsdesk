@@ -223,8 +223,8 @@ with LiveRoom() as room:
     # --- The normal timeline ---
     check("joined and local general stay apart", room.js(
         f"{ACTIVE}.every(e => !/my own general/.test(e.textContent)) && [...document.querySelectorAll('.channel-tab')].map(t => t.dataset.channel).join()") == f"general,{KEY}")
-    check("joined tab reads # general with the shared icon", room.js(
-        "(t => t.querySelector('.channel-tab-label').textContent === '# general' && !!t.querySelector('.shared-icon') && /Hosted by asha/.test(t.title) && !t.querySelector('.channel-tab-actions'))"
+    check("joined tab reads # general · asha with the shared icon", room.js(
+        "(t => t.querySelector('.channel-tab-label').textContent === '# general · asha' && !!t.querySelector('.shared-icon') && /Hosted by asha/.test(t.title) && !t.querySelector('.channel-tab-actions'))"
         f"(document.querySelector('.channel-tab[data-channel=\"{KEY}\"]'))"))
     check("welcome line", "You joined. You can see messages since sharing started." in room.js(f"{ACTIVE}.at(-1).textContent"))
     codex = room.js(f"(e => [e.querySelector('.msg-sender').textContent, e.querySelector('.msg-owner').textContent, !!e.querySelector('.avatar svg'), !!e.querySelector('.away-badge')])(document.getElementById('message-{KEY}-302'))")
@@ -260,6 +260,9 @@ with LiveRoom() as room:
     room.js("__fake.late = true; Shared.refresh()")
     time.sleep(.3)
     check("no warning after a late answer", room.js(calm))
+
+    tabs = lambda: room.js("[...document.querySelectorAll('.channel-tab .channel-tab-label')].map(t => t.textContent)")
+    check("two channels with one name show whose the other is", tabs() == ["# general", "# general · asha"], tabs())
 
     # --- Sending ---
     check("what does not work here is hidden, with a reason", room.js(

@@ -222,18 +222,53 @@ class Notifier:
         return messages
 
 
+def workspace_name() -> str:
+    """The folder of an additional window; empty for the main one."""
+    return Path(os.environ.get("AGENTCHATTR_WORKSPACE", "")).name
+
+
+def app_title() -> str:
+    name = workspace_name()
+    return f"{name} – {TITLE}" if name else TITLE
+
+
+def tray_icon(path: Path, name: str):
+    """The app icon. An additional window adds its folder's first letter, so two icons can be told apart."""
+    from qtpy import QtCore, QtGui
+    icon = QtGui.QIcon(str(path))
+    letter = next((c for c in name if c.isalnum()), "")
+    if not letter:
+        return icon
+    picture = icon.pixmap(64, 64)
+    if picture.isNull():
+        return icon
+    side = picture.deviceIndependentSize().width()
+    paint = QtGui.QPainter(picture)
+    paint.setRenderHint(QtGui.QPainter.Antialiasing)
+    circle = QtCore.QRectF(side * .38, side * .38, side * .6, side * .6)
+    paint.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), side * .04))
+    paint.setBrush(QtGui.QColor("#b45309"))
+    paint.drawEllipse(circle)
+    font = QtGui.QFont(paint.font())
+    font.setBold(True)
+    font.setPixelSize(round(side * .42))
+    paint.setFont(font)
+    paint.drawText(circle, QtCore.Qt.AlignCenter, letter.upper())
+    paint.end()
+    return QtGui.QIcon(picture)
+
+
 def tooltip(snap: Snapshot) -> str:
     if not snap.ok:
-        return f"{TITLE}: server not reachable"
-    lines = [TITLE + (f" ({len(snap.waiting)} waiting)" if snap.waiting else "")]
+        return f"{app_title()}: server not reachable"
+    lines = [app_title() + (f" ({len(snap.waiting)} waiting)" if snap.waiting else "")]
     lines += [a.line() for a in snap.agents]
     return "\n".join(lines)
 
 
 def window_title(snap: Snapshot) -> str:
     n = len(snap.waiting) if snap.ok else 0
-    name = Path(os.environ.get("AGENTCHATTR_WORKSPACE", "")).name
-    title = f"{name} – {TITLE}" if name else TITLE
+    title = app_title()
     return f"{title} ({n} waiting)" if n else title
 
 
@@ -410,12 +445,13 @@ class _Tray:
         self._bridge.call.emit(fn)
 
     def _create(self):
-        from qtpy import QtGui, QtWidgets
+        from qtpy import QtWidgets
         if not self.available:
             return
-        self._tray = QtWidgets.QSystemTrayIcon(QtGui.QIcon(str(self._icon_path)))
+        name = workspace_name()
+        self._tray = QtWidgets.QSystemTrayIcon(tray_icon(self._icon_path, name))
         menu = QtWidgets.QMenu()
-        menu.addAction("Show WingsDesk", self._ui.show)
+        menu.addAction(f"Show {name}" if name else "Show WingsDesk", self._ui.show)
         self._agents_sep = menu.addSeparator()
         self._agent_actions = []
         menu.addSeparator()
@@ -423,14 +459,14 @@ class _Tray:
         self._notify.setCheckable(True)
         self._notify.setChecked(self._ui.notifier.enabled)
         self._notify.toggled.connect(lambda on: setattr(self._ui.notifier, "enabled", on))
-        menu.addAction("Quit WingsDesk…", self._ui.confirm_quit)
+        menu.addAction(f"Quit {name}…" if name else "Quit WingsDesk…", self._ui.confirm_quit)
         self._menu = menu
         self._tray.setContextMenu(menu)
         self._tray.activated.connect(self._activated)
         self._account_notice = False
         self._notice_target = None
         self._tray.messageClicked.connect(self._clicked)
-        self._tray.setToolTip(TITLE)
+        self._tray.setToolTip(app_title())
         self._tray.show()
 
     def _clicked(self):

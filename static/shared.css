@@ -32,6 +32,7 @@
 .msg-owner { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bubble-header .msg-sender { overflow-wrap: anywhere; }
 
+.tab-host { font-weight: 400; }
 .shared-from { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; font-size: 12px; font-weight: 600; color: var(--accent-text); }
 .shared-from::before, .shared-from::after { content: ''; flex: 1; height: 1px; background: var(--accent); }
 .shared-from .shared-icon { margin: 0; }
