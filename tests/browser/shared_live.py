@@ -198,6 +198,45 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.post("/api/send", {"text": "Agent here over REST", "channel": "launch"}, token)
     sees(ben, "Agent here over REST", "e.querySelector('.msg-owner')?.textContent === 'maya’s' && !!e.querySelector('.avatar svg')")
     print("ok: the host's agent reaches the guest over MCP and over /api/send")
+
+    # --- using the host's agent: only after the host accepts, and only until it is taken back ---
+    queue = maya.tmp / "data" / f"{agent}_queue.jsonl"
+    asked = lambda: queue.read_text().count("shared request") if queue.exists() else 0
+    row = "[...document.querySelectorAll('#members-dialog .member-row')].find(r => /Claude/.test(r.innerText))"
+    to = lambda: ben.js("document.querySelector('#recipients-names').textContent")
+    check("ben may not use the agent yet", to() == "People only", to())
+    send(ben, "@claude before permission")
+    sees(maya, "@claude before permission")
+    time.sleep(1)
+    check("a tag without permission starts nothing", asked() == 0)
+    ben.js(f"document.querySelector('#members-btn').click(); {row}.querySelector('button').click()")
+    ben.wait(f"/Waiting for maya/.test({row}.innerText)", "ben waits", 400)
+    maya.wait("/ben wants to use Claude in #launch/.test(document.querySelector('#agent-requests').innerText)", "maya is asked", 400)
+    maya.js("document.querySelector('#agent-requests .accept').click()")
+    ben.wait(f"!!{row}.querySelector('.access-badge.allowed')", "ben sees it is allowed", 600)
+    ben.js("document.querySelector('#members-dialog').close()")
+    check("the same To rule for ben", to() == "Everyone", to())
+    check("asking alone starts nothing", asked() == 0)
+    for text, shown in (("@claude please look", "@claude please look"), ("everyone please look", "@all everyone please look")):
+        before = asked()
+        send(ben, text)
+        sees(maya, shown)
+        for _ in range(50):
+            if asked() > before:
+                break
+            time.sleep(.1)
+        check(f"starts the agent once: {text}", asked() == before + 1, asked())
+    before = asked()
+    send(ben, "@maya only you")
+    sees(maya, "@maya only you")
+    maya.js("document.querySelector('#members-btn').click()")
+    maya.js("document.querySelector('#members-dialog .member-row button.allowed').click()")
+    ben.wait("document.querySelector('#recipients-names').textContent === 'People only'", "taken back", 600)
+    maya.js("document.querySelector('#members-dialog').close()")
+    send(ben, "@claude after it was taken back")
+    sees(maya, "@claude after it was taken back")
+    time.sleep(1)
+    check("a person tagged, or permission taken back: nothing starts", asked() == before, asked())
     check("the guest's message woke no agent", not (maya.tmp / "data" / f"{agent}_queue.jsonl").exists()
           or "Looks good" not in (maya.tmp / "data" / f"{agent}_queue.jsonl").read_text())
 
@@ -243,6 +282,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
     sees(maya, "Written while away")
     send(maya, "Back again")
     sees(ben, "Back again")
+    # Pictures load when they come near the screen, and this one is further up by now.
+    ben.js(f"autoScroll = false; {ROWS}.find(e => e.dataset.rawText?.endsWith('from-maya')).scrollIntoView()")
     sees(ben, "from-maya", "e.querySelector('.msg-attachments img')?.naturalWidth === 40")
     check("after the restart everything goes both ways, once", True)
     shots("restarted")

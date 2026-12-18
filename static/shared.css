@@ -37,7 +37,7 @@
 .shared-from .shared-icon { margin: 0; }
 
 /* A channel someone else hosts: only what works there. #shared-note says why. */
-.in-joined-channel :is(#session-launch-btn, #recipients-btn, #recipients-menu, #schedule-btn, #clear-chat-btn) { display: none; }
+.in-joined-channel :is(#session-launch-btn, #schedule-btn, #clear-chat-btn), .in-joined-channel:not(.can-ask-agents) :is(#recipients-btn, #recipients-menu) { display: none; }
 @media (max-width: 480px) {
     .in-joined-channel #input-row .send-group { margin-left: auto; }
     /* Room for the paperclip and the whole "Everyone". */
@@ -46,6 +46,23 @@
     #input-row .send-group #send { padding: 0 10px 0 14px; }
     #input-row #recipients-btn { padding: 0 8px; }
 }
+.agent-request {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; padding: 10px 12px;
+    border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--bg-input);
+}
+.agent-request-words { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.agent-request-words strong { color: var(--text-strong); font-size: 14px; }
+.agent-request-words p:empty { display: none; }
+.agent-request button {
+    min-height: 34px; padding: 5px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: none;
+    color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+.agent-request button:hover { border-color: var(--accent); }
+.agent-request button.accept { border-color: var(--success); color: var(--success); }
+.agent-request button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.access-badge { padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 8px; font-size: 13px; }
+.access-badge.allowed, .member-row > button.allowed { border-color: var(--success); color: var(--success); font-weight: 600; }
+.access-badge.waiting { border-style: dashed; }
 #shared-note { margin-bottom: 6px; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
 #shared-note.problem { padding: 7px 10px; border: 1px solid var(--warning); border-radius: var(--radius-md); font-size: 13px; }
 #shared-note button, #setting-picture button {

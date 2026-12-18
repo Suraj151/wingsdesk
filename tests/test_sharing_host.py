@@ -53,6 +53,225 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.agents = {}
         self.assertEqual((await self.guest.get("sync")).json()["members"][0]["agents"], [])
 
+    async def access_setup(self):
+        self.enterContext(patch.object(state, "desktop_key", "owner-window"))
+        self.agents = {name: dict(label=name.title(), state="active", identity_id=name, epoch=1)
+                       for name in ("claude", "codex")}
+        self.member = await self.join(await self.invite(uses=2))
+        self.agent = (await self.guest.get("sync")).json()["agent_access"][0]["id"]
+        self.path = "agents/" + self.agent + "/request"
+        self.assertEqual((await self.guest.post(self.path)).json(), {"state": "waiting"})
+        self.assertEqual((await self.guest.post(self.path)).json(), {"state": "waiting"})
+        pending = (await self.owner.get("one")).json()["requests"]
+        self.assertEqual(len(pending), 1)
+        self.decision = dict(id=pending[0]["id"], allow=True)
+        self.assertEqual((await self.owner.post("one/agents/decide", json=self.decision)).status_code, 403)
+        self.owner.headers["x-agentchattr-desktop"] = "owner-window"
+
+    async def test_decision_scope(self):
+        await self.access_setup()
+        self.assertEqual((await self.owner.post("two/agents/decide", json=self.decision)).status_code, 409)
+        self.assertEqual((await self.guest.post("agents/decide", json=self.decision)).status_code, 404)
+        self.decision["allow"] = False
+        (await self.owner.post("one/agents/decide", json=self.decision)).raise_for_status()
+        self.assertEqual((await self.owner.post("one/agents/decide", json=self.decision)).status_code, 409)
+        info = (await self.guest.get("sync")).json()
+        self.assertNotIn("requests", info)
+        self.assertNotIn("access", info)
+        self.assertEqual(info["agent_access"][0]["state"], "declined")
+        self.assertEqual((await self.guest.post(self.path)).status_code, 429)
+        with patch("wingsdesk.sharing.agent_policy.time.time", return_value=9999999999):
+            self.assertEqual((await self.guest.post(self.path)).json()["state"], "waiting")
+        self.assertEqual((await self.owner.post("one/agents/decide", json=self.decision)).status_code, 409)
+
+    async def test_permission_dispatch(self):
+        await self.access_setup()
+        trigger = AsyncMock()
+        router = Mock(is_paused=lambda channel: False)
+        self.enterContext(patch.multiple(state, router=router, agents=Mock(trigger=trigger)))
+        self.enterContext(patch.object(mcp_bridge, "mentions"))
+        self.enterContext(patch.object(dispatch, "broadcast", new_callable=AsyncMock))
+
+        async def send(text):
+            body = dict(text=text, client_id=str(self.store.next_id()))
+            (await self.guest.post("messages", json=body)).raise_for_status()
+            return self.store.get_recent(1)[0]
+
+        earlier = await send("@all")
+        (await self.owner.post("one/agents/decide", json=self.decision)).raise_for_status()
+        await dispatch._handle_new_message(earlier)
+        for text in ["no tags", "@codex", "a@claude", "@claude-other", "/continue"]:
+            await dispatch._handle_new_message(await send(text))
+        trigger.assert_not_awaited()
+        for text in ["@all", "@claude @claude"]:
+            msg = await send(text)
+            await dispatch._handle_new_message(msg)
+            await dispatch._handle_new_message(msg)
+            trigger.assert_awaited_once()
+            self.assertEqual(trigger.await_args.args, ("claude",))
+            self.assertIn("guest Sam", trigger.await_args.kwargs["prompt"])
+            trigger.reset_mock()
+        router.get_targets.assert_not_called()
+        queued = await send("@all")
+        (await self.owner.post("one/agents/remove", json=dict(member_id=self.member, agent_id=self.agent))).raise_for_status()
+        await dispatch._handle_new_message(queued)
+        trigger.assert_not_awaited()
+
+    async def test_access_restart_and_removal(self):
+        await self.access_setup()
+        (await self.owner.post("one/agents/decide", json=self.decision)).raise_for_status()
+        await sharing.shutdown()
+        await sharing.startup()
+        self.assertEqual((await self.guest.get("sync")).json()["agent_access"][0]["state"], "allowed")
+        first = self.guest
+        await self.join(await self.invite(), "Other")
+        self.assertEqual((await self.guest.get("sync")).json()["agent_access"][0]["state"], "none")
+        self.agents["claude"]["identity_id"] = "new-registration"
+        self.assertEqual((await first.get("sync")).json()["agent_access"][0]["state"], "none")
+        self.assertEqual((await first.post(self.path)).status_code, 404)
+        (await first.post("leave")).raise_for_status()
+        self.assertFalse(state.sharing.policy.rows(self.member))
+        self.assertEqual((await first.post(self.path)).status_code, 403)
+
+    async def test_guest_handoffs_and_reads(self):
+        from wingsdesk.server.router import Router
+        await self.access_setup()
+        (await self.owner.post("one/agents/decide", json=self.decision)).raise_for_status()
+        trigger = AsyncMock()
+        self.enterContext(patch.multiple(state, router=Router(["claude", "codex"]), session_engine=None,
+                                        agents=Mock(trigger=trigger)))
+        state.registry.get_all_names = lambda: list(self.agents)
+        state.registry.resolve_to_instances = lambda n: [n]
+        state.registry.get_instance = lambda n: self.agents[n]
+        self.enterContext(patch.object(mcp_bridge, "mentions"))
+        self.enterContext(patch.object(mcp_bridge, "is_online", return_value=True))
+        self.enterContext(patch.object(dispatch, "broadcast", new_callable=AsyncMock))
+        (await self.guest.post("messages", json=dict(text="@claude ask @codex", client_id="1"))).raise_for_status()
+        guest = self.store.get_recent(1)[0]
+
+        def read(name):
+            return json.loads(mcp_bridge._serialize_messages([guest], name))[0]
+
+        self.assertTrue((await asyncio.to_thread(read, "claude"))["guest_allowed"])
+        self.assertIn("Information only", read("codex")["instruction"])
+        self.assertFalse(read("")["guest_allowed"])
+        await dispatch._handle_new_message(guest)
+        trigger.assert_awaited_once()
+        trigger.reset_mock()
+        shared = dict(member_id="owner", shared_channel_id=state.sharing.rooms["one"])
+        async def relay(text, sender="claude"):
+            msg = self.store.add(sender, text, channel="one", sharing=dict(shared, origin="agent"))
+            await dispatch._handle_new_message(msg)
+
+        await relay("@codex")
+        await relay("@all")
+        await relay("/continue")
+        trigger.assert_not_awaited()
+        second = (await self.guest.get("sync")).json()["agent_access"][1]
+        (await self.guest.post("agents/"+second["id"]+"/request")).raise_for_status()
+        request = (await self.owner.get("one")).json()["requests"][0]
+        (await self.owner.post("one/agents/decide", json=dict(id=request["id"], allow=True))).raise_for_status()
+        await relay("@codex")
+        trigger.assert_awaited_once()
+        self.assertEqual(state.sharing.policy.context("one", "codex"), self.member)
+        self.assertIsNone(state.sharing.policy.context("two", "codex"))
+        trigger.reset_mock()
+        (await self.guest.post("leave")).raise_for_status()
+        self.assertFalse(read("claude")["guest_allowed"])
+        await relay("@claude", "codex")
+        trigger.assert_not_awaited()
+        owner = self.store.add("Maya", "@claude", channel="one", sharing=shared)
+        await dispatch._handle_new_message(owner)
+        self.assertIsNone(state.sharing.policy.context("one", "claude"))
+        self.assertEqual(state.sharing.policy.context("one", "codex"), self.member)
+
+    async def test_registry_restart(self):
+        from wingsdesk.server.registry import RuntimeRegistry
+        registry = RuntimeRegistry(str(self.home))
+        registry.seed({"claude": {}})
+        inst = registry.register("claude")
+        self.agents = registry.get_all()
+        await self.join(await self.invite())
+        agent = (await self.guest.get("sync")).json()["agent_access"][0]
+        (await self.guest.post("agents/"+agent["id"]+"/request")).raise_for_status()
+        request = (await self.owner.get("one")).json()["requests"][0]
+        self.enterContext(patch.object(state, "desktop_key", "key"))
+        self.owner.headers["x-agentchattr-desktop"] = "key"
+        (await self.owner.post("one/agents/decide", json=dict(id=request["id"], allow=True))).raise_for_status()
+        await sharing.shutdown()
+        registry = RuntimeRegistry(str(self.home))
+        registry.seed({"claude": {}})
+        self.agents = registry.get_all()
+        await sharing.startup()
+        self.assertEqual((await self.guest.get("sync")).json()["agent_access"], [])
+        registry.resolve_token(inst["token"])
+        self.agents = registry.get_all()
+        self.assertEqual((await self.guest.get("sync")).json()["agent_access"][0]["state"], "allowed")
+
+    async def test_member_decision_boundaries(self):
+        await self.access_setup()
+        owner_path = "one/agents/decide"
+        for change in ({"allow": 1}, {"allow": "yes"}, {"agent_id": "another"},
+                       {"member_id": "other"}, {"allow": None}):
+            response = await self.owner.post(owner_path, json={**self.decision, **change})
+            self.assertEqual(response.status_code, 422)
+        for field in ("member_id", "sender", "origin", "shared_channel_id", "agent_access", "prompt"):
+            response = await self.guest.post("messages", json={"client_id": "1", "text": "@all", field: "owner"})
+            self.assertEqual(response.status_code, 422)
+        for text in (" ", "x" * 16385, "🙂" * 16385):
+            response = await self.guest.post("messages", json={"client_id": "1", "text": text})
+            self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.store.get_recent(1), [])
+        self.assertEqual((await self.guest.get("sync")).json()["agent_access"][0]["state"], "waiting")
+
+    async def test_accept_deny_once_and_leave_during_decision(self):
+        await self.access_setup()
+        async def decide(allow):
+            return await self.owner.post("one/agents/decide", json=dict(self.decision, allow=allow))
+        results = await asyncio.gather(decide(True), decide(False))
+        self.assertEqual(sorted(r.status_code for r in results), [200, 409])
+        self.assertEqual((await self.owner.get("one")).json()["requests"], [])
+        agent = (await self.guest.get("sync")).json()["agent_access"][1]
+        (await self.guest.post("agents/"+agent["id"]+"/request")).raise_for_status()
+        self.decision["id"] = (await self.owner.get("one")).json()["requests"][0]["id"]
+        left, result = await asyncio.gather(self.guest.post("leave"), decide(True))
+        self.assertEqual(left.status_code, 200)
+        self.assertIn(result.status_code, (200, 409))
+        self.assertFalse(state.sharing.policy.rows(self.member))
+        self.assertEqual((await decide(True)).status_code, 409)
+        self.assertEqual((await self.owner.get("one")).json()["access"], [])
+
+    async def test_member_limits_and_concurrent_requests(self):
+        self.agents = {"claude": dict(label="Claude", state="active", identity_id="c", epoch=1)}
+        code = await self.invite(uses=6)
+        people = []
+        for i in range(6):
+            person = await self.join(code, "Member"+str(i))
+            people.append((person, self.guest.headers["authorization"]))
+        agent = (await self.guest.get("sync")).json()["agent_access"][0]
+        path = "agents/"+agent["id"]+"/request"
+        async def ask(token):
+            return await self.guest.post(path, headers={"Authorization": token})
+        batch = await asyncio.gather(*(ask(t) for _, t in people for _ in range(2)))
+        self.assertTrue(all(r.json() == {"state": "waiting"} for r in batch))
+        requests = (await self.owner.get("one")).json()["requests"]
+        self.assertEqual(len(requests), len(people))
+        self.assertEqual({r["member_id"] for r in requests}, {p for p, _ in people})
+        for _ in range(18):
+            self.assertEqual((await ask(people[0][1])).status_code, 200)
+        self.assertEqual((await ask(people[0][1])).status_code, 429)
+        self.assertEqual((await ask(people[1][1])).status_code, 200)
+        self.enterContext(patch.object(state, "desktop_key", "owner"))
+        self.owner.headers["x-agentchattr-desktop"] = "owner"
+        for item in requests:
+            (await self.owner.post("one/agents/decide", json=dict(
+                id=item["id"], allow=item["member_id"] == people[1][0]))).raise_for_status()
+        for i, (_, token) in enumerate(people):
+            reply = (await self.guest.get("sync", headers={"Authorization": token})).json()
+            self.assertEqual(reply["agent_access"][0]["state"], "allowed" if i == 1 else "declined")
+            self.assertNotIn("requests", reply)
+            self.assertNotIn("access", reply)
+
     async def test_private_until_invited(self):
         self.assertEqual((await self.owner.get("one", headers={"x-session-token": ""})).status_code, 403)
         self.assertFalse((await self.owner.get("one")).json()["shared"])

@@ -1,0 +1,167 @@
+"""Owner decisions for authenticated members of one shared channel.
+
+Only the local desktop can decide. The guest receives its own state, never
+request IDs or the list of other people's permissions.
+"""
+from hashlib import sha256
+import re
+import secrets
+import time
+
+from fastapi import HTTPException
+
+
+class AgentPolicy:
+    def __init__(self, host, instances, changed):
+        self.host = host
+        self.instances = instances
+        self.changed = changed
+        self.pending = {}
+        host.db.execute("""CREATE TABLE IF NOT EXISTS agent_access(
+            member TEXT REFERENCES members(id) ON DELETE CASCADE,
+            agent TEXT, request TEXT UNIQUE, state TEXT, updated REAL,
+            PRIMARY KEY(member,agent))""")
+
+        host.db.execute("""CREATE TABLE IF NOT EXISTS guest_context(
+            room TEXT REFERENCES rooms(id) ON DELETE CASCADE, agent TEXT, member TEXT,
+            PRIMARY KEY(room,agent))""")
+        self.refresh_permissions()
+
+    def running(self):
+        result = {}
+        for name, item in self.instances().items():
+            if item.get("state") != "active" or not item.get("identity_id"):
+                continue
+            # Bind to the registration, not a mutable display label or reusable slot.
+            key = sha256(f'{item["identity_id"]}:{item["epoch"]}'.encode()).hexdigest()[:32]
+            result[key] = dict(id=key, name=name, label=item["label"])
+        return result
+
+    def rows(self, member):
+        return {r["agent"]: r for r in self.host.db.execute(
+            "SELECT * FROM agent_access WHERE member=?", (member,))}
+
+    def guest(self, member):
+        rows = self.rows(member["id"])
+        return [dict(agent, state=rows[key]["state"] if key in rows else "none")
+                for key, agent in self.running().items()]
+
+    def owner(self, channel):
+        requests, access = [], []
+        live = self.running()
+        for row in self.host.db.execute("""SELECT a.*,m.name FROM agent_access a
+                JOIN members m ON m.id=a.member WHERE m.room=?""", (self.host.rooms.get(channel),)):
+            if row["agent"] not in live:
+                continue
+            item = dict(member_id=row["member"], agent_id=row["agent"], agent=live[row["agent"]]["label"])
+            if row["state"] == "waiting":
+                requests.append(dict(item, id=row["request"], member=row["name"]))
+            elif row["state"] == "allowed":
+                access.append(item)
+        return dict(requests=requests, access=access)
+
+    def request(self, member, agent):
+        self.host.rate(member, "agent_request", 20)
+        if agent not in self.running():
+            raise HTTPException(404, "Agent unavailable")
+        old = self.rows(member["id"]).get(agent)
+        if old:
+            if old["state"] != "declined":
+                return {"state": old["state"]}
+            if time.time() - old["updated"] < 60:
+                raise HTTPException(429, "Wait one minute before asking again")
+        with self.host.db:
+            self.host.db.execute("INSERT OR REPLACE INTO agent_access VALUES(?,?,?,?,?)",
+                                 (member["id"], agent, secrets.token_hex(16), "waiting", time.time()))
+            self.host.bump(member["room"])
+        self.changed(member["channel"])
+        return {"state": "waiting"}
+
+    def decide(self, channel, data):
+        room = self.host.rooms.get(channel)
+        with self.host.db:
+            if hasattr(data, "allow"):
+                row = self.host.one("""SELECT agent FROM agent_access JOIN members ON member=id
+                    WHERE room=? AND request=? AND state='waiting'""", room, data.id)
+                if not row or row[0] not in self.running():
+                    raise HTTPException(409, "Request no longer active")
+                self.host.db.execute("UPDATE agent_access SET state=?,updated=? WHERE request=?",
+                                     ("allowed" if data.allow else "declined", time.time(), data.id))
+            else:
+                deleted = self.host.db.execute("""DELETE FROM agent_access WHERE member=? AND agent=?
+                    AND state='allowed' AND member IN (SELECT id FROM members WHERE room=?)""",
+                    (data.member_id, data.agent_id, room))
+                if not deleted.rowcount:
+                    raise HTTPException(404, "Access not found")
+            self.host.bump(room)
+        self.refresh_permissions()
+        self.changed(channel)
+        return {"ok": True}
+
+    def capture(self, member, msg):
+        # Never evaluate slash commands, agent-family aliases or owner defaults here.
+        tags = {m.lower() for m in re.findall(r"(?<![\w.-])@([\w-]+)", msg["text"])}
+        if not tags:
+            return
+        rows = self.rows(member["id"])
+        tickets = {key: rows[key]["request"] for key, agent in self.running().items()
+                   if ("all" in tags or agent["name"].lower() in tags)
+                   and key in rows and rows[key]["state"] == "allowed"}
+        if tickets:
+            if len(self.pending) >= 1024:
+                self.pending.pop(next(iter(self.pending)))
+            self.pending[msg["uid"]] = tickets
+
+    def consume(self, msg):
+        # Recheck after WebSocket broadcast. Even re-approval issues a new request ID.
+        tickets = self.pending.pop(msg.get("uid"), None)
+        room = self.host.rooms.get(msg.get("channel"))
+        if not tickets or not room or room != msg.get("shared_channel_id"):
+            return
+        member = msg["member_id"]
+        if not self.host.one("SELECT 1 FROM members WHERE id=? AND room=?", member, room):
+            return
+        for key, request in tickets.items():
+            agent = self.running().get(key)
+            if agent and self.host.one("""SELECT 1 FROM agent_access WHERE member=? AND agent=?
+                    AND request=? AND state='allowed'""", member, key, request):
+                yield agent["name"]
+
+    def refresh_permissions(self):
+        # MCP reads run on worker threads. Publish an immutable snapshot instead
+        # of sharing the event loop's SQLite connection with those threads.
+        self.permissions = frozenset(tuple(row) for row in self.host.db.execute(
+            """SELECT room,member,agent FROM agent_access JOIN members ON member=id
+               WHERE state='allowed'"""))
+
+    def key_for(self, name):
+        return next((k for k, a in self.running().items() if a["name"] == name), None)
+
+    def may_read_as_request(self, msg, reader):
+        return bool(reader and (msg.get("shared_channel_id"), msg.get("member_id"),
+                                self.key_for(reader)) in self.permissions)
+
+    def remember(self, channel, target, member):
+        room = self.host.rooms.get(channel)
+        key = self.key_for(target)
+        if not room or not key:
+            return
+        # Keep the restriction even if the guest leaves or loses access.
+        # Only a fresh owner instruction clears it for this channel and agent.
+        with self.host.db:
+            if member:
+                self.host.db.execute("INSERT OR REPLACE INTO guest_context VALUES(?,?,?)",
+                                     (room, key, member))
+            else:
+                self.host.db.execute("DELETE FROM guest_context WHERE room=? AND agent=?", (room, key))
+
+    def context(self, channel, sender):
+        room = self.host.rooms.get(channel)
+        if room:
+            row = self.host.one("SELECT member FROM guest_context WHERE room=? AND agent=?",
+                                room, self.key_for(sender))
+            return row[0] if row else None
+
+    def permits_handoff(self, channel, member, sender, target):
+        room = self.host.rooms.get(channel)
+        return all((room, member, self.key_for(name)) in self.permissions for name in (sender, target))

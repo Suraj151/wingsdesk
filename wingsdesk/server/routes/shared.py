@@ -149,6 +149,11 @@ async def shared_member_picture(request: Request, key: str, member_id: str):
     return await _answer(request, work)
 
 
+@routes.post("/api/shared/{key}/agents/{agent_id}/request")
+async def ask_for_shared_agent(request: Request, key: str, agent_id: str):
+    return await _answer(request, lambda g: g.ask_for_agent(key, agent_id))
+
+
 @routes.post("/api/shared/{key}/leave")
 async def leave_shared_channel(request: Request, key: str):
     return await _answer(request, lambda g, forget: g.leave(key, forget is True), "forget")

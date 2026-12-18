@@ -3212,7 +3212,8 @@ function startReply(msgId, event) {
     renderReplyPreview();
 
     // The reply goes to its author; the channel's own choice stays as it is.
-    if (el.dataset.external) window.Recipients?.replyTo(null, sender);  // a person on another computer
+    if (window.Shared?.agentsHere()?.some(a => a.name === sender)) window.Recipients?.replyTo(sender);  // the host's agent
+    else if (el.dataset.external) window.Recipients?.replyTo(null, sender);  // a person on another computer
     else window.Recipients?.replyTo(resolveAgent(sender.toLowerCase()));
 
     document.getElementById('input').focus();

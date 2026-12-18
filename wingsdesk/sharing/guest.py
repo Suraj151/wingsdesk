@@ -169,6 +169,23 @@ def _members(raw):
     return people
 
 
+_AGENT = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _access(raw):
+    """The host's agents and whether this person may use them. None from a host that cannot share agents."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or len(raw) > AGENTS:
+        raise Offline
+    rows = []
+    for a in raw:
+        if (isinstance(a, dict) and isinstance(a.get("id"), str) and _AGENT.fullmatch(a["id"]) and _line(a.get("name"))
+                and a.get("state") in ("none", "waiting", "allowed", "declined")):
+            rows.append({"id": a["id"], "name": a["name"], "label": _line(a.get("label")) or a["name"], "state": a["state"]})
+    return rows
+
+
 class Link:
     """One host address, with or without a credential. No proxies and no redirects."""
 
@@ -256,6 +273,7 @@ class Membership:
         self.member_id, self.name = row["member_id"], row["name"]
         self.channel, self.owner, self.channel_id = row["channel"], row["owner"], row.get("channel_id")
         self.members, self.allow_agents, self.status = [], False, "connecting"  # then live, offline or removed
+        self.agent_access = None           # The host's agents and whether this person may use them
         self.last = self.revision = None   # Newest message seen; the host's version of the channel
         self.messages, self.chars = {}, 0  # ID -> message, oldest first
         self.complete = False              # Memory reaches back to the first message
@@ -268,7 +286,7 @@ class Membership:
     def public(self):
         return {"key": self.key, "channel": self.channel, "owner": self.owner,
                 "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
-                "allow_agents": self.allow_agents, "status": self.status}
+                "allow_agents": self.allow_agents, "agent_access": self.agent_access, "status": self.status}
 
     def row(self):
         return {"key": self.key, "member_id": self.member_id, "name": self.name, "channel": self.channel,
@@ -298,7 +316,7 @@ class Membership:
         for number in (*self.gone, *removed):
             found.pop(number, None)
         return {"channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
-                "allow_agents": raw.get("allow_agents") is True, "removed": removed, "revision": revision,
+                "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access")), "removed": removed, "revision": revision,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
                 "end": max(numbers, default=since)}
 
@@ -388,7 +406,7 @@ class Membership:
         was = self.public()
         self.channel, self.owner, self.members = reply["channel"], reply["owner"], reply["members"]
         self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
-        self.allow_agents, self.status = reply["allow_agents"], "live"
+        self.allow_agents, self.agent_access, self.status = reply["allow_agents"], reply["agent_access"], "live"
         removed = [i for i in reply["removed"] if i not in self.gone]
         for number in removed:
             self.gone[number] = True
@@ -438,7 +456,7 @@ class Membership:
             # this port for a while must not be able to end a membership.
             self.status = "removed"
             self.messages.clear()
-            self.members, self.chars, self.allow_agents = [], 0, False
+            self.members, self.chars, self.allow_agents, self.agent_access = [], 0, False, None
             self.ready.set()
 
     async def follow(self):
@@ -802,6 +820,31 @@ class Guest:
 
     async def history(self, key, before, limit):
         return await self.get(key).history(before, limit)
+
+    async def ask_for_agent(self, key, agent_id):
+        """Asks the host for permission to use one agent. Only the host decides."""
+        member = self.current(key)
+        row = next((a for a in member.agent_access or [] if a["id"] == agent_id), None)
+        if row is None:
+            raise SharedError(404, "This agent is not running now.")
+        try:
+            state = (await member.link.call("POST", f"/agents/{agent_id}/request", {})).get("state")
+        except Refused as refused:
+            if refused.status == 404:
+                raise SharedError(404, "This agent is not running now.") from None
+            if refused.status == 429:
+                raise SharedError(429, "You asked a moment ago. Wait a minute, then ask again.") from None
+            member.wake.set()  # Reading finds out whether this person was removed.
+            raise SharedError(502, "Not asked. Try again in a moment.") from None
+        except Offline:
+            raise SharedError(502, self.UNREACHABLE) from None
+        if state not in ("waiting", "allowed", "declined"):
+            raise SharedError(502, self.UNREACHABLE)
+        for a in member.agent_access or []:
+            if a["id"] == agent_id:
+                a["state"] = state
+        await self.announce()
+        return {"state": state}
 
     async def leave(self, key, forget=False):
         """Tells the host first. `forget` is the person's second confirmation, for a host that does not answer."""

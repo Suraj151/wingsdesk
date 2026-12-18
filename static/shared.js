@@ -25,7 +25,7 @@
     let canJoin = false, canHost = false;
     let news = 0;               // counts the lists the server sent by itself, which are always newer than an answer
     let known = false;          // the list of joined channels has arrived at least once
-    let unsent = null, sending = false;
+    let unsent = null, sending = false, again = false;
 
     const is = name => KEY.test(name || '');
     const view = key => views.get(key) || views.set(key, {}).get(key);
@@ -115,7 +115,8 @@
         const c = joined.get(name), people = [], agents = [];
         const add = (m, host, you) => {
             people.push({ id: m.member_id, name: m.name, you, host, external: !you, picture: you ? People.OWN : pictureOf(name, m.member_id) });
-            for (const a of m.agents || []) agents.push({ name: a, agent: true, owner: m.name, external: !you, closed: !c?.allow_agents && !you });
+            if (c?.agent_access && host) for (const a of c.agent_access) agents.push({ name: a.name, label: a.label, agent: true, owner: m.name, external: true, access: a, closed: a.state !== 'allowed' });
+            else for (const a of m.agents || []) agents.push({ name: a, agent: true, owner: m.name, external: !you, closed: !c?.allow_agents && !you });
         };
         if (c) {
             // Just after joining, or with the host away since the start, the list has not arrived: these two are known.
@@ -136,12 +137,18 @@
     /** For the @ list: the other people here, and in a joined channel its agents. */
     function mentions() {
         const { people, agents } = members();
-        return [...people.filter(m => !m.you), ...(is(activeChannel) ? agents.filter(a => !a.closed) : [])]
-            .map(m => ({ name: m.name, label: m.owner ? `${m.name} (${m.owner})` : m.name, avatar: face(m) }));
+        const open = is(activeChannel) ? agents.filter(a => !a.closed) : [];
+        return [...people.filter(m => !m.you), ...open]
+            .map(m => ({ name: m.name, label: m.owner ? `${m.label || m.name} (${m.owner})` : m.name, avatar: face(m) }))
+            .concat(open.length > 1 ? [{ name: 'all agents', label: 'all agents', color: 'var(--accent)' }] : []);
     }
 
-    /** Names of the other people in a channel shared from here. */
-    const people = () => (hosted.get(activeChannel)?.members || []).filter(m => m.role !== 'owner').map(m => m.name);
+    /** Names of the other people in this channel. */
+    const people = () => is(activeChannel)
+        ? (joined.get(activeChannel)?.members || []).filter(m => m.member_id !== joined.get(activeChannel).me.member_id).map(m => m.name)
+        : (hosted.get(activeChannel)?.members || []).filter(m => m.role !== 'owner').map(m => m.name);
+    /** The host's agents in this joined channel: {id, name, label, state}. Null when the host cannot share them. */
+    const agentsHere = () => joined.get(activeChannel)?.agent_access || null;
 
     // --- Messages of a joined channel, in the normal timeline ---
 
@@ -299,14 +306,22 @@
     // --- Which channels there are ---
 
     function setJoined(list) {
-        const next = new Map();
+        const next = new Map(), old = new Map([...joined].map(([key, c]) => [key, c.agent_access || []]));
         for (const c of Array.isArray(list) ? list : []) if (is(c.key) && c.me && Array.isArray(c.members)) next.set(c.key, c);
         for (const [key, old] of joined) {
             if (!next.has(key)) { forget(key); delete channelUnread[key]; }
             else if (next.get(key).status === 'removed' && old.status !== 'removed') forget(key);
         }
         joined.clear();
-        for (const [key, c] of next) joined.set(key, c);
+        for (const [key, c] of next) {
+            for (const a of c.agent_access || []) {
+                const before = old.get(key)?.find(b => b.id === a.id)?.state;
+                if (before === 'waiting' && a.state === 'allowed') showToast(`${c.owner} allowed you to use ${a.label} in #${c.channel}.`);
+                if (before === 'waiting' && a.state === 'declined') showToast(`${c.owner} did not allow ${a.label} in #${c.channel}.`);
+                if (before === 'allowed' && a.state !== 'allowed') showToast(`You can no longer use ${a.label} in #${c.channel}.`);
+            }
+            joined.set(key, c);
+        }
         known = true;
         for (const [key, c] of joined) updatePictures(key, c.members);
         if (is(activeChannel) && !joined.has(activeChannel)) switchChannel('general');
@@ -408,6 +423,10 @@
         $('invite-btn').hidden = !own;
 
         document.body.classList.toggle('in-joined-channel', inJoined);
+        document.body.classList.toggle('can-ask-agents', inJoined && !removed && !!c?.agent_access?.length);
+        const access = JSON.stringify(c?.agent_access || null);
+        if (render.access !== access) { render.access = access; window.Recipients?.agentsChanged(); }
+        requests();
         if (!inJoined) _syncClearChatWidth();  // Send is narrower in a joined channel
         const note = $('shared-note'), away = c?.status === 'offline';
         note.hidden = !c;
@@ -429,6 +448,39 @@
         else empty.textContent = removed ? '' : v?.loading || !v ? 'Loading messages…' : v.error || 'No messages since sharing started.';
     }
 
+    /** Members who ask to use one of this computer's agents. Shown in every channel until answered. */
+    function requests() {
+        const bar = $('agent-requests'), open = [...hosted].flatMap(([channel, h]) => (h.requests || []).map(r => ({ ...r, channel })));
+        const key = JSON.stringify(open);
+        if (requests.key === key) return;
+        const fresh = open.some(r => !requests.ids?.has(r.id));
+        requests.key = key;
+        requests.ids = new Set(open.map(r => r.id));
+        bar.hidden = !open.length;
+        bar.replaceChildren(...open.map(r => {
+            const line = el('div', 'agent-request'), words = el('div', 'agent-request-words'), error = problem();
+            words.append(el('strong', '', `${r.member} wants to use ${r.agent} in #${r.channel}`),
+                el('span', '', `${r.agent} will work in your project when ${r.member} asks. Approvals still come only to you.`), error);
+            const answer = allow => async e => {
+                const all = [...line.querySelectorAll('button')];
+                all.forEach(b => { b.disabled = true; });
+                error.textContent = '';
+                try {
+                    await ask('POST', `/api/sharing/${encodeURIComponent(r.channel)}/agents/decide`, { id: r.id, allow });
+                    await refreshHosted();
+                    $('input').focus();
+                } catch (problem) {
+                    error.textContent = problem.message;
+                    all.forEach(b => { b.disabled = false; });
+                    e.target.focus();
+                }
+            };
+            line.append(words, button('Accept', answer(true), 'accept'), button('Deny', answer(false)));
+            return line;
+        }));
+        if (fresh && soundEnabled && !document.hasFocus()) playNotificationSound('');
+    }
+
     /** True, with the reason shown, when the open channel is one someone else hosts. */
     function blocked(what) {
         if (!is(activeChannel)) return false;
@@ -440,8 +492,12 @@
 
     async function send(text) {
         const key = activeChannel, channel = joined.get(key), input = $('input'), status = $('attachment-status');
-        if (sending || !channel || channel.status === 'removed' || !filesFit(pendingAttachments)) return;
+        if (sending) { again = true; return; }  // Send pressed for the next message: it follows this one
+        if (!channel || channel.status === 'removed' || !filesFit(pendingAttachments)) return;
         if (/^\/(status|usage|compact|stop|exit|switch)\b/i.test(text) || composerCommand(text)) { blocked('Commands'); return; }
+        // The same rule as in an own channel: a message without a name goes to everyone, here the agents this person may use.
+        const who = channel.agent_access ? Recipients.current(text) : null;
+        if (who && text) text = Recipients.address(text, who);
         const body = { text }, files = pendingAttachments, reply = replyingTo;
         if (files.length) body.file_ids = files.map(f => f.file_id);
         if (reply) body.reply_to = number(reply.id);
@@ -455,6 +511,7 @@
         try {
             const { message } = await ask('POST', `/api/shared/${key}/messages`, { ...body, client_id: unsent.id });
             unsent = null;
+            if (who && key === activeChannel) Recipients.sent(who);
             if (pendingAttachments === files) clearAttachments();
             if (replyingTo === reply) cancelReply();
             if (input.value === draft) input.value = '';
@@ -464,6 +521,7 @@
                 add(key, message);
             }
         } catch (error) {
+            again = false;
             const reason = error.status === 502 ? `${possessive(channel.owner)} computer can’t be reached. Try again in a moment.` : error.message;
             if (key === activeChannel) status.textContent = 'Not sent. ' + reason;
             else showToast(`Not sent to #${channel.channel}. ${reason}`, 'error');
@@ -471,6 +529,9 @@
             done();
             sending = false;
             if (key === activeChannel) input.focus();
+            const next = again && key === activeChannel;
+            again = false;
+            if (next) sendMessage();
         }
     }
 
@@ -654,7 +715,17 @@
                 : [m.you && 'You', m.host && 'Host'].filter(Boolean).join(' · ');
             if (detail) words.append(el('span', 'member-detail', detail));
             line.append(html(face(m)), words);
+            if (c && m.access) line.append(...accessButtons(c, m, error));
             if (c || !m.external || m.agent) return line;
+            for (const a of (hosted.get(name)?.access || []).filter(a => a.member_id === m.id)) {
+                const stop = button(`Uses ${a.agent} ✕`, () => during(stop, async () => {
+                    await ask('POST', base(name) + '/agents/remove', { member_id: m.id, agent_id: a.agent_id });
+                    await refreshHosted();
+                }, error), 'allowed');
+                stop.title = `${m.name} may use ${a.agent}. Click to stop it.`;
+                stop.setAttribute('aria-label', `Stop ${m.name} using ${a.agent}`);
+                line.append(stop);
+            }
             if (confirming === m.id) {
                 const yes = button('Remove', () => during(yes, async () => {
                     await ask('POST', base(name) + '/revoke', { member_id: m.id });
@@ -688,6 +759,19 @@
         } else if (canHost) foot.append(button('Invite people', () => { d.close(); invitePeople(); }, 'primary'));
         body.append(find, list, error, foot);
         d.redraw = () => { if (confirming === null) draw(); };
+    }
+
+    /** "Allow to use" beside the host's agent, then the host's answer. */
+    function accessButtons(c, m, error) {
+        const a = m.access, badge = (text, cls) => { const b = el('span', 'access-badge ' + cls, text); b.setAttribute('role', 'status'); return b; };
+        if (a.state === 'allowed') return [badge('✓ Allowed to use', 'allowed')];
+        if (a.state === 'waiting') return [badge(`Waiting for ${c.owner}`, 'waiting')];
+        const go = button(a.state === 'declined' ? 'Ask again' : 'Allow to use', () => during(go, async () => {
+            await ask('POST', `/api/shared/${c.key}/agents/${a.id}/request`, {});
+        }, error));
+        go.title = `Asks ${c.owner} to let you use ${a.label}`;
+        go.setAttribute('aria-label', `${go.textContent}: ${a.label}`);
+        return a.state === 'declined' ? [badge('Not allowed', 'declined'), go] : [go];
     }
 
     function leaveButtons(foot, c, error, d) {
@@ -829,6 +913,7 @@
         const soon = () => queueMicrotask(render);  // after chat.js has taken the same event in
         for (const type of ['agents', 'settings', 'base_colors']) Hub.on(type, soon);
         Hub.on('shared_channels', e => { news++; canJoin = true; setJoined(e.channels); $('members-dialog')?.redraw?.(); });
+        Hub.on('sharing_changed', async () => { await refreshHosted(); $('members-dialog')?.redraw?.(); });
         Hub.on('shared_messages', receive);
         Hub.on('shared_removed', ({ key, ids }) => { for (const id of ids || []) $(`message-${key}-${Number(id)}`)?.remove(); });
         Hub.on('channel_renamed', refreshHosted);
@@ -854,5 +939,5 @@
         render();
     }
 
-    window.Shared = { is, label, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
+    window.Shared = { is, label, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, agentsHere, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
 })();

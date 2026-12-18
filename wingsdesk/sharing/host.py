@@ -19,6 +19,7 @@ import uvicorn
 
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
+from wingsdesk.sharing.agent_policy import AgentPolicy
 from wingsdesk.sharing.avatars import clean_png, picture, revision
 
 
@@ -57,7 +58,8 @@ class Listener(uvicorn.Server):
 
 
 class Host:
-    def __init__(self, directory, store, settings, agents, config=None, running=lambda: []):
+    def __init__(self, directory, store, settings, agents, config=None, running=lambda: [],
+                 instances=dict, changed=lambda channel: None):
         self.profile = Path(directory) / "profile" / "avatar.png"
         self.store, self.settings, self.agents = store, settings, agents
         self.running = running  # names to show for the owner's running agents; showing one gives nobody access to it
@@ -87,6 +89,7 @@ class Host:
                 png BLOB NOT NULL, rev TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS listener(port INTEGER);
         """)
+        self.policy = AgentPolicy(self, instances, changed)
         self.files = Files(directory, self.db, config or {})
         self.rates = {}
         self.ids = {}
@@ -133,6 +136,7 @@ class Host:
                 for row in self.db.execute("SELECT uid FROM feed WHERE room=?", (room,)):
                     self.messages.pop(row[0], None)
                 self.db.execute("DELETE FROM rooms WHERE id=?", (room,))
+            self.policy.refresh_permissions()
             self.notify(room)
 
     def owner_image(self):
@@ -256,6 +260,8 @@ class Host:
             if not self.db.execute("DELETE FROM members WHERE room=? AND id=?", (room, member)).rowcount:
                 raise HTTPException(404, "Unknown member")
             self.bump(room)
+        self.policy.refresh_permissions()
+        self.policy.changed(channel)
         return {"ok": True}
 
     def record(self, msg):
@@ -337,6 +343,7 @@ class Host:
                                  sharing=dict(origin="guest", member_id=member["id"],
                                               shared_channel_id=member["room"], client_id=data.client_id))
             self.record(msg)
+            self.policy.capture(member, msg)
             row = self.one(sql, *key)
         if row["removed"]:
             raise HTTPException(409, "Message removed")
@@ -357,7 +364,10 @@ class Host:
                                   ORDER BY id LIMIT 101""", (room, since)).fetchall()
         removed = [r[0] for r in self.db.execute("SELECT id FROM feed WHERE room=? AND removed>?",
                                                  (room, revision or 0))]
-        return dict(self.info(member["channel"]), revision=member["revision"], removed=removed,
+        info = self.info(member["channel"])
+        info["agent_access"] = self.policy.guest(member)
+        info["allow_agents"] = any(a["state"] == "allowed" for a in info["agent_access"])
+        return dict(info, revision=member["revision"], removed=removed,
                     messages=[self.public(r, member["channel"]) for r in rows[:100]], more=len(rows)>100)
 
     def invites(self, channel):
@@ -465,6 +475,10 @@ def guest_app(host):
     async def sync(request: Request, since: int = Query(0, ge=0, le=2**63-1),
                    revision: int | None = Query(None, ge=0, le=2**63-1), wait: int = Query(0, ge=0, le=20)):
         return await host.sync(request, since, revision, wait)
+
+    @app.post("/agents/{agent_id}/request")
+    async def request_agent(request: Request, agent_id: str):
+        return host.policy.request(host.auth(request), agent_id)
 
     @app.post("/messages")
     async def send(request: Request, data: Message):

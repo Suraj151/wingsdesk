@@ -90,7 +90,7 @@ class Channels(Case):
         key = channel["key"]
         self.assertRegex(key, r"^shared-[0-9a-f]{16}$")
         self.assertIn(channel["status"], ("connecting", "live"))  # not "offline": nothing has failed
-        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "status"})
+        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_access", "status"})
         self.assertEqual([m["text"] for m in (await self.guest.history(key, None, 100))["messages"]], ["Welcome"])
         sent = (await self.guest.post(key, "Hello <b>all</b>", "c1"))["message"]
         self.assertEqual((sent["sender"], sent["text"]), ("Ravi", "Hello <b>all</b>"))
@@ -178,6 +178,43 @@ class Channels(Case):
         for text in ("{", "[]", '{"channels":5}', '{"channels":[{"key":"shared-../../x"},7]}'):
             (self.root / "data/shared_channels.json").write_text(text)
             self.assertEqual((await self.open()).channels(), [])
+
+    async def test_asking_to_use_the_hosts_agent(self):
+        room, key = await self.member()
+        self.assertIsNone(self.guest.channels()[0]["agent_access"])  # an older host
+        await self.refuses(404, self.guest.ask_for_agent(key, "a1"))
+        room.agents = [("a1", "claude", "Claude")]
+        room.bump()
+        state = lambda: (self.guest.channels()[0]["agent_access"] or [{}])[0].get("state")
+        await self.until(lambda: state() == "none")
+        for wrong in ("a2", "../leave", None, 5):
+            await self.refuses(404, self.guest.ask_for_agent(key, wrong))
+        self.assertEqual(await self.guest.ask_for_agent(key, "a1"), {"state": "waiting"})
+        self.assertEqual(state(), "waiting")
+        self.assertTrue(any(e["type"] == "shared_channels" and (e["channels"][0]["agent_access"] or [{}])[0].get("state") == "waiting"
+                            for e in self.events))
+        member = next(iter(room.people.values()))["member_id"]
+        for answer in ("allowed", "declined"):
+            room.asked[member, "a1"] = answer
+            room.bump()
+            await self.until(lambda: state() == answer)
+        self.network.down = True
+        await self.refuses(502, self.guest.ask_for_agent(key, "a1"))
+        self.network.down = False
+        room.people.clear()
+        room.bump()
+        await self.until(lambda: self.guest.all[key].status == "removed")
+        self.assertIsNone(self.guest.channels()[0]["agent_access"])
+        await self.refuses(403, self.guest.ask_for_agent(key, "a1"))
+
+    async def test_strange_agent_rows_are_left_out(self):
+        good = {"id": "a1", "name": "claude", "label": "Claude", "state": "allowed"}
+        self.assertEqual(module._access([good, 5, {**good, "id": "a/b"}, {**good, "state": "owner"}, {**good, "name": "a\nb"},
+                                         {**good, "id": "a2", "label": None, "extra": 1}]),
+                         [good, {**good, "id": "a2", "label": "claude"}])
+        for wrong in ({}, "x", [good] * 65):
+            with self.assertRaises(module.Offline):
+                module._access(wrong)
 
     async def test_offline_host_returns_without_lost_or_double_messages(self):
         room, key = await self.member()
@@ -565,7 +602,7 @@ class Server(Case):
                                    base_url="http://127.0.0.1:8300", headers={"x-session-token": "page"})
         self.addAsyncCleanup(remote.aclose)
         calls = [(m, r.path) for r in self.shared.routes.routes for m in r.methods]
-        self.assertEqual(len(calls), 10)
+        self.assertEqual(len(calls), 11)
         for method, path in calls:
             for client, headers in ((self.client, {"x-session-token": "no"}), (self.client, {"origin": "http://evil.example"}),
                                     (remote, {})):

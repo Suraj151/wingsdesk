@@ -28,7 +28,11 @@
         memory[key] = value;
         try { localStorage.setItem(key, value); } catch (_) { /* kept until the page closes */ }
     }
+    // Choices for a channel someone else hosts name that person's agents: kept only while the page is open.
+    const away = { channels: {}, last: {}, lastAny: [] };
+    const hostsAgents = () => window.Shared?.agentsHere() || null;
     function load() {
+        if (window.Shared?.is(activeChannel)) return away;
         let saved = null;
         try { saved = JSON.parse(read(KEY)); } catch (_) { /* unreadable: start again */ }
         const map = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -38,7 +42,7 @@
     function change(edit) {
         const state = load();
         edit(state);
-        write(KEY, JSON.stringify(state));
+        if (state !== away) write(KEY, JSON.stringify(state));
         render();
     }
     function names(value) { return Array.isArray(value) ? value.filter(n => typeof n === 'string' && n) : []; }
@@ -68,9 +72,12 @@
     // --- Agents ---
 
     function running() {
+        if (window.Shared?.is(activeChannel)) return (hostsAgents() || []).filter(a => a.state === 'allowed').map(a => a.name);
         return Object.keys(agentConfig).filter(name => agentConfig[name].state !== 'pending');
     }
     function label(name) {
+        const other = hostsAgents()?.find(a => a.name.toLowerCase() === name.toLowerCase());
+        if (other) return other.label;
         const config = own(agentConfig, name) || own(baseColors, name);
         return (config && config.label) || name;
     }
@@ -81,7 +88,7 @@
         if (live.includes(name + '-1')) return [name + '-1'];
         const first = name.replace(/-1$/, '');
         if (live.includes(first)) return [first];
-        return live.filter(n => agentConfig[n].base === name);
+        return live.filter(n => own(agentConfig, n)?.base === name);
     }
     function split(list) {
         const live = running(), found = [], missing = [];
@@ -96,7 +103,7 @@
     function typed(text) {
         if (!text.includes('@')) return null;
         const live = running();
-        const known = [...new Set([...live, ...Object.keys(baseColors).map(n => n.toLowerCase())])]
+        const known = [...new Set([...live, ...(hostsAgents() || []).map(a => a.name), ...Object.keys(baseColors).map(n => n.toLowerCase())])]
             .sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
         const tags = [...text.matchAll(new RegExp(`@(${[...known, 'both', 'all'].join('|')})(?![\\w-])`, 'gi'))]
             .map(m => m[1].toLowerCase());
@@ -104,7 +111,7 @@
         if (tags.includes('all') || tags.includes('both')) return { kind: 'typed', all: true, names: live, missing: [] };
         const found = [], missing = [];
         for (const name of new Set(tags)) {
-            const match = live.includes(name) ? [name] : live.filter(n => agentConfig[n].base === name);
+            const match = live.includes(name) ? [name] : live.filter(n => own(agentConfig, n)?.base === name);
             if (match.length) found.push(...match); else missing.push(name);
         }
         return { kind: 'typed', names: [...new Set(found)], missing };
@@ -168,11 +175,15 @@
     }
     function describe(who) {
         const gone = who.missing.map(label).join(', ');
-        const off = gone ? `${gone} ${who.missing.length > 1 ? 'are' : 'is'} not running.` : '';
+        const guest = !!hostsAgents();
+        const off = !gone ? '' : guest ? `You are not allowed to use ${gone} yet. Ask in the members list.`
+            : `${gone} ${who.missing.length > 1 ? 'are' : 'is'} not running.`;
         if (who.kind === 'command') return { text: 'Command', more: 'This is a command, not a message to agents.' };
         if (who.people?.length) return { text: list(who.people), more: `${who.kind === 'reply' ? 'Your reply is for a person' : 'Only people are tagged'}, so no agent is asked.` };
         if (who.note) return { text: 'Nobody, just a note', more: 'No agent will be asked.' };
         if (who.all) {
+            if (guest && !who.names.length) return { text: 'People only', more: 'You are not allowed to use an agent here yet. Ask in the members list.' };
+            if (guest) return { text: 'Everyone', more: `All people here, and the agents you may use: ${who.names.map(label).join(', ')}.` };
             if (!who.names.length) return { text: 'Everyone (none running)', more: 'No agent is running now.' };
             return { text: 'Everyone', more: `All running agents: ${who.names.map(label).join(', ')}.` };
         }
@@ -181,7 +192,7 @@
                 : who.kind === 'reply' ? 'For this reply only.' : '';
             return { text: list(who.names), more: [who.names.map(label).join(', ') + '.', only, off].filter(Boolean).join(' ') };
         }
-        if (who.missing.length) return { text: `Nobody (${list(who.missing)} not running)`, more: off };
+        if (who.missing.length) return { text: guest ? `People only (${list(who.missing)} not allowed)` : `Nobody (${list(who.missing)} not running)`, more: off };
         return { text: 'Nobody yet', more: who.session
             ? 'A session is running here, so agents take turns. Pick or tag an agent to ask one.'
             : 'You can pick an agent here, or ask one after sending.' };
@@ -242,9 +253,9 @@
         title.className = 'recipients-title';
         title.id = 'recipients-title';
         title.textContent = reply ? 'Who should answer this reply?' : `Who should answer in #${activeChannel}?`;
-        const rows = [option('all', 'Everyone', !!who.all, live.length ? `all ${live.length} running` : 'none running')];
+        const rows = [option('all', 'Everyone', !!who.all, hostsAgents() ? (live.length ? `people and ${live.length} agent${live.length > 1 ? 's' : ''}` : 'people only') : live.length ? `all ${live.length} running` : 'none running')];
         for (const name of live) rows.push(option('agent:' + name, label(name), picked.names.includes(name)));
-        for (const name of picked.missing) rows.push(option('agent:' + name, label(name), true, 'not running'));
+        for (const name of picked.missing) rows.push(option('agent:' + name, label(name), true, hostsAgents() ? 'not allowed' : 'not running'));
         rows.push(option('note', who.people?.length ? `Only ${list(who.people)}, no agent` : 'Nobody, just a note', !!who.note));
         const foot = document.createElement('div');
         foot.className = 'recipients-foot';

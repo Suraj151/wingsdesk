@@ -705,6 +705,20 @@
    "status_code": null
   },
   {
+   "path": "/api/shared/{key}/agents/{agent_id}/request",
+   "kind": "APIRoute",
+   "name": "ask_for_shared_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "agent_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/shared/{key}/avatars/{member_id}",
    "kind": "APIRoute",
    "name": "shared_member_picture",
@@ -811,6 +825,40 @@
    ],
    "params": {
     "channel": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/decide",
+   "kind": "APIRoute",
+   "name": "decide",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.Decision'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/remove",
+   "kind": "APIRoute",
+   "name": "remove_access",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.RemoveAccess'> Body(PydanticUndefined)"
    },
    "status_code": null
   },

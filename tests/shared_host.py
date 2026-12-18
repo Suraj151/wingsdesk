@@ -16,6 +16,7 @@ class Room:
         self.id, self.channel, self.owner = secrets.token_hex(16), channel, owner
         self.people, self.invites = {}, {}  # token -> member, secret -> uses left
         self.messages, self.removed, self.sent = [], {}, {}
+        self.agents, self.asked = None, {}  # [(id, name, label)] or None for an older host; (member, agent) -> state
         self.files, self.pictures = {}, {}  # ID -> (description, bytes), member ID -> PNG
         self.revision, self.news = 1, asyncio.Event()
 
@@ -102,8 +103,19 @@ class FakeHost:
                 return refuse(403)
             rows = [m for m in room.messages if not isinstance(m["id"], int) or m["id"] > since]
             return {"channel": room.channel, "channel_id": room.id, "owner": room.owner, "members": room.members(),
+                    **({} if room.agents is None else {"agent_access": [
+                        dict(id=i, name=n, label=t, state=room.asked.get((member["member_id"], i), "none")) for i, n, t in room.agents]}),
                     "allow_agents": False, "revision": room.revision, "messages": rows[:100], "more": len(rows) > 100,
                     "removed": [i for i, at in room.removed.items() if at > (revision or 0)]}
+
+        @app.post("/agents/{agent_id}/request")
+        async def ask(request: Request, agent_id: str):
+            room, member = find(request)
+            if not member or agent_id not in [a[0] for a in room.agents or []]:
+                return refuse(404 if member else 403)
+            state = room.asked.setdefault((member["member_id"], agent_id), "waiting")
+            room.bump()
+            return {"state": state}
 
         @app.post("/messages")
         async def post(request: Request):

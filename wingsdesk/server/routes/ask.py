@@ -85,6 +85,8 @@ async def ask(msg_id: int, request: Request):
         text = f"{sender}: {msg.get('text', '')}"
         newer = len(store.get_since(msg_id - 1, channel=channel))
         for name in new:
+            if state.sharing and channel in state.sharing.rooms:
+                state.sharing.policy.remember(channel, name, None)
             mcp_bridge.mentions.note(name, channel, msg_id)
             await state.agents.trigger(name, message=text, channel=channel, prompt=prompt(msg, newer))
         await broadcast._broadcast(json.dumps({"type": "asked", "id": msg_id, "asked": asked}))

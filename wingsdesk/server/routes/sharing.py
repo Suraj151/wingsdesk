@@ -1,10 +1,14 @@
 """Host controls are available only on the local desktop, never the guest listener."""
 import asyncio
 import logging
+import json
 from pathlib import Path
 
 from fastapi import APIRouter, UploadFile, Form, Depends, HTTPException, Request, Response
-from wingsdesk.server import state
+from wingsdesk.server import state, gate
+from wingsdesk.server.broadcast import _broadcast
+from pydantic import StrictBool
+from wingsdesk.team.service import Body
 from wingsdesk.server.security import _overview_local
 from wingsdesk.sharing.host import Host, InviteOptions
 from wingsdesk.team.service import Revoke
@@ -42,6 +46,10 @@ def _running_agents():
     return sorted(i["label"] for i in state.registry.get_all().values() if i["state"] == "active")
 
 
+def changed(channel):
+    asyncio.create_task(_broadcast(json.dumps(dict(type="sharing_changed", channel=channel))))
+
+
 def current(*, create=False):
     if state.sharing is None and not create:
         raise HTTPException(404, "Unknown shared channel")
@@ -49,7 +57,7 @@ def current(*, create=False):
         directory = Path(state.config.get("server", {}).get("data_dir", "./data"))
         host = Host(directory, state.store, state.room_settings,
                     lambda: set(state.config.get("agents", {})) | set(state.registry.get_all_names()), state.config,
-                    _running_agents)
+                    _running_agents, lambda: state.registry.get_all(), changed)
         loop = asyncio.get_running_loop()
         def removed(ids):
             if state.sharing is host:
@@ -69,18 +77,44 @@ def current(*, create=False):
 @routes.get("")
 async def channels():
     host = state.sharing
-    return {"channels": [host.info(c) for c in host.rooms] if host else []}
+    return {"channels": [dict(host.info(c), **host.policy.owner(c)) for c in host.rooms] if host else []}
 
 
 @routes.get("/{channel}")
 async def info(channel: str):
     if state.sharing:
-        return current().info(channel)
+        return dict(current().info(channel), **current().policy.owner(channel))
     if channel not in state.room_settings["channels"]:
         raise HTTPException(404, "Unknown channel")
     owner = state.room_settings.get("username") or "Host"
     return dict(channel=channel, shared=False, channel_id=None, owner=owner, shared_from=None,
                 members=[dict(member_id="owner", name=owner, role="owner", agents=[])], allow_agents=False)
+
+
+class Decision(Body):
+    id: str
+    allow: StrictBool
+
+
+class RemoveAccess(Body):
+    member_id: str
+    agent_id: str
+
+
+def owner_window(request: Request):
+    if not (gate.is_desktop(request.headers, state.desktop_key)
+            or gate.has_cookie(request.cookies, state.desktop_key)):
+        raise HTTPException(403, "Owner window required")
+
+
+@routes.post("/{channel}/agents/decide", dependencies=[Depends(owner_window)])
+async def decide(channel: str, data: Decision):
+    return current().policy.decide(channel, data)
+
+
+@routes.post("/{channel}/agents/remove", dependencies=[Depends(owner_window)])
+async def remove_access(channel: str, data: RemoveAccess):
+    return current().policy.decide(channel, data)
 
 
 @routes.post("/{channel}/invites")
