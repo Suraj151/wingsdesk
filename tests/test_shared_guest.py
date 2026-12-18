@@ -89,6 +89,7 @@ class Channels(Case):
         channel = (await self.guest.join(invite, "Ravi"))["channel"]
         key = channel["key"]
         self.assertRegex(key, r"^shared-[0-9a-f]{16}$")
+        self.assertIn(channel["status"], ("connecting", "live"))  # not "offline": nothing has failed
         self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "status"})
         self.assertEqual([m["text"] for m in (await self.guest.history(key, None, 100))["messages"]], ["Welcome"])
         sent = (await self.guest.post(key, "Hello <b>all</b>", "c1"))["message"]

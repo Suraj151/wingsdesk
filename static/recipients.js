@@ -2,8 +2,8 @@
  * "No agent was asked" line under a message that reached nobody.
  *
  * One rule decides the recipients of the text in the composer, in this order:
- *   1. @tags typed in the message: those agents only
- *   2. a reply to an agent: that agent, for this message only (the picker can change it)
+ *   1. @tags typed in the message: those agents only; only people of a shared channel tagged: no agent
+ *   2. a reply: its author, agent or person, for this message only (the picker can change it)
  *   3. the choice made in the picker for this channel
  *   4. the "Messages without a name" setting (Everyone unless changed)
  * Choices are kept on this device, per channel. A chosen agent that is not running keeps its place.
@@ -110,18 +110,29 @@
         return { kind: 'typed', names: [...new Set(found)], missing };
     }
 
+    /** People of this shared channel tagged in the text. */
+    function taggedPeople(text) {
+        const known = text.includes('@') ? window.Shared?.people() || [] : [];
+        if (!known.length) return [];
+        const pattern = known.sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        const tags = [...text.matchAll(new RegExp(`(?<![\\w.-])@(${pattern})(?![\\w-])`, 'gi'))].map(m => m[1].toLowerCase());
+        return known.filter(n => tags.includes(n.toLowerCase()));
+    }
+
     function inSession() {
         return typeof activeSessionsByChannel === 'object' && !!own(activeSessionsByChannel, activeChannel);
     }
 
-    /** {kind, names, missing, all?, note?} for this composer text. */
+    /** {kind, names, missing, all?, note?, people?} for this composer text. */
     function current(text) {
         if (window.composerCommand?.(text)) return { kind: 'command', names: [], missing: [] };
         const tagged = typed(text);
         if (tagged) return tagged;
+        const people = taggedPeople(text);
+        if (people.length) return { kind: 'typed', note: true, people, names: [], missing: [] };
         const choice = chosen();
         const kind = reply ? 'reply' : choice ? 'picked' : 'default';
-        if (choice?.note) return { kind, note: true, names: [], missing: [] };
+        if (choice?.note) return { kind, note: true, people: names(choice.people), names: [], missing: [] };
         if (choice?.all) return { kind, all: true, names: running(), missing: [] };
         if (choice) return { kind, ...split(choice.names) };
         // A structured session gives agents turns; waking everyone would break them.
@@ -159,6 +170,7 @@
         const gone = who.missing.map(label).join(', ');
         const off = gone ? `${gone} ${who.missing.length > 1 ? 'are' : 'is'} not running.` : '';
         if (who.kind === 'command') return { text: 'Command', more: 'This is a command, not a message to agents.' };
+        if (who.people?.length) return { text: list(who.people), more: `${who.kind === 'reply' ? 'Your reply is for a person' : 'Only people are tagged'}, so no agent is asked.` };
         if (who.note) return { text: 'Nobody, just a note', more: 'No agent will be asked.' };
         if (who.all) {
             if (!who.names.length) return { text: 'Everyone (none running)', more: 'No agent is running now.' };
@@ -181,7 +193,7 @@
         if (!button) return;
         const who = current($('input').value.trim());
         const { text, more } = describe(who);
-        const state = who.kind === 'command' ? 'command' : who.names.length ? (who.all ? 'all' : 'some') : 'none';
+        const state = who.kind === 'command' ? 'command' : who.people?.length ? 'some' : who.names.length ? (who.all ? 'all' : 'some') : 'none';
         // Runs on every key press: writing the same text again would lay out the whole input bar.
         const names = $('recipients-names'), title = `To: ${text}. ${more}`;
         if (names.textContent !== text) names.textContent = text;
@@ -222,7 +234,7 @@
         const focused = menu.contains(document.activeElement) ? document.activeElement.value : null;
         const choice = chosen();
         const who = current('');  // what applies when nothing is tagged
-        const tagged = typed($('input').value);
+        const tagged = current($('input').value.trim());
         const live = running();
         // Show who will really be asked, so "agent I asked last" is ticked as well.
         const picked = choice?.names ? split(choice.names) : who.all || who.note ? { names: [], missing: [] } : who;
@@ -233,10 +245,11 @@
         const rows = [option('all', 'Everyone', !!who.all, live.length ? `all ${live.length} running` : 'none running')];
         for (const name of live) rows.push(option('agent:' + name, label(name), picked.names.includes(name)));
         for (const name of picked.missing) rows.push(option('agent:' + name, label(name), true, 'not running'));
-        rows.push(option('note', 'Nobody, just a note', !!who.note));
+        rows.push(option('note', who.people?.length ? `Only ${list(who.people)}, no agent` : 'Nobody, just a note', !!who.note));
         const foot = document.createElement('div');
         foot.className = 'recipients-foot';
-        foot.textContent = tagged ? `Your message tags ${describe(tagged).text}, so only they are asked this time.`
+        foot.textContent = tagged.people?.length ? describe(tagged).more
+            : tagged.kind === 'typed' ? `Your message tags ${describe(tagged).text}, so only they are asked this time.`
             : reply ? 'This choice is for this reply only.' : 'Remembered for this channel. Type @name to ask someone once.';
         menu.replaceChildren(title, ...rows, foot);
         if (focused !== null) (boxes().find(b => b.value === focused) || boxes()[0]).focus();
@@ -407,6 +420,6 @@
 
     window.Recipients = {
         init, render, agentsChanged, current, address, sent, rename, renameChannel, addLine,
-        replyTo(name) { reply = name ? { names: [name] } : null; render(); },
+        replyTo(name, person) { reply = person ? { note: true, people: [person] } : name ? { names: [name] } : null; render(); },
     };
 })();

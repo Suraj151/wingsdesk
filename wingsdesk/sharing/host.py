@@ -57,9 +57,10 @@ class Listener(uvicorn.Server):
 
 
 class Host:
-    def __init__(self, directory, store, settings, agents, config=None):
+    def __init__(self, directory, store, settings, agents, config=None, running=lambda: []):
         self.profile = Path(directory) / "profile" / "avatar.png"
         self.store, self.settings, self.agents = store, settings, agents
+        self.running = running  # names to show for the owner's running agents; showing one gives nobody access to it
         self.server = self.task = None
         self.ready = asyncio.Lock()
         self.events = {}
@@ -165,7 +166,7 @@ class Host:
         if channel not in self.settings["channels"]:
             raise HTTPException(404, "Unknown channel")
         room = self.rooms.get(channel)
-        people = [dict(member_id="owner", name=self.owner, role="owner", agents=[])]
+        people = [dict(member_id="owner", name=self.owner, role="owner", agents=self.running())]
         people.extend(dict(member_id=m["id"], name=m["name"], role="member", agents=[])
                       for m in self.db.execute("SELECT id,name FROM members WHERE room=?", (room,)))
         revisions = dict(self.db.execute("SELECT member,rev FROM avatars JOIN members ON member=id WHERE room=?", (room,)))

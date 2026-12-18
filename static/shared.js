@@ -23,6 +23,7 @@
     const views = new Map();    // key -> {loaded, loading, more, error}
     let hosted = new Map();     // local channel name -> what GET /api/sharing says about it
     let canJoin = false, canHost = false;
+    let news = 0;               // counts the lists the server sent by itself, which are always newer than an answer
     let known = false;          // the list of joined channels has arrived at least once
     let unsent = null, sending = false;
 
@@ -114,7 +115,7 @@
         const c = joined.get(name), people = [], agents = [];
         const add = (m, host, you) => {
             people.push({ id: m.member_id, name: m.name, you, host, external: !you, picture: you ? People.OWN : pictureOf(name, m.member_id) });
-            for (const a of m.agents || []) agents.push({ name: a, agent: true, owner: m.name, external: !you });
+            for (const a of m.agents || []) agents.push({ name: a, agent: true, owner: m.name, external: !you, closed: !c?.allow_agents && !you });
         };
         if (c) {
             // Just after joining, or with the host away since the start, the list has not arrived: these two are known.
@@ -135,9 +136,12 @@
     /** For the @ list: the other people here, and in a joined channel its agents. */
     function mentions() {
         const { people, agents } = members();
-        return [...people.filter(m => !m.you), ...(is(activeChannel) ? agents : [])]
-            .map(m => ({ name: m.name, label: m.owner ? `${m.name} (${possessive(m.owner)})` : m.name, avatar: face(m) }));
+        return [...people.filter(m => !m.you), ...(is(activeChannel) ? agents.filter(a => !a.closed) : [])]
+            .map(m => ({ name: m.name, label: m.owner ? `${m.name} (${m.owner})` : m.name, avatar: face(m) }));
     }
+
+    /** Names of the other people in a channel shared from here. */
+    const people = () => (hosted.get(activeChannel)?.members || []).filter(m => m.role !== 'owner').map(m => m.name);
 
     // --- Messages of a joined channel, in the normal timeline ---
 
@@ -331,10 +335,10 @@
     async function refresh() {
         refreshHosted();
         try {
-            const { channels } = await ask('GET', '/api/shared');
+            const seen = news, { channels } = await ask('GET', '/api/shared');
             canJoin = true;
             const before = [...views].filter(([, v]) => v.loaded).map(([key]) => key);
-            setJoined(channels);
+            if (seen === news) setJoined(channels);
             for (const key of before) load(key);
         } catch (error) {
             if (missing(error)) { canJoin = false; setJoined([]); }
@@ -618,7 +622,8 @@
             }
             try { localStorage.setItem(NAME_KEY, mine); } catch (_) { /* asked again next time */ }
             view(channel.key).welcome = true;
-            setJoined([...[...joined.values()].filter(c => c.key !== channel.key), channel]);
+            // Usually the server's own list came first and already says that the channel is connected.
+            if (!joined.has(channel.key)) setJoined([...joined.values(), channel]);
             d.close();
             switchChannel(channel.key);
             $('input').focus();
@@ -645,7 +650,7 @@
         function row(m) {
             const line = el('div', 'member-row'), words = el('div', 'member-words');
             words.append(el('span', 'member-name', m.label || m.name));
-            const detail = m.agent ? (m.owner ? possessive(m.owner) : 'Yours')
+            const detail = m.agent ? (m.owner ? `(${m.owner})` : 'Yours')
                 : [m.you && 'You', m.host && 'Host'].filter(Boolean).join(' · ');
             if (detail) words.append(el('span', 'member-detail', detail));
             line.append(html(face(m)), words);
@@ -823,7 +828,7 @@
 
         const soon = () => queueMicrotask(render);  // after chat.js has taken the same event in
         for (const type of ['agents', 'settings', 'base_colors']) Hub.on(type, soon);
-        Hub.on('shared_channels', e => { canJoin = true; setJoined(e.channels); $('members-dialog')?.redraw?.(); });
+        Hub.on('shared_channels', e => { news++; canJoin = true; setJoined(e.channels); $('members-dialog')?.redraw?.(); });
         Hub.on('shared_messages', receive);
         Hub.on('shared_removed', ({ key, ids }) => { for (const id of ids || []) $(`message-${key}-${Number(id)}`)?.remove(); });
         Hub.on('channel_renamed', refreshHosted);
@@ -849,5 +854,5 @@
         render();
     }
 
-    window.Shared = { is, label, keys: () => [...joined.keys()], mark, who, safeText, mentions, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
+    window.Shared = { is, label, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
 })();

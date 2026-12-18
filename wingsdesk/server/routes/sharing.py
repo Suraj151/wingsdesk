@@ -38,13 +38,18 @@ async def shutdown():
         state.sharing = None
 
 
+def _running_agents():
+    return sorted(i["label"] for i in state.registry.get_all().values() if i["state"] == "active")
+
+
 def current(*, create=False):
     if state.sharing is None and not create:
         raise HTTPException(404, "Unknown shared channel")
     if state.sharing is None:
         directory = Path(state.config.get("server", {}).get("data_dir", "./data"))
         host = Host(directory, state.store, state.room_settings,
-                    lambda: set(state.config.get("agents", {})) | set(state.registry.get_all_names()), state.config)
+                    lambda: set(state.config.get("agents", {})) | set(state.registry.get_all_names()), state.config,
+                    _running_agents)
         loop = asyncio.get_running_loop()
         def removed(ids):
             if state.sharing is host:

@@ -255,7 +255,7 @@ class Membership:
         self.guest, self.key, self.link, self.saved = guest, key, link, saved
         self.member_id, self.name = row["member_id"], row["name"]
         self.channel, self.owner, self.channel_id = row["channel"], row["owner"], row.get("channel_id")
-        self.members, self.allow_agents, self.status = [], False, "offline"
+        self.members, self.allow_agents, self.status = [], False, "connecting"  # then live, offline or removed
         self.last = self.revision = None   # Newest message seen; the host's version of the channel
         self.messages, self.chars = {}, 0  # ID -> message, oldest first
         self.complete = False              # Memory reaches back to the first message
@@ -468,7 +468,7 @@ class Membership:
                 pass
             except Exception as error:  # Never print the reply: only the kind of error.
                 log.warning("Shared channel stopped for a moment: %s", type(error).__name__)
-            if self.status == "live":
+            if self.status in ("live", "connecting"):
                 self.status = "offline"
                 await self.guest.announce()
             try:

@@ -3212,7 +3212,8 @@ function startReply(msgId, event) {
     renderReplyPreview();
 
     // The reply goes to its author; the channel's own choice stays as it is.
-    window.Recipients?.replyTo(el.dataset.external ? null : resolveAgent(sender.toLowerCase()));
+    if (el.dataset.external) window.Recipients?.replyTo(null, sender);  // a person on another computer
+    else window.Recipients?.replyTo(resolveAgent(sender.toLowerCase()));
 
     document.getElementById('input').focus();
 }
@@ -4240,8 +4241,9 @@ function getScheduleSendAtMs() {
 
 /** Tagged names, or the agents shown beside Send when no agent is tagged. */
 function scheduleTargets(text) {
-    const targets = new Set((text.match(/@(\w[\w-]*)/g) || []).map(m => m.slice(1)));
     const who = window.Recipients?.current(text);
+    if (who?.note) return new Set();  // schedules are for agents, not people
+    const targets = new Set((text.match(/@(\w[\w-]*)/g) || []).map(m => m.slice(1)));
     if (who && who.kind !== 'typed') for (const name of who.all ? ['all'] : who.names) targets.add(name);
     return targets;
 }

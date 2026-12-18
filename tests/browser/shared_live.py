@@ -167,7 +167,9 @@ with LiveRoom() as maya, LiveRoom() as ben:
     sees(maya, "Before sharing")
     key = join(invite(), "ben", "Maya")
     listed = ben.js("[document.querySelector('#members-btn').click(), document.querySelector('#members-dialog').innerText][1]")
-    check("the guest sees two people and no agents, neither side's", "maya" in listed and "ben" in listed and not any(w in listed for w in ("Agents", "Codex", "Claude")), listed)
+    check("the guest sees two people and the host's agent with the host's name", "maya" in listed and "ben" in listed
+          and "Claude" in listed and "(maya)" in listed and "Codex" not in listed, listed)
+    check("no warning after joining", ben.js("!document.querySelector('#shared-note').classList.contains('problem')"))
     ben.js("document.querySelector('#members-dialog').close()")
 
     # --- messages, reply, files, pictures ---

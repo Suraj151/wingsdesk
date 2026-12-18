@@ -19,9 +19,10 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.home = Path(directory)
         self.store = MessageStore(str(self.home / "log"))
+        self.agents = {}
         self.settings = dict(username="Maya", channels=["general", "one", "two"])
         self.enterContext(patch.multiple(state, sharing=None, store=self.store,
-            room_settings=self.settings, registry=Mock(get_all_names=lambda: ["Bot2"]),
+            room_settings=self.settings, registry=Mock(get_all_names=lambda: ["Bot2"], get_all=lambda: self.agents),
             session_token="private", config={"server": {"data_dir": directory}, "agents": {"bot": {}}}))
         app = FastAPI()
         app.include_router(sharing.routes)
@@ -42,6 +43,15 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         res.raise_for_status()
         self.guest.headers["Authorization"] = "Bearer " + res.json()["token"]
         return res.json()["member_id"]
+
+    async def test_guests_see_running_agents_but_get_no_access(self):
+        self.agents = {"claude": {"label": "Claude", "state": "active"}, "bot": {"label": "Bot", "state": "pending"}}
+        await self.join(await self.invite())
+        reply = (await self.guest.get("sync")).json()
+        self.assertEqual([m["agents"] for m in reply["members"]], [["Claude"], []])
+        self.assertFalse(reply["allow_agents"])
+        self.agents = {}
+        self.assertEqual((await self.guest.get("sync")).json()["members"][0]["agents"], [])
 
     async def test_private_until_invited(self):
         self.assertEqual((await self.owner.get("one", headers={"x-session-token": ""})).status_code, 403)

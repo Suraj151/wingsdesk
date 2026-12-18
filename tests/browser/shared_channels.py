@@ -47,6 +47,7 @@ FAKE = r"""
     const body = typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body;
     F.calls.push([method, path, body instanceof FormData ? 'form' : body]);
     await new Promise(r => setTimeout(r, 5));
+    if (path === '/api/shared' && F.late) { const old = {...F.channel(), status: 'offline'}; F.late = false; F.list(); return reply({channels: [old]}); }
     if (path === '/api/shared') return reply({channels: F.joined ? [F.channel()] : []});
     if (path === '/api/shared/preview') {
       if (!body.invite.includes('#')) return reply({error: 'This is not a complete invite. Copy the whole invite and paste it again.'}, 400);
@@ -57,8 +58,8 @@ FAKE = r"""
     if (path === '/api/shared/join') {
       if (body.name === 'late') return reply({error: 'That name is already used or reserved in this channel. Choose a different name.', reason: 'name'}, 409);
       F.joined = true; sessionStorage.fakeJoined = '1'; F.me.name = body.name;
-      setTimeout(F.list, 1);
-      return reply({channel: F.channel()});
+      F.list();  // the server's news (connected) comes before its older answer to this request
+      return reply({channel: {...F.channel(), members: [], status: 'offline'}});
     }
     if (path === `/api/shared/${KEY}/messages` && method === 'GET') {
       const before = +(u.searchParams.get('before') || 1e9), limit = +u.searchParams.get('limit');
@@ -246,6 +247,13 @@ with LiveRoom() as room:
     check("my own name from somebody else is not me", room.js(
         f"(__fake.say(__fake.make(320, username, 'same name', {{member_id: 'm-x'}})), document.getElementById('message-{KEY}-320').classList.contains('other'))"))
 
+    # --- An older answer never replaces newer news ---
+    calm = "!/can’t be reached/.test(document.querySelector('#shared-note').innerText) && !document.querySelector('#shared-note').classList.contains('problem')"
+    check("no warning after joining", room.js(calm))
+    room.js("__fake.late = true; Shared.refresh()")
+    time.sleep(.3)
+    check("no warning after a late answer", room.js(calm))
+
     # --- Sending ---
     check("what does not work here is hidden, with a reason", room.js(
         "['session-launch-btn','recipients-btn','schedule-btn','clear-chat-btn'].every(i => !document.getElementById(i).checkVisibility()) && /only in your own channels/.test(document.querySelector('#shared-note').textContent)"))
@@ -278,7 +286,7 @@ with LiveRoom() as room:
     check("the reply quotes its message and the preview closes", "MARKER hello" in last(room, "e.querySelector('.reply-quote').textContent") and room.js("!document.querySelector('#reply-preview') && !replyingTo"))
     put(room, "#input", "@a")
     mention = room.js("[...document.querySelectorAll('#mention-menu .mention-item')].map(i => i.querySelector('.mention-name').textContent + ':' + !!i.querySelector('.avatar'))")
-    check("@ lists people and agents of this channel", mention == ["asha:true", "Claude:true", "Codex (asha’s):true"], mention)
+    check("@ lists people, not agents that only their owner can ask", mention == ["asha:true", "Claude:true"], mention)
     put(room, "#input", "")
 
     # --- Files ---
@@ -300,7 +308,7 @@ with LiveRoom() as room:
     room.js("document.querySelector('#local-search section button').click()")
     room.js("document.querySelector('#members-btn').click()")
     listed = room.js("document.querySelector('#members-dialog').innerText")
-    check("members: people, then agents with their owner", listed.index("asha") < listed.index("Claude") < listed.index("ben") < listed.index("Codex") and "asha’s" in listed and "Remove" not in listed, listed)
+    check("members: people, then agents with their owner", listed.index("asha") < listed.index("Claude") < listed.index("ben") < listed.index("Codex") and "(asha)" in listed and "Remove" not in listed, listed)
     shot(room, "members-joined-1280")
     room.js("document.querySelector('#members-dialog').close()")
 
@@ -374,6 +382,34 @@ with LiveRoom() as room:
     check("Shared from here sits between older and shared messages", room.js(
         "(l => l.previousElementSibling.dataset.rawText === 'Private, before sharing' && l.nextElementSibling.dataset.id === '9001' && l.checkVisibility())(document.querySelector('.shared-from'))"))
     shot(room, "host-1280")
+
+    # --- The host writes to a person: no @all in front, no agent asked (two agents run in this test) ---
+    room.js("agentConfig.claude = {...agentConfig.claude, state: 'active', label: 'Claude'}; agentConfig.codex = {...agentConfig.codex, state: 'active', label: 'Codex'}; Recipients.agentsChanged(); 0")
+    who = lambda text: room.js(f"(w => [Recipients.address({json.dumps(text)}, w), !!w.note, w.names.join()])(Recipients.current({json.dumps(text)}))")
+    check("no name: everyone", who("hello") == ["@all hello", False, "claude,codex"], who("hello"))
+    for text in ("@asha hows you ?", "hi @Asha, thanks", "(@asha)"):
+        check(f"only a person tagged: {text}", who(text) == [text, True, ""], who(text))
+    check("person and agent: only that agent", who("@asha @claude look") == ["@asha @claude look", False, "claude"], who("@asha @claude look"))
+    check("person and @all: everyone", who("@asha @all look") == ["@asha @all look", False, "claude,codex"], who("@asha @all look"))
+    for text in ("@ashaben hi", "mail ben@asha.com", "asha hi"):
+        check(f"not a tag of asha: {text}", who(text)[0] == "@all " + text, who(text))
+    put(room, "#input", "@asha hows you ?")
+    check("the button shows the person", room.js("document.querySelector('#recipients-names').textContent") == "asha" and "no agent is asked" in room.js("document.querySelector('#recipients-btn').title"))
+    check("a person can't be scheduled", room.js("scheduleTargets('@asha hi').size") == 0)
+    shot(room, "host-person-1280")
+    send(room, "@asha hows you ?")
+    room.wait(f"{ACTIVE}.at(-1).dataset.rawText === '@asha hows you ?'", "sent as typed")
+    check("no Ask buttons under it", not last(room, "!!e.querySelector('.ask-line')"))
+    room.js("document.querySelector('#message-9001 .reply-btn').click()")
+    check("a reply to a person is for that person", who("fine") == ["fine", True, ""] and room.js("document.querySelector('#recipients-names').textContent") == "asha", who("fine"))
+    room.js("document.querySelector('#recipients-btn').click()")
+    check("the picker says so", "Only asha, no agent" in room.js("document.querySelector('#recipients-menu').innerText"))
+    shot(room, "host-reply-person-1280")
+    room.js("document.querySelector('#recipients-menu input[value=\"agent:claude\"]').click()")
+    check("an agent can still be picked for the reply", who("fine") == ["@claude fine", False, "claude"], who("fine"))
+    room.js("document.querySelector('#recipients-btn').click(); cancelReply()")
+    check("after the reply: everyone again", who("hello")[0] == "@all hello")
+    put(room, "#input", "")
     room.js("document.querySelector('#members-btn').click()")
     room.js("[...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove').click()")
     check("removing asks first, with focus on the answer", room.js("document.activeElement.className === 'danger' && __fake.hosted.launch.members.length") == 2)
