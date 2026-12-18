@@ -506,7 +506,7 @@ function withDivider(el) {
     return prev && prev.classList.contains('date-divider') ? prev : el;
 }
 
-function parkOlderHistory() {
+function parkOlderHistory(live = false) {
     const container = document.getElementById('messages');
     let kept = 0, cut = null;
     for (let el = container.lastElementChild; el && el.id !== 'history-older'; el = el.previousElementSibling) {
@@ -525,7 +525,25 @@ function parkOlderHistory() {
     const range = document.createRange();
     range.setStartAfter(box);
     range.setEndBefore(cut);
+    if (live) {
+        // While someone reads on, rows with their selected text or keyboard focus stay.
+        const { anchorNode, focusNode, isCollapsed } = getSelection(), active = document.activeElement;
+        if (!isCollapsed && (range.intersectsNode(anchorNode) || range.intersectsNode(focusNode))) return;
+        if (container.contains(active) && range.intersectsNode(active)) return;
+    }
     box.append(range.extractContents());
+}
+
+// Live messages park older rows too. Without this every message of a long day stayed rendered
+// until the next channel switch, and typing became slower with each one.
+const PARK_EVERY = 50;
+let liveRows = 0, parkedAt = -Infinity;
+function parkAfterLive() {
+    if (++liveRows < PARK_EVERY || !autoScroll || historyLoading || deleteMode) return;
+    liveRows = 0;
+    parkOlderHistory(true);
+    parkedAt = performance.now();
+    scrollToBottom(true);
 }
 
 // Move the newest parked rows (from `start` to the end of the box) back above the view,
@@ -699,7 +717,10 @@ function handleServerEvent(event) {
         const newAvatar = getAvatarSvg(event.new_name);
         const newAgentKey = (resolveAgent(event.new_name.toLowerCase()) || event.new_name).toLowerCase();
         const newHat = agentHats[newAgentKey] || '';
-        document.querySelectorAll('#messages .message').forEach(el => {
+        // One search for the name, not several in every row of a long chat.
+        const named = [...document.querySelectorAll('#messages .msg-sender, #messages .join-text strong')]
+            .filter(e => e.textContent === event.old_name).map(e => e.closest('.message'));
+        named.forEach(el => {
             if (el.dataset.external) return;  // a name on another computer
             // Regular chat messages
             const senderEl = el.querySelector('.msg-sender');
@@ -709,7 +730,10 @@ function handleServerEvent(event) {
                 senderEl.style.color = readableColor(newColor);
                 // Update bubble accent color
                 const bubble = el.querySelector('.chat-bubble');
-                if (bubble) bubble.style.setProperty('--bubble-color', newColor);
+                if (bubble) {
+                    if (bubble.style.getPropertyValue('--bubble-color') !== newColor) el._drawnWith = '';  // recolorMessages looks again
+                    bubble.style.setProperty('--bubble-color', newColor);
+                }
                 // Update avatar
                 const avatarWrap = el.querySelector('.avatar-wrap');
                 if (avatarWrap) {
@@ -1000,29 +1024,26 @@ function maybeInsertDateDivider(container, msg) {
 
 // --- Floating day indicator ---
 
-let dayFloatDividers = null;   // live HTMLCollection — follows divider add/remove
 let dayFloatFadeTimer = null;
 let dayFloatRafPending = false;
 
+// The day of the message at the top of the view. Rows are direct children of #messages, so walking
+// them from the newest up is cheap; a class search went through every element of the whole history.
 function dayFloatLabel() {
-    if (!dayFloatDividers) {
-        const container = document.getElementById('messages');
-        if (!container) return null;
-        dayFloatDividers = container.getElementsByClassName('date-divider');
-    }
+    const container = document.getElementById('messages');
     const scroll = document.getElementById('timeline');
-    if (!scroll) return null;
+    if (!container || !scroll) return null;
     const top = scroll.getBoundingClientRect().top;
-    let label = null;
-    for (const d of dayFloatDividers) {
-        if (d.style.display === 'none') continue;
-        if (d.getBoundingClientRect().top <= top) {
-            label = d.textContent;
-        } else {
-            break;
+    for (let el = container.lastElementChild; el; el = el.previousElementSibling) {
+        if (el.id === 'history-older') {  // not rendered, so all of it is above the view
+            el = el.lastElementChild;
+            while (el && !(el.classList.contains('date-divider') && el.dataset.channel === activeChannel)) el = el.previousElementSibling;
+            return el ? el.textContent : null;
         }
+        if (!el.classList.contains('date-divider') || el.style.display === 'none') continue;
+        if (el.getBoundingClientRect().top <= top) return el.textContent;
     }
-    return label;
+    return null;
 }
 
 function dayFloatHide() {
@@ -1215,6 +1236,7 @@ function appendMessage(msg, options = {}) {
 
         const statusLabel = todoStatusLabel(todoStatus);
         el.dataset.rawText = msg.text;
+        el._drawnWith = drawnWith(msg.sender, msg.text);
         const senderRole = _agentRoles[msg.sender] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
         const rolePillHtml = who ? (who.note ? `<span class="msg-owner">${escapeHtml(who.note)}</span>` : '') : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole || 'choose a role'}</button>` : '';
@@ -1254,7 +1276,9 @@ function appendMessage(msg, options = {}) {
         window._collapseJobBreadcrumbs(container, el);
     }
 
-    if (options.history || msgChannel !== activeChannel) return;
+    if (options.history) return;
+    parkAfterLive();
+    if (msgChannel !== activeChannel) return;
 
     if (autoScroll) {
         scrollToBottom();
@@ -1392,6 +1416,12 @@ function applyAgentConfig(data) {
     updateJobReplyTargetUI();
 }
 
+/** Everything outside the message itself that its look depends on. */
+function drawnWith(sender, text) {
+    const names = (text || '').match(/@\w[\w-]*/g) || [];
+    return [serverPlatform, getColor(sender), ...names.map(n => mentionColor(n.slice(1)))].join();
+}
+
 function recolorMessages() {
     const msgs = document.querySelectorAll('.message[data-id]');
     for (const el of msgs) {
@@ -1399,6 +1429,11 @@ function recolorMessages() {
         const sender = el.querySelector('.msg-sender');
         if (!sender) continue;
         const name = sender.textContent.trim();
+        // An agent joining or leaving rarely changes any colour: only rows that would look
+        // different are drawn again. Redrawing all of a long chat froze the page.
+        const drawn = drawnWith(name, el.dataset.rawText);
+        if (el._drawnWith === drawn) continue;
+        el._drawnWith = drawn;
         const color = getColor(name);
         sender.style.color = readableColor(color);
         // Update bubble color
@@ -3078,7 +3113,8 @@ function setupScroll() {
         // Only moving up stops following. The smooth scroll down to a new tall message is also far from
         // the bottom for a moment; treating that as reading history lost the next message of a burst.
         if (distFromBottom < 60) autoScroll = true;
-        else if (timeline.scrollTop < lastTop - 1) autoScroll = false;
+        // Just after parking, the shorter chat moves up by itself (the mouse wheel still counts, above).
+        else if (timeline.scrollTop < lastTop - 1 && performance.now() - parkedAt > 1000) autoScroll = false;
         lastTop = timeline.scrollTop;
 
         if (autoScroll) {

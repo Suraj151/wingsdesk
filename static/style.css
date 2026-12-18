@@ -4583,6 +4583,8 @@ a.file-attachment:hover { border-color: var(--accent); }
         z-index: 8;
     }
     :is(.jobs-grip, .rules-grip) { display: none; }
-    #app:has(:is(#jobs-panel, #rules-panel):not(.hidden)) :is(footer, .ov-strip) { display: none; }
+    /* :has() looks at direct children only. "#app:has(...)" made the browser search the whole chat
+       again after every new message, tab or row (about 10 ms each with 5,000 messages). */
+    #content-area:has(> :is(#jobs-panel, #rules-panel):not(.hidden)) ~ :is(footer, .ov-strip) { display: none; }
     #channel-sidebar { max-width: 40vw; }
 }

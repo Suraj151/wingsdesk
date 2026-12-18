@@ -8,7 +8,8 @@ round and after N more rounds; growth per round must stay under a small threshol
 Scenarios:
  1. open/close cycles of every panel and dialog
  2. channel switching
- 3. message burst with code blocks (memory must plateau: history window)
+ 3. message burst with code blocks: rendered rows must plateau (history window). Every row stays in the document
+    by design, so the document itself is compared with a fresh load of the same messages: more would be a leak
  4. loaded machine: 4x CPU throttle during a burst; long tasks and keystroke latency
  5. network chaos: offline/online flips; socket recovers, no duplicate messages, listeners stable
  6. memory-pressure notification: page survives and keeps working
@@ -67,6 +68,7 @@ def main():
         room.call("Performance.enable")
         room.call("Page.addScriptToEvaluateOnNewDocument", source="""
             window.__leakErrors = [];
+            localStorage.setItem('help_seen', '1');  // the first-run tour adds ~250 nodes once, 2.5 s after the first load
             addEventListener('error', e => __leakErrors.push(String(e.message)));
             addEventListener('unhandledrejection', e => __leakErrors.push(String(e.reason)));
             window.confirm = () => false; window.alert = () => {}; window.prompt = () => null;""")
@@ -119,9 +121,18 @@ def main():
         burst(600, "burst")
         time.sleep(1.5)
         b = sample(room)
-        check("burst 600 msgs (plateau)", a, b, 600, {"heap_mb": 0.002, "nodes": 0.5, "listeners": 0.05, "detached": 0.2})
-        dom_msgs = room.js("document.querySelectorAll('#messages .message').length")
-        print(f"     messages in DOM after 930 sent: {dom_msgs}", flush=True)
+        check("burst 600 msgs", a, b, 600, {"heap_mb": 0.002, "detached": 0.2})
+        rows = room.js("document.querySelectorAll('#messages > .message').length")
+        total = room.js("document.querySelectorAll('#messages .message').length")
+        room.open_page()
+        room.wait("!historyLoading", "history drawn again")
+        time.sleep(1)
+        fresh = sample(room)
+        extra = {k: round(b[k] / fresh[k] - 1, 3) for k in ("nodes", "listeners")}
+        ok = rows <= 200 and max(extra.values()) < .02
+        print(f"  {'ok  ' if ok else 'LEAK'} burst plateau: {rows} of {total} rows rendered (limit 200); "
+              f"more than a fresh load of the same messages: {extra} (limit 0.02)", flush=True)
+        results.append({"scenario": "burst plateau", "rendered": rows, "extra": extra, "ok": ok})
 
         # 4. Loaded machine: 4x CPU throttle during a burst; long tasks and keystroke latency.
         room.call("Emulation.setCPUThrottlingRate", rate=4)

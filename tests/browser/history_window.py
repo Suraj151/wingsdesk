@@ -141,6 +141,56 @@ def exercise(ws, url):
     assert not js("window.testErrors.length"), js("window.testErrors")
     print('PASS rename and per-channel clear reach parked rows', flush=True)
 
+    # A long day in one channel: live messages park older rows, and the view keeps following the newest.
+    shown = "[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length"
+    gap = "(()=>{const t=document.querySelector('#timeline'); return t.scrollHeight - t.clientHeight - t.scrollTop})()"
+    js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    live = "for (let i = %d; i < %d; i++) deliver({type:'message', data:{id:i, channel:'general', type:'chat', sender:'test', timestamp:1700600000 + i * 600, time:'12:00', text:'live ' + i + ' word'.repeat(i %% 90)}})"
+    for n in range(1001, 1401, 20):
+        js(live % (n, n + 20))
+        time.sleep(.03)
+    time.sleep(.3)
+    assert 150 <= js(shown) <= 200, (js(shown), js("[autoScroll, liveRows, historyLoading, deleteMode, document.activeElement.outerHTML.slice(0,80), getSelection().isCollapsed]"))
+    assert js("document.querySelectorAll('.message[data-id]').length") == 1370
+    assert js(gap) <= 2 and js("autoScroll"), js(gap)
+    # Not while older messages are being read, and not rows with selected text or keyboard focus.
+    js("{ const t = document.querySelector('#timeline'); t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100})); t.scrollBy({top: -3000, behavior: 'instant'}); }")
+    time.sleep(.2)
+    js("window.top1 = [...document.querySelectorAll('#messages > .message')].find(e => e.getBoundingClientRect().bottom > 200); window.was = top1.getBoundingClientRect().top")
+    before = js(shown)
+    js(live % (1401, 1501))
+    time.sleep(.2)
+    assert js(shown) == before + 100 and abs(js("top1.getBoundingClientRect().top - was")) < 2
+    for hold, drop in (("getSelection().selectAllChildren(held.querySelector('.msg-text'))", "getSelection().removeAllRanges()"),
+                       ("held.querySelector('.bubble-copy').focus({preventScroll: true})", "document.activeElement.blur()")):
+        js("scrollToBottom(true); autoScroll = true; window.held = document.querySelector('#messages > .message[data-channel=general]'); " + hold)
+        first = js("held.id")
+        assert js("!getSelection().isCollapsed || held.contains(document.activeElement)"), hold
+        n = js("Math.max(...[...document.querySelectorAll('.message[data-id]')].map(e => +e.dataset.id)) + 1")
+        js(live % (n, n + 60))
+        assert js("document.querySelector('#messages > .message[data-channel=general]').id") == first, hold
+        js(drop)
+        js(live % (n + 60, n + 120))
+        time.sleep(.2)
+        assert js(shown) <= 200 and js("!!held.closest('#history-older')")
+    assert not js("window.testErrors.length"), js("window.testErrors")
+    print('PASS live messages park older rows; reading, selection and focus are left alone', flush=True)
+
+    # Agents joining, being renamed or recoloured draw only some rows again: the result must equal drawing all of them.
+    js("""window.agents = data => deliver({type:'agents', data});
+        ['claude','codex','claude-1','someone'].forEach((sender, i) => deliver({type:'message', data:{id:90000 + i, channel:'general', type:'chat',
+            sender, timestamp:1800000000, time:'12:00', text:'hello @claude @codex @claude-1 @someone `code`'}}));
+        window.look = () => [0,1,2,3].map(i => document.getElementById('message-' + (90000 + i)).outerHTML).join();""")
+    for step in ("agents({claude:{color:'#da7756',label:'C'}})",
+                 "deliver({type:'agent_renamed', old_name:'claude', new_name:'claude-1'}); agents({'claude-1':{color:'#da7756'},'claude-2':{color:'#aa0000'}})",
+                 "deliver({type:'agent_renamed', old_name:'codex', new_name:'helper'}); agents({helper:{color:'#00aa00'},'claude-1':{color:'#da7756'}})",
+                 "deliver({type:'agent_renamed', old_name:'claude-1', new_name:'claude'}); agents({claude:{color:'#da7756'}})",
+                 "colorOverrides.claude = '#123456'; recolorMessages()", "delete colorOverrides.claude; agents({})"):
+        js(step)
+        assert js("(() => { const some = look(); document.querySelectorAll('.message').forEach(e => { e._drawnWith = ''; }); recolorMessages(); return some === look(); })()"), step
+    assert not js("window.testErrors.length"), js("window.testErrors")
+    print('PASS redrawing only the recoloured rows looks the same as redrawing all', flush=True)
+
 
 if __name__ == '__main__':
     overview.exercise = exercise

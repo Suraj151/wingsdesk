@@ -63,8 +63,6 @@
 .ov-chosen {border-color:var(--accent)}
 #ov-names {display:flex; gap:6px}
 #ov-names .ov-name {background:var(--bg-input); padding:6px 10px}
-#app:has(#live-room) {height:100dvh; overflow:hidden}
-#app:has(#live-room) header {display:flex; flex-direction:row; flex-wrap:wrap; padding:7px 12px}
 #live-room {display:block; flex:1 1 0; min-height:0; min-width:0}
 @media(max-width:500px){.ov-row strong {flex-basis:min(48%,170px)}.ov-strip {padding:3px}.ov-row {font-size:11px}}
 
