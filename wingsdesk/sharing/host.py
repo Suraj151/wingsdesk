@@ -84,6 +84,7 @@ class Host:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT REFERENCES rooms ON DELETE CASCADE,
                 uid TEXT UNIQUE, member TEXT, client TEXT, removed INTEGER,
                 UNIQUE(room,member,client));
+            CREATE INDEX IF NOT EXISTS feed_removed ON feed(room, removed) WHERE removed IS NOT NULL;
             CREATE TABLE IF NOT EXISTS avatars(
                 member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
                 png BLOB NOT NULL, rev TEXT NOT NULL);
@@ -98,11 +99,24 @@ class Host:
             if channel not in settings["channels"]:
                 self.delete(channel)
         if self.rooms:
+            # Restore existing feed IDs without issuing INSERT OR IGNORE for
+            # each message. Even ignored inserts advance SQLite AUTOINCREMENT.
+            known = {uid: (room, number) for uid, room, number in self.db.execute(
+                "SELECT uid,room,id FROM feed WHERE removed IS NULL")}
             for msg in store.get_since(-1):
-                self.record(msg)
-            for row in self.db.execute("SELECT uid,room FROM feed WHERE removed IS NULL").fetchall():
-                if row["uid"] not in self.messages:
-                    self.remove(row["room"], row["uid"])
+                room = self.rooms.get(msg.get("channel"))
+                if not room or msg.get("shared_channel_id") != room or msg.get("type") != "chat":
+                    continue
+                uid = msg["uid"]
+                existing = known.get(uid)
+                if existing is None:
+                    self.record(msg)  # A crash may have occurred before the feed insert.
+                elif existing[0] == room:
+                    self.ids[room, msg["id"]] = existing[1]
+                    self.messages[uid] = msg
+                    del known[uid]
+            for uid, (room, _) in known.items():
+                self.remove(room, uid)
 
     @property
     def owner(self):
@@ -293,9 +307,9 @@ class Host:
 
     def removed(self, ids):
         ids = set(ids)
-        for uid, msg in list(self.messages.items()):
-            if msg["id"] in ids:
-                self.remove(msg["shared_channel_id"], uid)
+        matches = [(msg["shared_channel_id"], uid) for uid, msg in self.messages.items() if msg["id"] in ids]
+        for room, uid in matches:
+            self.remove(room, uid)
 
     def public(self, row, channel):
         msg = self.messages[row["uid"]]

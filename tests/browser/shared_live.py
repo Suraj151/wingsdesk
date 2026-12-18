@@ -172,6 +172,28 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("no warning after joining", ben.js("!document.querySelector('#shared-note').classList.contains('problem')"))
     ben.js("document.querySelector('#members-dialog').close()")
 
+    ben.js("""(() => {
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await original(...args);
+            if (args[1]?.method === 'POST' && args[0].endsWith('/messages')) {
+                await new Promise(done => { window.finishDelivery = done; });
+                window.fetch = original;
+            }
+            return response;
+        };
+    })()""")
+    send(ben, 'first sentence')
+    ben.wait('!!window.finishDelivery', 'first response held')
+    send(ben, 'second sentence')
+    put(ben, '#input', 'third unsubmitted draft')
+    ben.js("window.finishDelivery()")
+    sees(maya, 'first sentence')
+    sees(ben, 'first sentence'); time.sleep(.5)
+    check("unsubmitted draft stays in composer", ben.js("document.querySelector('#input').value") == "third unsubmitted draft")
+    check("unsubmitted draft never reaches host", "third unsubmitted draft" not in maya.js(ROWS + '.map(e => e.dataset.rawText)'))
+    put(ben, '#input', '')
+
     # --- messages, reply, files, pictures ---
     send(maya, MARKER)
     sees(maya, MARKER)

@@ -25,7 +25,8 @@
     let canJoin = false, canHost = false;
     let news = 0;               // counts the lists the server sent by itself, which are always newer than an answer
     let known = false;          // the list of joined channels has arrived at least once
-    let unsent = null, sending = false, again = false;
+    let unsent = null, sending = false;  // `unsent`: the last message that failed, and its number
+    const waiting = [];         // sent while another was on its way
 
     const is = name => KEY.test(name || '');
     const view = key => views.get(key) || views.set(key, {}).get(key);
@@ -491,8 +492,7 @@
     // --- Sending ---
 
     async function send(text) {
-        const key = activeChannel, channel = joined.get(key), input = $('input'), status = $('attachment-status');
-        if (sending) { again = true; return; }  // Send pressed for the next message: it follows this one
+        const key = activeChannel, channel = joined.get(key), input = $('input');
         if (!channel || channel.status === 'removed' || !filesFit(pendingAttachments)) return;
         if (/^\/(status|usage|compact|stop|exit|switch)\b/i.test(text) || composerCommand(text)) { blocked('Commands'); return; }
         // The same rule as in an own channel: a message without a name goes to everyone, here the agents this person may use.
@@ -501,10 +501,21 @@
         const body = { text }, files = pendingAttachments, reply = replyingTo;
         if (files.length) body.file_ids = files.map(f => f.file_id);
         if (reply) body.reply_to = number(reply.id);
+        const item = { key, channel, body, files, reply, who, draft: input.value };
+        // The box is free for the next message at once. A message that can't be sent comes back to it.
+        if (files.length) clearAttachments();
+        if (reply) cancelReply();
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (sending) waiting.push(item);
+        else deliver(item);
+    }
+
+    async function deliver(item) {
+        const { key, channel, body, who } = item, input = $('input'), status = $('attachment-status');
         // The same message sent again after a failure keeps its number, so the host shows it once.
         const same = JSON.stringify([key, body]);
         if (unsent?.same !== same) unsent = { same, id: crypto.randomUUID() };
-        const draft = input.value;
         sending = true;
         status.textContent = '';
         const done = beginActivity('Sending…');
@@ -512,16 +523,16 @@
             const { message } = await ask('POST', `/api/shared/${key}/messages`, { ...body, client_id: unsent.id });
             unsent = null;
             if (who && key === activeChannel) Recipients.sent(who);
-            if (pendingAttachments === files) clearAttachments();
-            if (replyingTo === reply) cancelReply();
-            if (input.value === draft) input.value = '';
-            input.dispatchEvent(new Event('input', { bubbles: true }));
             if (joined.has(key)) {
                 if (key === activeChannel) autoScroll = true;
                 add(key, message);
             }
         } catch (error) {
-            again = false;
+            const back = [item, ...waiting.splice(0)], files = back.flatMap(i => i.files);
+            input.value = [...back.map(i => i.draft), input.value].filter(t => t.trim()).join('\n\n');
+            if (files.length) { pendingAttachments = [...files, ...pendingAttachments]; renderAttachments(); }
+            if (item.reply && !replyingTo && key === activeChannel) { replyingTo = item.reply; renderReplyPreview(); }
+            input.dispatchEvent(new Event('input', { bubbles: true }));
             const reason = error.status === 502 ? `${possessive(channel.owner)} computer can’t be reached. Try again in a moment.` : error.message;
             if (key === activeChannel) status.textContent = 'Not sent. ' + reason;
             else showToast(`Not sent to #${channel.channel}. ${reason}`, 'error');
@@ -529,9 +540,7 @@
             done();
             sending = false;
             if (key === activeChannel) input.focus();
-            const next = again && key === activeChannel;
-            again = false;
-            if (next) sendMessage();
+            if (waiting.length) deliver(waiting.shift());
         }
     }
 

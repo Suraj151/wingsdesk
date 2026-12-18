@@ -137,10 +137,6 @@ class AgentPolicy:
     def key_for(self, name):
         return next((k for k, a in self.running().items() if a["name"] == name), None)
 
-    def may_read_as_request(self, msg, reader):
-        return bool(reader and (msg.get("shared_channel_id"), msg.get("member_id"),
-                                self.key_for(reader)) in self.permissions)
-
     def remember(self, channel, target, member):
         room = self.host.rooms.get(channel)
         key = self.key_for(target)

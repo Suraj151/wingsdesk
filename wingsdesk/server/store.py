@@ -188,10 +188,15 @@ class MessageStore:
 
     def get_recent(self, count: int = 50, channel: str | None = None) -> list[dict]:
         with self._lock:
-            msgs = [m for m in self._messages if m.get("type") not in _HIDDEN_TYPES]
-            if channel:
-                msgs = [m for m in msgs if m.get("channel", "general") == channel]
-            return list(msgs[-count:])
+            recent = []
+            for msg in reversed(self._messages):
+                if msg.get("type") in _HIDDEN_TYPES or (channel and msg.get("channel", "general") != channel):
+                    continue
+                recent.append(msg)
+                if len(recent) == count:
+                    break
+            recent.reverse()
+            return recent[-count:] if count < 0 else recent
 
     def get_since(self, since_id: int = 0, channel: str | None = None) -> list[dict]:
         with self._lock:
