@@ -19,7 +19,7 @@ from wingsdesk.server.router import Router
 from wingsdesk.server.routes import (
     channel_work,
     agents, ask, cards, desktop, history, jobs, messages, overview, profile, room, rules, schedules, sessions, shared,
-    sharing, uploads, ws)
+    sharing, uploads, team_work, workspace_use, ws)
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.server.schedules import ScheduleStore
 from wingsdesk.server.security import _install_security_middleware, _overview_local
@@ -37,6 +37,7 @@ app.include_router(ws.routes)
 app.include_router(sharing.routes)
 app.include_router(channel_work.routes)
 app.router.on_startup.append(sharing.startup)
+app.router.on_startup.append(team_work.startup)
 app.router.on_shutdown.append(sharing.shutdown)
 app.include_router(uploads.routes)
 app.include_router(history.routes)
@@ -48,6 +49,8 @@ search.install(app, _overview_local, lambda: state.store, lambda: state.jobs)
 team_bridge.install(app, _overview_local, lambda: (state.registry.get_all(), state.agents.get_status()),
                     lambda: state.config.get("server", {}).get("data_dir", "./data"))
 app.include_router(overview.routes)
+app.include_router(workspace_use.routes)
+app.include_router(team_work.routes)
 app.include_router(room.routes)
 app.include_router(schedules.routes)
 app.include_router(jobs.routes)

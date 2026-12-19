@@ -94,6 +94,12 @@ def _on_session_change(action: str, session: dict):
             channel=session.get("channel", "general"),
             metadata={"session_id": session.get("id"), "output_message_id": output_id},
         )
+        from wingsdesk.server.session_setup import give_back
+        give_back(session)
+        job, result = (session.get("setup") or {}).get("job"), state.store.get_by_id(output_id) if output_id else None
+        if job and result and state.jobs:
+            state.jobs.add_message(job["id"], result["sender"],
+                                   f"Result of the session “{session.get('template_name', '?')}”:\n\n{result['text']}")
     elif action == "interrupt" and state.store:
         reason = session.get("interrupt_reason", "interrupted")
         state.store.add(

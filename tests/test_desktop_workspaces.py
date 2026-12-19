@@ -121,8 +121,8 @@ class WorkspaceTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
     def test_cancel_or_guest_does_not_launch(self):
-        from qtpy import QtWidgets as W
-        with patch.object(W.QFileDialog, "getExistingDirectory", return_value="") as choose, \
+        from wingsdesk.desktop.theme import FileDialog
+        with patch.object(FileDialog, "getExistingDirectory", return_value="") as choose, \
                 patch.object(ws, "launch") as launch:
             ws.show_workspaces(SimpleNamespace(room_server=SimpleNamespace(guest=True)), None)
             choose.assert_not_called()

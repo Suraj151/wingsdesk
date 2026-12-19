@@ -1,7 +1,8 @@
 /* What happens now, right below the newest message (activity.js). Never animates continuously (idle CPU).
-   Keeps its height when empty; sticks to the bottom of the chat while scrolled up. */
+   Keeps its height when empty; sticks to the bottom of the chat while scrolled up,
+   under the lists of commands and names that open from the text box (the footer is at 2). */
 #activity-bar {
-    position: sticky; bottom: -16px; z-index: 5; box-sizing: border-box; height: 34px; margin: 4px -16px -16px; padding: 4px 26px 0;
+    position: sticky; bottom: -16px; z-index: 1; box-sizing: border-box; height: 34px; margin: 4px -16px -16px; padding: 4px 26px 0;
     font-size: 12px; background: var(--bg); contain: layout style;
 }
 #activity-bar[hidden] { display: block; visibility: hidden; }

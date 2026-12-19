@@ -468,8 +468,8 @@ def exercise(ws, url):
         wait_for("document.querySelector('#status-codex .ov-answer')?.textContent === 'Needs your answer'")
         if width < 500:
             evaluate("window.AgentsPanel.focus('codex')")
-            wait_for("!!document.querySelector('#overview-list .ov-alert button')")
-            evaluate("document.querySelector('#overview-list .ov-alert button').click()")
+            wait_for("!!document.querySelector('#overview-list .ov-agent[data-agent=codex] button[aria-label^=Open]')")
+            evaluate("document.querySelector('#overview-list .ov-agent[data-agent=codex] button[aria-label^=Open]').click()")
             evaluate("document.querySelector('#agent-overview').close()")
         else:
             click('#status-codex .ov-answer')
@@ -535,6 +535,11 @@ def exercise(ws, url):
         evaluate("document.querySelector('#overview-close').click()")
         print(f"Quiet badge, manual review and clear passed at {width}x{height}")
         evaluate("sessionStorage.clear()")
+        # Unsent text survives a reload, and the welcome never opens over it.
+        call("Page.navigate", url=f"{url}/?desktop=1&draft={width}")
+        wait_for(f"location.search.endsWith('draft={width}') && !!document.querySelector('#ov-pair.needs-pair')")
+        assert evaluate("document.querySelector('#input').value === 'still typing' && !document.querySelector('#pair-welcome').open")
+        evaluate("document.querySelector('#input').value = ''; sessionStorage.clear()")
         print(f"Overview passed at {width}x{height}, dialog width {client}px")
 
 

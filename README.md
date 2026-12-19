@@ -45,6 +45,12 @@ Use **Jobs** for a task with its own discussion and status. Add a project conven
 
 ![Jobs grouped by status beside the conversation](docs/images/jobs.png)
 
+### Let agents check each other
+
+Click **+** beside **Sessions**, choose a card such as **Code Review**, type the goal and start. Agents take turns and end with one result. Write in between whenever you want to correct them. See [Sessions](docs/features/sessions.md).
+
+![Choosing a session type and filling in its goal](docs/images/session-new.png)
+
 ### Choose the right repository
 
 Open **Workspaces**, add a name such as `shop` and link its local Git folder. Type `#sh` and select the workspace from the suggestions. Ask `@codex show the changes in #shop`. To inspect files yourself, click **View changes**.
@@ -57,9 +63,23 @@ Click **Open review** above the message box. Pick a change on the left to jump t
 
 ![A review showing why an order total must include the quantity](docs/images/review-example.png)
 
+### Understand a file before you touch it
+
+Ask `@claude explain how a payment is tried again in #retry-py`. The whole file opens with explanations at its lines. **Next** follows the code step by step. Mark lines to ask about them, or choose **Edit** for a small change and see it before you save.
+
+![A whole file with its explanations, opened at the first step](docs/images/explain-file.png)
+
 ### Collaborate over a private network
 
 Choose **+ → New shared channel** and send the invite code privately. Your teammate joins from another computer or another WingsDesk window. Each member controls which agents they bring and who may use them. A teammate can link a different local copy of the same project.
+
+Members can also [work in each other’s copy](docs/features/workspace-access.md). The owner chooses read only, suggested edits, editing with a review at the end, or full access.
+
+![Choosing what a teammate may do in a workspace](docs/images/workspace-access.png)
+
+Members can also [show what they are working on](docs/features/team-work.md). WingsDesk warns two people who change the same lines, and you can try a teammate’s commit without changing your files.
+
+![Two members are changing the same lines](docs/images/team-clash.png)
 
 Reviews start private. **Share** lets you preview the explanations and file names, then optionally include the full text of selected files. Everyone in the channel can read the shared snapshot. The channel host stores it.
 
@@ -80,8 +100,12 @@ Open **Agents** to check activity, usage and permissions. **Needs your answer** 
 | [Approvals and safety](docs/features/approvals.md) | Review a command privately, change permissions and find a waiting request. |
 | [Agent terminals and alerts](docs/features/terminals.md) | Answer a CLI prompt and tell an approval from a sign-in or usage issue. |
 | [Workspaces and # tags](docs/features/workspaces.md) | Link a Git folder, select a project by name and inspect its working tree. |
-| [Change reviews and sharing](docs/features/reviews.md) | Read a diff, check test claims and preview exactly which files to share. |
+| [Change reviews, explained files and sharing](docs/features/reviews.md) | Read a diff, understand a file, make a small edit and preview exactly which files to share. |
 | [Shared channels and members](docs/features/members.md) | Invite a teammate, manage agent access and set your availability. |
+| [Who is working on what](docs/features/team-work.md) | Show your task, get a warning before two people change the same lines and try a shared commit. |
+| [Using a teammate’s workspace](docs/features/workspace-access.md) | Ask for access, suggest or make changes, and let the owner review and undo them. |
+| [Sessions](docs/features/sessions.md) | Let agents review, debate or plan step by step and end with one result. |
+| [Which card should I use?](docs/CARDS.md) | Find out what each card means, who sees it and who acts on it. |
 | [Jobs, rules and pins](docs/features/jobs.md) | Track a task from proposal to completion and return to key messages. |
 | [Search, files and voice](docs/features/search.md) | Find a conversation, open a file in VS Code, send an attachment or dictate a draft. |
 | [Privacy and data storage](docs/features/privacy.md) | Check where history, code and shared files go before inviting others. |

@@ -1,0 +1,59 @@
+{
+  "id": "test-plan",
+  "name": "Test Plan",
+  "order": 7,
+  "description": "Collect test cases, look for gaps and write one ordered list.",
+  "goal": "For example: test the new upload before release",
+  "roles": [
+    "tester",
+    "breaker",
+    "editor"
+  ],
+  "options": [
+    {
+      "key": "places",
+      "label": "Where it must work",
+      "placeholder": "For example: Windows, slow network, phone"
+    },
+    {
+      "key": "focus",
+      "label": "Look most at",
+      "choices": [
+        "Everything",
+        "Daily use",
+        "Limits and errors",
+        "Security",
+        "Speed"
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "Cases",
+      "participants": [
+        "tester"
+      ],
+      "prompt": "List the test cases: what to do and what must happen.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Gaps",
+      "participants": [
+        "breaker"
+      ],
+      "prompt": "Find what is missing: limits, errors, wrong use, interruptions. Do not repeat cases that are there.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "List",
+      "participants": [
+        "editor"
+      ],
+      "prompt": "Write one list in the order to test it, most important first. Mark what can be automated.",
+      "turn_order": "sequential",
+      "is_output": true
+    }
+  ],
+  "user_required": false,
+  "gives": "One ordered list of what to test."
+}

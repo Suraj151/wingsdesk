@@ -8,6 +8,7 @@ import time
 
 from wingsdesk.sharing.relay import targeted
 from wingsdesk.sharing.guest import SharedError, Offline, Refused
+from wingsdesk.sharing.safe_db import sound
 
 log = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ class MemberAgents:
     def __init__(self, guest, instances, trigger):
         self.guest, self.instances, self.trigger = guest, instances, trigger
         guest.data.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(guest.data / "member-agents.sqlite3")
+        self.db = sqlite3.connect(sound(guest.data / "member-agents.sqlite3", "agents you added to shared channels"))
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             PRAGMA foreign_keys=ON;
@@ -31,6 +32,7 @@ class MemberAgents:
                 writer TEXT, expires REAL);
             DELETE FROM delivery;
         """)
+        self.served = lambda name: None  # told when one of this computer's agents works for another member
         self.inbox = {}
         self.locks = {}
         self.synced = {}
@@ -228,6 +230,8 @@ class MemberAgents:
                     writer=w.get("writer")
                     if not isinstance(writer,str) or writer not in people or writer!=m.member_id and not self.allowed(r,writer):
                         continue
+                    if writer!=m.member_id:
+                        self.served(r["name"])
                     ticket=secrets.token_hex(16)
                     self.db.execute("INSERT INTO delivery VALUES(?,?,?,?)",(ticket,r["token"],writer,time.time()+60))
                     jid=w["job_id"]
@@ -247,6 +251,8 @@ class MemberAgents:
                         and not self.allowed(r, writer)
                     ):
                         continue
+                    if writer != m.member_id:
+                        self.served(r["name"])
                     ticket = secrets.token_hex(16)
                     self.db.execute(
                         "INSERT INTO delivery VALUES(?,?,?,?)", (ticket, r["token"], writer, time.time() + 60)

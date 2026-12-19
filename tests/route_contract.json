@@ -489,6 +489,19 @@
    "status_code": null
   },
   {
+   "path": "/api/reviews/{key}/file",
+   "kind": "APIRoute",
+   "name": "review_save",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/roles",
    "kind": "APIRoute",
    "name": "get_roles",
@@ -684,6 +697,19 @@
    "status_code": null
   },
   {
+   "path": "/api/sessions/past",
+   "kind": "APIRoute",
+   "name": "past_sessions",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "channel": "query <class 'str'> Query(general)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/sessions/request-draft",
    "kind": "APIRoute",
    "name": "request_session_draft",
@@ -750,6 +776,20 @@
    "guards": [],
    "params": {
     "session_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/{session_id}/{action}",
+   "kind": "APIRoute",
+   "name": "control_session",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "session_id": "path <class 'int'> Path(PydanticUndefined)",
+    "action": "path typing.Literal['pause', 'continue', 'skip', 'ask'] Path(PydanticUndefined)"
    },
    "status_code": null
   },
@@ -1217,6 +1257,157 @@
    "status_code": null
   },
   {
+   "path": "/api/tags",
+   "kind": "APIRoute",
+   "name": "tags",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "q": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work",
+   "kind": "APIRoute",
+   "name": "view",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/commit",
+   "kind": "APIRoute",
+   "name": "commit",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/commits",
+   "kind": "APIRoute",
+   "name": "commits",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/pause",
+   "kind": "APIRoute",
+   "name": "pause",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/preview",
+   "kind": "APIRoute",
+   "name": "preview",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/quiet",
+   "kind": "APIRoute",
+   "name": "quiet",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/share",
+   "kind": "APIRoute",
+   "name": "share",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/stop",
+   "kind": "APIRoute",
+   "name": "stop",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/try",
+   "kind": "APIRoute",
+   "name": "attempt",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/team/agents",
    "kind": "APIRoute",
    "name": "options",
@@ -1414,6 +1605,152 @@
    "status_code": null
   },
   {
+   "path": "/api/workspace-use",
+   "kind": "APIRoute",
+   "name": "view",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/answer",
+   "kind": "APIRoute",
+   "name": "answer",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/ask",
+   "kind": "APIRoute",
+   "name": "ask",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/change",
+   "kind": "APIRoute",
+   "name": "change",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/close",
+   "kind": "APIRoute",
+   "name": "close",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/decide",
+   "kind": "APIRoute",
+   "name": "decide",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/files",
+   "kind": "APIRoute",
+   "name": "files",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/read",
+   "kind": "APIRoute",
+   "name": "read",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/review",
+   "kind": "APIRoute",
+   "name": "review",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/undo",
+   "kind": "APIRoute",
+   "name": "undo",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/workspaces",
    "kind": "APIRoute",
    "name": "workspace_list",
@@ -1535,6 +1872,7 @@
   "SecurityMiddleware"
  ],
  "startup": [
+  "startup",
   "startup",
   "open_shared_channels"
  ],

@@ -9,7 +9,7 @@ import stat
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 import httpx
@@ -390,16 +390,22 @@ class Channels(Case):
     async def test_back_off_grows_to_its_limit(self):
         room, key = await self.member()
         waits, wait_for = [], asyncio.wait_for
+        clock = Mock(wraps=time)
+        clock.monotonic.return_value = 100
 
         async def record(work, seconds):
             if self.network.down:
                 waits.append(seconds)
+                if len(waits) == 5:
+                    clock.monotonic.return_value += 60
                 seconds = 0
             return await wait_for(work, seconds)
-        with patch.object(module, "RETRY_MAX", 60), patch.object(module.asyncio, "wait_for", record):
+        with patch.object(module, "time", clock), patch.object(module, "RETRY_MAX", 60), \
+                patch.object(module.asyncio, "wait_for", record):
             self.network.down = True
             await self.until(lambda: len(waits) > 9)
-        for seconds, plain in zip(waits, (1, 2, 4, 8, 16, 32, 60, 60)):
+        self.assertTrue(all(3 <= delay <= 4 for delay in waits[2:5]), waits)
+        for seconds, plain in zip(waits, (1, 2, 4, 4, 4, 8, 16, 32, 60, 60)):
             self.assertTrue(plain * .75 <= seconds <= plain * 1.25, waits)
 
     async def test_logs_hold_no_secret_and_no_text(self):

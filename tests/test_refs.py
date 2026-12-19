@@ -44,3 +44,51 @@ class Refs(unittest.TestCase):
     def test_a_host_can_send_only_workspaces(self):
         raw = dict(id=1, sender="u", text="#a #b", refs=[dict(type="workspace", id="w1", label="a"), dict(type="job", id="4", label="b")])
         self.assertEqual([r["type"] for r in guest._message(raw, "c")["refs"]], ["workspace"])
+
+
+class Files(unittest.TestCase):
+    """The # list offers the files of a linked folder and nothing that looks like a key."""
+
+    def setUp(self):
+        import subprocess, tempfile
+        from pathlib import Path
+        from wingsdesk.server import workspaces
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root, data = Path(tmp.name, "shop"), Path(tmp.name, "data")
+        (root / "src").mkdir(parents=True)
+        data.mkdir()
+        for name in ("src/cart.py", "src/cart view.py", ".env", "api-token.txt", "big.log", ".gitignore"):
+            (root / name).write_text("*.log\n")
+        subprocess.run(["git", "init", "-q", root], check=True)
+        config = {"server": {"data_dir": str(data)}}
+        for name, value in dict(config=config, sharing=None, session_store=None, room_settings={"channels": ["general"]}).items():
+            p = patch.object(state, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        made = workspaces.local(config, "general", "shop")[0]
+        workspaces.link(data, made["link_id"], root)
+        self.id, self.root = str(made["id"]), root
+        refs._files.clear()
+
+    def test_found_by_name(self):
+        self.assertEqual(refs.search("general", "cart-py"), [dict(type="file", id=f"{self.id}:src/cart.py", name="src/cart.py")])
+        self.assertEqual([t["name"] for t in refs.search("general", "cart")], ["src/cart.py", "src/cart view.py"])
+        for hidden in ("env", "token", "big"):
+            self.assertEqual(refs.search("general", hidden), [], hidden)
+        self.assertEqual(refs.search("elsewhere", "cart"), [])
+
+    def test_only_files_that_are_there(self):
+        def check(id):
+            return refs.check([dict(type="file", id=id, label="cart-py", name="x")], "see #cart-py", "general", lambda: refs.workspaces("general"))
+        self.assertEqual([t["name"] for t in check(f"{self.id}:src/cart.py")], ["src/cart.py"])
+        for bad in ("../shop/src/cart.py", ".env", "api-token.txt", "big.log", "src/none.py", ""):
+            self.assertEqual(check(f"{self.id}:{bad}"), [], bad)
+        self.assertEqual(check("0:src/cart.py"), [])
+
+    def test_agents_learn_how_to_use_it(self):
+        told = refs.explain([dict(type="result", id="12", name="Plan", label="plan"), dict(type="job", id="4", name="J", label="j")])
+        self.assertIn("since_id=11", told[0]["use"])
+        self.assertNotIn("use", told[1])
+
+

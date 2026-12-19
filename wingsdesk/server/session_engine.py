@@ -1,9 +1,11 @@
 """Session engine — orchestrates structured multi-agent sessions."""
 
 import logging
+import re
 import threading
 import time
 
+from wingsdesk.server.session_setup import brief
 from wingsdesk.server.store import member_agent
 
 log = logging.getLogger(__name__)
@@ -13,6 +15,9 @@ _DISSENT_LINE = "Provide your own independent analysis. Do not repeat or defer t
 
 # Roles that get the dissent mandate
 _DISSENT_ROLES = {"reviewer", "red_team", "critic", "challenger", "against"}
+
+
+LATE = 900  # Seconds in which an agent may still answer a request that was taken back
 
 
 class SessionEngine:
@@ -28,6 +33,7 @@ class SessionEngine:
         self._trigger = agent_trigger
         self._registry = registry
         self._lock = threading.RLock()
+        self._owed = {}  # (channel, agent) -> when its answer stopped to matter
 
         # Hook into message stream
         self._messages.on_message(self._on_message)
@@ -35,7 +41,8 @@ class SessionEngine:
     # --- Public API ---
 
     def start_session(self, template_id: str, channel: str, cast: dict,
-                      started_by: str, goal: str = "") -> dict | None:
+                      started_by: str, goal: str = "", setup: dict | None = None, plan: dict | None = None,
+                      announce=None) -> dict | None:
         """Start a new session. Returns the session dict or None on failure."""
         session = self._store.create(
             template_id=template_id,
@@ -43,6 +50,8 @@ class SessionEngine:
             cast=cast,
             started_by=started_by,
             goal=goal,
+            setup=setup,
+            plan=plan,
         )
         if not session:
             return None
@@ -50,13 +59,41 @@ class SessionEngine:
         log.info("Session %d started: %s in #%s", session["id"],
                  session["template_name"], channel)
 
-        # Trigger the first participant
-        self._trigger_current(session)
-        return session
+        self._store.change(session["id"], after_message=self._newest(channel))
+        if announce:
+            announce(session)  # the chat says it before the first agent is asked
+        self._trigger_current(self._store.get(session["id"]))
+        return self._store.get(session["id"])
+
+    def _newest(self, channel: str) -> int:
+        found = self._messages.get_recent(1, channel=channel)
+        return found[-1]["id"] if found else -1
+
+    def _owes(self, session: dict):
+        """Its agent was asked and may still answer, although nobody waits for that any more."""
+        agent = self._get_expected_agent(session)
+        if agent and self._is_agent(agent) and session["state"] == "waiting":
+            self._owed[session.get("channel", "general"), agent] = time.monotonic()
+
+    def _late(self, session: dict, msg: dict) -> bool:
+        """An answer to an ended session or a skipped turn must not count for the turn of now."""
+        owed = self._owed.get(key := (session.get("channel", "general"), msg["sender"]))
+        reply = msg.get("reply_to")
+        if reply is not None and reply > session.get("after_message", -1):
+            self._owed.pop(key, None)
+            return False
+        if reply is not None and "after_message" in session:
+            answered = self._messages.get_by_id(reply)
+            if answered and answered.get("channel", "general") == key[0]:
+                return True
+        if owed and time.monotonic() - owed < LATE:
+            del self._owed[key]
+            return True
+        return False
 
     def emit_current_phase_banner(self, session: dict):
         """Post the banner for the session's current phase."""
-        tmpl = self._store.get_template(session.get("template_id", ""))
+        tmpl = self._plan(session)
         if not tmpl:
             return
 
@@ -80,10 +117,41 @@ class SessionEngine:
 
     def end_session(self, session_id: int, reason: str = "ended by user") -> dict | None:
         """End a session early."""
+        before = self._store.get(session_id)
         session = self._store.interrupt(session_id, reason)
         if session:
+            self._owes(before)
             log.info("Session %d interrupted: %s", session_id, reason)
         return session
+
+    def _plan(self, session: dict) -> dict | None:
+        """The steps of this session. Sessions of older versions have only the name of their type."""
+        return session.get("plan") or self._store.get_template(session.get("template_id", ""))
+
+    def control(self, session_id: int, action: str) -> dict | None:
+        """What a person does to a running session: pause, continue, skip (this turn) or ask (again)."""
+        with self._lock:
+            session = self._store.get(session_id)
+            if not session or session["state"] not in ("active", "waiting", "paused"):
+                return None
+            if action == "pause":
+                return self._store.pause(session_id) or session
+            early = session.get("early_answer")
+            if action == "skip" and early is None:
+                self._owes(dict(session, state="waiting"))
+            if session["state"] == "paused":
+                session = self._store.resume(session_id)
+            if early is not None:
+                session = self._store.change(session_id, early_answer=None)
+            if action == "skip" or early is not None and action == "continue":
+                self._store.set_choice(session_id, None)
+                self._advance_current(self._store.get(session_id), early)
+            elif action == "ask":
+                self._store.set_choice(session_id, None)
+                self._trigger_current(self._store.get(session_id))
+            elif agent := self._get_expected_agent(session):
+                self._store.set_waiting(session_id, agent)  # its request went out before the pause
+            return self._store.get(session_id)
 
     def get_active(self, channel: str) -> dict | None:
         """Get the active session for a channel, enriched with phase info."""
@@ -179,20 +247,21 @@ class SessionEngine:
                 # An older card must not release the current question.
                 return
 
-        # Human spoke but it's not their turn — pause if an agent is expected
+        # A person may speak at any time. The next one whose turn comes is told to read it first.
         if not sender_is_agent and sender != expected_agent and self._is_agent(expected_agent):
-            if choice_id is not None:
+            self._store.change(session["id"], said=[*session.get("said", []), msg["id"]][-20:])
+            if choice_id is not None:  # answered in their own words
                 self._store.set_choice(session["id"], None)
-            self._store.pause(session["id"])
-            log.info("Session %d paused: human interruption by %s", session["id"], sender)
+                if not re.search(rf"@{re.escape(expected_agent)}(?![\w-])", msg.get("text", ""), re.I) and session["state"] != "paused":
+                    self._trigger_current(self._store.get(session["id"]))
             return
 
         if sender == expected_agent:
-            if choice_id is not None:
+            if choice_id is not None or self._late(session, msg):
                 return
-            # Auto-resume if paused
-            if session["state"] == "paused":
-                self._store.resume(session["id"])
+            if session["state"] == "paused":  # kept until the person lets it go on
+                self._store.change(session["id"], early_answer=msg["id"])
+                return
             # Defer advance slightly so the triggering message broadcasts
             # before phase/completion banners are added
             threading.Timer(0.3, self._advance, args=(session, msg["id"])).start()
@@ -207,6 +276,10 @@ class SessionEngine:
         """Advance once, only if this response still belongs to the current turn."""
         with self._lock:
             current = self._store.get(session["id"])
+            if (current and current["state"] == "paused" and (current["current_phase"], current["current_turn"])
+                    == (session["current_phase"], session["current_turn"])):
+                self._store.change(current["id"], early_answer=message_id)  # paused in the moment between
+                return
             if (not current or current["state"] not in ("active", "waiting")
                     or current.get("choice_message_id") is not None
                     or message_id <= current.get("last_choice_message_id", -1)
@@ -216,7 +289,7 @@ class SessionEngine:
             self._advance_current(current, message_id)
 
     def _advance_current(self, session: dict, message_id: int):
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._plan(session)
         if not tmpl:
             self._store.interrupt(session["id"], "template not found")
             return
@@ -264,7 +337,7 @@ class SessionEngine:
 
     def _trigger_current(self, session: dict):
         """Trigger the agent whose turn it is."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._plan(session)
         if not tmpl:
             return
 
@@ -300,6 +373,8 @@ class SessionEngine:
 
         # Assemble the prompt
         prompt = self._assemble_prompt(session, tmpl, phase, role)
+        if session.get("said"):
+            self._store.change(session["id"], said=[])
 
         # Trigger the agent
         channel = session.get("channel", "general")
@@ -325,6 +400,10 @@ class SessionEngine:
         ]
         if session.get("goal"):
             lines.append(f"GOAL: {session['goal']}")
+        lines += brief(session.get("setup") or {})
+        if session.get("said"):
+            lines.append("A PERSON WROTE DURING THIS SESSION: read message " + ", ".join(f"#{i}" for i in session["said"])
+                         + " in this channel first and follow it.")
         lines.append(f"PHASE: {phase['name']} ({phase_idx + 1}/{total_phases})")
         lines.append(f"YOUR ROLE: {role}")
         lines.append(f"INSTRUCTION: {phase.get('prompt', '')}")
@@ -332,6 +411,10 @@ class SessionEngine:
         # Dissent mandate for review/critique roles
         if role.lower() in _DISSENT_ROLES:
             lines.append(f"\n{_DISSENT_LINE}")
+
+        if (channel, session.get("cast", {}).get(role)) in self._owed and self._newest(channel) > session.get("after_message", -1):
+            lines.append("An earlier session request to you was taken back: do not answer it. "
+                         f"Send the answer to this one with reply_to={self._newest(channel)}.")
 
         lines.append("")
         lines.append(f"IMPORTANT: You MUST respond using the 'chat_send' tool in the #{channel} channel. "
@@ -345,7 +428,7 @@ class SessionEngine:
 
     def _get_expected_agent(self, session: dict) -> str | None:
         """Get the agent name expected to respond next."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._plan(session)
         if not tmpl:
             return None
 
@@ -368,7 +451,7 @@ class SessionEngine:
 
     def _enrich(self, session: dict) -> dict:
         """Add computed fields to a session dict for the frontend."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._plan(session)
         if tmpl:
             phases = tmpl.get("phases", [])
             session["total_phases"] = len(phases)

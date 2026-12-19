@@ -48,6 +48,10 @@ async def execute(channel, method="GET", path="", data=None, inst=None, expected
     except SharedError as exc:
         raise HTTPException(exc.status, str(exc)) from None
     except Refused as exc:
+        if exc.status == 507:
+            raise HTTPException(507, "Could not save. Ask the host to check storage and reload the board.") from None
+        if exc.status == 429:
+            raise HTTPException(429, "Too many requests at once. Wait a minute, then try again.") from None
         raise HTTPException(exc.status, "The host did not allow this action.") from None
     except Offline:
         raise HTTPException(503, "The channel host is unavailable.") from None

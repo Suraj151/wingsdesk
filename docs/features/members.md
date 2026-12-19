@@ -12,6 +12,8 @@ Bring a teammate into one project conversation while each person keeps their loc
 
 ![A teammate and their agent discussing a release in a shared channel](../images/shared-channel.png)
 
+To work in a teammate’s files, see [Using a teammate’s workspace](workspace-access.md). To see who changes what, see [Who is working on what](team-work.md).
+
 ## Limits and details
 
 The host must stay online. Shared history begins with the first invitation. New members can see earlier shared messages. Bringing an agent into the channel and allowing someone else to use it are separate decisions.
@@ -30,4 +32,4 @@ Only the status is sent to the channels you share. The app does not send which k
 - **Cannot reach an agent.** Check the owner-qualified name, the agent’s connection and your permission in **Members**.
 - **An invite went to the wrong person.** Cancel the code under **Invite → Open invites** and inspect the member list. Cancelling does not remove people already connected. See [shared channel administration](../TEAM_ROOMS.md).
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)
+[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Who is working on what](team-work.md)

@@ -2,33 +2,71 @@
   "id": "debate",
   "name": "Debate",
   "description": "Two agents argue opposing positions. A third moderates and delivers a verdict.",
-  "roles": ["proposer", "for", "against", "moderator"],
+  "roles": [
+    "proposer",
+    "for",
+    "against",
+    "moderator"
+  ],
   "user_required": false,
   "phases": [
     {
       "name": "Frame",
-      "participants": ["proposer"],
+      "participants": [
+        "proposer"
+      ],
       "prompt": "State the question or decision to debate. Provide context.",
       "turn_order": "sequential"
     },
     {
       "name": "Opening Arguments",
-      "participants": ["for", "against"],
+      "participants": [
+        "for",
+        "against"
+      ],
       "prompt": "Make your opening case. Be specific and evidence-based.",
       "turn_order": "sequential"
     },
     {
       "name": "Rebuttals",
-      "participants": ["against", "for"],
+      "participants": [
+        "against",
+        "for"
+      ],
       "prompt": "Respond directly to the opposing argument. Where are they wrong? Provide your own independent analysis.",
       "turn_order": "sequential"
     },
     {
       "name": "Verdict",
-      "participants": ["moderator"],
+      "participants": [
+        "moderator"
+      ],
       "prompt": "Weigh both sides. Who made the stronger case? What is the recommended decision and why?",
       "turn_order": "sequential",
       "is_output": true
     }
-  ]
+  ],
+  "order": 3,
+  "goal": "For example: should we move to PostgreSQL?",
+  "rounds": [
+    2,
+    2
+  ],
+  "options": [
+    {
+      "key": "rounds",
+      "label": "Rounds",
+      "choices": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "key": "measure",
+      "label": "What decides",
+      "placeholder": "For example: cost, speed, how easy it is to maintain"
+    }
+  ],
+  "gives": "A recommendation after both sides were argued."
 }

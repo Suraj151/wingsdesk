@@ -30,6 +30,17 @@ function _getTopVisibleMsgId() {
 // Render
 // ---------------------------------------------------------------------------
 
+/** Puts the box for a name back after the list was drawn again: a rename in the place of its channel, and whoever was
+ *  typing goes on typing. `typing`: whether the box had the focus before. */
+function _keepNameBox(list, box, typing) {
+    if (!box) return;
+    const row = box.dataset.renames && list.querySelector(`[data-channel="${box.dataset.renames}"]`);
+    if (row) { row.style.display = 'none'; row.after(box); }
+    else if (box.dataset.renames) return;  // deleted or renamed elsewhere
+    else list.appendChild(box);
+    if (typing) box.querySelector('input').focus({ preventScroll: true });
+}
+
 /** The unread count of one tab or sidebar row, in front of its Rename and Delete buttons. */
 function _showUnread(row, cls) {
     const name = row.dataset.channel;
@@ -58,6 +69,7 @@ function renderChannelTabs() {
 
     // Preserve inline create input if it exists
     const existingCreate = container.querySelector('.channel-inline-create');
+    const typing = existingCreate?.contains(document.activeElement);
     const scrollLeft = container.scrollLeft;
     container.innerHTML = '';
 
@@ -112,10 +124,8 @@ function renderChannelTabs() {
         container.appendChild(tab);
     }
 
-    // Re-append inline create if it was open
-    if (existingCreate) {
-        container.appendChild(existingCreate);
-    }
+    // The box for a name stays open
+    _keepNameBox(container, existingCreate, typing);
 
     container.scrollLeft = scrollLeft;
     // The open channel may sit past the edge (after a reload, or when it was just created): bring it into view once.
@@ -145,6 +155,7 @@ function renderChannelSidebar() {
 
     // Preserve inline create/rename if present
     const existingCreate = list.querySelector('.channel-inline-create');
+    const typing = existingCreate?.contains(document.activeElement);
     list.innerHTML = '';
 
     for (const name of [...window.channelList, ...(window.Shared?.keys() || [])]) {
@@ -188,14 +199,13 @@ function renderChannelSidebar() {
         list.appendChild(row);
     }
 
-    if (existingCreate) list.appendChild(existingCreate);
-
+    _keepNameBox(list, existingCreate, typing);
 }
 
 function _showSidebarRenameDialog(oldName) {
     const list = document.getElementById('channel-sidebar-list');
     if (!list) return;
-    list.querySelector('.channel-inline-create')?.remove();
+    list.querySelector('.channel-inline-create')?.leave();
 
     const targetRow = list.querySelector(`.channel-sidebar-row[data-channel="${oldName}"]`);
 
@@ -213,7 +223,13 @@ function _showSidebarRenameDialog(oldName) {
     input.value = oldName;
     wrapper.appendChild(input);
 
-    const cleanup = () => { wrapper.remove(); if (targetRow) targetRow.style.display = ''; };
+    wrapper.dataset.renames = oldName;
+    const cleanup = () => {
+        wrapper.remove();
+        const row = list.querySelector(`.channel-sidebar-row[data-channel="${oldName}"]`);  // drawn again since, maybe
+        if (row) row.style.display = '';
+    };
+    wrapper.leave = cleanup;  // another box opens instead
 
     const confirm = document.createElement('button');
     confirm.className = 'confirm-btn';
@@ -223,7 +239,7 @@ function _showSidebarRenameDialog(oldName) {
         const newName = input.value.trim().toLowerCase();
         if (newName !== oldName && !_channelNameOk(newName)) { input.focus(); return; }
         if (newName !== oldName) {
-            window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: newName }));
+            if (!_askServer({ type: 'channel_rename', old_name: oldName, new_name: newName })) { input.focus(); return; }
             if (window.activeChannel === oldName) {
                 window.Shared?.renamed(oldName, newName);
                 window._setActiveChannel(newName);
@@ -297,8 +313,7 @@ function _sidebarConfirmDelete(name, row, label) {
     tickBtn.onclick = (e) => {
         e.stopPropagation();
         revert();
-        window.ws.send(JSON.stringify({ type: 'channel_delete', name }));
-        if (window.activeChannel === name) switchChannel('general');
+        if (_askServer({ type: 'channel_delete', name }) && window.activeChannel === name) switchChannel('general');
     };
     crossBtn.onclick = (e) => { e.stopPropagation(); revert(); };
     row.onclick = (e) => { e.stopPropagation(); };
@@ -370,7 +385,7 @@ function showChannelCreateDialog() {
         ? document.getElementById('channel-sidebar-list')
         : document.getElementById('channel-tabs');
     // Remove existing inline create if any
-    tabs.querySelector('.channel-inline-create')?.remove();
+    tabs.querySelector('.channel-inline-create')?.leave();
 
     // Hide the + button while creating
     const addBtn = inSidebar
@@ -393,6 +408,7 @@ function showChannelCreateDialog() {
     wrapper.appendChild(input);
 
     const cleanup = () => { wrapper.remove(); if (addBtn) addBtn.style.display = ''; };
+    wrapper.leave = cleanup;
 
     const confirm = document.createElement('button');
     confirm.className = 'confirm-btn';
@@ -421,9 +437,18 @@ function showChannelCreateDialog() {
     input.focus();
 }
 
+/** Ask the server to change the channels. Without a connection nothing would happen and nobody would say so. */
+function _askServer(request) {
+    const open = window.ws?.readyState === WebSocket.OPEN;
+    if (open) window.ws.send(JSON.stringify(request));
+    else showToast('Reconnecting. Try again in a moment.', 'error');
+    return open;
+}
+
 /** Say why a name is refused; the box used to do nothing at all. */
 function _channelNameOk(name) {
     const problem = !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(name) ? 'Start the channel name with a letter or number.'
+        : name.startsWith('shared-') ? 'Names that start with “shared-” are kept for shared channels.'
         : window.channelList.includes(name) ? 'There is already a channel called #' + name + '.' : '';
     if (problem) showToast(problem, 'error');
     return !problem;
@@ -432,8 +457,8 @@ function _channelNameOk(name) {
 function _submitInlineCreate(input, wrapper) {
     const name = input.value.trim().toLowerCase();
     if (!_channelNameOk(name)) { input.focus(); return; }
+    if (!_askServer({ type: 'channel_create', name })) { input.focus(); return; }
     window._setPendingChannelSwitch(name);
-    window.ws.send(JSON.stringify({ type: 'channel_create', name }));
     wrapper.remove();
 }
 
@@ -443,7 +468,7 @@ function _submitInlineCreate(input, wrapper) {
 
 function showChannelRenameDialog(oldName) {
     const tabs = document.getElementById('channel-tabs');
-    tabs.querySelector('.channel-inline-create')?.remove();
+    tabs.querySelector('.channel-inline-create')?.leave();
 
     // Find the tab being renamed so we can insert the input in its place
     const targetTab = tabs.querySelector(`.channel-tab[data-channel="${oldName}"]`);
@@ -462,10 +487,13 @@ function showChannelRenameDialog(oldName) {
     input.value = oldName;
     wrapper.appendChild(input);
 
+    wrapper.dataset.renames = oldName;
     const cleanup = () => {
         wrapper.remove();
-        if (targetTab) targetTab.style.display = '';
+        const tab = tabs.querySelector(`.channel-tab[data-channel="${oldName}"]`);  // drawn again since, maybe
+        if (tab) tab.style.display = '';
     };
+    wrapper.leave = cleanup;
 
     const confirm = document.createElement('button');
     confirm.className = 'confirm-btn';
@@ -475,7 +503,7 @@ function showChannelRenameDialog(oldName) {
         const newName = input.value.trim().toLowerCase();
         if (newName !== oldName && !_channelNameOk(newName)) { input.focus(); return; }
         if (newName !== oldName) {
-            window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: newName }));
+            if (!_askServer({ type: 'channel_rename', old_name: oldName, new_name: newName })) { input.focus(); return; }
             if (window.activeChannel === oldName) {
                 window.Shared?.renamed(oldName, newName);
                 window._setActiveChannel(newName);
@@ -560,8 +588,7 @@ function deleteChannel(name) {
     tickBtn.onclick = (e) => {
         e.stopPropagation();
         revert();
-        window.ws.send(JSON.stringify({ type: 'channel_delete', name }));
-        if (window.activeChannel === name) switchChannel('general');
+        if (_askServer({ type: 'channel_delete', name }) && window.activeChannel === name) switchChannel('general');
     };
 
     crossBtn.onclick = (e) => {

@@ -18,7 +18,7 @@ from urllib.error import URLError
 import httpx
 
 from tests.sharing_room import SEED, Room, agent
-from tests.sharing_server import Client, Door, Server
+from tests.sharing_server import Client, CutOff, Door, Server
 from wingsdesk.server import state
 from wingsdesk.server.routes import sharing
 from wingsdesk.sharing.guest import Guest, SharedError
@@ -71,7 +71,9 @@ class Person:
                     self.crowd.lost += 1
                     continue
                 status, answer = await self.timed(*request)
-            except (OSError, TimeoutError):
+            except (OSError, TimeoutError) as error:
+                if isinstance(error, CutOff) and not hasattr(self.crowd, "stops"):
+                    raise  # Nobody restarts this host
                 await asyncio.sleep(.1 + self.rng.random() / 5)
                 continue
             if status == 403:
@@ -90,7 +92,9 @@ class Person:
             query = f"/sync?since={self.seen[-1][0] if self.seen else 0}&wait={0 if until() else 10}"
             try:
                 status, answer = await line.call("GET", query + (f"&revision={self.revision}" if self.revision else ""))
-            except (OSError, TimeoutError):
+            except (OSError, TimeoutError) as error:
+                if isinstance(error, CutOff) and not hasattr(self.crowd, "stops"):
+                    raise  # Nobody restarts this host
                 await asyncio.sleep(.1 + self.rng.random() / 5)
                 continue
             if status == 403:
@@ -164,7 +168,13 @@ class Crowd(unittest.TestCase):
                         await api("POST", "/api/sharing/one/revoke", {"member_id": person.id})
                     else:
                         line = Client(self.port, person.token)
-                        await line.call("POST", "/leave", {})
+                        for wait in range(50):  # The page answers a moment before the network port opens again.
+                            try:
+                                await line.call("POST", "/leave", {})
+                                break
+                            except OSError:
+                                self.assertLess(wait, 49, "the network port did not open within 5 seconds")
+                                await asyncio.sleep(.1)
                         line.close()
             except URLError as error:
                 code = getattr(error, "code", 0)

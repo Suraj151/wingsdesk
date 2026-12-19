@@ -261,7 +261,7 @@ with LiveRoom() as room:
     set_default(room, "everyone")
     check("Everyone again", room.js(LABEL) == "Everyone" and room.js("[...scheduleTargets('x')]") == ["all"], room.js(LABEL))
     room.js("activeSessionsByChannel.general = {}; Recipients.render()")
-    check("a running session keeps its turns", room.js(LABEL) == "Nobody yet", room.js(LABEL))
+    check("a running session keeps its turns", room.js(LABEL) == "Next agent in the session", room.js(LABEL))
     room.js("delete activeSessionsByChannel.general; Recipients.render()")
 
     # After a reload: the asked state is kept, and messages from before the feature carry no line

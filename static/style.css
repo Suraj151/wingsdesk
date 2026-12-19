@@ -517,6 +517,11 @@ header h1 {
     z-index: 9999;
     pointer-events: none;
 }
+/* Mobile emulation can resize the viewport before the resize handler
+   clears desktop sidebar offsets. Keep notifications inside the viewport. */
+@media (max-width: 600px) {
+    #toasts { left: 0 !important; right: 0 !important; }
+}
 .toast {
     transform: translateY(20px);
     overflow-wrap: anywhere;
@@ -1009,6 +1014,7 @@ main#timeline {
     padding-top: 0;
     padding-bottom: 0;
     pointer-events: none;
+    visibility: hidden;  /* keep Tab out of it */
 }
 
 .delete-bar-count {
@@ -3649,9 +3655,10 @@ a.file-attachment:hover { border-color: var(--accent); }
     border-top: 1px solid var(--border);
     max-height: 200px;
     overflow-y: auto;
-    transition: max-height 0.25s ease, opacity 0.2s ease;
+    transition: max-height 0.25s ease, opacity 0.2s ease, visibility 0.25s;
 }
 .schedules-bar-list.hidden {
+    visibility: hidden;  /* its buttons were still reached with Tab */
     max-height: 0;
     opacity: 0;
     overflow: hidden;

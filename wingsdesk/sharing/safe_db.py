@@ -1,0 +1,46 @@
+"""A damaged database (power cut, full or broken disk) must not keep the app from starting. It is set aside, never
+deleted, and a new one takes its place. The page says so."""
+import logging
+import sqlite3
+import time
+import threading
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+damaged = []     # What people read: "shared channels"
+_checked = set()
+_lock = threading.Lock()
+
+
+def sound(path, what):
+    """Call before a database is opened for the first time. Returns the path."""
+    with _lock:
+        return _sound(Path(path), what)
+
+
+def _sound(path, what):
+    if path in _checked or not path.exists() or not path.stat().st_size:
+        _checked.add(path)
+        return path
+    try:
+        with closing(sqlite3.connect(path)) as db:
+            # The full check reads every page: quick for our sizes, and left out for a very large file.
+            if path.stat().st_size < 50_000_000:
+                bad = db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
+            else:
+                bad = not db.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    except sqlite3.OperationalError:  # locked or not readable now: not damage
+        return path
+    except sqlite3.DatabaseError:
+        bad = True
+    if bad:
+        stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex
+        for part in ("", "-wal", "-shm", "-journal"):
+            file = path.with_name(path.name + part)
+            if file.exists():
+                file.rename(path.with_name(f"{path.name}.damaged-{stamp}{part}"))
+        damaged.append(what)
+        logging.getLogger(__name__).warning("Could not read %s. It was kept as %s.damaged-%s", path.name, path.name, stamp)
+    _checked.add(path)
+    return path

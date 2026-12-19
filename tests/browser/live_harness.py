@@ -74,7 +74,22 @@ class LiveRoom:
         self.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1,
                   mobile=width < 600)
 
+    def keep_coverage(self):
+        """With WD_JSCOV=folder: which parts of the page's scripts ran (see js_coverage.py)."""
+        folder = os.environ.get("WD_JSCOV")
+        if folder and getattr(self, "ws", None):
+            try:
+                found = self.call("Profiler.takePreciseCoverage")["result"]
+            except RuntimeError:
+                return  # a second page that was attached by the test itself
+            found = [s for s in found if "/static/" in s["url"]]
+            if found:
+                handle, path = tempfile.mkstemp(".json", dir=folder)
+                with os.fdopen(handle, "w") as out:
+                    json.dump(found, out)
+
     def open_page(self):
+        self.keep_coverage()
         self.call("Page.navigate", url=self.base + "/")
         self.wait("typeof ws !== 'undefined' && ws && ws.readyState === 1 && !!document.querySelector('#input')",
                   "page connected")
@@ -90,32 +105,9 @@ class LiveRoom:
         home = tmp / "home"
         home.mkdir()
         self.home, self.tmp = home, tmp
-        port, http_port, sse_port = free_port(), free_port(), free_port()
-        self.base = f"http://127.0.0.1:{port}"
-        self.mcp_url = f"http://127.0.0.1:{http_port}/mcp"
-        env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(home))
-        self.server = subprocess.Popen(
-            [sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
-             "--mcp-sse-port", str(sse_port), "--data-dir", str(tmp / "data"), "--upload-dir", str(tmp / "uploads")],
-            cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(tmp / "server.err", "w"))
         self.chrome = None
         try:
-            # The bare root deliberately returns 403. Check readiness with
-            # the temporary room's own key instead of waiting all 150 retries.
-            key_file = home / ".local" / "state" / "agentchattr" / f"desktop-{port}.key"
-            for _ in range(150):
-                try:
-                    key = key_file.read_text().strip()
-                    req = Request(self.base + "/", headers={"x-agentchattr-desktop": key})
-                    with urlopen(req, timeout=1) as response:
-                        response.read()
-                    break
-                except OSError:
-                    if self.server.poll() is not None:
-                        raise RuntimeError("server exited: " + (tmp / "server.err").read_text()[-2000:])
-                    time.sleep(.2)
-            else:
-                raise TimeoutError("Temporary desktop server did not become ready")
+            key = self._start_server()
             self.chrome = subprocess.Popen([chrome, "--headless", "--mute-audio", "--remote-debugging-port=0",
                                             f"--user-data-dir={self._profile.name}", "--no-first-run",
                                             "--js-flags=--expose-gc", "about:blank"], stderr=subprocess.DEVNULL)
@@ -131,6 +123,9 @@ class LiveRoom:
             self.events = []
             self.call("Page.enable")
             self.call("Network.enable")
+            if os.environ.get("WD_JSCOV"):
+                self.call("Profiler.enable")
+                self.call("Profiler.startPreciseCoverage", callCount=True, detailed=True)
             self.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
             self.resize(self.width, self.height)
         except BaseException:
@@ -139,9 +134,49 @@ class LiveRoom:
         self.server_err = tmp / "server.err"
         return self
 
+    def _start_server(self):
+        home, tmp = self.home, self.tmp
+        port, http_port, sse_port = free_port(), free_port(), free_port()
+        self.base = f"http://127.0.0.1:{port}"
+        self.mcp_url = f"http://127.0.0.1:{http_port}/mcp"
+        env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(home))
+        self.server = subprocess.Popen(
+            [sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
+             "--mcp-sse-port", str(sse_port), "--data-dir", str(tmp / "data"), "--upload-dir", str(tmp / "uploads")],
+            cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(tmp / "server.err", "w"))
+        # The bare root deliberately returns 403. Check readiness with
+        # the temporary room's own key instead of waiting all 150 retries.
+        key_file = home / ".local" / "state" / "agentchattr" / f"desktop-{port}.key"
+        for _ in range(150):
+            try:
+                key = key_file.read_text().strip()
+                req = Request(self.base + "/", headers={"x-agentchattr-desktop": key})
+                with urlopen(req, timeout=1) as response:
+                    response.read()
+                break
+            except OSError:
+                if self.server.poll() is not None:
+                    raise RuntimeError("server exited: " + (tmp / "server.err").read_text()[-2000:])
+                time.sleep(.2)
+        else:
+            raise TimeoutError("Temporary desktop server did not become ready")
+        return key
+
+    def restart_server(self):
+        """Fresh process and origin, same temporary data and home."""
+        self.call("Page.navigate", url="about:blank")
+        self.server.terminate()
+        self.server.wait(timeout=10)
+        key = self._start_server()
+        self.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
+
     def __exit__(self, *exc):
         try:
             if getattr(self, "ws", None):
+                try:
+                    self.keep_coverage()
+                except Exception:
+                    pass  # the browser is already gone
                 self.ws.close()
         except Exception:
             pass

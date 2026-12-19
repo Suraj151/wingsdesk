@@ -17,12 +17,17 @@ class RuleStore(Store):
         self._agent_sync: dict[str, int] = {}  # agent_name -> last_epoch_seen
         self._load()
 
-    def _load(self):
-        if not self._path.exists():
-            return
+    def _load(self, *, recover=False):
+        if recover:
+            self._next_id = 1
+            self._rules = []
+            self._epoch = 0
         try:
             raw = json.loads(self._path.read_text("utf-8"))
             # Support both legacy list format and new dict format
+            self._check_rows(raw.get("rules") if isinstance(raw, dict) else raw)
+            if isinstance(raw, dict) and type(raw.get("epoch", 0)) is not int:
+                raise ValueError("Invalid rule epoch")
             if isinstance(raw, dict):
                 self._rules = raw.get("rules", [])
                 self._epoch = raw.get("epoch", 0)
@@ -33,7 +38,12 @@ class RuleStore(Store):
                 self._epoch = 1
             if self._rules:
                 self._next_id = max(d["id"] for d in self._rules) + 1
-        except (json.JSONDecodeError, KeyError):
+        except FileNotFoundError:
+            return
+        except (ValueError, KeyError, RecursionError):
+            if recover:
+                raise
+            self._preserve_damage()
             self._rules = []
 
     def _migrate_legacy(self):
@@ -92,7 +102,7 @@ class RuleStore(Store):
 
     # --- Writes ---
 
-    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None) -> dict | None:
+    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None, change=None, active=False) -> dict | None:
         with self._lock:
             r = {
                 "id": self._next_id,
@@ -106,10 +116,50 @@ class RuleStore(Store):
             if creator_id is not None:
                 r["creator_id"] = creator_id
             self._next_id += 1
+            if change:
+                r["change"] = change
+            if active:
+                r["status"] = "active"
+                self._bump_epoch()
             self._rules.append(r)
             self._save()
-        self._fire("propose", r)
+        self._fire("activate" if active else "propose", r)
         return r
+
+    def shared_transition(self, rid, action):
+        """Archive, undo or approve a pending change in one store write."""
+        with self._lock:
+            rows = {r["id"]: r for r in self._rules}
+            row = rows.get(rid)
+            if not row:
+                return None
+            if action == "approve":
+                change = row["change"]
+                target = rows.get(change["before"]["id"])
+                if row["status"] != "pending" or target != change["before"]:
+                    return None
+                row["status"] = "archived"
+                row["applied"] = True
+                action = change["action"]
+                if action == "edit":
+                    target["text"] = row["text"]
+                row = target
+            old = row["status"]
+            if action == "restore":
+                if old != "archived" or row.get("applied"):
+                    return None
+                row["status"] = row.pop("previous_status", "draft")
+                row.pop("archived_at", None)
+            elif action == "delete":
+                if old == "archived":
+                    return None
+                row.update(previous_status=old, status="archived", archived_at=time.time())
+            if "active" in (old, row["status"]):
+                self._bump_epoch()
+            self._save()
+            result = dict(row)
+        self._fire(action, result)
+        return result
 
     def activate(self, rule_id: int) -> dict | None:
         with self._lock:

@@ -1,5 +1,6 @@
 // Colours code by file type, line by line. Small on purpose: comments, text, numbers, keywords, types and calls.
-// Code.reader(path) -> a function(line) -> [[class, text], ...]; it remembers an open comment or text between lines.
+// The type comes from the file's name. Without a known ending it is found from the first lines (text, optional).
+// Code.reader(path, text) -> a function(line) -> [[class, text], ...]; it remembers an open comment or text between lines.
 (function () {
     'use strict';
     const words = s => new Set(s.split(' '));
@@ -10,21 +11,41 @@
     const DATA = words('true false null yes no on off');
     const slash = { line: ['//'], block: [['/*', '*/']] }, hash = { line: ['#'], block: [] };
     const kinds = [
-        [/\.(c|cc|cpp|cxx|h|hpp|ino|pde|rs|java|kt|kts|swift|go|cs|dart|js|mjs|cjs|jsx|ts|tsx|php|scala|glsl|wgsl|v|sv|proto)$/i, { ...slash, words: C, directive: true }],
+        [/\.(c|cc|cpp|cxx|h|hpp|ino|pde|rs|java|kt|kts|swift|go|cs|dart|js|mjs|cjs|jsx|ts|tsx|php|scala|glsl|wgsl|v|sv|proto|m|mm|cu|cl|groovy|gradle|hlsl|vert|frag|zig|graphql|ld)$/i, { ...slash, words: C, directive: true }],
         [/\.(css|scss|less)$/i, { line: [], block: [['/*', '*/']], words: new Set(), css: true }],
         [/\.(json|jsonc|json5|ipynb)$/i, { ...slash, words: DATA }],
         [/\.(py|pyi|pyw)$/i, { line: ['#'], block: [], triple: true, words: PY }],
-        [/(\.(sh|bash|zsh|fish|ps1|mk|cmake|rb|pl)|(^|\/)(Makefile|Dockerfile|CMakeLists\.txt))$/i, { ...hash, words: SH }],
-        [/\.(ya?ml|toml|ini|conf|cfg|env|properties)$/i, { line: ['#', ';'], block: [], words: DATA, key: true }],
+        [/(\.(sh|bash|zsh|fish|ps1|mk|cmake|rb|pl|pm|r|jl|nix|tf|ex|exs)|(^|\/)(Makefile|GNUmakefile|Dockerfile|Containerfile|CMakeLists\.txt|Gemfile|Rakefile|PKGBUILD|\.bashrc|\.profile|\.zshrc))$/i, { ...hash, words: SH }],
+        [/\.(ya?ml|toml|ini|conf|cfg|env|properties|service|desktop|editorconfig|gitconfig|lock)$/i, { line: ['#', ';'], block: [], words: DATA, key: true }],
         [/\.(sql|vhdl?|lua)$/i, { line: ['--'], block: [['/*', '*/']], words: SQL, anyCase: true }],
-        [/\.(html?|xml|svg|vue|qrc|ui)$/i, { line: [], block: [['<!--', '-->']], words: new Set(), tags: true }],
+        [/\.(html?|xml|svg|vue|qrc|ui|xhtml|plist|csproj|svelte|xsd|xsl)$/i, { line: [], block: [['<!--', '-->']], words: new Set(), tags: true }],
         [/\.(asm|s)$/i, { line: [';', '@'], block: [['/*', '*/']], words: new Set() }],
         [/\.(md|markdown)$/i, { markdown: true }],
     ];
     const plain = text => [['', text]];
+    const TEXT = /\.(txt|log|csv|tsv|rst|adoc|tex|lst)$/i;  // known, and nothing to colour
+    const like = name => kinds.find(([test]) => test.test(name))[1];
 
-    function reader(path) {
-        const kind = kinds.find(([test]) => test.test(path))?.[1];
+    /** For a file whose name says nothing: its first line, then what most of its lines look like. */
+    function guess(text) {
+        const first = /^\uFEFF?(.*)/.exec(text)[1];
+        if (first.startsWith('#!')) return like(/python/.test(first) ? 'x.py' : /\b(node|deno|bun)\b/.test(first) ? 'x.js' : /php/.test(first) ? 'x.php' : /\blua/.test(first) ? 'x.lua' : 'x.sh');
+        if (/^\s*(<\?xml|<!doctype|<html|<svg)/i.test(text)) return like('x.html');
+        if (/^\s*<\?php/.test(text)) return like('x.php');
+        if (/^\s*[[{]\s*("|[[{\]}]|$)/m.test(text.slice(0, 200)) && /^\s*[[{]/.test(text) && /"\s*:|^\s*\[/.test(text)) return like('x.json');
+        const tries = [
+            ['x.c', /^\s*(#\s*(include|define|ifdef|ifndef|pragma)\b|\/\/|(const|let|var|function|export|fn|pub|void|int|public|private|static|struct|package|using)\b.*[;{(]|\}\s*[;,)]?\s*$)/],
+            ['x.py', /^\s*((def|class)\s+\w+.*:\s*$|(import|from)\s+[\w.]+(\s+import\b.*)?\s*$|(if|for|while|elif|else|try|except|with)\b.*:\s*$)/],
+            ['x.sh', /^\s*(FROM|RUN|COPY|ENTRYPOINT|WORKDIR|echo|export|fi|done|esac|then|set -)\b/],
+            ['x.yml', /^(\s*-\s+)?[\w.-]+\s*(:(\s|$)|=)|^\[[^\]]+\]\s*$/],
+            ['x.md', /^(#{1,6}\s+\S|```|\s*[*-]\s+\S.*[a-z]\s[a-z])/]];
+        const lines = text.split('\n').filter(l => l.trim()).slice(0, 60);
+        const found = tries.map(([name, test]) => [lines.filter(l => test.test(l)).length, name]).sort((a, b) => b[0] - a[0])[0];
+        return lines.length && found[0] >= Math.max(1, lines.length * .2) ? like(found[1]) : null;
+    }
+
+    function reader(path, sample = '') {
+        const kind = kinds.find(([test]) => test.test(path))?.[1] || (sample && !TEXT.test(path) ? guess(sample.slice(0, 8000)) : null);
         if (!kind) return plain;
         const rust = /\.rs$/i.test(path);
         let open = null;  // [its end, its class]
@@ -75,5 +96,27 @@
             return out;
         };
     }
-    window.Code = { reader };
+    /** Colours the rows of a diff. Only the look changes: the text of a line stays exactly what it is. */
+    function painter(path, diff) {
+        const side = sign => diff.slice(0, 12000).split('\n').filter(l => l[0] === ' ' || l[0] === sign).map(l => l.slice(1)).join('\n');
+        // The old and the new file each have their own open comments and texts.
+        const now = side('+'), sample = now.trim() ? now : side('-'), older = reader(path, sample), newer = reader(path, sample);
+        return row => {
+            if (row.classList.contains('hunk') || row.classList.contains('meta')) return false;
+            const cell = row.lastChild, line = cell.textContent, code = line.slice(1), sign = document.createElement('span');
+            const colored = row.classList.contains('del') ? older(code) : newer(code);
+            if (row.classList.contains('ctx')) older(code);
+            sign.className = 'review-sign';
+            sign.textContent = line[0] || ' ';
+            cell.replaceChildren(sign, ...colored.map(([cls, s]) => {
+                if (!cls) return document.createTextNode(s);
+                const part = document.createElement('span');
+                part.className = cls;
+                part.textContent = s;
+                return part;
+            }));
+            return true;
+        };
+    }
+    window.Code = { reader, painter };
 })();

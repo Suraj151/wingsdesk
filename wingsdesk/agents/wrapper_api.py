@@ -18,6 +18,7 @@ How it works:
   6. On exit: deregisters cleanly.
 """
 
+from wingsdesk.agents.trigger_queue import pickup
 import argparse
 import json
 import os
@@ -298,16 +299,13 @@ def main():
 
             send_message(response, channel=channel)
             print(f"  [{channel}] Responded ({len(response)} chars)")
+            return True
         except Exception as exc:
             print(f"  Error handling trigger: {exc}")
         finally:
             set_working(False)
 
     # Queue watcher — polls queue file for @mentions
-    queue_file = data_dir / f"{name}_queue.jsonl"
-    if queue_file.exists():
-        queue_file.write_text("", "utf-8")
-
     print(f"\n  === {agent_cfg.get('label', agent)} API Wrapper ===")
     print(f"  Model endpoint: {base_url}/chat/completions")
     if model:
@@ -322,27 +320,14 @@ def main():
                 current_name = get_name()
                 qf = data_dir / f"{current_name}_queue.jsonl"
 
-                if qf.exists() and qf.stat().st_size > 0:
-                    with open(qf, "r", encoding="utf-8") as f:
-                        lines = f.readlines()
-                    qf.write_text("", "utf-8")
-
-                    channels_triggered = set()
-                    for line in lines:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            data = json.loads(line)
-                            ch = data.get("channel", "general") if isinstance(data, dict) else "general"
-                            channels_triggered.add(ch)
-                        except json.JSONDecodeError:
-                            channels_triggered.add("general")
-
-                    for ch in channels_triggered:
-                        handle_trigger(channel=ch)
-            except Exception:
-                pass
+                with pickup(qf) as snapshot:
+                    if snapshot:
+                        from wingsdesk.agents.wrapper import _selected_entry
+                        for end, batch in snapshot.batches(_selected_entry, lambda item: item.get("channel", "general")):
+                            channel = batch[0].get("channel", "general")
+                            snapshot.deliver(end, lambda: handle_trigger(channel=channel))
+            except Exception as exc:
+                print(f"Queue watcher: {type(exc).__name__}. Unfinished work is retained.", flush=True)
 
             time.sleep(1)
     except KeyboardInterrupt:

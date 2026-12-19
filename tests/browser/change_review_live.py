@@ -78,6 +78,7 @@ def main():
         room.wait("document.querySelector('.review-head').innerText.includes('Out of date')", "an edit while the window is open")
         check("no explanation opens at a wrong place", js("!document.querySelector('.review-note:not([hidden])')"))
         js("document.querySelector('.review-head .review-x').click()")
+        room.wait("!document.querySelector('.review-head')", "the window is closed")  # else its old words answer for the new one
         js("document.querySelector('#review-card .review-main').click()")
         room.wait("document.querySelector('.review-head')?.innerText.includes('Out of date')", "a later edit makes it out of date")
 

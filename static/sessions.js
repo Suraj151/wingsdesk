@@ -28,6 +28,9 @@ let sessionIndicatorTargetChannel = null;
 
 if (!window._messageRenderers) window._messageRenderers = {};
 
+/** Text for a quoted attribute. escapeHtml leaves quotes alone, and templates are written by agents. */
+const attrText = text => window.escapeHtml(text).replace(/"/g, '&quot;');
+
 function _renderSessionDraftResolvedCard(label, detail = '') {
     return `
         <div class="proposal-card session-proposal-card proposal-resolved">
@@ -48,8 +51,21 @@ window._messageRenderers['session_start'] = function (el, msg) {
 window._messageRenderers['session_end'] = function (el, msg) {
     el.classList.add('system-msg', 'session-banner', 'session-banner-end');
     const outputId = msg.metadata?.output_message_id;
-    const jumpLink = outputId ? ` <span class="session-output-link" onclick="scrollToSessionOutput(${outputId})">View output</span>` : '';
-    el.innerHTML = `<span class="session-banner-icon">&#9632;</span> <strong>${window.escapeHtml(msg.text)}</strong>${jumpLink}`;
+    const jumpLink = outputId ? ` <button type="button" class="session-output-link" onclick="scrollToSessionOutput(${outputId})">View result</button>` : '';
+    const jobLink = outputId ? ` <button type="button" class="session-output-link" onclick="showConvertToJobModal(${outputId})">Make it a job</button>` : '';
+    el.innerHTML = `<span class="session-banner-icon">&#9632;</span> <strong>${window.escapeHtml(msg.text)}</strong>${jumpLink}${jobLink}`;
+};
+
+window._messageRenderers['session_result'] = function (el, msg) {
+    el.classList.add('system-msg', 'session-result-msg');
+    const [title, ...text] = (msg.text || '').split('\n');
+    el.innerHTML = `<div class="session-result-card"><span class="proposal-pill">Session result</span><strong>${window.escapeHtml(title.replace(/:$/, ''))}</strong><div class="session-result">${renderMarkdown(text.join('\n').trim())}</div></div>`;
+    const send = document.createElement('button');
+    send.type = 'button';
+    send.className = 'session-output-link';
+    send.textContent = 'Send to…';
+    send.onclick = () => CardSend.open('Session result', title.replace(/:$/, ''), text.join('\n').trim());
+    el.firstChild.append(send);
 };
 
 window._messageRenderers['session_phase'] = function (el, msg) {
@@ -69,15 +85,15 @@ window._messageRenderers['session_draft'] = function (el, msg) {
     const proposedByColor = window.getColor ? window.getColor(proposedBy) : 'var(--text-dim)';
 
     // Check if superseded by a newer revision
-    const isSuperseded = _isSupersededDraft(draftId, revision);
+    const newer = _newerDraft(draftId, revision);
 
     // Always store draft identity for supersession lookups
     el.dataset.draftId = draftId;
     el.dataset.draftRevision = revision;
 
-    if (isSuperseded) {
+    if (newer) {
         el.classList.add('session-draft-superseded');
-        el.innerHTML = _renderSessionDraftResolvedCard('Superseded draft', `Replaced by revision ${revision}.`);
+        el.innerHTML = _renderSessionDraftResolvedCard('Superseded draft', `Replaced by revision ${newer}.`);
     } else if (!valid) {
         el.classList.add('session-draft-invalid');
         const errorList = errors.map(e => `<li>${window.escapeHtml(e)}</li>`).join('');
@@ -132,6 +148,7 @@ window._messageRenderers['session_draft'] = function (el, msg) {
                     <button class="proposal-accept" onclick="runDraft(${msg.id})">Run</button>
                     <button class="proposal-request-changes session-draft-btn-save" onclick="saveDraft(${msg.id}, this)">Save Template</button>
                     <button class="proposal-request-changes" onclick="requestDraftChanges('${window.escapeHtml(draftId)}', '${window.escapeHtml(proposedBy)}', ${msg.id})">Request Changes</button>
+                    <button class="proposal-request-changes" onclick="CardSend.session(${msg.id})">Send to…</button>
                     <button class="proposal-dismiss" onclick="dismissDraft(${msg.id})">Dismiss</button>
                 </div>
             </div>`;
@@ -208,6 +225,7 @@ function handleSessionEvent(action, session) {
         if (channel === window.activeChannel) {
             activeSession = null;
         }
+        SessionSetup.loadPast();
         // Highlight the output message
         if (channel === window.activeChannel && action === 'complete' && session.output_message_id) {
             highlightSessionOutput(session.output_message_id);
@@ -222,6 +240,7 @@ function handleSessionEvent(action, session) {
 
 function updateSessionBar() {
     window.Recipients?.render();  // a session changes who an untagged message is for
+    redrawSessions();
     const bar = document.getElementById('session-bar');
     if (!bar) return;
     const templateEl = bar.querySelector('.session-template');
@@ -267,6 +286,7 @@ function updateSessionBar() {
             jumpBtn.style.display = '';
         }
         if (endBtn) endBtn.style.display = 'none';
+        for (const b of bar.querySelectorAll('.session-control')) b.style.display = 'none';
         return;
     }
 
@@ -287,19 +307,14 @@ function updateSessionBar() {
     }
     if (endBtn) endBtn.style.display = '';
 
-    const waitingAgent = s.current_agent || s.waiting_on;
-    if (s.state !== 'paused' && s.choice_message_id != null) {
-        waitingEl.textContent = 'Waiting for your choice';
-        waitingEl.style.display = '';
-    } else if (s.state === 'waiting' && waitingAgent) {
-        waitingEl.textContent = `Waiting for ${waitingAgent}`;
-        waitingEl.style.display = '';
-    } else if (s.state === 'paused') {
-        waitingEl.textContent = 'Paused';
-        waitingEl.style.display = '';
-    } else {
-        waitingEl.style.display = 'none';
-    }
+    waitingEl.textContent = SessionSetup.state(s);
+    waitingEl.style.display = waitingEl.textContent ? '' : 'none';
+    const paused = s.state === 'paused', pause = document.getElementById('session-pause-btn');
+    pause.textContent = paused ? 'Continue' : 'Pause';
+    pause.onclick = () => SessionSetup.control(paused ? 'continue' : 'pause', pause);
+    for (const b of bar.querySelectorAll('.session-control')) b.style.display = '';
+    // Asking again makes sense only for an agent that did not answer.
+    document.getElementById('session-ask-btn').style.display = paused || s.current_agent === window.username ? 'none' : '';
 }
 
 function jumpToSessionChannel() {
@@ -315,213 +330,6 @@ function _getAvailableAgents() {
     return Object.entries(window.agentConfig || {})
         .filter(([_, cfg]) => cfg.state === 'active')
         .map(([name]) => name);
-}
-
-function _autoCast(roles, agents) {
-    const cast = {};
-    let pool = [...agents];
-    for (const role of roles) {
-        if (!pool.length) pool = [...agents];
-        if (!pool.length) return null;
-        cast[role] = pool.shift();
-    }
-    return cast;
-}
-
-function syncSessionCastRole(selectEl) {
-    const role = selectEl?.dataset?.role;
-    if (!role) return;
-    const value = selectEl.value;
-    document.querySelectorAll('.session-cast-select').forEach(sel => {
-        if (sel !== selectEl && sel.dataset.role === role) {
-            sel.value = value;
-        }
-    });
-}
-
-function buildSessionCastEditor(tmpl, cast, assignees) {
-    const phases = tmpl.phases || [];
-    if (!phases.length) {
-        return (tmpl.roles || []).map(role => {
-            const assigned = cast ? cast[role] : '';
-            const options = assignees.map(a =>
-                `<option value="${window.escapeHtml(a)}" ${a === assigned ? 'selected' : ''}>${window.escapeHtml(a)}</option>`
-            ).join('');
-            return `<div class="session-cast-row">
-                <span class="session-cast-role">${window.escapeHtml(role)}</span>
-                <select class="session-cast-select" data-role="${window.escapeHtml(role)}" onchange="syncSessionCastRole(this)">${options}</select>
-            </div>`;
-        }).join('');
-    }
-
-    return phases.map((phase, idx) => {
-        const participantRows = (phase.participants || []).map(role => {
-            const assigned = cast ? cast[role] : '';
-            const options = assignees.map(a =>
-                `<option value="${window.escapeHtml(a)}" ${a === assigned ? 'selected' : ''}>${window.escapeHtml(a)}</option>`
-            ).join('');
-            return `<div class="session-cast-row">
-                <span class="session-cast-role">${window.escapeHtml(role)}</span>
-                <select class="session-cast-select" data-role="${window.escapeHtml(role)}" onchange="syncSessionCastRole(this)">${options}</select>
-            </div>`;
-        }).join('');
-
-        return `<div class="session-cast-phase">
-            <div class="session-cast-phase-head">
-                <span class="session-cast-phase-num">${idx + 1}.</span>
-                <span class="session-cast-phase-name">${window.escapeHtml(phase.name || `Phase ${idx + 1}`)}</span>
-            </div>
-            <div class="session-cast-phase-list">${participantRows}</div>
-        </div>`;
-    }).join('');
-}
-
-// ---------------------------------------------------------------------------
-// Session launcher modal
-// ---------------------------------------------------------------------------
-
-function showSessionLauncher() {
-    if (window.Shared?.blocked('Sessions')) return;
-    let existing = document.getElementById('session-launcher-modal');
-    if (existing) existing.remove();
-
-    const modal = document.createElement('div');
-    modal.id = 'session-launcher-modal';
-    modal.className = 'session-launcher-overlay';
-    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
-
-    let templateOptions = sessionTemplates.map(t =>
-        `<div class="session-tmpl-card" onclick="showCastPreview('${window.escapeHtml(t.id)}')" title="${window.escapeHtml(t.description || '')}">
-            ${t.is_custom ? `<span class="session-tmpl-delete-wrap"><button class="session-tmpl-delete" onclick="toggleDeleteSessionTemplateConfirm(this, '${window.escapeHtml(t.id)}', event)" title="Delete custom template">Delete</button></span>` : ''}
-            <div class="session-tmpl-name">${window.escapeHtml(t.name)}</div>
-            <div class="session-tmpl-desc">${window.escapeHtml(t.description || '')}</div>
-            <div class="session-tmpl-roles">${(t.roles || []).map(r => `<span class="session-role-pill">${window.escapeHtml(r)}</span>`).join(' ')}</div>
-        </div>`
-    ).join('');
-
-    // "Design a session" card -- lets user describe what they want and pick an agent to draft it
-    const agents = _getAvailableAgents();
-    const agentOptions = agents.map(a =>
-        `<option value="${window.escapeHtml(a)}">${window.escapeHtml(a)}</option>`
-    ).join('');
-    const designCard = `
-        <div class="session-tmpl-card session-design-card">
-            <div class="session-tmpl-name">+ Design a session</div>
-            <div class="session-tmpl-desc">Ask an agent to draft a custom session template</div>
-            <div class="session-design-row">
-                <select id="session-design-agent" class="session-design-select">${agentOptions}</select>
-                <input id="session-design-desc" type="text" class="session-design-input" placeholder="Describe the session you want..." />
-                <button class="session-draft-btn run" onclick="sendDesignRequest()">Ask</button>
-            </div>
-        </div>`;
-
-    modal.innerHTML = `
-        <div class="session-launcher-dialog">
-            <div class="session-launcher-header">
-                <span>Start a Session</span>
-                <button onclick="this.closest('.session-launcher-overlay').remove()">&times;</button>
-            </div>
-            <div class="session-launcher-goal">
-                <input id="session-goal-input" type="text" placeholder="Goal (optional) -- what should this session achieve?" />
-            </div>
-            <div id="session-step-templates">
-                <div class="session-launcher-templates">${templateOptions}${designCard}</div>
-            </div>
-            <div id="session-step-cast" class="hidden"></div>
-        </div>
-    `;
-    document.body.appendChild(modal);
-    document.getElementById('session-goal-input')?.focus();
-}
-
-async function sendDesignRequest() {
-    const agent = document.getElementById('session-design-agent')?.value;
-    const desc = document.getElementById('session-design-desc')?.value?.trim();
-    if (!agent || !desc) return;
-    const modal = document.getElementById('session-launcher-modal');
-    if (modal) modal.remove();
-    const done = window.beginActivity('Requesting a session draft…');
-    try {
-        const res = await fetch('/api/sessions/request-draft', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({ agent: agent, description: desc, channel: window.activeChannel, sender: window.username }),
-        });
-        if (!res.ok) alert('Failed to send design request (HTTP ' + res.status + ')');
-    } catch (e) {
-        alert('Error: ' + e.message);
-    } finally { done(); }
-}
-
-function showCastPreview(templateId) {
-    const tmpl = sessionTemplates.find(t => t.id === templateId);
-    if (!tmpl) return;
-
-    const agents = _getAvailableAgents();
-    const cast = _autoCast(tmpl.roles || [], agents);
-
-    // All possible assignees: agents + "user" (self) + "none" (skip)
-    const assignees = [...agents, window.username];
-
-    const castStep = document.getElementById('session-step-cast');
-    const tmplStep = document.getElementById('session-step-templates');
-    if (!castStep || !tmplStep) return;
-
-    tmplStep.classList.add('hidden');
-    castStep.classList.remove('hidden');
-
-    const roleRows = buildSessionCastEditor(tmpl, cast, assignees);
-
-    castStep.innerHTML = `
-        <div class="session-cast-header">
-            <button class="session-back-btn" onclick="sessionCastBack()">&larr;</button>
-            <span>${window.escapeHtml(tmpl.name)} -- Cast</span>
-        </div>
-        <div class="session-cast-list">${roleRows}</div>
-        <button class="session-start-btn" onclick="launchSessionWithCast('${window.escapeHtml(templateId)}')">Start Session</button>
-    `;
-}
-
-function sessionCastBack() {
-    const castStep = document.getElementById('session-step-cast');
-    const tmplStep = document.getElementById('session-step-templates');
-    if (castStep) castStep.classList.add('hidden');
-    if (tmplStep) tmplStep.classList.remove('hidden');
-}
-
-async function launchSessionWithCast(templateId) {
-    const goalInput = document.getElementById('session-goal-input');
-    const goal = goalInput ? goalInput.value.trim() : '';
-
-    // Read cast from dropdowns
-    const cast = {};
-    document.querySelectorAll('#session-step-cast .session-cast-select').forEach(sel => {
-        cast[sel.dataset.role] = sel.value;
-    });
-
-    const modal = document.getElementById('session-launcher-modal');
-    if (modal) modal.remove();
-
-    const done = window.beginActivity('Starting session…');
-    try {
-        const res = await fetch('/api/sessions/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({
-                template_id: templateId,
-                channel: window.activeChannel,
-                cast: cast,
-                goal: goal,
-                started_by: window.username,
-            }),
-        });
-        if (!res.ok) {
-            const data = await res.json();
-            alert(data.error || 'Failed to start session');
-        }
-    } catch (e) {
-        alert('Error starting session: ' + e.message);
-    } finally { done(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -566,6 +374,7 @@ function toggleEndSessionConfirm(event) {
 
     confirmWrap.querySelector('.session-inline-confirm-yes').onclick = async (e) => {
         e.stopPropagation();
+        e.currentTarget.disabled = true;
         await endActiveSession();
     };
     confirmWrap.querySelector('.session-inline-confirm-no').onclick = (e) => {
@@ -584,7 +393,7 @@ async function endActiveSession() {
             headers: { 'X-Session-Token': window.SESSION_TOKEN },
         });
         if (!res.ok) {
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             alert(data.error || 'Failed to end session');
         }
     } catch (e) {
@@ -599,15 +408,16 @@ async function endActiveSession() {
 // Session Drafts
 // ---------------------------------------------------------------------------
 
-function _isSupersededDraft(draftId, revision) {
-    if (!draftId) return false;
+/** The newest revision of this draft on the page, or 0 when there is none after `revision`. */
+function _newerDraft(draftId, revision) {
+    let newest = 0;
+    if (!draftId) return newest;
     const allDrafts = document.querySelectorAll('.session-draft-card');
     for (const card of allDrafts) {
-        if (card.dataset.draftId === draftId && parseInt(card.dataset.draftRevision || '0') > revision) {
-            return true;
-        }
+        const other = parseInt(card.dataset.draftRevision || '0');
+        if (card.dataset.draftId === draftId && other > revision) newest = Math.max(newest, other);
     }
-    return false;
+    return newest;
 }
 
 function _supersedePreviousDrafts(draftId, currentRevision) {
@@ -631,75 +441,7 @@ function runDraft(msgId) {
     if (!el || !el.dataset.draftTemplate) return;
     const tmpl = JSON.parse(el.dataset.draftTemplate);
 
-    // Open the cast preview modal with draft context
-    showDraftCastPreview(tmpl, msgId);
-}
-
-function showDraftCastPreview(tmpl, draftMsgId) {
-    const agents = _getAvailableAgents();
-    const cast = _autoCast(tmpl.roles || [], agents);
-    const assignees = [...agents, window.username];
-
-    let existing = document.getElementById('session-launcher-modal');
-    if (existing) existing.remove();
-
-    const modal = document.createElement('div');
-    modal.id = 'session-launcher-modal';
-    modal.className = 'session-launcher-overlay';
-    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
-
-    const roleRows = buildSessionCastEditor(tmpl, cast, assignees);
-
-    modal.innerHTML = `
-        <div class="session-launcher-dialog">
-            <div class="session-launcher-header">
-                <span>${window.escapeHtml(tmpl.name || '?')} -- Cast</span>
-                <button onclick="this.closest('.session-launcher-overlay').remove()">&times;</button>
-            </div>
-            <div class="session-launcher-goal">
-                <input id="session-goal-input" type="text" placeholder="Goal (optional)" />
-            </div>
-            <div id="session-step-cast">
-                <div class="session-cast-list">${roleRows}</div>
-                <button class="session-start-btn" onclick="launchDraftSession(${draftMsgId})">Start Session</button>
-            </div>
-        </div>
-    `;
-    document.body.appendChild(modal);
-}
-
-async function launchDraftSession(draftMsgId) {
-    const goalInput = document.getElementById('session-goal-input');
-    const goal = goalInput ? goalInput.value.trim() : '';
-
-    const cast = {};
-    document.querySelectorAll('#session-step-cast .session-cast-select').forEach(sel => {
-        cast[sel.dataset.role] = sel.value;
-    });
-
-    const modal = document.getElementById('session-launcher-modal');
-    if (modal) modal.remove();
-
-    const done = window.beginActivity('Starting session…');
-    try {
-        const res = await fetch('/api/sessions/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({
-                draft_message_id: draftMsgId,
-                channel: window.activeChannel,
-                cast: cast,
-                goal: goal,
-                started_by: window.username,
-            }),
-        });
-        if (!res.ok) {
-            const data = await res.json();
-            alert(data.error || 'Failed to start session from draft');
-        }
-    } catch (e) {
-        alert('Error: ' + e.message);
-    } finally { done(); }
+    SessionSetup.show({ tmpl, id: msgId });
 }
 
 async function saveDraft(msgId, btn) {
@@ -718,75 +460,12 @@ async function saveDraft(msgId, btn) {
             }
             fetchSessionTemplates();
         } else {
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             alert(data.error || 'Failed to save template');
         }
     } catch (e) {
         alert('Error: ' + e.message);
     } finally { done(); }
-}
-
-function clearSessionTemplateDeleteConfirms() {
-    document.querySelectorAll('.session-tmpl-delete-confirm').forEach(el => el.remove());
-    document.querySelectorAll('.session-tmpl-delete.confirming').forEach(btn => {
-        btn.classList.remove('confirming');
-        btn.textContent = 'Delete';
-    });
-}
-
-function toggleDeleteSessionTemplateConfirm(btn, templateId, event) {
-    if (event) event.stopPropagation();
-    const wrap = btn.closest('.session-tmpl-delete-wrap');
-    const existing = wrap?.querySelector('.session-tmpl-delete-confirm');
-    if (existing) {
-        clearSessionTemplateDeleteConfirms();
-        return;
-    }
-
-    clearSessionTemplateDeleteConfirms();
-    btn.classList.add('confirming');
-    btn.textContent = 'Delete?';
-
-    const confirmWrap = document.createElement('span');
-    confirmWrap.className = 'session-tmpl-delete-confirm';
-    confirmWrap.innerHTML = `
-        <button class="session-inline-confirm-yes ch-confirm-yes" title="Confirm delete">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <button class="session-inline-confirm-no ch-confirm-no" title="Cancel">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
-    `;
-    wrap.appendChild(confirmWrap);
-
-    confirmWrap.querySelector('.session-inline-confirm-yes').onclick = async (e) => {
-        e.stopPropagation();
-        await deleteSessionTemplate(templateId);
-    };
-    confirmWrap.querySelector('.session-inline-confirm-no').onclick = (e) => {
-        e.stopPropagation();
-        clearSessionTemplateDeleteConfirms();
-    };
-}
-
-async function deleteSessionTemplate(templateId) {
-    try {
-        const res = await fetch(`/api/sessions/templates/${encodeURIComponent(templateId)}`, {
-            method: 'DELETE',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
-        });
-        if (res.ok) {
-            await fetchSessionTemplates();
-            showSessionLauncher();
-        } else {
-            const data = await res.json();
-            alert(data.error || 'Failed to delete template');
-        }
-    } catch (e) {
-        alert('Error: ' + e.message);
-    } finally {
-        clearSessionTemplateDeleteConfirms();
-    }
 }
 
 function requestDraftChanges(draftId, proposedBy, msgId) {
@@ -896,6 +575,8 @@ Hub.on('channel_renamed', function (event) {
     if (activeSessionsByChannel[event.old_name]) {
         activeSessionsByChannel[event.new_name] = activeSessionsByChannel[event.old_name];
         delete activeSessionsByChannel[event.old_name];
+        activeSessionsByChannel[event.new_name].channel = event.new_name;
+        updateSessionBar();
     }
 });
 
@@ -906,6 +587,7 @@ Hub.on('channel_renamed', function (event) {
 Store.watch('activeChannel', function (newChannel) {
     activeSession = activeSessionsByChannel[newChannel] || null;
     updateSessionBar();
+    SessionSetup.loadPast(newChannel);
     fetchActiveSession(newChannel);
 });
 
@@ -917,6 +599,8 @@ function _sessionsInit() {
     fetchSessionTemplates();
     fetchAllActiveSessions();
     activeSession = null;
+    SessionSetup.folds();
+    SessionSetup.loadPast();
     updateSessionBar();
     fetchActiveSession();
 }
@@ -925,7 +609,6 @@ function _sessionsInit() {
 // Window exports (for inline onclick handlers in generated HTML)
 // ---------------------------------------------------------------------------
 
-window.showSessionLauncher = showSessionLauncher;
 window.runDraft = runDraft;
 window.saveDraft = saveDraft;
 window.dismissDraft = dismissDraft;
@@ -934,14 +617,13 @@ window.requestDraftChanges = requestDraftChanges;
 window.submitDraftChanges = submitDraftChanges;
 window.toggleEndSessionConfirm = toggleEndSessionConfirm;
 window.jumpToSessionChannel = jumpToSessionChannel;
-window.showCastPreview = showCastPreview;
-window.sessionCastBack = sessionCastBack;
-window.launchSessionWithCast = launchSessionWithCast;
-window.launchDraftSession = launchDraftSession;
-window.sendDesignRequest = sendDesignRequest;
-window.syncSessionCastRole = syncSessionCastRole;
 
-window.toggleDeleteSessionTemplateConfirm = toggleDeleteSessionTemplateConfirm;
 window.scrollToSessionOutput = scrollToSessionOutput;
+
+window.fetchSessionTemplates = fetchSessionTemplates;
+window.redrawSessions = () => SessionSetup.dock(Object.values(activeSessionsByChannel).filter(Boolean));
+window.sessionTypes = () => sessionTemplates;
+window.agentsHere = _getAvailableAgents;
+window.activeSessionNow = () => activeSession;
 
 window.Sessions = { init: _sessionsInit };

@@ -28,14 +28,14 @@ def check():
         dialog.reject()
 
     real = QtWidgets.QApplication
-    def start(args):
-        app = real(args)
-        QtCore.QTimer.singleShot(80, inspect)
-        QtCore.QTimer.singleShot(5000, app.quit)
-        return app
+    class Application(real):
+        def __init__(self, args):
+            super().__init__(args)
+            QtCore.QTimer.singleShot(80, inspect)
+            QtCore.QTimer.singleShot(5000, self.quit)
 
     with patch.object(setup, 'prepare', simulate), patch.object(setup, 'offer_approvals', return_value=True), \
-            patch.object(QtWidgets, 'QApplication', start):
+            patch.object(QtWidgets, 'QApplication', Application):
         setup.main()
     width, height, overflow, screen = result[0]
     assert width <= screen.width() and height <= screen.height() and not overflow, result

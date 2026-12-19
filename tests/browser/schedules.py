@@ -1,0 +1,251 @@
+"""Scheduled messages: once, in a while, repeating; pause, delete, limits and failing answers.
+
+Run: ../../.tools/desktop-qt/bin/python schedules.py
+"""
+import time
+
+from live_harness import LiveRoom
+from page_tools import (Answer, api, check, click, finish, fits, key, one, ready, soon, stored, write)
+
+ERROR = "document.querySelector('#sched-pop-error')"
+SUBMIT = "document.querySelector('.sched-pop-submit')"
+
+
+def text(page, message):
+    click(page, "#input")
+    write(page, message, over=True)
+
+
+def number(page, box, value):
+    click(page, "#" + box)
+    write(page, str(value), over=True)
+    key(page, "Tab")
+
+
+def pick(page, box, value):
+    """Choose in a list, as the browser does after a choice."""
+    page.js(f"(() => {{ const s = document.getElementById('{box}'); if (![...s.options].some(o => o.value === '{value}')) throw new Error('no {value}'); s.value = '{value}'; s.dispatchEvent(new Event('change', {{bubbles: true}})); }})()")
+
+
+def bar(page):
+    return page.js("document.querySelector('#schedules-bar').checkVisibility() ? document.querySelector('#schedules-count').textContent + ' | ' + document.querySelector('#schedules-next').textContent : null")
+
+
+def rows(page):
+    return page.js("[...document.querySelectorAll('.schedule-row')].map(r => r.querySelector('.schedule-interval').textContent)")
+
+
+def schedules(page):
+    return api(page, "/api/schedules")
+
+
+def clear(page):
+    for s in schedules(page):
+        api(page, f"/api/schedules/{s['id']}", method="DELETE")
+    soon(page, "schedulesList.length === 0", "all schedules gone")
+
+
+with LiveRoom() as room:
+    room.register("codex")
+    room.call("Emulation.setTimezoneOverride", timezoneId="Asia/Kolkata")
+    ready(room)
+    room.js("window.__errors = []; addEventListener('error', e => __errors.push(e.message)); addEventListener('unhandledrejection', e => __errors.push(String(e.reason)))")
+    check("no bar without schedules", bar(room) is None)
+
+    # --- who and what ---
+    click(room, "#schedule-btn")
+    check("the window opens", room.js(f"!!{one('#schedule-popover')}"))
+    check("seven days to choose, today first", room.js("[...document.querySelectorAll('#sched-date option')].map(o => o.textContent).slice(0, 2).concat(document.querySelectorAll('#sched-date option').length)") == ["Today", "Tomorrow", 7])
+    click(room, ".sched-pop-submit")
+    check("nothing typed is said in words", room.js(f"{ERROR}.textContent") == "Type a message first", room.js(f"{ERROR}.textContent"))
+    click(room, ".sched-pop-close")
+    check("the cross closes it", not room.js(one("#schedule-popover") + " != null"))
+    click(room, "#schedule-btn")
+    click(room, ".sched-pop-cancel")
+    check("so does Cancel", not room.js(one("#schedule-popover") + " != null"))
+    click(room, "#schedule-btn")
+    click(room, "#timeline")
+    check("and a click outside", not room.js(one("#schedule-popover") + " != null"))
+    check("nothing was stored", schedules(room) == [])
+
+    # --- once, at a time ---
+    text(room, "@codex check <b>the build</b> <img src=x onerror=window.__ran=1>")
+    click(room, "#schedule-btn")
+    pick(room, "sched-hour", "12")
+    pick(room, "sched-minute", "0")
+    pick(room, "sched-ampm", "AM")
+    check("a time that has passed is refused before sending", room.js(f"[{ERROR}.textContent, {SUBMIT}.disabled]") == ["That time has already passed", True], room.js(f"{ERROR}.textContent"))
+    pick(room, "sched-date", room.js("document.querySelectorAll('#sched-date option')[1].value"))
+    check("tomorrow midnight is fine", room.js(f"!{SUBMIT}.disabled && !{ERROR}.checkVisibility()"))
+    click(room, ".sched-pop-submit", count=2)
+    soon(room, "schedulesList.length === 1", "a double click makes one schedule")
+    time.sleep(.4)
+    made = schedules(room)
+    midnight = room.js("new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() + 1).getTime() / 1000")
+    check("the moment the person chose is stored", len(made) == 1 and made[0]["next_run"] == midnight and made[0]["one_shot"] and made[0]["targets"] == ["codex"], made)
+    check("without the name in front", made[0]["prompt"] == "check <b>the build</b> <img src=x onerror=window.__ran=1>", made[0]["prompt"])
+    check("it says tomorrow and shows the text as text", bar(room).startswith('@codex "check <b>the build</b> <img') and any(f"once tomorrow at {at}" in bar(room) for at in ("00:00", "12:00")), bar(room))
+    check("the box is empty again", room.js("document.querySelector('#input').value") == "")
+
+    # --- pause, go on, delete, with one schedule ---
+    click(room, ".schedule-toggle-inline")
+    soon(room, "document.querySelector('#schedules-count').textContent.endsWith('(paused)')", "paused")
+    check("the server knows", schedules(room)[0]["active"] is False)
+    click(room, ".schedule-toggle-inline[title=Resume]")
+    soon(room, "document.querySelector('#schedules-next').textContent.includes('next in')", "goes on")
+    click(room, ".schedule-delete-inline")
+    soon(room, "!document.querySelector('#schedules-bar').checkVisibility()", "deleted, and the bar is gone")
+    check("the server deleted it", schedules(room) == [])
+
+    # --- in a while ---
+    text(room, "@codex look again")
+    click(room, "#schedule-btn")
+    click(room, "#sched-relative")
+    check("the date is dimmed", room.js("document.querySelectorAll('.sched-dimmed').length") == 2)
+    number(room, "sched-rel-h", 0)
+    number(room, "sched-rel-m", 0)
+    check("no time at all is refused", room.js(f"[{ERROR}.textContent, {SUBMIT}.disabled]") == ["Set how long from now", True])
+    number(room, "sched-rel-h", 999)
+    number(room, "sched-rel-m", -7)
+    check("numbers past the limits are brought back and shown", room.js("['sched-rel-h', 'sched-rel-m'].map(i => document.getElementById(i).value)") == ["72", "0"])
+    click(room, "#sched-relative-fields .sched-num-btns button", "▲")
+    check("the arrow stops at the limit", room.js("document.querySelector('#sched-rel-h').value") == "72")
+    click(room, "#sched-relative-fields .sched-num-btns button", "▼")
+    check("and goes down", room.js("document.querySelector('#sched-rel-h').value") == "71")
+    number(room, "sched-rel-h", "")
+    number(room, "sched-rel-m", 45)
+    before = time.time()
+    click(room, ".sched-pop-submit")
+    soon(room, "schedulesList.length === 1", "scheduled in a while")
+    made = schedules(room)[0]
+    check("45 minutes from now", abs(made["next_run"] - before - 2700) < 5 and made["one_shot"], made["next_run"] - before)
+    soon(room, f"!{one('#schedule-popover')}", "the window closes")
+    click(room, "#schedule-btn")
+    check("it opens on a date again", not room.js("document.querySelector('#sched-relative').checked"))
+    key(room, "Escape")
+    click(room, ".sched-pop-close") if room.js(f"!!{one('#schedule-popover')}") else None
+    clear(room)
+
+    # --- times in words ---
+    def shown(seconds, **more):
+        made = api(room, "/api/schedules", {"prompt": "x", "targets": ["codex"], "spec": "in 1m", "one_shot": True, "send_at": time.time() + seconds, **more})
+        soon(room, f"schedulesList.some(s => s.id === '{made['id']}')", f"a schedule {seconds} s from now")
+        said = bar(room)
+        api(room, f"/api/schedules/{made['id']}", method="DELETE")
+        room.wait("!schedulesList.length", "deleted")
+        return said.split("next in ")[-1]
+    check("less than a minute", shown(40) == "<1m")
+    check("minutes", shown(600 - 5) == "10m")
+    check("an hour is never 60 minutes", (said := shown(3590)) == "1h", said)
+    check("hours and minutes", (said := shown(5400 - 5)) == "1h 30m", said)
+    check("two hours are never 1h 60m", (said := shown(7190)) == "2h", said)
+    check("days as a date", any(m in shown(3 * 86400) for m in "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()))
+    later = api(room, "/api/schedules", {"prompt": "x", "targets": ["codex"], "spec": "in 1m", "one_shot": True, "send_at": time.time() + 3 * 86400})
+    soon(room, "/^once on \\w+/.test(document.querySelector('#schedules-next').textContent)", "a later day is named")
+    clear(room)
+
+    # --- repeating ---
+    def repeat(every, unit):
+        text(room, f"@codex every {unit}")
+        click(room, "#schedule-btn")
+        if not room.js("document.querySelector('#sched-recurring').checked"):
+            click(room, "#sched-recurring")
+        number(room, "sched-interval-val", every)
+        pick(room, "sched-interval-unit", unit)
+        click(room, ".sched-pop-submit")
+        soon(room, f"!{one('#schedule-popover')}", f"every {every} {unit} is taken")
+        if room.js(f"!!{one('#schedule-popover')}"):
+            print("   says:", room.js(f"{ERROR}.textContent"))
+            click(room, ".sched-pop-close")
+            return None
+        return schedules(room)[-1]
+    made = repeat(90, "minutes")
+    check("every 90 minutes is stored", made and made["interval_seconds"] == 5400 and not made["one_shot"], made)
+    check("and shown as that", "every 90m" in bar(room), bar(room))
+    made = repeat(36, "hours")
+    check("every 36 hours is stored", made and made["interval_seconds"] == 129600, made)
+    repeat(2, "days")
+    soon(room, "schedulesList.length === 3", "three schedules")
+    check("the bar counts them", bar(room).startswith("3 active | next in"), bar(room))
+    click(room, ".schedules-see-all")
+    time.sleep(.4)  # the list slides
+    check("each with its own interval", rows(room) == ["every 90m", "every 36h", "every 2d"], rows(room))
+    click(room, ".schedule-row:nth-child(2) .schedule-toggle")
+    soon(room, "document.querySelector('#schedules-count').textContent === '2 active, 1 paused'", "one paused")
+    check("the server paused that one", [s["active"] for s in schedules(room)] == [True, False, True])
+    click(room, ".schedule-row:nth-child(1) .schedule-toggle")
+    soon(room, "document.querySelectorAll('.schedule-row.paused').length === 2", "another paused")
+    click(room, ".schedule-row:nth-child(3) .schedule-toggle")
+    soon(room, "document.querySelector('#schedules-count').textContent === '3 paused schedules'", "all paused")
+    click(room, ".schedule-row:nth-child(1) .schedule-toggle")
+    soon(room, "document.querySelector('#schedules-count').textContent === '1 active, 2 paused'", "one goes on")
+    click(room, ".schedules-see-all")
+    time.sleep(.4)  # the list slides
+    soon(room, "document.querySelector('.schedules-see-all').textContent === 'See all' && !document.querySelector('#schedules-list').offsetHeight", "the list closes again")
+    time.sleep(.3)
+    check("its buttons are out of reach of the Tab key", room.js("(() => { const b = document.querySelector('.schedule-toggle'); b.focus(); return document.activeElement !== b; })()"))
+    click(room, ".schedules-see-all")
+    time.sleep(.4)  # the list slides
+    room.resize(375, 740)
+    time.sleep(.3)
+    fits(room, "#schedules-bar, .schedule-row, .schedule-row button", "the list fits a phone")
+    room.resize(1280, 800)
+    click(room, ".schedule-row:nth-child(2) .schedule-delete")
+    soon(room, "schedulesList.length === 2", "one deleted")
+    check("the right one", [s["interval_seconds"] for s in schedules(room)] == [5400, 172800])
+    click(room, ".schedule-row:nth-child(1) .schedule-delete")
+    soon(room, "schedulesList.length === 1 && !document.querySelector('#schedules-list').offsetHeight", "with one left the list closes")
+    clear(room)
+
+    # --- limits of the number ---
+    made = repeat(5000, "hours")
+    check("no more than the box allows", made and made["interval_seconds"] == 99 * 3600, made)
+    made = repeat(-4, "hours")
+    check("nothing below one", made and made["interval_seconds"] == 3600, made)
+    clear(room)
+    api(room, "/api/schedules", {"prompt": "morning", "targets": ["codex"], "spec": "daily at 09:05"})
+    soon(room, "document.querySelector('#schedules-next').textContent.startsWith('daily at 09:05')", "a daily one says its time")
+
+    # --- answers that fail ---
+    text(room, "@codex keep me")
+    click(room, "#schedule-btn")
+    if room.js("document.querySelector('#sched-recurring').checked"):
+        click(room, "#sched-recurring")
+    click(room, "#sched-relative")
+    with Answer(room, "*/api/schedules", 500, {"error": "Disk is full"}) as server:
+        click(room, ".sched-pop-submit")
+        server.serve()
+        soon(room, f"{ERROR}.textContent === 'Disk is full'", "the server's reason is shown")
+    check("the window and the text stay", room.js(f"!!{one('#schedule-popover')} && document.querySelector('#input').value === '@codex keep me' && !{SUBMIT}.disabled"))
+    with Answer(room, "*/api/schedules") as server:
+        click(room, ".sched-pop-submit")
+        server.serve()
+        soon(room, f"{ERROR}.textContent === 'Failed to schedule'", "no answer is said as well")
+    with Answer(room, "*/api/schedules", 502, "not what was expected") as server:
+        click(room, ".sched-pop-submit")
+        server.serve()
+        soon(room, f"{ERROR}.textContent === 'Failed to schedule'", "an answer without a reason too")
+    click(room, ".sched-pop-cancel")
+    for button, what in ((".schedule-toggle-inline", "pausing"), (".schedule-delete-inline", "deleting")):
+        with Answer(room, "*/api/schedules/*", 500, {"error": "no"}) as server:
+            click(room, button)
+            server.serve()
+            soon(room, "!!document.querySelector('.toast--error')", f"{what} that fails is said")
+            room.wait("!document.querySelector('.toast')", "notice gone")
+        with Answer(room, "*/api/schedules/*") as server:
+            click(room, button)
+            server.serve()
+            soon(room, "!!document.querySelector('.toast--error')", f"{what} without an answer is said")
+            room.wait("!document.querySelector('.toast')", "notice gone")
+    check("it is still there and active", schedules(room)[0]["active"] is True and bar(room).startswith('@codex "morning"'))
+
+    # --- a phone, the keyboard ---
+    room.resize(375, 740)
+    time.sleep(.3)
+    click(room, "#schedule-btn")
+    fits(room, "#schedule-popover, #schedule-popover button, #schedule-popover select", "the window fits a phone")
+    key(room, "Escape")
+    check("Escape closes the window", not room.js(f"!!{one('#schedule-popover')}"))
+    check("and the clock button has the focus", room.js("document.activeElement.id") == "schedule-btn", room.js("document.activeElement.id"))
+    check("no page errors, nothing ran from a message", room.js("[__errors, window.__ran ?? null]") == [[], None], room.js("__errors"))
+finish("schedules")

@@ -5,10 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import secrets
+import time
 from fastapi import HTTPException
 from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.work_store import SaveError
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.sharing.relay import targeted
+from wingsdesk.sharing.teamwork import sentence
 
 
 @dataclass(frozen=True)
@@ -39,13 +42,13 @@ def exists(value):
     return value
 
 
-def rule_action(rules, actor, data):
+def rule_action(rules, actor, data, *, shared=False):
     action = field(data, "action", 20, True)
     if action == "propose":
         return rules.propose(
             field(data, "text", 160, True), actor.sender, field(data, "reason", 240), creator_id=actor.id
         )
-    if not actor.owner:
+    if not actor.owner and not (shared and not actor.agent):
         rid = data.get("id")
         rule = rules.get(rid) if type(rid) is int else None
         if (
@@ -63,6 +66,19 @@ def rule_action(rules, actor, data):
     rid = data.get("id")
     if type(rid) is not int:
         raise HTTPException(422, "Missing rule ID")
+    if shared:
+        row = exists(rules.get(rid))
+        if action in ("delete", "deactivate", "restore"):
+            return exists(rules.shared_transition(rid, "restore" if action == "restore" else "delete"))
+        if row["status"] == "archived":
+            raise HTTPException(409, "Restore first")
+        if row.get("change"):
+            if action != "activate":
+                raise HTTPException(409, "Approve or decline this proposal")
+            result = rules.shared_transition(rid, "approve")
+            if not result:
+                raise HTTPException(409, "Rule changed. Ask for a fresh proposal.")
+            return result
     if action == "edit":
         return exists(
             rules.edit(
@@ -82,21 +98,29 @@ def rule_action(rules, actor, data):
     return exists(methods[action](rid))
 
 
-def patch_job(jobs, jid, data):
+def patch_job(jobs, jid, data, *, shared=False):
     status = field(data, "status", 12)
     if "status" in data and status not in ("open", "done", "archived"):
         raise HTTPException(422, "Invalid status")
     title = field(data, "title", 120, "title" in data)
     assignee = field(data, "assignee", 128)
-    result = None
-    for key, method, value in (
-        ("status", jobs.update_status, status),
-        ("title", jobs.update_title, title),
-        ("assignee", jobs.update_assignee, assignee),
-    ):
-        if key in data:
-            result = method(jid, value)
-    return exists(result)
+    values = {"title": title, "status": status, "assignee": assignee}
+    changes = {key: value for key, value in values.items() if key in data}
+    return exists(jobs.update_fields(jid, shared=shared, **changes) if changes else None)
+
+
+def files(count):
+    return "1 file" if count == 1 else f"{count} files"
+
+
+def access_name(rights):
+    """The same names the owner chose from."""
+    can = [rights.get(k) is True for k in ("read", "create", "modify", "delete")]
+    for name, ticks, review in (("Read only", [1, 0, 0, 0], "before"), ("Suggest edits", [1, 1, 1, 0], "before"),
+                                ("Edit and review later", [1, 1, 1, 0], "end"), ("Full access", [1, 1, 1, 1], "full")):
+        if can == [bool(t) for t in ticks] and rights.get("review") == review:
+            return name
+    return "Custom access"
 
 
 class Channel:
@@ -120,7 +144,9 @@ class LocalChannel(Channel):
 
 class SharedChannel(Channel):
     def check(self, actor, method, path, data):
-        super().check(actor, method, path, data)
+        if not ((method == "POST" and path == "jobs") or
+                (method in ("PATCH", "DELETE") and re.fullmatch(r"jobs/[0-9]+", path))):
+            super().check(actor, method, path, data)
         if not actor.id:
             raise HTTPException(403, "Membership required")
 
@@ -157,16 +183,64 @@ class HostedChannel(SharedChannel):
         directory = host.work_root / room
         self.jobs = JobStore(str(directory / "jobs.json"))
         self.rules = RuleStore(str(directory / "rules.json"))
+        self.edits = {}
+        self.said = {}
         self.wakes = deque(maxlen=512)
         self.version = host.one("SELECT version FROM work_versions WHERE room=?", room)
         self.version = self.version[0] if self.version else 0
 
+    def announce(self, channel, actor, verb, kind, row):
+        key = kind, row["id"]
+        previous = self.edits.pop(key, None)
+        now = time.monotonic()
+        if verb == "edited":
+            self.edits[key] = (actor, now)
+            if previous and previous[0] == actor and now - previous[1] < 2:
+                return
+        name = f"{actor.name}’s agent {actor.agent}" if actor.agent else actor.name
+        title = " ".join((row["title"] if kind == "job" else row["text"]).split())
+        undo = f" · Undo in {kind.title()}s" if verb == "removed" else ""
+        self.host.notice(channel, f"{name} {verb} the {kind} “{title}”{undo}")
+
+    def shared_rule(self, channel, actor, data):
+        action = field(data, "action", 20, True)
+        if action == "add" and not actor.agent:
+            result = self.rules.propose(
+                field(data, "text", 160, True), actor.sender, field(data, "reason", 240),
+                creator_id=actor.id, active=True)
+            self.announce(channel, actor, "added", "rule", result)
+            return result
+        if actor.agent and action in ("suggest_edit", "suggest_remove"):
+            rid = data.get("id")
+            row = exists(self.rules.get(rid) if type(rid) is int else None)
+            if row.get("change") or row["status"] == "archived":
+                raise HTTPException(409, "Unavailable rule")
+            edit = action == "suggest_edit"
+            result = self.rules.propose(
+                field(data, "text", 160, True) if edit else row["text"], actor.sender,
+                ("Replace" if edit else "Remove") + f' rule #{rid} “{row["text"]}”',
+                creator_id=actor.id, change=dict(action="edit" if edit else "delete", before=row))
+            verb = "proposed a change to" if edit else "proposed removing"
+        else:
+            result = rule_action(self.rules, actor, data, shared=True)
+            if action == "remind":
+                self.host.notice(channel, f"{actor.name} reminded agents of the channel rules.")
+                return result
+            verb = {"propose": "proposed", "activate": "approved", "draft": "moved to drafts",
+                    "edit": "edited", "restore": "restored", "deactivate": "removed",
+                    "delete": "removed"}[action]
+            if action == "activate" and result["id"] != data["id"]:
+                verb = "removed" if result["status"] == "archived" else "edited"
+        self.announce(channel, actor, verb, "rule", result)
+        return result
+
     def snapshot(self, actor):
         return dict(
             jobs=self.jobs.list_all(),
+            damaged=[name for name, store in (("jobs", self.jobs), ("rules", self.rules)) if store.backup],
             rules=self.rules.list_all(),
             me=actor.id,
-            can_approve=actor.owner,
+            can_approve=not actor.agent,
             version=self.version,
             epoch=self.rules.epoch,
         )
@@ -226,7 +300,76 @@ class HostedChannel(SharedChannel):
                     )
                 )
 
+    def worth_saying(self, actor, line):
+        """One member's app can't fill the chat: nothing twice within half a minute, and 30 lines a minute at most."""
+        now = time.monotonic()
+        said = self.said.setdefault(actor.id, deque(maxlen=30))
+        if any(text == line and now - at < 30 for at, text in said) or len(said) == 30 and now - said[0][0] < 60:
+            return False
+        said.append((now, line))
+        return True
+
+    def line(self, actor, letter):
+        """The grey line everyone in the channel reads about a letter: who, which workspace, how much. Never a file name
+        or a word of the letter."""
+        body, h = letter["body"], self.host
+        row = h.one("SELECT name FROM workspace_names WHERE id=? AND scope=?", str(body.get("workspace")), self.room)
+        person = h.one("SELECT name FROM members WHERE id=? AND room=?", letter["to"], self.room)
+        if not row:
+            return None
+        other, what, kind = person[0] if person else h.owner, row[0], letter["kind"]
+        if kind == "ask":
+            return f"{actor.name} asked to use {other}/{what}."
+        if kind == "answer":
+            rights = body.get("rights")
+            if not isinstance(rights, dict):
+                return f"{actor.name} does not let {other} use {actor.name}/{what}."
+            return f"{actor.name} lets {other} use {actor.name}/{what}: {access_name(rights)}."
+        if kind == "result":
+            count = len(body["applied"]) if isinstance(body.get("applied"), list) else 0
+            return f"{actor.name} {f'accepted {files(count)}' if count else 'declined a change'} from {other} in {actor.name}/{what}."
+        if kind == "reply" and isinstance(body.get("data"), dict) and body["data"].get("status") in ("applied", "pending"):
+            count = len(body["data"]["paths"]) if isinstance(body["data"].get("paths"), list) else 0
+            by = f"{other}’s agent {body['agent']}" if isinstance(body.get("agent"), str) and re.fullmatch(r"[\w-]{1,64}", body["agent"]) else other
+            return f"{by} {'changed' if body['data']['status'] == 'applied' else 'suggested a change to'} {files(count)} in {actor.name}/{what}."
+        return None
+
+    def team(self, channel, actor, method, path, data):
+        """Who is working on what (sharing/teamwork.py). Agents may look, people share."""
+        team, h = self.host.team, self.host
+        if method == "GET" and path == "team":
+            return team.view(self.room)
+        if actor.agent:
+            raise HTTPException(403, "Only a person can share work")
+        if method != "POST":
+            raise HTTPException(405)
+        if path == "team":
+            said = team.put(self.room, actor.id, data)
+        elif path == "team/quiet":
+            said = team.quiet(self.room, actor.id, data)
+        else:
+            said = team.commit(self.room, actor.id, actor.name, data)
+        if said is None:  # nothing new
+            return {"ok": True}
+
+        def person(member):
+            row = h.one("SELECT name FROM members WHERE id=? AND room=?", member, self.room)
+            return row[0] if row else h.owner
+        for event in said:
+            if self.worth_saying(actor, line := sentence(event, actor.name, person)):
+                h.notice(channel, line)
+        with h.db:
+            h.bump(self.room)
+        h.team_changed(channel)
+        return {"ok": True}
+
     async def run(self, channel, actor, method, path, data):
+        try:
+            return await self._run(channel, actor, method, path, data)
+        except SaveError:
+            raise HTTPException(507, "Could not save. Check storage on the host and reload the board.") from None
+
+    async def _run(self, channel, actor, method, path, data):
         if not isinstance(data, dict):
             raise HTTPException(422, "Invalid request")
         self.check(actor, method, path, data)
@@ -237,7 +380,31 @@ class HostedChannel(SharedChannel):
                 result = workspaces.catalog(self.host.db, self.room, new)
             if new:
                 self.change(channel)
+                return result
+            copies = self.host.letters.copies(self.room)
+            return [dict(w, copies=copies.get(w["id"], [])) for w in result]
+        if path in ("letters", "copies"):
+            if actor.agent:
+                raise HTTPException(403, "Members only")
+            if method == "GET" and path == "letters":
+                return self.host.letters.fetch(self.room, actor.id, data)
+            if method != "POST":
+                raise HTTPException(405)
+            result = (self.host.letters.send if path == "letters" else self.host.letters.offer)(self.room, actor.id, data)
+            if path == "copies":
+                self.change(channel)
+                return result
+            if (line := self.line(actor, data)) and self.worth_saying(actor, line):
+                self.host.notice(channel, line)
+            # Only its addressee has something to fetch: the jobs, rules and lists of the others did not change.
+            if data["to"] == "owner":
+                self.host.letter_came(channel)
+            else:
+                with self.host.db:
+                    self.host.bump(self.room)
             return result
+        if path in ("team", "team/quiet", "team/commit"):
+            return self.team(channel, actor, method, path, data)
         if method == "GET":
             if not path:
                 return self.snapshot(actor)
@@ -252,7 +419,7 @@ class HostedChannel(SharedChannel):
                 return exists((self.jobs.get_messages if match[2] else self.jobs.get)(int(match[1])))
             raise HTTPException(404, "Unknown work item")
         if path == "rules" and method == "POST":
-            result = rule_action(self.rules, actor, data)
+            result = self.shared_rule(channel, actor, data)
         elif path == "jobs" and method == "POST":
             status = data.get("status", "done")
             if status not in ("open", "done", "archived"):
@@ -267,6 +434,7 @@ class HostedChannel(SharedChannel):
                 status=status,
                 creator_id=actor.id,
             )
+            self.announce(channel, actor, "added", "job", result)
         elif path == "jobs/reorder" and method == "POST":
             ids = data.get("ordered_ids")
             if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
@@ -281,18 +449,24 @@ class HostedChannel(SharedChannel):
             job = exists(self.jobs.get(jid))
             if "/messages" not in path:
                 if method == "PATCH":
-                    result = patch_job(self.jobs, jid, data)
+                    if data.get("status") == "restore":
+                        if job["status"] != "archived":
+                            raise HTTPException(409, "Job is already open")
+                        data = dict(status=job.get("previous_status", "done"))
+                    result = patch_job(self.jobs, jid, data, shared=True)
                 elif method == "DELETE":
-                    if not actor.owner and actor.id != job.get("creator_id"):
-                        raise HTTPException(403, "Only the creator or host can remove a job")
-                    if data.get("permanent") is True:
-                        result = self.jobs.delete(jid)
-                        for msg in job["messages"]:
-                            self.host.files.purge("room=? AND uid=?", (self.room, "job:" + msg["uid"]))
-                    else:
-                        result = self.jobs.update_status(jid, "archived")
+                    if data.get("permanent"):
+                        raise HTTPException(403, "Shared jobs can only be archived")
+                    result = self.jobs.update_status(jid, "archived", shared=True)
                 else:
                     raise HTTPException(405)
+                verb = "edited"
+                if result["status"] != job["status"]:
+                    if result["status"] == "archived":
+                        verb = "removed"
+                    elif job["status"] == "archived":
+                        verb = "restored"
+                self.announce(channel, actor, verb, "job", result)
             elif match[2] is None and method == "POST":
                 ids = data.get("file_ids", [])
                 if not isinstance(ids, list) or actor.agent and ids:

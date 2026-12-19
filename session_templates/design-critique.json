@@ -2,27 +2,74 @@
   "id": "design-critique",
   "name": "Design Critique",
   "description": "One agent presents work, one critiques it, one synthesises the outcome.",
-  "roles": ["presenter", "critic", "synthesiser"],
+  "roles": [
+    "presenter",
+    "critic",
+    "synthesiser"
+  ],
   "user_required": false,
   "phases": [
     {
       "name": "Present",
-      "participants": ["presenter"],
+      "participants": [
+        "presenter"
+      ],
       "prompt": "Explain the work, goals, constraints, and what feedback you need.",
       "turn_order": "sequential"
     },
     {
       "name": "Critique",
-      "participants": ["critic"],
+      "participants": [
+        "critic"
+      ],
       "prompt": "Identify strengths, weaknesses, risks, and concrete improvements. Provide your own independent analysis.",
       "turn_order": "sequential"
     },
     {
+      "name": "Respond",
+      "participants": [
+        "presenter"
+      ],
+      "prompt": "Answer the critique point by point. Say what you change now and what you keep, with the reason.",
+      "turn_order": "sequential"
+    },
+    {
       "name": "Synthesis",
-      "participants": ["synthesiser"],
+      "participants": [
+        "synthesiser"
+      ],
       "prompt": "Turn the discussion into prioritised recommendations: what to keep, what to change, what to investigate.",
       "turn_order": "sequential",
       "is_output": true
     }
-  ]
+  ],
+  "order": 4,
+  "goal": "For example: is the settings window easy to use?",
+  "rounds": [
+    1,
+    2
+  ],
+  "options": [
+    {
+      "key": "focus",
+      "label": "Look most at",
+      "choices": [
+        "Everything",
+        "Ease of use",
+        "Looks",
+        "Accessibility",
+        "Architecture"
+      ]
+    },
+    {
+      "key": "rounds",
+      "label": "Rounds",
+      "choices": [
+        "1",
+        "2",
+        "3"
+      ]
+    }
+  ],
+  "gives": "What to keep, what to change and why."
 }

@@ -7,6 +7,7 @@ import sys
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
+from wingsdesk.sharing import safe_db
 from wingsdesk.server import refs, state
 from wingsdesk.server.store import reserved_channel
 from wingsdesk.server.broadcast import _broadcast, _progress, broadcast_clear, broadcast_settings, broadcast_status, broadcast_todo_update
@@ -152,7 +153,9 @@ async def _serve_page(websocket: WebSocket):
     await websocket.send_text(json.dumps({"type": "hats", "data": state.agent_hats}))
 
     # Send jobs
-    await websocket.send_text(json.dumps({"type": "jobs", "data": state.jobs.list_all()}))
+    await websocket.send_text(json.dumps({"type": "jobs", "data": state.jobs.list_all(),
+        "damaged": [name for name, store in (("jobs", state.jobs), ("rules", state.rules))
+                    if getattr(store, "backup", None)], "set_aside": safe_db.damaged}))
 
     # Send schedules
     await websocket.send_text(json.dumps({"type": "schedules", "data": state.schedules.list_all()}))
@@ -541,11 +544,14 @@ async def _serve_page(websocket: WebSocket):
                 if state.sharing:
                     state.sharing.rename(old_name, new_name)
                 state.store.rename_channel(old_name, new_name)
+                state.jobs.rename_channel(old_name, new_name)
+                if state.session_store:
+                    state.session_store.rename_channel(old_name, new_name)
                 from wingsdesk.server import mcp_bridge
                 mcp_bridge.migrate_cursors_rename(old_name, new_name)
                 _save_settings()
-                await broadcast_settings()
-                # Tell clients to migrate DOM elements
+                # Tell clients to migrate DOM elements, before the new list: a page that only sees the
+                # old name gone takes the channel for deleted and leaves it.
                 rename_event = json.dumps({
                     "type": "channel_renamed",
                     "old_name": old_name,
@@ -556,6 +562,7 @@ async def _serve_page(websocket: WebSocket):
                         await c.send_text(rename_event)
                     except Exception:
                         pass
+                await broadcast_settings()
 
             elif event.get("type") == "channel_delete":
                 name = (event.get("name") or "").strip().lower()
@@ -563,6 +570,9 @@ async def _serve_page(websocket: WebSocket):
                     continue
                 if name not in state.room_settings["channels"]:
                     continue
+                running = state.session_engine.get_active(name) if state.session_engine else None
+                if running:
+                    state.session_engine.end_session(running["id"], "its channel was deleted")
                 state.room_settings["channels"].remove(name)
                 if state.sharing:
                     state.sharing.delete(name)

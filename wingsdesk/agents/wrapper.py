@@ -19,6 +19,7 @@ How it works:
 """
 
 import json
+from wingsdesk.agents.trigger_queue import pickup
 import os
 import shutil
 import sys
@@ -510,32 +511,16 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
     while stop_event is None or not stop_event.is_set():
         try:
             _, queue_file = get_identity_fn()
-            if queue_file.exists() and queue_file.stat().st_size > 0:
-                with open(queue_file, "r", encoding="utf-8") as f:
-                    lines = f.readlines()
-                queue_file.write_text("", "utf-8")
-
-                entries = []
-                for line in lines:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        data = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if not _selected_entry(queue_file, data):
-                        continue
-                    entries.append(data)
-
-                # Coalesce only adjacent triggers from the same conversation.
-                from itertools import groupby
+            with pickup(queue_file) as snapshot:
                 def destination(item):
-                    if not isinstance(item,dict):
-                        return ("general",None,None)
-                    return (item.get("channel","general"),item.get("job_id"),item.get("selection_version"),item.get("member_ticket"))
-                for _,batch in groupby(entries,key=destination):
-                    entries=list(batch)
+                    # Only plain adjacent read notifications can be coalesced.
+                    if item.get("prompt"):
+                        return object()
+                    return (item.get("channel", "general"), item.get("job_id"),
+                            item.get("selection_version"), item.get("member_ticket"))
+
+                batches = snapshot.batches(_selected_entry, destination) if snapshot else ()
+                for end, entries in batches:
                     while entries:
                         # Signal activity BEFORE injecting — covers the thinking phase
                         if trigger_flag is not None:
@@ -619,16 +604,20 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                         remaining = [item for item in entries if _selected_entry(queue_file, item)]
                         if len(remaining) != len(entries):
                             entries = remaining
+                            if not entries:
+                                snapshot.skip(end)
                             continue
-                        if inject_fn(prompt.replace("\n", " ")):
+                        if stop_event is not None and stop_event.is_set():
+                            return
+                        if snapshot.deliver(end, lambda: inject_fn(prompt.replace("\n", " "))):
                             first_mention = False
                             last_scope = scope
                             if pending_epoch is not None:
                                 last_rules_epoch = pending_epoch
                                 _report_rule_sync(server_port, current_name, pending_epoch, _token)
                         break
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"Queue watcher: {type(exc).__name__}. Unfinished work is retained.", flush=True)
 
         time.sleep(1)
 
@@ -784,8 +773,6 @@ def main():
         return changed
 
     queue_file = _identity["queue"]
-    if queue_file.exists():
-        queue_file.write_text("", "utf-8")
 
     strip_vars = {"CLAUDECODE"} | set(agent_cfg.get("strip_env", []))
     env = {k: v for k, v in os.environ.items() if k not in strip_vars}

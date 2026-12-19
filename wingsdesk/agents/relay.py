@@ -43,6 +43,7 @@ _SENDER_PARAMS = {
     "chat_rules": "sender",
     "chat_summary": "sender",
     "chat_propose_job": "sender",
+    "chat_channel_work": "sender",
     "chat_send": "sender",
     "chat_read": "sender",
     "chat_resync": "sender",

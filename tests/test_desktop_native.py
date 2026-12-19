@@ -11,13 +11,15 @@ class Native(unittest.TestCase):
         from PySide6 import QtWidgets, QtCore, QtWebEngineWidgets
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         cls.widgets, cls.core = QtWidgets, QtCore
+        from wingsdesk.desktop.theme import FileDialog
+        cls.files = FileDialog
 
     def click(self, name):
         def act():
             box = self.app.activeModalWidget()
             self.labels = [b.text() for b in box.findChildren(self.widgets.QPushButton)]
             for b in box.findChildren(self.widgets.QPushButton):
-                if b.text() == name:
+                if b.text().replace("&", "") == name:
                     b.click()
                     return
             box.reject()
@@ -89,12 +91,13 @@ class Native(unittest.TestCase):
                              server_url="http://localhost:8300", snapshot=SimpleNamespace(ok=True, agents=[]))
         menu = self.widgets.QMenu()
         da.add_agents(menu, ui)
+        start_menu = next(m for m in menu.findChildren(self.widgets.QMenu) if m.title() == "Start agent")
         calls = []
         def click_next():
             box = self.app.activeModalWidget()
             calls.append(box.informativeText())
             label = "Add project folder…" if len(calls) == 1 else "Start agent"
-            button = next((b for b in box.buttons() if b.text() == label), None)
+            button = next((b for b in box.buttons() if b.text().replace("&", "") == label), None)
             if not button:
                 box.reject()
                 return
@@ -103,12 +106,12 @@ class Native(unittest.TestCase):
             button.click()
         plans = [(ui.data_dir, mode, "default") for mode in ("auto-review", "workspace-write") for _ in range(2)]
         with patch.object(da, "plan", side_effect=plans), \
-             patch.object(self.widgets.QFileDialog, "getExistingDirectory", return_value=str(da.ROOT)), \
+             patch.object(self.files, "getExistingDirectory", return_value=str(da.ROOT)), \
              patch.object(da, "terminal", return_value=(["mock"], 0)) as terminal, \
              patch.object(da.subprocess, "Popen") as launch:
             for _ in range(2):
                 self.core.QTimer.singleShot(30, click_next)
-                menu.actions()[0].trigger()
+                next(a for a in start_menu.actions() if a.text() == "Codex…").trigger()
             self.assertEqual(launch.call_count, 2)
             self.assertEqual([c.args for c in terminal.call_args_list], [("codex", da.ROOT), ("codex", None)])
             self.assertIn("approve or deny", calls[0])
@@ -151,7 +154,7 @@ class Native(unittest.TestCase):
                     if dialog.isVisible():
                         dialog.reject()
             for cancel in (False, True):
-                with patch.object(self.widgets.QFileDialog, "getExistingDirectory",
+                with patch.object(self.files, "getExistingDirectory",
                                   side_effect=[str(src), str(docs), str(docs)]):
                     self.core.QTimer.singleShot(30, choose)
                     result = da.edit_folders(None, [], None, base / "room")

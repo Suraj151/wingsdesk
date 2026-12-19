@@ -95,6 +95,10 @@ class Door:
         self.ip, self.port, self.context = to.routes[0].ip, to.routes[0].port, pinned_context(to.routes[0], to.pin)
 
 
+class CutOff(ConnectionError):
+    """The plain 500 of a server that stops before it could answer. Members try again. Its log tells whether it was that."""
+
+
 class Client:
     """One kept connection to the host, over a Door or a plain local port. Raises OSError when it breaks; the next call opens a new one."""
 
@@ -122,7 +126,10 @@ class Client:
             async with asyncio.timeout(seconds):
                 await self.send(method, path, body, kind)
                 head = (await self.io[0].readuntil(b"\r\n\r\n")).decode("latin-1").lower()
-                data = await self.io[0].readexactly(int(re.search(r"content-length: (\d+)", head)[1]))
+                length = re.search(r"content-length: (\d+)", head)
+                if not length and head.split()[1] == "500":
+                    raise CutOff("the host ended this request while it closed")
+                data = await self.io[0].readexactly(int(length[1]))
         except BaseException as error:
             self.close()
             if isinstance(error, EOFError):

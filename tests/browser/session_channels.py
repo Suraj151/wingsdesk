@@ -1,0 +1,183 @@
+"""Sessions and channels together: other channels as background, a channel of its own, the result coming back, sending it on.
+
+The real server, real clicks, agents with the real tools. Run: ../../.tools/desktop-qt/bin/python session_channels.py [--shots FOLDER]
+"""
+import base64
+import json
+import sys
+import time
+from pathlib import Path
+
+from layout_matrix import AUDIT, THEMES
+from live_harness import LiveRoom
+from panel_tools import Agent, Desk, check
+
+SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
+MODAL, BAR = "#session-launcher-modal", "#session-bar"
+
+
+def shot(room, name):
+    if SHOTS:
+        time.sleep(.4)
+        (SHOTS / f"{name}.png").write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
+
+
+def readable(desk, what):
+    desk.js(AUDIT)
+    desk.wait("!document.querySelector('.toast')", "notices gone", 900)
+    for name in THEMES:
+        desk.js(f"document.documentElement.dataset.theme = {json.dumps(name)}")
+        time.sleep(.3)
+        bad = desk.js("__contrast()")
+        check(f"{what} is readable in {name}", not bad, bad)
+    desk.js("document.documentElement.dataset.theme = ''")
+
+
+def choose(desk, name):
+    desk.click("#session-new")
+    desk.wait(f"!!document.querySelector('{MODAL}')", "the window")
+    desk.js(f"[...document.querySelectorAll('.session-tmpl-card')].find(c => c.querySelector('.session-tmpl-name').textContent === {json.dumps(name)}).click()")
+    desk.wait("!!document.querySelector('#session-goal-input')", "its form")
+
+
+def act(desk, selector, value):
+    desk.js(f"(e => {{ e.value = {json.dumps(value)}; e.dispatchEvent(new Event('change', {{bubbles: true}})); }})(document.querySelector({json.dumps(selector)}))")
+
+
+with LiveRoom() as room:
+    desk = Desk(room)
+    desk.open()
+    claude, codex = Agent(room, "claude"), Agent(room, "codex")
+    desk.wait("Object.values(agentConfig).filter(a => a.state === 'active').length === 2", "two agents")
+    for name in ("launch", "ideas"):
+        desk.js(f"ws.send(JSON.stringify({{type: 'channel_create', name: '{name}'}}))")
+        desk.wait(f"channelList.includes('{name}')", name)
+    job = desk.api("jobs", "POST", dict(title="Choose the database", channel="general", created_by="user", body="Before release"))
+    desk.api("workspaces?channel=general", "POST", dict(name="shop"))
+    desk.wait("tagJobs().length === 1", "the job is known")
+
+    # --- The panel ---
+    check("both parts have their name", desk.texts("#channel-sidebar .side-fold") == ["CHANNELS", "SESSIONS"] or [t.title() for t in desk.texts("#channel-sidebar .side-fold")] == ["Channels", "Sessions"], desk.texts("#channel-sidebar .side-fold"))
+    check("and say when there is nothing", "No session is running." in desk.text("#session-dock-list"))
+    for part, name in (("#channel-sidebar-list", "channel-sidebar-list"), ("#session-dock-list", "session-dock-list")):
+        desk.click(f".side-fold[aria-controls='{name}']")
+        check(f"{name} folds", not desk.sees(part))
+    desk.open()
+    check("and stays folded after loading again", not desk.sees("#channel-sidebar-list") and not desk.sees("#session-dock-list"))
+    for name in ("channel-sidebar-list", "session-dock-list"):
+        desk.click(f".side-fold[aria-controls='{name}']")
+    check("and opens again", desk.sees("#channel-sidebar-list") and desk.sees("#session-dock-list"))
+    desk.js("setChannelSidebarMode('top', false)")
+    desk.click("#session-new-top")
+    check("the top bar has a way in too", desk.sees(MODAL))
+    desk.key("Escape")
+    desk.wait(f"!document.querySelector('{MODAL}')", "Escape closes it")
+    desk.js("setChannelSidebarMode('sidebar', false)")
+
+    # --- The form ---
+    choose(desk, "Debate")
+    desk.fill("#session-goal-input", "Should the shop use SQLite?")
+    shot(room, "session-new")
+    readable(desk, "the window")
+    check("simple first: the rest is closed", not desk.sees("#session-workspace"))
+    desk.click(".session-more > summary")
+    act(desk, "[data-option=rounds]", "2")
+    check("it says how many answers", "take turns: 8 answers in all" in desk.text("#session-form > .session-hint"), desk.text("#session-form > .session-hint"))
+    act(desk, "#session-job", str(job["id"]))
+    desk.wait("document.querySelector('#session-workspace').options.length === 2", "the workspaces")
+    desk.js("(s => { s.value = s.options[1].value; })(document.querySelector('#session-workspace'))")
+    desk.click("#session-read > summary")
+    desk.click("#session-read .session-rule")
+    desk.click("#session-own-channel")
+    desk.js(f"document.querySelector('{MODAL}').scrollTop = 9999")
+    shot(room, "session-options")
+    readable(desk, "the options")
+    desk.js("(b => [...b.children].find(c => c.textContent.startsWith('Planning')).click())(document.querySelector('.session-grid'))")
+    check("another type keeps the goal", desk.js("document.querySelector('#session-goal-input').value") == "Should the shop use SQLite?")
+    desk.key("Escape")
+    desk.wait(f"!document.querySelector('{MODAL}')", "closed")
+
+    choose(desk, "Planning")
+    desk.fill("#session-goal-input", "Move the shop to SQLite")
+    desk.click(".session-more > summary")
+    act(desk, "#session-job", str(job["id"]))
+    desk.click("#session-read > summary")
+    desk.click("#session-read .session-rule")
+    desk.click("#session-own-channel")
+    for role, agent in (("planner", claude), ("challenger", codex), ("synthesiser", claude)):
+        act(desk, f"[data-role={role}]", agent.name)
+    desk.click(f"{MODAL} .session-start-btn")
+    desk.wait("activeChannel === 'move-the-shop-to'", "its own channel opens", 400)
+    own = desk.js("activeChannel")
+    s = desk.api("sessions/active?channel=" + own)
+    check("the server keeps what was chosen", s["setup"]["origin"] == "general" and s["setup"]["channels"] == ["launch"] and s["setup"]["job"]["id"] == job["id"], s["setup"])
+    desk.wait(f"document.querySelector('#session-dock-list').innerText.includes('#{own}')", "listed at the left")
+    check("the goal and place are told to the first agent", desk.text(f"{BAR} .session-waiting") == f"Waiting for {claude.name}")
+
+    # --- Writing, pausing, skipping ---
+    desk.fill("#input", "Keep it simple")
+    desk.key("Enter")
+    desk.wait("[...document.querySelectorAll('#messages .message.self')].some(m => m.innerText.includes('Keep it simple'))", "written in between")
+    check("it goes on", desk.text(f"{BAR} .session-waiting") == f"Waiting for {claude.name}")
+    desk.click("#session-pause-btn")
+    desk.wait("document.querySelector('#session-pause-btn').textContent === 'Continue'", "paused")
+    claude.tool("chat_send", channel=own, message="The plan")
+    time.sleep(1)
+    check("an answer waits while paused", desk.api("sessions/active?channel=" + own)["current_phase"] == 0)
+    desk.click("#session-pause-btn")
+    desk.wait(f"document.querySelector('{BAR} .session-waiting').textContent === 'Waiting for {codex.name}'", "and counts afterwards", 400)
+    shot(room, "session-running")
+    readable(desk, "a running session")
+    desk.click((".session-control", "Skip turn"))
+    desk.wait("document.querySelector('#session-bar .session-phase').textContent.includes('(3/3)')", "a turn is skipped", 400)
+    claude.tool("chat_send", channel=own, message=f"# Final plan\n\n1. Copy\n2. Check @{codex.name} <img src=x onerror=__hit++>")
+    desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "complete", 400)
+
+    # --- The result ---
+    thread = desk.api(f"jobs/{job['id']}/messages")
+    check("the job has the result", "Final plan" in json.dumps(thread), thread)
+    desk.js("switchChannel('general')")
+    desk.wait("[...document.querySelectorAll('.session-result-card')].some(c => c.checkVisibility() && c.innerText.includes('Final plan'))", "the result came back", 400)
+    check("as a card that says what it is", "Session result" in desk.js("[...document.querySelectorAll('.session-result-card')].find(c => c.checkVisibility()).innerText.replace(/SESSION RESULT/, 'Session result')"))
+    check("nobody was called by a tag in it", desk.js("__hit") == 0 and not desk.js(f"[...document.querySelectorAll('#messages .message')].some(m => m.dataset.channel === 'general' && m.innerText.includes('{codex.name} appears offline'))"))
+    desk.wait("document.querySelector('#session-dock-list .session-dock-past')?.innerText.includes('Move the shop')", "and is in the list", 400)
+    shot(room, "session-result")
+    desk.open()
+    desk.wait("!!document.querySelector('#session-dock-list .session-dock-past')", "also after loading again", 400)
+    desk.click(".session-dock-past")
+    check("it opens as text", "Final plan" in desk.text(f"{MODAL} .session-result") and desk.js("__hit") == 0)
+    readable(desk, "a result")
+
+    # --- Sending it on ---
+    desk.js("window.calls = __net.calls.length")
+    desk.key("Escape")
+    desk.js("switchChannel('ideas')")
+    desk.fill("#input", "My own words")
+    desk.js("switchChannel('general')")
+    desk.click(".session-dock-past")
+    desk.click((f"{MODAL} button", "Send to…"))
+    desk.click((".card-send-list button", "#ideas"))
+    desk.wait("activeChannel === 'ideas' && document.querySelector('#input').value.includes('Final plan')", "prepared there", 200)
+    text = desk.js("document.querySelector('#input').value")
+    check("my unsent words are kept, the rest is marked as a copy", text.startswith("My own words") and "**Copy of a session result: Move the shop to SQLite** (from #general)" in text, text)
+    check("its tags call nobody", f"@{codex.name}" not in text)
+    check("nothing is sent by itself", "Final plan" not in json.dumps(desk.api("messages?channel=ideas&limit=50")))
+    desk.js("document.querySelector('#input').value = ''")
+
+    # --- Deleting the channel of a running session ---
+    desk.js("switchChannel('ideas')")
+    desk.api("sessions/start", "POST", dict(template_id="planning", channel="ideas", cast=dict(planner=claude.name, challenger=codex.name, synthesiser=claude.name), started_by="user"))
+    desk.js("ws.send(JSON.stringify({type: 'channel_delete', name: 'ideas'}))")
+    desk.until(lambda: desk.api("sessions/active-all") == [], "its session ends with it")
+    refused = desk.js("fetch('/api/sessions/start', {method: 'POST', headers: {'X-Session-Token': SESSION_TOKEN, 'Content-Type': 'application/json'}, body: JSON.stringify({template_id: 'planning', channel: 'general', cast: {planner: 'x'}, setup: {}})}).then(r => r.status)")
+    check("a role without anybody is refused", refused == 400, refused)
+    for width in (1280, 375):
+        room.resize(width, 740)
+        time.sleep(.3)
+        desk.js("showSessionLauncher(); document.querySelector('.session-tmpl-card').click(); document.querySelector('.session-more').open = true")
+        desk.js(AUDIT)
+        bad = desk.js(f"__audit('{MODAL}')")
+        check(f"the window fits at {width}", not bad, bad)
+        desk.key("Escape")
+    check("no errors on the page", not desk.js("__errors.length"), desk.js("__errors"))
+print("all passed")

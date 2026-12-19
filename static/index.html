@@ -4,22 +4,23 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=271">
-    <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=229">
+    <link rel="stylesheet" href="/static/style.css?v=273">
+    <link rel="stylesheet" href="/static/sessions.css?v=229">
+    <link rel="stylesheet" href="/static/jobs.css?v=232">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
     <link rel="stylesheet" href="/static/overview.css?v=22">
     <link rel="stylesheet" href="/static/desktop.css?v=11">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=2">
-    <link rel="stylesheet" href="/static/activity.css?v=3">
+    <link rel="stylesheet" href="/static/activity.css?v=4">
     <link rel="stylesheet" href="/static/help.css?v=2">
     <link rel="stylesheet" href="/static/recipients.css?v=2">
     <script src="/static/desktop.js?v=5"></script>
     <link rel="stylesheet" href="/static/changes.css?v=5">
-    <link rel="stylesheet" href="/static/reviews.css?v=2">
-    <link rel="stylesheet" href="/static/shared.css?v=6">
+    <link rel="stylesheet" href="/static/reviews.css?v=4">
+    <link rel="stylesheet" href="/static/shared.css?v=7">
     <link rel="stylesheet" href="/static/search.css?v=5">
+    <link rel="stylesheet" href="/static/composer.css?v=1">
 </head>
 <body>
     <div id="app">
@@ -166,6 +167,7 @@
             <div class="channel-main">
                 <div id="channel-tabs"></div>
                 <button id="channel-add-btn" class="channel-add" onclick="Shared.addMenu(event)" title="Create or join a channel" aria-label="Create or join a channel" aria-haspopup="menu">+</button>
+                <button type="button" id="session-new-top" onclick="showSessionLauncher()">New session</button>
             </div>
         </div>
 
@@ -177,6 +179,9 @@
             </div>
             <div id="session-end-controls" class="session-end-controls">
                 <button id="session-jump-btn" class="session-jump-btn hidden" onclick="jumpToSessionChannel()">Go to channel</button>
+                <button type="button" id="session-pause-btn" class="session-jump-btn session-control">Pause</button>
+                <button type="button" id="session-ask-btn" class="session-jump-btn session-control" onclick="SessionSetup.control('ask', this)" title="Send this step to the agent once more">Ask again</button>
+                <button type="button" class="session-jump-btn session-control" onclick="SessionSetup.control('skip', this)" title="Go on without this answer">Skip turn</button>
                 <button id="session-end-btn" class="session-end-btn" onclick="toggleEndSessionConfirm(event)">End Session</button>
             </div>
         </div>
@@ -220,10 +225,15 @@
         <div id="content-area">
             <aside id="channel-sidebar" class="hidden">
                 <div class="channel-sidebar-header">
-                    <span>Channels</span>
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="channel-sidebar-list">Channels</button>
                     <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="Create or join a channel" aria-label="Create or join a channel" aria-haspopup="menu">+</button>
                 </div>
                 <div id="channel-sidebar-list"></div>
+                <div class="channel-sidebar-header" id="session-dock">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="session-dock-list">Sessions <span id="session-dock-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" id="session-new" onclick="showSessionLauncher()" title="New session: agents work on one goal step by step" aria-label="New session">+</button>
+                </div>
+                <div id="session-dock-list"></div>
                 <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
             </aside>
             <main id="timeline">
@@ -322,6 +332,8 @@
             <div id="voice-status" role="status" style="font-size:13px;padding:5px 12px" hidden></div>
             <div id="connection-notice" role="status" hidden>Connection lost. Trying to reconnect. Your text is kept.</div>
             <div id="review-card" role="region" aria-label="Change review" hidden></div>
+            <div id="workspace-asks" role="region" aria-label="Requests about your workspaces" hidden></div>
+            <div id="team-asks" role="region" aria-label="Work that overlaps with yours" hidden></div>
             <div id="agent-requests" role="region" aria-label="Requests to use your agents" hidden></div>
             <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
             <div id="composer-tools">
@@ -334,17 +346,13 @@
             <div id="attachment-status" class="attachment-status" role="status"></div>
             <div id="input-row">
                 <span id="sender-label" class="sender-label">user</span>
-                <button id="attach-btn" class="attach-btn" type="button" onclick="pickFiles()" title="Attach files" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.9-2.9l8.5-8.4"/></svg></button>
-                <input type="file" id="attach-file" multiple hidden>
-                <button id="session-launch-btn" onclick="showSessionLauncher()" title="Start a session">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <polygon points="5 3 19 12 5 21 5 3"/>
-                    </svg>
-                </button>
-                <textarea id="input"
-                    placeholder="Type a message... (use @name to mention agents)"
+                <textarea id="input" aria-label="Message"
+                    placeholder="Type a message…"
                     rows="1"
                     autofocus></textarea>
+                <div class="composer-actions">
+                <button id="attach-btn" class="attach-btn" type="button" onclick="pickFiles()" title="Attach files" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.9-2.9l8.5-8.4"/></svg></button>
+                <input type="file" id="attach-file" multiple hidden>
                 <button id="mic" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" oncontextmenu="event.preventDefault();toggleVoice(true)" title="Voice typing · Right-click for private English dictation on the room's computer" aria-label="Voice typing" aria-pressed="false">
                     <svg id="mic-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
@@ -353,6 +361,8 @@
                         <line x1="8" y1="23" x2="16" y2="23"/>
                     </svg>
                 </button>
+                <button type="button" id="format-toggle" aria-label="Formatting" title="Formatting" aria-expanded="false" aria-controls="format-tools">Aa</button>
+                <div id="format-tools" role="group" aria-label="Format message"></div>
                 <button id="recipients-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="recipients-menu">
                     <span class="recipients-text">To: <span id="recipients-names">Everyone</span></span>
                     <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 6.5l3-3 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -367,6 +377,7 @@
                             <path d="M12 6v6.5l4 2"/>
                         </svg>
                     </button>
+                </div>
                 </div>
                 <div id="schedule-popover" class="schedule-popover hidden">
                     <div class="sched-pop-header">
@@ -440,7 +451,7 @@
                 </div>
             </div>
             <div class="input-hint">
-                Enter to send &middot; Shift+Enter for newline &middot; Paste or drop files &middot; Mic for voice &middot; Type / or @ for autocomplete
+                Enter to send &middot; Shift+Enter for newline &middot; Drop files &middot; / commands &middot; @ mentions
             </div>
         </footer>
     </div>
@@ -452,27 +463,32 @@
     <script src="/static/vendor/marked.min.js?v=14.0.0"></script>
     <script src="/static/core.js?v=225"></script>
     <script src="/static/store.js?v=223"></script>
-    <script src="/static/sessions.js?v=229"></script>
+    <script src="/static/card-send.js?v=1"></script>
+    <script src="/static/session-setup.js?v=2"></script>
+    <script src="/static/sessions.js?v=231"></script>
     <script src="/static/attachments.js?v=10"></script>
     <script src="/static/channel-data.js?v=1"></script>
-    <script src="/static/jobs.js?v=233"></script>
-    <script src="/static/channels.js?v=237"></script>
-    <script src="/static/rules-panel.js?v=229"></script>
+    <script src="/static/jobs.js?v=236"></script>
+    <script src="/static/channels.js?v=242"></script>
+    <script src="/static/rules-panel.js?v=232"></script>
     <script src="/static/activity.js?v=3"></script>
     <script src="/static/help.js?v=4"></script>
     <script src="/static/agent-commands.js?v=2"></script>
     <script src="/static/voice.js?v=2"></script>
-    <script src="/static/changes.js?v=8"></script>
-    <script src="/static/tags.js?v=1"></script>
-    <script src="/static/workspaces.js?v=1"></script>
-    <script src="/static/code-colors.js?v=1"></script>
-    <script src="/static/reviews.js?v=2"></script>
+    <script src="/static/changes.js?v=9"></script>
+    <script src="/static/tags.js?v=4"></script>
+    <script src="/static/workspaces.js?v=2"></script>
+    <script src="/static/code-colors.js?v=2"></script>
+    <script src="/static/reviews.js?v=3"></script>
     <script src="/static/review-share.js?v=1"></script>
+    <script src="/static/workspace-use.js?v=1"></script>
+    <script src="/static/team-work.js?v=1"></script>
     <script src="/static/people.js?v=2"></script>
     <script src="/static/shared.js?v=7"></script>
-    <script src="/static/channel-work.js?v=1"></script>
-    <script src="/static/recipients.js?v=2"></script>
-    <script src="/static/chat.js?v=307"></script>
+    <script src="/static/channel-work.js?v=2"></script>
+    <script src="/static/recipients.js?v=3"></script>
+    <script src="/static/chat.js?v=321"></script>
+    <script src="/static/composer.js?v=1"></script>
     <script src="/static/editor-links.js?v=1"></script>
     <script src="/static/search.js?v=6"></script>
     <script src="/static/settings-dialog.js?v=6"></script>

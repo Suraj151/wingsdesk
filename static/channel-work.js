@@ -23,6 +23,7 @@
             // Answers can overtake each other: an older one never replaces a newer.
             if (!(data.version < version.get(channel))) {
                 version.set(channel, data.version);
+                if (activeChannel === channel) window.warnDamagedBoard?.(data.damaged, channel);
                 syncBoard(channel, data.jobs);
                 syncRules(channel, data.rules, data.me, data.can_approve === true);
             }

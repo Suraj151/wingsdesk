@@ -1,6 +1,6 @@
 """Agent trigger — writes to queue files picked up by visible worker terminals."""
 
-import json
+from wingsdesk.agents.trigger_queue import append
 import logging
 from pathlib import Path
 
@@ -61,8 +61,7 @@ class AgentTrigger:
         if job_id is not None:
             entry["job_id"] = job_id
 
-        with open(queue_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
+        append(queue_file, entry)
 
         if self.on_queued:
             self.on_queued(agent_name, channel)
@@ -94,8 +93,7 @@ class AgentTrigger:
         if job_id is not None:
             entry["job_id"] = job_id
 
-        with open(queue_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
+        append(queue_file, entry)
 
         if self.on_queued:
             self.on_queued(agent_name, channel)

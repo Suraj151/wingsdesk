@@ -1,0 +1,62 @@
+{
+  "id": "brainstorm",
+  "name": "Brainstorm",
+  "order": 8,
+  "description": "Collect different ideas, combine them and pick the best.",
+  "goal": "For example: how can new users start faster?",
+  "roles": [
+    "first",
+    "second",
+    "picker"
+  ],
+  "rounds": [
+    0,
+    0
+  ],
+  "options": [
+    {
+      "key": "rounds",
+      "label": "Rounds",
+      "choices": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "key": "limits",
+      "label": "Limits",
+      "placeholder": "For example: no extra cost"
+    }
+  ],
+  "phases": [
+    {
+      "name": "Ideas",
+      "participants": [
+        "first",
+        "second"
+      ],
+      "prompt": "Give up to five ideas, one line each. Different ones, not variations of what was said.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Combine",
+      "participants": [
+        "second"
+      ],
+      "prompt": "Combine ideas that fit together and remove the ones that break the limits.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Pick",
+      "participants": [
+        "picker"
+      ],
+      "prompt": "Pick the best three. For each: why, the effort and the first step.",
+      "turn_order": "sequential",
+      "is_output": true
+    }
+  ],
+  "user_required": false,
+  "gives": "The best three ideas with effort and first step."
+}

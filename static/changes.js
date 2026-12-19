@@ -239,8 +239,8 @@
         if (f.error) { wrap.append(el('p', 'changes-error', f.error)); return; }
         if (f.diff == null) { wrap.append(el('p', 'changes-muted', 'Loading diff…')); return; }
         if (f.binary) { wrap.append(el('p', 'changes-muted', 'Binary file: no text diff.')); return; }
-        const diff = diffLines(f.diff);
-        const pre = el('div', 'changes-lines');
+        const diff = diffLines(f.diff, Code.painter(f.path, f.diff));
+        const pre = el('div', 'changes-lines review-colors');
         const more = el('button', 'changes-more');
         more.type = 'button';
         wrap.append(pre, more);

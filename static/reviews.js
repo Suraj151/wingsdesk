@@ -2,6 +2,7 @@
 // GET /api/reviews?channel= -> {reviews: [{id, title, agent, created, channel}]}, newest first
 // GET /api/reviews/ID -> the same with problem, fix, tests, questions, steps, files, outdated, folder, head
 // GET /api/reviews/ID/file?path= -> {diff, edits, binary, truncated, outdated}. Event: reviews_changed.
+// An explained file (kind "file") has the same shape: the whole file, with one place per explanation. POST the same path to save an edit.
 // Everything an agent wrote is text, never HTML. Files, lines and "not explained" come from Git.
 (function () {
     'use strict';
@@ -67,16 +68,25 @@
         const x = button('×', () => { localStorage.setItem(SEEN, JSON.stringify([first.id, ...closed()].slice(0, 50))); card(); }, 'review-x');
         x.setAttribute('aria-label', 'Hide this review. It stays in the list.');
         x.title = 'Hide';
-        box.append(el('span', 'review-tag', 'Change review'), words);
-        box.append(button('Open review', () => show(first.id), 'review-main'), x);
+        box.append(el('span', 'review-tag', first.kind === 'file' ? 'Explained file' : 'Change review'), words);
+        box.append(button(first.kind === 'file' ? 'Open file' : 'Open review', () => show(first.id), 'review-main'), x);
     }
 
     // --- The window: the changed files, and one whole file with its changes ---
 
     async function show(id) {
-        try { display(await read('/' + encodeURIComponent(id)), {
-            file: (path, signal) => read(`/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}&full=1`, signal),
-            action: ['Share…', () => ReviewShare.choose(open.data, open.dialog)] }); } catch (e) { showToast(e.message, 'error'); }
+        try {
+            const data = await read('/' + encodeURIComponent(id)), from = { file: (path, signal) => read(`/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}&full=1`, signal) };
+            if (data.kind === 'file') from.save = (path, version, text) => save(id, path, version, text);
+            else from.action = ['Share…', () => ReviewShare.choose(open.data, open.dialog)];
+            display(data, from);
+        } catch (e) { showToast(e.message, 'error'); }
+    }
+    async function save(id, path, version, text) {
+        const r = await fetch(`/api/reviews/${encodeURIComponent(id)}/file`, { method: 'POST', headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '', 'Content-Type': 'application/json' }, body: JSON.stringify({ path, version, text }) });
+        const got = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(got.error || 'The file could not be saved.');
+        return got;
     }
 
     /** One window for a review of this computer and for a shared one. `from`: {file(path, signal), action, note, owner, shared}. */
@@ -87,12 +97,15 @@
         const parts = { head: el('div', 'review-head'), details: el('section', 'review-details'), side: el('nav', 'review-side'), main: el('section', 'review-file-view') };
         parts.details.id = 'review-details';
         parts.details.hidden = true;
-        parts.side.setAttribute('aria-label', 'Changed files');
+        parts.side.setAttribute('aria-label', data.kind === 'file' ? 'Explanations and files' : 'Changed files');
         const body = el('div', 'review-body');
         body.append(parts.side, parts.main);
         d.append(parts.head, parts.details, body);
         const mine = open = { data, from, dialog: d, parts, path: null, at: -1, asked: [] };
-        d.addEventListener('close', () => { mine.load?.abort(); mine.watch?.disconnect(); d.remove(); if (open === mine) open = null; });
+        // Escape or × with unsaved words asks once.
+        mine.leave = () => !mine.unsaved?.() || window.confirm('Close without saving your edit?');
+        d.addEventListener('cancel', e => { if (!mine.leave()) e.preventDefault(); });
+        d.addEventListener('close', () => { document.removeEventListener('selectionchange', mine.marked); mine.load?.abort(); mine.watch?.disconnect(); d.remove(); if (open === mine) open = null; });
         document.body.append(d);
         head();
         details();
@@ -113,11 +126,11 @@
         }, 'review-plain');
         more.setAttribute('aria-expanded', 'false');
         more.setAttribute('aria-controls', 'review-details');
-        const x = button('×', () => dialog.close(), 'review-x');
+        const x = button('×', () => { if (open.leave()) dialog.close(); }, 'review-x');
         x.setAttribute('aria-label', 'Close');
         parts.head.append(words);
         const old = parts.warn = el('span', 'review-warn', 'Out of date');
-        old.title = `The code changed after @${data.agent} explained it. Ask for the changes again.`;
+        old.title = `The code changed after @${data.agent} explained it. Ask again for a fresh one.`;
         old.hidden = !data.outdated;
         parts.head.append(old);
         if (from.action && !data.outdated) parts.head.append(button(from.action[0], from.action[1], from.main ? 'review-main' : 'review-plain'));
@@ -137,10 +150,11 @@
             } else box.append(el('p', lines?.length ? '' : 'review-dim', lines?.length ? lines : none));
             parts.details.append(box);
         };
-        if (data.outdated) fact('Out of date', `The code changed after this was written. Ask @${data.agent} to show the changes again.`);
-        fact('Problem', data.problem, 'Not described.');
-        fact('What changed', data.fix, 'Not described.');
-        fact(`Tests, reported by @${data.agent}`, data.tests, 'No tests reported.');
+        const file = data.kind === 'file';
+        if (data.outdated) fact('Out of date', `The code changed after this was written. Ask @${data.agent} ${file ? 'to explain it again' : 'to show the changes again'}.`);
+        if (!file) fact('Problem', data.problem, 'Not described.');
+        fact(file ? 'What it is for' : 'What changed', data.fix, 'Not described.');
+        if (!file) fact(`Tests, reported by @${data.agent}`, data.tests, 'No tests reported.');
         if (data.questions.length) fact('Open questions', data.questions);
         const lost = data.steps.filter(s => s.state !== 'matched');
         if (lost.length) fact('Explanations that no longer fit the code', lost.map(s => `${s.path}: ${s.note} (@${s.agent})`));
@@ -161,12 +175,15 @@
         };
         parts.side.replaceChildren();
         const steps = data.steps.filter(s => s.state === 'matched');
-        if (steps.length) parts.side.append(el('h3', '', 'What was changed'), ...steps.map((s, i) =>
+        if (steps.length) parts.side.append(el('h3', '', data.kind === 'file' ? 'Step by step' : 'What was changed'), ...steps.map((s, i) =>
             item(s === step, () => view(s.path, s), el('span', 'review-num', String(i + 1)), s.title, `${s.path.split('/').pop()} · @${s.agent}`)));
         const base = f => f.path.split('/').pop();
         const twice = f => data.files.some(o => o !== f && base(o) === base(f));
         const kind = f => f.status === 'conflicted' ? 'Conflicting' : f.status === 'deleted' ? 'Deleted' : f.status === 'added' || f.status === 'untracked' ? 'New' : 'Changed';
-        for (const name of ['Conflicting', 'Changed', 'New', 'Deleted']) {
+        if (data.kind === 'file') {
+            parts.side.append(el('h3', '', data.files.length === 1 ? 'File' : `Files (${data.files.length})`), ...data.files.map(f =>
+                item(!step && path === f.path, () => view(f.path), el('span', 'review-num', '#'), base(f), twice(f) ? f.path : '')));
+        } else for (const name of ['Conflicting', 'Changed', 'New', 'Deleted']) {
             const files = data.files.filter(f => kind(f) === name);
             if (!files.length) continue;
             parts.side.append(el('h3', '', `${name} files (${files.length})`));
@@ -186,6 +203,8 @@
 
     /** Opens a file at its first or last change, or at a step, whose explanation is then open. */
     async function view(path, from = 'first') {
+        if (!open.leave()) return;
+        open.unsaved = null;
         const now = open, { parts, data } = now, wanted = from.rows ? from : null;
         Object.assign(now, { path, at: -1, places: [], step: wanted, total: 0, more: () => false });
         now.load?.abort();
@@ -194,7 +213,10 @@
         side();
         const bar = el('div', 'review-file'), count = now.count = el('span', 'review-dim');
         const arrow = (by, sign, name) => { const b = button(sign, () => step(by), 'review-x'); b.title = name; b.setAttribute('aria-label', name); return b; };
-        bar.append(el('strong', '', path), el('span', 'review-key was', 'Before'), el('span', 'review-key now', 'Now'), count, arrow(-1, '↑', 'Previous change'), arrow(1, '↓', 'Next change'));
+        const whole = data.kind === 'file';
+        now.bar = bar;
+        bar.append(el('strong', '', path), ...(whole ? [] : [el('span', 'review-key was', 'Before'), el('span', 'review-key now', 'Now')]), count,
+            ...(whole ? [button('Back', () => step(-1), 'review-plain'), button('Next', () => step(1), 'review-main')] : [arrow(-1, '↑', 'Previous change'), arrow(1, '↓', 'Next change')]));
         const wait = el('p', 'review-empty', 'Opening the file…');
         parts.main.replaceChildren(bar, wait);
         let got;
@@ -205,18 +227,15 @@
         if (got.images?.old || got.images?.new) { wait.replaceWith(pictures(got.images)); return; }
         if (got.binary || !got.diff) { wait.textContent = got.missing ? 'The code of this file was not shared. Its explanations are on the left.' : got.binary ? 'This is not a text file, so there are no lines to show.' : 'This file has no changed lines now.'; return; }
         wait.remove();
+        if (whole) tools(now, got);
         const steps = (got.steps || data.steps).filter(s => s.path === path && s.state === 'matched');
         const places = new Map(got.edits.map((e, i) => [e.row, { ...e, i, notes: steps.filter(s => s.rows.includes(e.row)) }]));
-        const box = el('div', 'changes-lines review-lines');
-        // The old and the new file each have their own open comments and texts.
-        const older = Code.reader(path), newer = Code.reader(path);
+        const box = el('div', 'changes-lines review-lines' + (whole ? ' whole' : ''));
+        const paint = Code.painter(path, got.diff);
         const diff = Changes.diffLines(got.diff, (row, n) => {
             row.dataset.row = n;
-            const cell = row.lastChild, line = cell.textContent, code = line.slice(1);
-            if (row.classList.contains('hunk') || row.classList.contains('meta')) return;
-            const removed = row.classList.contains('del'), colored = removed ? older(code) : newer(code);
-            if (row.classList.contains('ctx')) older(code);
-            cell.replaceChildren(el('span', 'review-sign', line[0] || ' '), ...colored.map(([cls, s]) => cls ? el('span', cls, s) : document.createTextNode(s)));
+            if (!paint(row)) return;
+            if (whole && wanted && n > wanted.start && n <= wanted.end + 1) row.classList.add('told');
             const place = places.get(n);
             if (place) { now.places[place.i] = labels(place, row); row.before(now.places[place.i]); }
         });
@@ -229,7 +248,7 @@
         now.total = got.edits.length;
         add();
         if (diff.left) now.watch.observe(more);
-        count.textContent = many(now.total, 'change', 'changes');
+        count.textContent = whole ? now.total ? many(now.total, 'explanation', 'explanations') : 'No explanation fits this version' : many(now.total, 'change', 'changes');
         if (!now.total) return;
         const same = s => wanted && s.title === wanted.title && s.note === wanted.note && s.agent === wanted.agent;
         const all = [...places.values()], found = wanted ? all.findIndex(p => p.notes.some(same)) : -1;
@@ -256,11 +275,17 @@
         open.places[open.at]?.classList.remove('active');
         open.at = i;
         place.classList.add('active');
-        open.count.textContent = `Change ${i + 1} of ${open.total}`;
+        const told = open.data.steps.filter(s => s.state === 'matched');
+        open.count.textContent = open.data.kind === 'file' ? open.step ? `${told.indexOf(open.step) + 1} of ${told.length}` : many(told.length, 'explanation', 'explanations') : `Change ${i + 1} of ${open.total}`;
         place.scrollIntoView({ block: 'center' });
     }
     /** To the next change, also when it is in the next file. */
     function step(by) {
+        if (open.data.kind === 'file') {  // in the order in which the agent tells it
+            const told = open.data.steps.filter(s => s.state === 'matched'), at = told.indexOf(open.step);
+            if (told.length) { const s = told[(at + by + told.length) % told.length]; view(s.path, s); }
+            return;
+        }
         const to = open.at + by;
         if (to >= 0 && to < open.total) return goTo(to);
         const files = open.data.files, next = files[(files.findIndex(f => f.path === open.path) + by + files.length) % files.length];
@@ -285,7 +310,7 @@
             line.append(b);
             bodies.append(body);
         };
-        for (const s of place.notes) open1('What changed?', box => {
+        for (const s of place.notes) open1(open.data.kind === 'file' ? s.title : 'What changed?', box => {
             box.append(el('strong', '', s.title), el('p', '', s.note), el('span', 'review-dim', `Explained by @${s.agent}`));
             question(box, s.agent, 'Ask more about this', row, place);
         });
@@ -307,7 +332,7 @@
         field.setAttribute('aria-label', text);
         send.type = 'submit';
         form.append(field, send, problem);
-        const { data, path, asked, from } = open, channel = activeChannel;
+        const { data, path, asked, from } = open, channel = activeChannel, whole = data.kind === 'file';
         // Code goes into a channel with other people only from a review that was shared there.
         const quote = from.shared || !(window.Shared?.is(channel) || window.Shared?.host(channel));
         form.onsubmit = async e => {
@@ -315,8 +340,8 @@
             const words = field.value.trim() || (place.notes.length ? '' : text);
             if (!words) return field.focus();
             const lines = [];
-            for (let r = quote ? row : null; r && lines.length < place.added + place.removed && lines.length < 12; r = r.nextElementSibling) lines.push(r.lastChild.textContent);
-            const full = `@${whom} ${words}\n\nAbout \`${path}\`, line ${place.new || place.old}, in the review “${data.title}”${lines.length ? `:\n\`\`\`diff\n${lines.join('\n').slice(0, 1200)}\n\`\`\`` : '.'}`;
+            for (let r = quote && !whole ? row : null; r && lines.length < place.added + place.removed && lines.length < 12; r = r.nextElementSibling) lines.push(r.lastChild.textContent);
+            const full = `@${whom} ${words}\n\nAbout \`${path}\`, ${place.added > 1 && whole ? `lines ${place.new}–${place.new + place.added - 1}` : `line ${place.new || place.old}`}, in ${whole ? 'the explained file' : 'the review'} “${data.title}”${lines.length ? `:\n\`\`\`diff\n${lines.join('\n').slice(0, 1200)}\n\`\`\`` : '.'}`;
             const question = { full, thread: null, id: null };
             asked.push(question);
             problem.textContent = '';
@@ -330,6 +355,105 @@
         };
         box.append(form);
     }
+    // --- An explained file: ask about marked lines, and a small edit ---
+
+    function tools(now, got) {
+        const { bar, parts } = now;
+        const ask = button('Ask about these lines', () => {
+            const [from, to] = now.lines, box = el('div', 'review-note review-asked');
+            parts.main.querySelector('.review-asked')?.remove();
+            box.append(el('strong', '', from === to ? `Line ${from}` : `Lines ${from} to ${to}`));
+            question(box, now.data.agent, 'What does this do, and why?', null, { new: from, added: to - from + 1, removed: 0, notes: [] });
+            now.last.after(box);
+            ask.hidden = true;
+            getSelection().removeAllRanges();
+            box.querySelector('input')?.focus();
+            box.scrollIntoView({ block: 'nearest' });
+        }, 'review-plain review-ask-lines');
+        ask.hidden = true;
+        document.removeEventListener('selectionchange', now.marked);
+        now.marked = () => {
+            const range = getSelection().rangeCount ? getSelection().getRangeAt(0) : null;
+            const row = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.review-lines .changes-line.ctx');
+            const a = range && !range.collapsed && row(range.startContainer), b = a && (row(range.endContainer) || a);
+            if (!a || !parts.main.contains(a)) { if (!ask.matches(':focus, :active')) ask.hidden = true; return; }
+            // A selection that ends at the very start of a line doesn't mean that line.
+            const numbers = [a, b].map(r => Number(r.dataset.row) - 1);
+            const ends = b !== a && range.endOffset === 0 && numbers[1] > numbers[0];
+            now.lines = [numbers[0], Math.max(numbers[0], numbers[1] - (ends ? 1 : 0))];
+            now.last = b;
+            ask.textContent = now.lines[0] === now.lines[1] ? `Ask about line ${now.lines[0]}` : `Ask about lines ${now.lines[0]} to ${now.lines[1]}`;
+            ask.hidden = false;
+        };
+        document.addEventListener('selectionchange', now.marked);
+        ask.onmousedown = e => e.preventDefault();  // keeps the lines marked
+        bar.append(ask);
+        if (now.from.save) bar.append(button('Edit', () => editor(now, got), 'review-plain review-edit'));
+    }
+
+    /** The text of the file in one field. First the owner sees what changes, then saves. */
+    function editor(now, got) {
+        const { parts, path } = now, old = got.diff.split('\n').slice(1, -1).map(l => l.slice(1).replace(/\r$/, ''));
+        const before = old.join('\n') + (got.ended ? '\n' : ''), field = el('textarea', 'review-editor'), problem = el('p', 'review-warn-text');
+        const bar = el('div', 'review-file'), seen = el('div', 'changes-lines review-lines review-preview');
+        const at = now.places[now.at]?.nextElementSibling?.dataset.row - 1 || 1;
+        field.value = before;
+        field.spellcheck = false;
+        field.wrap = 'off';
+        field.setAttribute('aria-label', `Text of ${path}`);
+        now.watch?.disconnect();
+        now.more = () => false;
+        now.unsaved = () => field.value !== before;
+        seen.hidden = true;
+        problem.setAttribute('role', 'alert');
+        const back = () => { now.unsaved = null; view(path, now.step || 'first'); };
+        const cancel = button('Cancel', () => { if (now.leave()) back(); }, 'review-plain');
+        const look = button('See my change', () => {
+            problem.textContent = '';
+            if (seen.hidden && !now.unsaved()) { problem.textContent = 'Nothing is changed yet.'; return field.focus(); }
+            seen.hidden = !seen.hidden;
+            field.hidden = !seen.hidden;
+            send.hidden = seen.hidden;
+            look.textContent = seen.hidden ? 'See my change' : 'Keep editing';
+            look.className = seen.hidden ? 'review-main' : 'review-plain';
+            if (seen.hidden) return field.focus();
+            const text = difference(old, field.value.replace(/\n$/, '').split('\n')), diff = Changes.diffLines(text, Code.painter(path, text));
+            seen.replaceChildren(diff.next(Infinity));
+            send.focus();
+        }, 'review-main');
+        const send = button('Save', async () => {
+            send.disabled = look.disabled = true;
+            problem.textContent = '';
+            try {
+                const done = await now.from.save(path, got.version, field.value);
+                if (open !== now) return;
+                now.unsaved = null;
+                const fresh = await read('/' + encodeURIComponent(now.data.id));
+                if (open !== now) return;
+                Object.assign(now.data, { steps: fresh.steps, files: fresh.files, outdated: fresh.outdated });
+                await view(path);
+                showToast(`Saved ${path}: ${many(done.added, 'line', 'lines')} added, ${done.removed} removed.`);
+            } catch (e) { problem.textContent = e.message; }
+            finally { send.disabled = look.disabled = false; }
+        }, 'review-main review-save');
+        send.hidden = true;
+        bar.append(el('strong', '', path), cancel, look, send);
+        parts.main.replaceChildren(bar, problem, field, seen);
+        field.focus();
+        const start = old.slice(0, at - 1).join('\n').length + (at > 1 ? 1 : 0);
+        field.setSelectionRange(start, start);
+        field.scrollTop = Math.max(0, (at - 6) * parseFloat(getComputedStyle(field).lineHeight));
+    }
+    /** What was edited, as one block with three lines around it. */
+    function difference(a, b) {
+        let top = 0, tail = 0;
+        while (top < Math.min(a.length, b.length) && a[top] === b[top]) top++;
+        while (tail < Math.min(a.length, b.length) - top && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+        const from = Math.max(0, top - 3), after = a.slice(a.length - tail, a.length - tail + 3);
+        return [`@@ -${from + 1} +${from + 1} @@`, ...a.slice(from, top).map(l => ' ' + l), ...a.slice(top, a.length - tail).map(l => '-' + l),
+            ...b.slice(top, b.length - tail).map(l => '+' + l), ...after.map(l => ' ' + l)].join('\n') + '\n';
+    }
+
     /** How this agent is called in this channel. */
     function tag(agent) {
         const { owner } = open.from;

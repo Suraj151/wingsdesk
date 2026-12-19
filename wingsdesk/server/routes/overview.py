@@ -83,9 +83,43 @@ async def review_detail(request: Request, key: str):
     return await _review_response(request, key)
 
 
+@routes.post("/api/reviews/{key}/file")
+async def review_save(request: Request, key: str):
+    """The owner's small edit in an explained file."""
+    from wingsdesk.server import changes, explain, reviews
+    if not _overview_local(request):
+        return Response(status_code=403)
+    try:
+        body = await request.json()
+        result = await asyncio.to_thread(explain.save, state.config, key, body.get("path"), body.get("version"), body.get("text"))
+    except changes.ChangesError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status)
+    except (ValueError, AttributeError):
+        return JSONResponse({"error": "Invalid request"}, status_code=422)
+    except (OSError, RuntimeError, reviews.sqlite3.Error):
+        return JSONResponse({"error": "The file could not be saved. Nothing was changed."}, status_code=503)
+    if result["added"] or result["removed"]:
+        # Everybody in a shared channel reads the grey line: the file's name stays here.
+        shared = state.sharing and result["channel"] in state.sharing.rooms
+        if not shared and result["channel"] in state.room_settings.get("channels", []):
+            who = state.room_settings.get("username", "user")
+            state.store.add("system", f"{who} edited {body['path']} in {result['workspace']}: {result['added']} lines added, {result['removed']} removed.",
+                            msg_type="system", channel=result["channel"])
+    return JSONResponse(result)
+
+
 @routes.get("/api/reviews/{key}/file")
 async def review_file(request: Request, key: str, path: str, full: bool = False):
     return await _review_response(request, key, path, full=full)
+
+
+@routes.get("/api/tags", dependencies=[Depends(guard)])
+async def tags(channel: str, q: str):
+    """Files, commits, reviews and session results for the # list."""
+    from wingsdesk.server import refs
+    if state.sharing and channel in state.sharing.rooms:  # the host's database belongs to this thread
+        return {"tags": refs.search(channel, q[:80])}
+    return {"tags": await asyncio.to_thread(refs.search, channel, q[:80]) if q else []}
 
 
 @routes.get("/api/workspaces", dependencies=[Depends(guard)])

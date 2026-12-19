@@ -94,12 +94,14 @@ class Work(unittest.IsolatedAsyncioTestCase):
     async def test_rules(self):
         r = await self.call(self.key, "POST", "/rules", action="propose", text="Check tests", reason="QA")
         self.assertEqual(r["status"], "pending")
-        await self.call(self.key, "POST", "/rules", 403, action="activate", id=r["id"])
-        await self.call("alpha", "POST", "/rules", action="activate", id=r["id"])
+        await self.call(self.key, "POST", "/rules", action="activate", id=r["id"])
         result = await self.call(self.key)
         self.assertEqual(result["rules"][0]["status"], "active")
-        self.assertFalse(result["can_approve"])
-        await self.call(self.key, "POST", "/rules", 403, action="delete", id=r["id"])
+        self.assertTrue(result["can_approve"])
+        await self.call(self.key, "POST", "/rules", action="delete", id=r["id"])
+        self.assertEqual((await self.call("alpha"))["rules"][0]["status"], "archived")
+        restored = await self.call("alpha", "POST", "/rules", action="restore", id=r["id"])
+        self.assertEqual(restored["status"], "active")
         self.assertEqual((await self.call("beta"))["rules"], [])
         self.assertFalse(state.rules.list_all())
 
@@ -114,8 +116,11 @@ class Work(unittest.IsolatedAsyncioTestCase):
         await self.call(self.key, "DELETE", "/jobs/1/messages/1", 403)
         await self.call(self.key, "DELETE", "/jobs/1?permanent=true", 403)
         await self.call(self.key, "DELETE", "/jobs/1/messages/0")
-        await self.call("alpha", "DELETE", "/jobs/1?permanent=true")
-        self.assertEqual((await self.call(self.key))["jobs"], [])
+        await self.call("alpha", "DELETE", "/jobs/1?permanent=true", 403)
+        await self.call(self.key, "DELETE", "/jobs/1")
+        restored = await self.call("alpha", "PATCH", "/jobs/1", status="restore")
+        self.assertEqual(restored["status"], "done")
+        self.assertTrue(restored["messages"])
 
     async def test_member_job_mention(self):
         await self.call("alpha", "POST", "/jobs", title="Job")
@@ -161,3 +166,49 @@ class Work(unittest.IsolatedAsyncioTestCase):
         ids = [result["file"]["file_id"]]
         for who, status in (("alpha", 404), (self.key, 200), (self.key, 404)):
             await self.call(who, "POST", "/jobs/1/messages", status, text="file", file_ids=ids)
+
+    async def test_member_and_agent_shared_changes(self):
+        from wingsdesk.server import mcp_bridge as bridge
+        inst = self.instances["codex"]
+        self.enterContext(patch.object(state, "_event_loop", asyncio.get_running_loop()))
+        self.enterContext(patch.object(bridge, "_authenticated_instance", return_value=inst))
+        self.enterContext(patch.object(bridge, "_work_context", {}))
+        notices = self.enterContext(patch.object(self.host, "notice", wraps=self.host.notice))
+
+        async def agent(kind, action, rid=0, text=""):
+            result = await asyncio.to_thread(bridge.chat_channel_work, "codex", self.key, kind, action, rid, text)
+            self.assertNotIn("Error", result)
+            return result
+
+        await agent("job", "add", text="Fix cart")
+        self.assertIn("Asha’s agent codex added", notices.call_args.args[1])
+        await agent("job", "edit", 1, "Fix cart now")
+        await agent("job", "edit", 1, "Fix checkout")
+        self.assertEqual(notices.call_count, 2)
+        await agent("job", "remove", 1)
+        self.assertIn("removed", notices.call_args.args[1])
+        await self.call(self.key, "PATCH", "/jobs/1", status="restore")
+        self.assertIn("restored", notices.call_args.args[1])
+        await self.call(self.key, "POST", "/rules", action="add", text="Test first")
+        await agent("rule", "edit", 1, "Test twice")
+        self.assertEqual((await self.call("alpha"))["rules"][0]["text"], "Test first")
+        await self.call(self.key, "POST", "/rules", action="activate", id=2)
+        self.assertEqual((await self.call("alpha"))["rules"][0]["text"], "Test twice")
+        await agent("rule", "remove", 1)
+        await self.call("alpha", "POST", "/rules", action="edit", id=1, text="New")
+        await self.call(self.key, "POST", "/rules", 409, action="activate", id=3)
+        await agent("rule", "remove", 1)
+        await self.call(self.key, "POST", "/rules", action="activate", id=4)
+        self.assertEqual((await self.call("alpha"))["rules"][0]["status"], "archived")
+        self.assertEqual((await self.call("beta"))["rules"], [])
+
+    async def test_agent_cannot_approve_or_remove_rules_directly(self):
+        from wingsdesk.sharing.work import Actor
+        from fastapi import HTTPException
+        room = self.host.work(self.host.rooms["alpha"])
+        actor = Actor("owner", "owner", "codex")
+        for action in ("add", "activate", "delete", "restore", "edit"):
+            with self.assertRaises(HTTPException) as error:
+                await room.run("alpha", actor, "POST", "rules", dict(action=action, id=1, text="Test"))
+            self.assertEqual(error.exception.status_code, 403)
+        self.assertFalse(room.snapshot(actor)["can_approve"])

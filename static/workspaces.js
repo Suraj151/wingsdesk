@@ -25,7 +25,7 @@
     async function show(problem = '') {
         const box = $('workspace-list'), mine = channel = activeChannel;
         let workspaces = [];
-        try { ({ workspaces } = await ask('GET')); } catch (e) { problem ||= e.message; }
+        try { [{ workspaces }] = await Promise.all([ask('GET'), window.WorkspaceUse?.load(), window.TeamWork?.load()]); } catch (e) { problem ||= e.message; }
         if (mine !== activeChannel) return;
         const run = async act => {
             let wrong = '';
@@ -43,7 +43,9 @@
             if (w.linked) row.append(button('View changes', () => view(id, w.name)));
             if (native) row.append(button(w.linked ? 'Change folder…' : 'Choose folder…', () => run(() => native(w.link_id)), w.linked ? 'review-plain' : 'review-main'));
             if (w.linked) row.append(button('Unlink', () => run(async () => { await ask('DELETE', `/${encodeURIComponent(id)}/link`); if (id === chosen) { chosen = null; Changes.workspace(null); } })));
-            return row;
+            const all = el('div');
+            all.append(row, ...(window.WorkspaceUse?.rows(id) || []), ...(window.TeamWork?.rows(w) || []));
+            return all;
         });
         const form = el('form', 'review-ask'), name = el('input'), add = button('Add', null), wrong = el('p', 'review-warn-text', problem);
         name.maxLength = 60;
@@ -77,6 +79,8 @@
     }
     /** Another channel has its own workspaces. */
     function switched() {
+        window.WorkspaceUse?.load();
+        window.TeamWork?.load();
         if ($('changes-panel').classList.contains('hidden') || channel === activeChannel) return;
         if (chosen) { chosen = null; Changes.workspace(null); }
         show();

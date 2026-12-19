@@ -12,6 +12,29 @@ A change review connects an agent’s explanation to the lines changed in a Git 
 
 ![A change to the calculation of an order total, with its explanation open](../images/review-example.png)
 
+## Understand a file that nobody changed
+
+Ask for the part you want to understand, for example `@claude explain how a payment is tried again in #retry-py`. Type `#` and a few letters to pick the file.
+
+1. Click **Open file** above the message box. The whole file opens, with the agent’s explanations at their lines.
+2. Choose **Next** to follow the code in the order in which it runs. The lines being explained stand out.
+3. Mark any lines with the mouse and choose **Ask about these lines**. Your question goes to the agent as a message in the channel, with the line numbers.
+
+![A whole file with its explanations, opened at the first step](../images/explain-file.png)
+
+### Make a small edit
+
+Choose **Edit**, change the text and choose **See my change**. You see only what differs. **Save** writes the file. Nothing is committed or pushed, and a grey line in the channel says what was edited. In a shared channel there is no such line, because it would show the file’s name to everyone.
+
+![Only the edited lines, before they are saved](../images/explain-edit.png)
+
+- If the file changed in the meantime, nothing is overwritten and your text stays in the window.
+- Explanations below your edit move along. The explanation of a line you edited goes away, because it may no longer be true.
+- Files over 512 KB, files that are not UTF-8 text, ignored files and names that look like keys can’t be opened here.
+- For a teammate’s file, use [their workspace](workspace-access.md). Your edit follows the access they gave you.
+
+Colours follow the file’s ending. Without one, the type is found from the first lines. Only the look changes, never the file.
+
 ## Limits and details
 
 ### Share a snapshot

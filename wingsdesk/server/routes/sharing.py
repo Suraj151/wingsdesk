@@ -72,8 +72,14 @@ def current(*, create=False):
                 else:
                     loop.call_soon_threadsafe(host.removed, ids)
         state.store.on_delete(removed)
-        host.work_changed=lambda channel,version: asyncio.create_task(_broadcast(json.dumps(
-            dict(type="channel_work",channel=channel,version=version))))
+        def work_changed(channel, version):
+            asyncio.create_task(_broadcast(json.dumps(dict(type="channel_work", channel=channel, version=version))))
+        host.work_changed = work_changed
+        from wingsdesk.server.routes import workspace_use
+        host.policy.served = workspace_use.served
+        host.letter_came = workspace_use.letters
+        from wingsdesk.server.routes import team_work
+        host.team_changed = team_work.changed
         state.sharing = host
     return state.sharing
 

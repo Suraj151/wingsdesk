@@ -135,7 +135,7 @@ def export(config, instances, key, paths):
     return raw
 
 
-async def on_server(operation, *args):
+async def on_server(operation, *args, seconds=20):
     """MCP runs on its own loop. The host database and guest connection belong to the app."""
     from . import state
     loop = state._event_loop
@@ -144,7 +144,7 @@ async def on_server(operation, *args):
     if loop is asyncio.get_running_loop():
         return await operation(*args)
     future = asyncio.run_coroutine_threadsafe(operation(*args), loop)
-    return await asyncio.wait_for(asyncio.wrap_future(future), 20)
+    return await asyncio.wait_for(asyncio.wrap_future(future), seconds)
 
 
 async def access(inst, channel, scope):

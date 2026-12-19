@@ -1,0 +1,65 @@
+{
+  "id": "bug-hunt",
+  "name": "Bug Hunt",
+  "order": 5,
+  "description": "Reproduce a bug, find its cause, fix it and check the fix.",
+  "goal": "For example: the app closes when two files are opened",
+  "roles": [
+    "finder",
+    "fixer",
+    "checker"
+  ],
+  "options": [
+    {
+      "key": "steps",
+      "label": "How to see it",
+      "placeholder": "What you did, what happened, what you expected"
+    },
+    {
+      "key": "focus",
+      "label": "Changes",
+      "choices": [
+        "Only propose a fix",
+        "Change the files, no commit"
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "Reproduce",
+      "participants": [
+        "finder"
+      ],
+      "prompt": "Show the bug with the shortest steps or a failing test. If you can't reproduce it, say what you tried.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Cause",
+      "participants": [
+        "finder",
+        "checker"
+      ],
+      "prompt": "Name the cause with file and line and how you know. The second one tests this explanation and looks for another cause.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Fix",
+      "participants": [
+        "fixer"
+      ],
+      "prompt": "Make or propose the smallest fix for the cause. Respect CHANGES. Never commit or push.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Check",
+      "participants": [
+        "checker"
+      ],
+      "prompt": "Check the fix with the steps of the first phase and what it could break. Say what was run, what it showed and what is open.",
+      "turn_order": "sequential",
+      "is_output": true
+    }
+  ],
+  "user_required": false,
+  "gives": "The cause of a bug, the fix and proof that it works."
+}

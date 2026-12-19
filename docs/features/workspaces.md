@@ -25,7 +25,7 @@ A selected reference carries an ID. An exact workspace name also works. If sever
 
 ## Troubleshooting
 
-- **No folder on this computer yet.** Link your local copy. Another member’s folder choice never sets yours.
+- **No folder on this computer yet.** Link your local copy. Another member’s folder choice never sets yours. To work in their copy, [ask for access](workspace-access.md).
 - **No changes.** Verify the chosen folder is inside the intended working tree. Check whether the changes were already committed.
 - **Wrong project.** Use **Change folder…** and request a fresh review. Old reviews are tied to their original folder.
 

@@ -18,6 +18,7 @@ class AgentPolicy:
         self.host = host
         self.instances = instances
         self.changed = changed
+        self.served = lambda name: None  # told when an agent works for a guest
         self.pending = {}
         host.db.execute("""CREATE TABLE IF NOT EXISTS agent_access(
             member TEXT REFERENCES members(id) ON DELETE CASCADE,
@@ -164,6 +165,7 @@ class AgentPolicy:
         # Only a fresh owner instruction clears it for this channel and agent.
         if member:
             self.working[key] = room
+            self.served(target)
         else:
             self.working.pop(key, None)
         with self.host.db:

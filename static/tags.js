@@ -1,8 +1,8 @@
-// # tags: workspaces, jobs, rules and channels in one list beside the message box.
+// # tags: workspaces, files, commits, reviews, session results, jobs, rules and channels in one list beside the message box.
 // Only an entry the person picks becomes a tag (type, id and name travel with the message). Typed text stays text.
 (function () {
     'use strict';
-    const KINDS = { workspace: 'Workspace', job: 'Job', rule: 'Rule', channel: 'Channel' };
+    const KINDS = { workspace: 'Workspace', file: 'File', commit: 'Commit', review: 'Review', result: 'Result', job: 'Job', rule: 'Rule', channel: 'Channel' };
     const MOST = 8;  // per kind
     let workspaces = [], loaded = null;
     let shown = [], at = -1, start = -1, closedAt = -1;  // closedAt: Escape keeps the list closed for that word
@@ -16,29 +16,57 @@
         return e;
     };
     /** A short name without spaces, to stand in the text. */
+    const base = path => path.split('/').pop();
     const word = name => name.trim().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '').replace(/^[-\d]+(?=\p{L})/u, '').slice(0, 40).replace(/-+$/, '');
 
+    let turns = 0;
     async function load(channel = activeChannel) {
+        const turn = ++turns;  // an older answer must not replace a newer one
         loaded = channel;
         let found = [];
         try {
             const r = await fetch('/api/workspaces?channel=' + encodeURIComponent(channel), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
             if (r.ok) found = (await r.json()).workspaces;
         } catch { /* the other kinds still work */ }
-        if (loaded !== channel) return;
+        if (turn !== turns) return;
         workspaces = found;
-        if (shown.length) update();
+        update();  // a # typed before the list arrived opens it now
+    }
+
+    // Files, commits, reviews and results are looked up on the server while the person types.
+    let more = [], moreFor = '', timer = 0, lookup = 0;
+    function look(q) {
+        const want = activeChannel + '\n' + q;
+        if (want === moreFor) return;
+        const ticket = ++lookup;
+        if (!moreFor.startsWith(activeChannel + '\n')) more = [];
+        moreFor = want;
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+            const channel = activeChannel;
+            let found = [];
+            try {
+                if (window.Shared?.is(channel)) found = window.TeamWork?.commits(q) || [];
+                else {
+                    const r = await fetch(`/api/tags?channel=${encodeURIComponent(channel)}&q=${encodeURIComponent(q)}`, { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
+                    if (r.ok) found = (await r.json()).tags;
+                }
+            } catch { /* the other kinds still work */ }
+            if (ticket !== lookup) return;
+            more = found;
+            update();
+        }, 120);
     }
 
     function all() {
         const shared = window.Shared?.is(activeChannel) || window.Shared?.host();
-        const list = workspaces.map(w => ({ type: 'workspace', id: String(w.id), name: w.name }));
+        const list = [...workspaces.map(w => ({ type: 'workspace', id: String(w.id), name: w.name })), ...more];
         if (!shared) {  // another member's app has its own jobs, rules and channels
             for (const j of window.tagJobs?.() || []) list.push({ type: 'job', id: String(j.id), name: j.title });
             for (const r of window.tagRules?.() || []) list.push({ type: 'rule', id: String(r.id), name: r.text });
             for (const c of (window.channelList || []).filter(c => !window.Shared?.is(c))) list.push({ type: 'channel', id: c, name: c });
         }
-        return list.map(t => ({ ...t, label: word(t.type === 'rule' ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) })).filter(t => t.label);
+        return list.map(t => ({ ...t, label: word(t.type === 'file' ? base(t.name).replace(/\./g, '-') : ['rule', 'commit', 'result', 'review'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) })).filter(t => t.label);
     }
 
     function hide() {
@@ -52,11 +80,20 @@
     function update() {
         const input = $('input'), before = input.value.slice(0, input.selectionStart);
         const m = /(?:^|[\s(])#(\p{L}[\p{L}\p{N}_-]*)$/u.exec(before);
-        if (!m || document.activeElement !== input) { if (!m) closedAt = -1; return hide(); }
+        if (!m) {
+            closedAt = -1;
+            clearTimeout(timer);
+            ++lookup;
+            moreFor = '';
+            more = [];
+            return hide();
+        }
+        if (document.activeElement !== input) return hide();
         const from = before.length - m[1].length - 1;
         if (closedAt === from) return hide();
         closedAt = -1;
         if (loaded !== activeChannel) load();
+        look(m[1]);
         const q = m[1].toLowerCase(), hit = t => t.label.toLowerCase().includes(q) || t.name.toLowerCase().includes(q);
         const first = t => t.label.toLowerCase().startsWith(q) ? 0 : 1;
         const found = all().filter(hit), old = shown[at];
@@ -133,7 +170,7 @@
                 const b = el('button', 'msg-tag');
                 b.type = 'button';
                 b.title = `${KINDS[r.type]}: ${r.name}`;
-                b.append(el('span', 'tag-kind', KINDS[r.type]), p.slice(1));
+                b.append(el('span', 'tag-kind', KINDS[r.type]), r.type === 'file' ? base(r.name) : p.slice(1));
                 b.onclick = () => open(r);
                 frag.append(b);
             }
@@ -150,7 +187,10 @@
             return openJobConversation(Number(r.id));
         }
         if (r.type === 'rule') { if ($('rules-panel').classList.contains('hidden')) toggleRulesPanel(); return; }
-        window.Workspaces?.open(r.id);
+        if (r.type === 'review') return window.Reviews?.show(r.id);
+        if (r.type === 'result') return window.scrollToMessage(Number(r.id));
+        if (r.type === 'commit') return window.TeamWork?.open(r.id);
+        window.Workspaces?.open(r.type === 'file' ? r.id.split(':')[0] : r.id);
     }
 
     window.Tags = { update, key, refs, clear, hide, restore, decorate, load };

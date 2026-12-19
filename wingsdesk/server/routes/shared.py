@@ -18,6 +18,12 @@ from wingsdesk.sharing.guest import Guest, SharedError, is_picture
 
 
 async def _send(event):
+    if event.get("type") == "letters":  # for this app, not for its pages
+        from wingsdesk.server.routes import workspace_use
+        return workspace_use.letters(event["channel"])
+    if event.get("type") == "team_work":
+        from wingsdesk.server.routes import team_work
+        return team_work.changed(event["channel"])
     await _broadcast(json.dumps(event))
 
 
@@ -44,6 +50,8 @@ async def _guest():
         guest = Guest(_data(), _send, picture=_own_picture)
         guest.local = MemberAgents(guest,lambda: state.registry.get_all() if state.registry else {},
                                    lambda *a,**kw: state.agents.trigger(*a,**kw))
+        from wingsdesk.server.routes import workspace_use
+        guest.local.served = workspace_use.served
     opened = guest
     await opened.open()
     return opened

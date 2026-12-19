@@ -64,7 +64,6 @@ function setupRulesGrip() {
         const newWidth = Math.min(Math.max(startWidth + delta, 220), window.innerWidth * 0.5);
         panel.style.setProperty('--panel-w', newWidth + 'px');
         panel.style.width = newWidth + 'px';
-        panel.style.minWidth = newWidth + 'px';
     });
 
     document.addEventListener('mouseup', () => {
@@ -120,7 +119,7 @@ function syncRules(channel, list, me, mayApprove) {
 function showRules(channel, shared) {
     const next = shared ? RuleBook.of(channel) : localRules;
     document.getElementById('rules-title').textContent = shared ? `Rules in #${window.Shared.label(channel)}` : 'Rules';
-    if (next !== ruleBook) document.querySelector('#rules-list .job-create-form')?.remove();
+    if (next !== ruleBook) document.querySelectorAll('#rules-list :is(.job-create-form, .rule-edit-area)').forEach(e => e.remove());
     ruleBook = next;
     renderRulesPanel();
     updateRulesBadge();
@@ -173,7 +172,7 @@ function updateRuleControls(activeCount) {
     btn.disabled = !activeCount || !!btn.dataset.busy;
     btn.hidden = !ruleBook.mayApprove;
     if (ruleBook.channel) {
-        guide.textContent = `All agents in this channel follow its active rules. Each person’s own rules come first. ${ruleBook.mayApprove ? 'You approve' : `${window.Shared.host(ruleBook.channel)} approves`} new rules.`;
+        guide.textContent = `All agents in this channel follow its active rules. Each person’s own rules come first. ${ruleBook.mayApprove ? 'Any member can approve' : `${window.Shared.host(ruleBook.channel)} approves`} new rules.`;
         return;
     }
     guide.textContent = activeCount
@@ -219,6 +218,18 @@ function renderRulesPanel() {
         }
         savedForm = activeForm.parentNode.removeChild(activeForm);
     }
+    // The same for rules being edited, until they are saved or somebody deletes them
+    const focused = document.activeElement;
+    const edits = [...list.querySelectorAll('.rule-edit-area')].map(area => [area.closest('.rule-card').dataset.id, area]);
+    const keepEdits = () => {
+        for (const [id, area] of edits) {
+            const card = list.querySelector(`.rule-card[data-id="${id}"]`);
+            if (!card) continue;
+            card.classList.add('editing');
+            card.appendChild(area);
+            if (area.contains(focused)) focused.focus();
+        }
+    };
     list.innerHTML = '';
 
     const normalize = (s) => s === 'proposed' ? 'draft' : (s === 'approved' ? 'active' : (s || 'draft'));
@@ -323,8 +334,8 @@ function renderRulesPanel() {
             const card = document.createElement('div');
             card.className = 'rule-card';
             card.dataset.id = d.id;
-            card.draggable = mayApprove;
-            if (mayApprove) card.onclick = () => editRule(d.id);
+            card.draggable = mayApprove && !(ruleBook.channel && (d.change || d.status === 'archived'));
+            if (card.draggable) card.onclick = () => editRule(d.id);
 
             card.addEventListener('dragstart', (e) => {
                 _draggedRuleId = d.id;
@@ -342,7 +353,7 @@ function renderRulesPanel() {
                 <div class="rule-card-header">
                     <span class="rule-grip" title="Drag to a section heading" aria-hidden="true">⠿</span>
                     <span class="rule-status-dot ${displayStatus}"></span>
-                    <div class="rule-text">${window.escapeHtml(d.text || d.decision || '')}${ruleBook.channel && d.author ? `<small class="rule-by">by ${window.escapeHtml(d.author)}</small>` : ''}</div>
+                    <div class="rule-text">${ruleBook.channel && d.change ? window.escapeHtml(String(d.reason)) + ' → ' : ''}${window.escapeHtml(d.text || d.decision || '')}${ruleBook.channel && d.author ? `<small class="rule-by">by ${window.escapeHtml(d.author)}</small>` : ''}</div>
                 </div>
             `;
             const actions = document.createElement('div');
@@ -360,11 +371,16 @@ function renderRulesPanel() {
             function move(label, type) {
                 action(label, () => ruleBook.send(type, { id: d.id }));
             }
-            if (mayApprove) {
+            if (mayApprove && ruleBook.channel && displayStatus === 'archived') {
+                if (!d.applied) move('Undo', 'restore');
+            } else if (mayApprove && ruleBook.channel && d.change) {
+                move('Approve', 'activate');
+                move('Decline', 'delete');
+            } else if (mayApprove) {
                 if (displayStatus !== 'active') move({ archived: 'Reactivate', pending: 'Approve' }[displayStatus] || 'Activate', 'activate');
                 if (displayStatus === 'pending') action('Decline', () => ruleBook.send('delete', { id: d.id }));
                 else if (displayStatus !== 'draft') move('Move to drafts', 'draft');
-                if (!['archived', 'pending'].includes(displayStatus)) move('Archive', 'deactivate');
+                if (!['archived', 'pending'].includes(displayStatus)) move(ruleBook.channel ? 'Remove' : 'Archive', 'deactivate');
                 action('Edit', () => editRule(d.id));
             } else if (displayStatus === 'pending' && d.creator_id === ruleBook.me) {
                 action('Take back', () => ruleBook.send('delete', { id: d.id }));
@@ -374,7 +390,7 @@ function renderRulesPanel() {
         }
 
         // Trash zone for archived rules — same style as Jobs
-        if (group.key === 'archived' && group.items.length > 0) {
+        if (!ruleBook.channel && group.key === 'archived' && group.items.length > 0) {
             const trashZone = document.createElement('div');
             trashZone.className = 'archive-trash-zone visible';
             trashZone.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="archive-trash-hint">Drag here to delete</span>`;
@@ -399,6 +415,8 @@ function renderRulesPanel() {
         itemsContainer.appendChild(itemsInner);
         list.appendChild(itemsContainer);
     }
+
+    keepEdits();
 
     // Re-insert preserved create form at top
     if (savedForm) {
@@ -448,7 +466,7 @@ function showCreateRule() {
         <input type="text" placeholder="Write a short rule agents should follow" class="rule-create-text" maxlength="160" autofocus>
         <div class="job-create-actions">
             <button class="cancel-btn" onclick="this.closest('.job-create-form').remove()">Cancel</button>
-            <button class="create-btn" onclick="submitCreateRule(this)">${ruleBook.mayApprove ? 'Save draft' : 'Suggest rule'}</button>
+            <button class="create-btn" onclick="submitCreateRule(this)">${ruleBook.mayApprove ? (ruleBook.channel ? 'Add rule' : 'Save draft') : 'Suggest rule'}</button>
         </div>
     `;
     list.prepend(form);
@@ -469,8 +487,9 @@ function submitCreateRule(btn) {
     const textInput = form.querySelector('.rule-create-text');
     const text = (textInput.value || '').trim();
     if (!text) { textInput.focus(); return; }
+    if (btn.disabled) return;  // Enter pressed again while it is being saved
     btn.disabled = true;
-    const sent = ruleBook.send('propose', { text, ...(ruleBook.channel ? {} : { channel: window.activeChannel }) });
+    const sent = ruleBook.send(ruleBook.channel && ruleBook.mayApprove ? 'add' : 'propose', { text, ...(ruleBook.channel ? {} : { channel: window.activeChannel }) });
     sent.then(ok => { if (ok) form.remove(); else btn.disabled = false; });
 }
 
@@ -505,7 +524,7 @@ function editRule(id) {
             <button class="save-btn" onclick="event.stopPropagation();saveRuleEdit(${id})">Save</button>
             <button class="cancel-btn" onclick="event.stopPropagation();cancelRuleEdit(${id})">Cancel</button>
             <span style="flex:1"></span>
-            <button class="delete-inline-btn" onclick="event.stopPropagation();deleteRule(${id})">Delete</button>
+            <button class="delete-inline-btn" onclick="event.stopPropagation();deleteRule(${id})">${ruleBook.channel ? "Remove" : "Delete"}</button>
         </div>
     `;
     card.appendChild(editArea);
@@ -539,7 +558,9 @@ function saveRuleEdit(id) {
 
     if (!newText) return;
 
-    ruleBook.send('edit', { id, text: newText });
+    ruleBook.send('edit', { id, text: newText }).then(ok => {
+        if (ok && field.isConnected && field.value.trim() === newText) cancelRuleEdit(id);
+    });
 }
 
 function cancelRuleEdit(id) {
@@ -564,15 +585,17 @@ function startDeleteRule(id) {
     `;
 }
 
-function deleteRule(id) {
-    const rules = ruleBook.rules;
-    const d = rules.find(r => r.id === id);
-    ruleBook.send('delete', { id });
-
+async function deleteRule(id) {
+    const book = ruleBook;
+    const d = book.rules.find(r => r.id === id);
+    if (!await book.send('delete', { id })) return;
+    if (book === ruleBook) cancelRuleEdit(id);  // in a shared channel it moves to the archive
+    if (book.channel) return;
     // Prefill a rejection message to the proposer
     const author = d?.author || d?.owner;
     if (d && author && author.toLowerCase() !== window.username.toLowerCase()) {
         const input = document.getElementById('input');
+        if (input.value.trim()) return;  // a message is being written
         const reasonBit = d.reason ? ` (reason: ${d.reason})` : '';
         input.value = `@${author} Rule rejected: "${d.text || d.decision || ''}"${reasonBit} — `;
         input.focus();

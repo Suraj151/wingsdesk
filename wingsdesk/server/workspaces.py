@@ -6,6 +6,7 @@ import sqlite3
 import uuid
 
 from fastapi import HTTPException
+from wingsdesk.sharing.safe_db import sound
 
 
 def directory(config):
@@ -17,7 +18,7 @@ def database(folder):
     path = folder / "workspaces.sqlite3"
     if not path.exists():
         path.touch(mode=0o600, exist_ok=True)
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(sound(path, "workspaces and their access"))
     db.execute("""CREATE TABLE IF NOT EXISTS links(
         token TEXT PRIMARY KEY, scope TEXT, workspace TEXT, folder TEXT,
         UNIQUE(scope,workspace))""")
@@ -48,6 +49,13 @@ def catalog(db, scope, new=None):
         "SELECT id,name FROM workspace_names WHERE scope=? ORDER BY name", (scope,))]
 
 
+def members(value):
+    """Who has a copy of it, as the host lists them."""
+    if not isinstance(value, list):
+        return []
+    return [m for m in value[:500] if isinstance(m, str) and len(m) <= 128]
+
+
 def decorate(folder, scope, rows):
     if not isinstance(rows, list) or len(rows) > 200:
         raise HTTPException(502, "Invalid workspace list")
@@ -67,7 +75,7 @@ def decorate(folder, scope, rows):
                 links[key] = db.execute("SELECT token,folder IS NOT NULL FROM links WHERE scope=? AND workspace=?",
                                         (scope, key)).fetchone()
             token, linked = links[key]
-            result.append(dict(id=key, name=label, linked=bool(linked), link_id=token))
+            result.append(dict(id=key, name=label, linked=bool(linked), link_id=token, copies=members(row.get("copies"))))
     return result
 
 

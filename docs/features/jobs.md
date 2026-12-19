@@ -17,6 +17,12 @@ An agent working inside a job receives its title, status and discussion. Its pro
 
 Rules have a 160-character limit. Active rules reach agents on their next trigger and refresh when changed or according to **Rule refresh**. Drag a rule between **Active**, **Drafts** and **Archive**. Archive a rule before deleting it. Rules guide work without changing system permissions.
 
+### In a shared channel
+
+Every member can add, edit and remove jobs and rules. A removed item moves to the archive, and **Undo** brings it back. You can also ask an agent to do it. Job changes apply at once. A rule change by an agent waits until a member approves it, because a rule guides everyone’s agents.
+
+A short grey line in the chat shows who added, edited, removed or restored something.
+
 ## Troubleshooting
 
 - **A rule seems ignored.** Check it is active, then choose **Remind agents**. Remove conflicting instructions and keep the active set short.

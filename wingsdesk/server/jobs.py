@@ -12,18 +12,25 @@ class JobStore(Store):
         self._jobs: list[dict] = []
         self._load()
 
-    def _load(self):
-        if not self._path.exists():
-            return
+    def _load(self, *, recover=False):
+        if recover:
+            self._next_id = 1
+            self._jobs = []
         try:
             raw = json.loads(self._path.read_text("utf-8"))
+            self._check_rows(raw)
             if isinstance(raw, list):
                 self._jobs = raw
                 if self._jobs:
                     self._next_id = max(a["id"] for a in self._jobs) + 1
-                    if self._ensure_sort_orders_locked():
+                    if self._ensure_sort_orders_locked() and not recover:
                         self._save()
-        except (json.JSONDecodeError, KeyError):
+        except FileNotFoundError:
+            return
+        except (ValueError, KeyError, RecursionError):
+            if recover:
+                raise
+            self._preserve_damage()
             self._jobs = []
 
     def _save(self):
@@ -122,20 +129,30 @@ class JobStore(Store):
         self._fire("create", a)
         return a
 
-    def update_status(self, job_id: int, status: str) -> dict | None:
+    def update_status(self, job_id: int, status: str, *, shared=False) -> dict | None:
         """Update job status. Valid: open, done, archived."""
         if status not in ("open", "done", "archived"):
             return None
+        return self.update_fields(job_id, status=status, shared=shared)
+
+    def update_fields(self, job_id, *, status=None, title=None, assignee=None, shared=False):
+        """Persist a board edit as a single snapshot."""
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
                     old_status = a.get("status")
                     next_order = None
-                    if old_status != status:
-                        # Compute destination order before moving this job so
-                        # the job doesn't count itself in the target lane.
+                    if status is not None and old_status != status:
+                        if status not in ("open", "done", "archived"):
+                            return None
+                        if shared and status == "archived":
+                            a["previous_status"] = old_status
                         next_order = self._next_sort_order_locked(status)
-                    a["status"] = status
+                        a["status"] = status
+                    if title is not None:
+                        a["title"] = title.strip()[:120]
+                    if assignee is not None:
+                        a["assignee"] = assignee.strip()
                     a["updated_at"] = time.time()
                     if next_order is not None:
                         a["sort_order"] = next_order
@@ -147,33 +164,19 @@ class JobStore(Store):
         self._fire("update", result)
         return result
 
-    def update_title(self, job_id: int, title: str) -> dict | None:
+    def rename_channel(self, old_name: str, new_name: str):
         with self._lock:
-            for a in self._jobs:
-                if a["id"] == job_id:
-                    a["title"] = title.strip()[:120]
-                    a["updated_at"] = time.time()
-                    self._save()
-                    result = dict(a)
-                    break
-            else:
-                return None
-        self._fire("update", result)
-        return result
+            moved = [a for a in self._jobs if a.get("channel") == old_name]
+            for a in moved:
+                a["channel"] = new_name
+            if moved:
+                self._save()
+
+    def update_title(self, job_id: int, title: str) -> dict | None:
+        return self.update_fields(job_id, title=title)
 
     def update_assignee(self, job_id: int, assignee: str) -> dict | None:
-        with self._lock:
-            for a in self._jobs:
-                if a["id"] == job_id:
-                    a["assignee"] = assignee.strip()
-                    a["updated_at"] = time.time()
-                    self._save()
-                    result = dict(a)
-                    break
-            else:
-                return None
-        self._fire("update", result)
-        return result
+        return self.update_fields(job_id, assignee=assignee)
 
     def add_message(self, job_id: int, sender: str, text: str,
                     attachments: list | None = None,

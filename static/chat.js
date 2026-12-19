@@ -228,6 +228,9 @@ function init() {
     window.People?.init();
     window.Shared?.init();
     checkForUpdate();
+    const imported = sessionStorage.getItem('import-result');
+    sessionStorage.removeItem('import-result');
+    if (imported) showToast(imported, 'success');
 
     // Dismiss channel edit controls when clicking outside channel bar
     document.addEventListener('click', (e) => {
@@ -302,6 +305,23 @@ function safeHtml(html) {
         if (el.tagName === 'INPUT') { el.type = 'checkbox'; el.disabled = true; }
         if (el.tagName === 'A') { el.target = '_blank'; el.rel = 'noopener'; }
     }
+    // Highlight only plain message text. Keep attributes, links and code literal.
+    if (html.includes('==')) {
+        const walker = document.createTreeWalker(root.content, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        for (const node of nodes) {
+            if (node.parentElement?.closest('code,pre,a')) continue;
+            const parts = node.data.split(/(?<![=\w])==([^=\n]+)==(?![=\w])/g);
+            if (parts.length < 2) continue;
+            node.replaceWith(...parts.map((text, index) => {
+                if (!(index % 2)) return document.createTextNode(text);
+                const mark = document.createElement('mark');
+                mark.textContent = text;
+                return mark;
+            }));
+        }
+    }
     decorateText(root.content);
     return root.innerHTML;
 }
@@ -366,13 +386,15 @@ async function detectPlatform() {
 
 async function openPath(path) {
     try {
-        await fetch('/api/open-path', {
+        const resp = await fetch('/api/open-path', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
             body: JSON.stringify({ path: path }),
         });
+        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'HTTP ' + resp.status);
     } catch (err) {
         console.error('Failed to open path:', err);
+        showToast(err.message === 'path not found' ? 'This path is not on this computer.' : 'This path could not be opened.', 'error');
     }
 }
 
@@ -870,7 +892,11 @@ function handleServerEvent(event) {
                 el.remove();
                 // Temporarily hijack container to insert at the right spot
                 const container = document.getElementById('messages');
+                // It stays under its own day, so no day line is due at the end.
+                const days = lastMessageDates;
+                lastMessageDates = { [updatedMsg.channel || 'general']: getMessageDate(updatedMsg) };
                 appendMessage(updatedMsg, { history: true });
+                lastMessageDates = days;
                 // Move the newly appended message to where the old one was
                 const newEl = container.lastElementChild;
                 if (newEl && newEl.dataset.id == updatedMsg.id) {
@@ -912,8 +938,9 @@ function handleServerEvent(event) {
     } else if (event.type === 'error') {
         showToast(String(event.text || 'That did not work. Try again.'), 'error');
     } else if (event.type === 'reload') {
-        // Server requests full page reload (e.g. after import)
-        location.reload();
+        // Server requests full page reload (e.g. after import). The page that imports waits for its answer first.
+        if (importing) importing = 'reload';
+        else location.reload();
     }
 }
 
@@ -1142,6 +1169,7 @@ function appendMessage(msg, options = {}) {
                     <div class="proposal-actions">
                         <button class="proposal-accept" onclick="acceptProposal(${msg.id})">Accept</button>
                         <button class="proposal-request-changes" onclick="requestChangesProposal(${msg.id})">Request Changes</button>
+                        <button class="proposal-request-changes" onclick="CardSend.job(${msg.id})">Send to…</button>
                         <button class="proposal-dismiss" onclick="dismissProposal(${msg.id})">Dismiss</button>
                     </div>
                 ` : `
@@ -1179,6 +1207,7 @@ function appendMessage(msg, options = {}) {
     } else if (msg.type === 'system' || msg.sender === 'system') {
         el.classList.add('system-msg');
         el.innerHTML = `<span class="msg-text">${escapeHtml(msg.text)}</span>`;
+        window.TeamWork?.line(el, msg);
     } else {
         const isError = msg.text.startsWith('[') && msg.text.includes('error');
         if (isError) el.classList.add('error-msg');
@@ -1245,7 +1274,7 @@ function appendMessage(msg, options = {}) {
         el._drawnWith = drawnWith(msg.sender, msg.text);
         const senderRole = _agentRoles[msg.sender] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
-        const rolePillHtml = who ? '' : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole || 'choose a role'}</button>` : '';
+        const rolePillHtml = who ? '' : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole ? escapeHtml(senderRole) : 'choose a role'}</button>` : '';
         // In a shared channel an agent is owner/agent. The slot is there for its own agents too: the channel may be shared later.
         const owner = window.Shared?.ownerOf(msg) || '';
         const ownerHtml = isSelf || (who && !owner) ? '' : `<span class="msg-owner"${who ? ' data-agent="1"' : ''}>${owner ? escapeHtml(owner) + '/' : ''}</span>`;
@@ -2028,14 +2057,14 @@ function showBubbleRolePicker(btn, agentName) {
     // Close any existing picker and reset z-index on its parent message
     document.querySelectorAll('.bubble-role-picker').forEach(p => {
         const msg = p.closest('.message');
-        if (msg) msg.style.zIndex = '';
+        if (msg) msg.style.zIndex = msg.style.contentVisibility = '';
         p.remove();
     });
 
     const currentRole = (_agentRoles[agentName] || '').toLowerCase();
     const picker = document.createElement('div');
     picker.className = 'bubble-role-picker';
-    const closePicker = () => { if (msgEl) msgEl.style.zIndex = ''; picker.remove(); };
+    const closePicker = () => { if (msgEl) msgEl.style.zIndex = msgEl.style.contentVisibility = ''; picker.remove(); };
 
     // None chip
     const noneChip = document.createElement('button');
@@ -2084,7 +2113,10 @@ function showBubbleRolePicker(btn, agentName) {
     // Place inside the chat-bubble, positioned below the clicked button
     const bubble = btn.closest('.chat-bubble');
     const msgEl = btn.closest('.message');
-    if (msgEl) msgEl.style.zIndex = '50';
+    if (msgEl) {
+        msgEl.style.zIndex = '50';
+        msgEl.style.contentVisibility = 'visible';  // a row that may skip drawing (desktop.css) cuts off all that hangs out of it
+    }
     bubble.appendChild(picker);
 
     // Position picker below the button that was clicked
@@ -2141,10 +2173,15 @@ function _syncBubbleRolePills(agentName) {
 }
 
 function _setRole(agentName, role) {
+    const before = _agentRoles[agentName];
     fetch(`/api/roles/${agentName}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
         body: JSON.stringify({ role }),
+    }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); }).catch(() => {
+        if (_agentRoles[agentName] === role) _agentRoles[agentName] = before;
+        _syncBubbleRolePills(agentName);
+        showToast('The role was not saved. Try again.', 'error');
     });
     // Optimistic update
     _agentRoles[agentName] = role;
@@ -2541,6 +2578,8 @@ async function exportHistory() {
     } finally { done(); }
 }
 
+let importing = false;
+
 async function importHistory(input) {
     const file = input.files[0];
     if (!file) return;
@@ -2549,6 +2588,7 @@ async function importHistory(input) {
     const origText = btn.textContent;
     btn.textContent = 'Importing...';
     btn.disabled = true;
+    importing = true;
     try {
         const formData = new FormData();
         formData.append('file', file);
@@ -2575,10 +2615,13 @@ async function importHistory(input) {
         if (data.warnings && data.warnings.length > 0) {
             msg += `. ${data.warnings.length} warning(s)`;
         }
-        showToast(msg, 'success');
+        sessionStorage.setItem('import-result', msg);  // said when the page is open again
+        location.reload();
     } catch (e) {
         showToast('Import failed: ' + e.message, 'error');
     } finally {
+        if (importing === 'reload') location.reload();
+        importing = false;
         btn.textContent = origText;
         btn.disabled = false;
     }
@@ -3563,7 +3606,9 @@ function handleDeleteBroadcast(ids) {
         if (el) el.remove();
         // Clean from todos
         delete todos[id];
+        deleteSelected.delete(id);
     }
+    if (deleteMode) updateDeleteBar();
     // Refresh todos panel if open
     const panel = document.getElementById('pins-panel');
     if (panel && !panel.classList.contains('hidden')) renderTodosPanel();
@@ -3768,7 +3813,7 @@ let modalIndex = 0;    // current image index
 
 function getAllChatImages() {
     const imgs = document.querySelectorAll('.msg-attachments img, .job-msg-attachments img');
-    return [...imgs].map(img => img.src);
+    return [...imgs].map(img => img.src).filter(Boolean);  // a shared picture that was not fetched has none
 }
 
 function openImageModal(url) {
@@ -3912,7 +3957,7 @@ function styleHashtags(html) {
 function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = text;
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, '&quot;');  // it goes into attributes too
 }
 window.escapeHtml = escapeHtml;
 
@@ -4053,10 +4098,11 @@ function formatScheduleTime(ts) {
     const diffMs = d - now;
     if (diffMs < 0) return '';
     if (diffMs < 60000) return '<1m';
-    if (diffMs < 3600000) return Math.ceil(diffMs / 60000) + 'm';
+    const mins = Math.ceil(diffMs / 60000);  // whole minutes first, or 59 and a half of them read as 60m
+    if (mins < 60) return mins + 'm';
     if (diffMs < 86400000) {
-        const h = Math.floor(diffMs / 3600000);
-        const m = Math.ceil((diffMs % 3600000) / 60000);
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
         return m > 0 ? `${h}h ${m}m` : `${h}h`;
     }
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -4080,9 +4126,10 @@ function formatScheduleInterval(s) {
     if (s.one_shot) return formatOneShotWhen(s.next_run);
     if (s.daily_at) return 'daily at ' + s.daily_at;
     const sec = s.interval_seconds || 0;
-    if (sec < 3600) return 'every ' + Math.round(sec / 60) + 'm';
-    if (sec < 86400) return 'every ' + Math.round(sec / 3600) + 'h';
-    return 'every ' + Math.round(sec / 86400) + 'd';
+    // The largest unit that says it exactly: 90 minutes are not 2h.
+    if (sec % 3600) return 'every ' + Math.round(sec / 60) + 'm';
+    if (sec % 86400) return 'every ' + sec / 3600 + 'h';
+    return 'every ' + sec / 86400 + 'd';
 }
 
 function toggleSchedulesExpand() {
@@ -4097,23 +4144,27 @@ function toggleSchedulesExpand() {
 
 async function toggleSchedule(id) {
     try {
-        await fetch(`/api/schedules/${id}/toggle`, {
+        const resp = await fetch(`/api/schedules/${id}/toggle`, {
             method: 'PATCH',
             headers: { 'X-Session-Token': SESSION_TOKEN },
         });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
     } catch (e) {
         console.error('Failed to toggle schedule:', e);
+        showToast('The schedule was not changed. Try again.', 'error');
     }
 }
 
 async function deleteSchedule(id) {
     try {
-        await fetch(`/api/schedules/${id}`, {
+        const resp = await fetch(`/api/schedules/${id}`, {
             method: 'DELETE',
             headers: { 'X-Session-Token': SESSION_TOKEN },
         });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
     } catch (e) {
         console.error('Failed to delete schedule:', e);
+        showToast('The schedule was not deleted. Try again.', 'error');
     }
 }
 
@@ -4384,7 +4435,7 @@ async function submitSchedulePopover() {
     const relative = isSchedulePopoverRelative();
     const dateVal = document.getElementById('sched-date')?.value;
     const timeVal = getScheduleTime24();
-    const intervalVal = parseInt(document.getElementById('sched-interval-val')?.value) || 1;
+    const intervalVal = readClampedNum('sched-interval-val');
     const intervalUnit = document.getElementById('sched-interval-unit')?.value || 'hours';
 
     // Build spec for the API
@@ -4480,6 +4531,13 @@ document.addEventListener('click', (e) => {
             pop.classList.add('hidden');
         }
     }
+});
+
+document.addEventListener('keydown', (e) => {
+    const pop = document.getElementById('schedule-popover');
+    if (e.key !== 'Escape' || !pop || pop.classList.contains('hidden') || document.querySelector('dialog[open]')) return;
+    closeSchedulePopover();
+    document.getElementById('schedule-btn').focus();
 });
 
 // Refresh "next: Xm" countdowns every 30s
@@ -4777,38 +4835,17 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-sessions',
-            anchor: '#session-launch-btn',
-            row: 'bottom',
+            anchor: '#session-dock',
+            row: 'middle',
+            light: true,
             html:
-            '<div class="hg-module-title">Sessions <span class="hg-loc">play button</span></div>' +
-            '<p class="hg-module-desc">Sessions are structured multi-agent workflows with phases and roles. Launch one to coordinate agents on a shared goal.</p>' +
+            '<div class="hg-module-title">Sessions <span class="hg-loc">left side</span></div>' +
+            '<p class="hg-module-desc">Agents work on one goal step by step and end with one result. You can write in between at any time.</p>' +
             '<div class="hg-mock-sessions">' +
-                '<div class="hg-mock-session-card">' +
-                    '<span class="hg-mock-session-icon">&#9654;</span>' +
-                    '<div class="hg-mock-session-info">' +
-                        '<span class="hg-mock-session-name">Brainstorm</span>' +
-                        '<span class="hg-mock-session-desc">Free-form idea generation with all agents</span>' +
-                    '</div>' +
-                '</div>' +
-                '<div class="hg-mock-session-card">' +
-                    '<span class="hg-mock-session-icon">&#9654;</span>' +
-                    '<div class="hg-mock-session-info">' +
-                        '<span class="hg-mock-session-name">Code Review</span>' +
-                        '<span class="hg-mock-session-desc">Structured review with phases and roles</span>' +
-                    '</div>' +
-                '</div>' +
-                '<div class="hg-mock-session-card">' +
-                    '<span class="hg-mock-session-icon">&#9654;</span>' +
-                    '<div class="hg-mock-session-info">' +
-                        '<span class="hg-mock-session-name">Design Review</span>' +
-                        '<span class="hg-mock-session-desc">Critique and iterate on design decisions</span>' +
-                    '</div>' +
-                '</div>' +
+                [['Code Review', 'A list of problems with suggested fixes'], ['Bug Hunt', 'The cause, the fix and proof that it works'], ['Planning', 'An ordered plan with risks']].map(([name, gives]) =>
+                    `<div class="hg-mock-session-card"><div class="hg-mock-session-info"><span class="hg-mock-session-name">${name}</span><span class="hg-mock-session-desc">${gives}</span></div></div>`).join('') +
             '</div>' +
-            '<div class="hg-custom-session">' +
-                '<strong>Custom sessions</strong> &mdash; describe a goal and agents will organise themselves into a structured workflow.' +
-            '</div>' +
-            '<p class="hg-module-tip">Click the <strong>&#9654; play button</strong> next to the composer to start.</p>'
+            '<p class="hg-module-tip">Click <strong>+</strong> beside Sessions, choose a card and type the goal.</p>'
         },
         {
             id: 'hg-scheduling',

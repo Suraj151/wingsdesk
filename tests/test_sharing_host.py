@@ -29,6 +29,13 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.multiple(state, sharing=None, store=self.store,
             room_settings=self.settings, registry=Mock(get_all_names=lambda: ["Bot2"], get_all=lambda: self.agents),
             desktop_key="owner-window", session_token="private", config={"server": {"data_dir": directory}, "agents": {"bot": {}}}))
+        # A test room owns its database for exactly the lifetime of its temporary directory.
+        from wingsdesk.server.routes import workspace_use
+        self.enterContext(patch.object(workspace_use, "_access", None))
+        def close_access():
+            if workspace_use._access is not None:
+                workspace_use._access.db.close()
+        self.addCleanup(close_access)
         app = FastAPI()
         app.include_router(sharing.routes)
         self.owner = await self.enterAsyncContext(httpx.AsyncClient(

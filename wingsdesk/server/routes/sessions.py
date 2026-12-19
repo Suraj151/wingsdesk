@@ -1,10 +1,14 @@
 """Sessions and their templates."""
+from typing import Literal
 
 from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
 from wingsdesk.server import state
+from wingsdesk.server.broadcast import broadcast_settings
+from wingsdesk.server.session_setup import own_name, plan, resolve
+from wingsdesk.server.settings import _save_settings
 
 routes = APIRouter()
 
@@ -22,6 +26,18 @@ async def get_active_session(channel: str = "general"):
         return JSONResponse(None)
     session = state.session_engine.get_active(channel)
     return JSONResponse(session)
+
+
+@routes.get("/api/sessions/past")
+async def past_sessions(channel: str = "general"):
+    """The results of a channel's sessions. A result whose message was deleted is left out."""
+    found = []
+    for s in state.session_store.past(channel) if state.session_store else []:
+        result = state.store.get_by_id(s["output_message_id"])
+        if result:
+            found.append(dict(id=s["id"], name=s["template_name"], goal=s.get("goal", ""), channel=s["channel"], at=s["updated_at"],
+                              by=result["sender"], message=result["id"], text=result["text"]))
+    return found
 
 
 @routes.get("/api/sessions/active-all")
@@ -78,19 +94,30 @@ async def start_session(request: Request):
                 status_code=400,
             )
 
-    session = state.session_engine.start_session(template_id, channel, cast, started_by, goal)
-    if not session:
-        return JSONResponse({"error": "could not start session (one may already be active)"}, status_code=409)
+    if set(tmpl.get("roles", [])) - {r for r, who in cast.items() if isinstance(who, str) and who}:
+        return JSONResponse({"error": "Choose someone for every role."}, status_code=400)
+    try:
+        setup, rounds = resolve(tmpl, body.get("setup"), channel)
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    if setup.get("origin"):
+        channel = own_name(tmpl, goal, state.room_settings["channels"])
+        state.room_settings["channels"].append(channel)
+        _save_settings()
+        await broadcast_settings()
 
-    # Add start banner to chat (only after confirmed success)
-    state.store.add(
-        sender="system",
-        text=f"Session started: {tmpl.get('name', template_id)}",
-        msg_type="session_start",
-        channel=channel,
-        metadata={"template_id": template_id, "goal": goal, "session_id": session["id"]},
-    )
-    state.session_engine.emit_current_phase_banner(session)
+    def announce(session):
+        state.store.add(
+            sender="system",
+            text=f"Session started: {tmpl.get('name', template_id)}",
+            msg_type="session_start",
+            channel=channel,
+            metadata={"template_id": template_id, "goal": goal, "session_id": session["id"], "setup": setup},
+        )
+        state.session_engine.emit_current_phase_banner(session)
+    session = state.session_engine.start_session(template_id, channel, cast, started_by, goal, setup, plan(tmpl, rounds), announce)
+    if not session:
+        return JSONResponse({"error": f"A session is running in #{channel} already. End it first, or use another channel."}, status_code=409)
 
     return JSONResponse(session)
 
@@ -104,6 +131,14 @@ async def end_session(session_id: int):
         return JSONResponse({"error": "session not found or already ended"}, status_code=404)
 
     # Banner is added by _on_session_change("interrupt", ...) callback
+    return JSONResponse(session)
+
+
+@routes.post("/api/sessions/{session_id}/{action}")
+async def control_session(session_id: int, action: Literal["pause", "continue", "skip", "ask"]):
+    session = state.session_engine.control(session_id, action) if state.session_engine else None
+    if not session:
+        return JSONResponse({"error": "This session has ended already."}, status_code=404)
     return JSONResponse(session)
 
 

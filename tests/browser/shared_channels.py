@@ -216,7 +216,7 @@ with LiveRoom() as room:
     room.js("localStorage.removeItem('agentchattr-channel-sidebar-mode'); setChannelSidebarMode('sidebar', false)")
 
     # --- The "+" menu and joining ---
-    check("no Team button or panel", room.js("!document.querySelector('[id^=team]') && typeof Team === 'undefined'"))
+    check("no Team button or panel", room.js("!document.querySelector('[id^=team]:not(#team-asks)') && typeof Team === 'undefined'"))
     room.js("document.querySelector('#channel-sidebar-add').focus()")
     press(room, "Enter", 13)
     check("Enter on + offers all three", room.js("[...document.querySelectorAll('#channel-add-menu button span')].map(b => b.textContent).join()") == "New channel,Join channel,New shared channel")
@@ -322,7 +322,7 @@ with LiveRoom() as room:
 
     # --- Sending ---
     check("what does not work here is hidden, with a reason", room.js(
-        "['session-launch-btn','recipients-btn','schedule-btn','clear-chat-btn'].every(i => !document.getElementById(i).checkVisibility()) && /only in your own channels/.test(document.querySelector('#shared-note').textContent)"))
+        "['session-new','session-new-top','recipients-btn','schedule-btn','clear-chat-btn'].every(i => !document.getElementById(i).checkVisibility()) && /only in your own channels/.test(document.querySelector('#shared-note').textContent)"))
     count = room.js(f"{ACTIVE}.length")
     send(room, "Hello @asha")
     room.wait(f"{ACTIVE}.length === {count + 1} && document.querySelector('#input').value === ''", "sent message")
@@ -647,7 +647,7 @@ with LiveRoom() as room:
     room.js("switchChannel('general')")
     room.js("__fake.say(__fake.make(500, 'asha', 'While you were away'))")
     check("unread count on the joined tab only", room.js("[...document.querySelectorAll('.channel-tab')].map(t => t.querySelector('.channel-unread-dot')?.textContent || '').join()") == ",1")
-    check("local composer is back", room.js("document.querySelector('#recipients-btn').checkVisibility() && document.querySelector('#shared-note').hidden && /name to mention/.test(document.querySelector('#input').placeholder)"))
+    check("local composer is back", room.js("document.querySelector('#recipients-btn').checkVisibility() && document.querySelector('#shared-note').hidden && /Type a message/.test(document.querySelector('#input').placeholder)"))
     room.js(f"switchChannel('{KEY}')")
     check("unread message is there", last(room) == "While you were away")
     room.js(f"__fake.push({{type: 'shared_removed', key: '{KEY}', ids: [500]}})")

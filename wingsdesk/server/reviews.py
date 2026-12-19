@@ -8,6 +8,7 @@ import uuid
 
 from . import changes, workspaces
 from .changes import ChangesError
+from wingsdesk.sharing.safe_db import sound
 
 MAX_FILES = 40
 
@@ -17,19 +18,24 @@ def _database(config):
     directory.mkdir(parents=True, exist_ok=True)
     file = directory / "reviews.sqlite3"
     file.touch(mode=0o600, exist_ok=True)
-    db = sqlite3.connect(file)
+    db = sqlite3.connect(sound(file, "change reviews"))
     db.execute("CREATE TABLE IF NOT EXISTS reviews (id TEXT PRIMARY KEY, channel TEXT, body TEXT)")
     return db
 
 
 def _card(report):
-    return {k: report[k] for k in ("id", "channel", "agent", "created", "title", "workspace") if k in report}
+    return {k: report[k] for k in ("id", "kind", "channel", "agent", "created", "title", "workspace") if k in report}
 
 
 def cards(config, channel):
     with closing(_database(config)) as db:
         return [_card(json.loads(row[0])) for row in db.execute(
             "SELECT body FROM reviews WHERE channel=? ORDER BY rowid DESC LIMIT 50", (channel,))]
+
+
+def keep(db, report):
+    db.execute("INSERT INTO reviews VALUES (?,?,?)", (report["id"], report["channel"], json.dumps(report)))
+    db.execute("DELETE FROM reviews WHERE rowid NOT IN (SELECT rowid FROM reviews ORDER BY rowid DESC LIMIT 100)")
 
 
 def _text(value, limit=1000):
@@ -137,7 +143,7 @@ def create(config, instances, agent, channel, title, problem, fix, steps, tests,
         for key in dict.fromkeys(include_reviews):
             row = db.execute("SELECT body FROM reviews WHERE id=? AND channel=?", (key, channel)).fetchone()
             previous = json.loads(row[0]) if row else {}
-            if (not previous or partial or previous["truncated"]
+            if (not previous or previous.get("kind") or partial or previous["truncated"]
                     or any(previous[k] != report[k] for k in ("root", "head", "versions"))):
                 raise ChangesError(409, "Referenced review unavailable or snapshot changed")
             for step in previous["steps"]:
@@ -145,8 +151,7 @@ def create(config, instances, agent, channel, title, problem, fix, steps, tests,
                     report["steps"].append(step)
             if len(report["steps"]) > 100:
                 raise ChangesError(400, "Too many combined review steps")
-        db.execute("INSERT INTO reviews VALUES (?,?,?)", (report["id"], channel, json.dumps(report)))
-        db.execute("DELETE FROM reviews WHERE rowid NOT IN (SELECT rowid FROM reviews ORDER BY rowid DESC LIMIT 100)")
+        keep(db, report)
     return report["id"]
 
 
@@ -181,6 +186,9 @@ def get(config, instances, key, path=None, *, full=False):
     if not row:
         raise ChangesError(404, "Review not found")
     report = json.loads(row[0])
+    if report.get("kind") == "file":
+        from . import explain
+        return explain.get(config, key, path)
     source = report.pop("source")
     saved = report.pop("root")
     token = report.pop("link_token", None)

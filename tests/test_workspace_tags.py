@@ -101,7 +101,7 @@ class WorkspaceSharing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.get(url("beta"))).json()["workspaces"], [])
         self.assertEqual((await client.get(url("alpha"),headers={"x-session-token":"bad"})).status_code,403)
         remote = await self.fx.m.link.call("POST", "/work", dict(method="GET", path="workspaces", data={}))
-        self.assertEqual(remote["result"], [dict(id=guest["id"], name="Board")])
+        self.assertEqual(remote["result"], [dict(id=guest["id"], name="Board", copies=[])])
         result = await client.delete("/api/workspaces/" + guest["id"] + "/link?channel=" + self.fx.key)
         self.assertEqual(result.status_code, 200)
         self.assertFalse((await client.get(url(self.fx.key))).json()["workspaces"][0]["linked"])

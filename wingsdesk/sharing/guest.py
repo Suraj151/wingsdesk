@@ -296,6 +296,13 @@ class Download:
             await self.response.aclose()
 
 
+def retry_wait(delay, offline_for):
+    """Keep reconnects staggered, with a short window after a live connection drops."""
+    if offline_for is not None and offline_for < 60 and delay >= 4:
+        return 3 + random.random()
+    return delay * (.75 + random.random() / 2)
+
+
 class Membership:
     def __init__(self, guest, key, link, row, saved=True):
         self.guest, self.key, self.link, self.saved = guest, key, link, saved
@@ -314,6 +321,7 @@ class Membership:
         self.picture = None    # What the host has of this person's picture: (picture or None,)
         self.task = None
         self.work_version = None
+        self.letters = self.team = 0
 
     def public(self):
         return {**({"problem":"identity"} if self.link.network and self.link.network.mismatch else {}),
@@ -373,7 +381,7 @@ class Membership:
                 found[r["id"]]["no_trigger"] = True
         for number in (*self.gone, *removed):
             found.pop(number, None)
-        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
+        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"letters":_number(raw.get("letters")),"team":_number(raw.get("team")),"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
                 "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access"),MEMBERS*AGENTS if raw.get("live") is True else AGENTS),
                 "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
@@ -493,6 +501,12 @@ class Membership:
         self.work_version=reply.get("work_version")
         if self.work_version is not None and previous!=self.work_version:
             await self.guest.send(dict(type="channel_work",channel=self.key,version=self.work_version))
+        waiting, self.letters = self.letters, reply.get("letters") or 0
+        if self.letters and waiting != self.letters:
+            await self.guest.send(dict(type="letters",channel=self.key))
+        shown, self.team = self.team, reply.get("team") or 0
+        if shown != self.team:
+            await self.guest.send(dict(type="team_work",channel=self.key))
         if self.guest.local:
             if not continuous or previous is None:
                 reply["work_mentions"]=[]
@@ -542,6 +556,7 @@ class Membership:
     async def follow(self):
         """One request at a time, until the person leaves, is removed, or WingsDesk closes."""
         delay = 1
+        lost_at = None
         while True:
             started = time.monotonic()
             self.wake.clear()
@@ -554,6 +569,7 @@ class Membership:
                 await self.take(reply)
                 await self.send_picture()
                 delay = 1
+                lost_at = None
                 # A host that answers at once without news must not keep this computer busy.
                 await asyncio.sleep(1 if quiet and time.monotonic() - started < 1 else .02)
                 continue
@@ -563,7 +579,8 @@ class Membership:
                     await self.guest.announce()
                     return
             except Offline:
-                pass
+                if self.status == "live" and lost_at is None:
+                    lost_at = time.monotonic()
             except Exception as error:  # Never print the reply: only the kind of error.
                 log.warning("Shared channel stopped for a moment: %s", type(error).__name__)
             if self.status in ("live", "connecting") or self.link.network and self.link.network.mismatch:
@@ -573,7 +590,10 @@ class Membership:
                 await self.guest.announce()
             try:
                 # A random part, so many guests do not return in the same instant.
-                await asyncio.wait_for(self.wake.wait(), delay * (.75 + random.random() / 2))
+                elapsed = time.monotonic() - lost_at if lost_at is not None else None
+                if elapsed is not None and elapsed < 60:
+                    delay = min(delay, 4)
+                await asyncio.wait_for(self.wake.wait(), retry_wait(delay, elapsed))
             except asyncio.TimeoutError:
                 pass
             delay = min(delay * 2, RETRY_MAX)

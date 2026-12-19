@@ -83,7 +83,7 @@ function showBoard(channel, shared) {
     document.getElementById('jobs-title').textContent = shared ? `Jobs in #${window.Shared.label(channel)}` : 'Jobs';
     document.getElementById('jobs-all').hidden = shared;
     if (next !== board) {
-        if (board.openId && !input.classList.contains('job-starter-prefill')) board.drafts[board.openId] = input.value;
+        keepJobDraft();
         document.querySelector('#jobs-list .job-create-form')?.remove();
         clearJobAttachments();
         input.value = '';
@@ -94,6 +94,14 @@ function showBoard(channel, shared) {
     }
     updateJobsBadge();
     renderJobsList();
+}
+/** The open job is left: what was typed stays with it, so it never ends up in another job. */
+function keepJobDraft() {
+    const input = document.getElementById('jobs-conv-input-text');
+    if (!board.openId || input.classList.contains('job-starter-prefill')) return;
+    board.drafts[board.openId] = input.value;
+    input.value = '';
+    input.style.height = 'auto';
 }
 let pendingDeleteJobId = null;
 let archiveDeleteBatchIds = null; // Set<number> while client-side archive delete animation is active
@@ -123,7 +131,6 @@ window._messageRenderers['job_created'] = function (el, msg) {
     el.classList.add('system-msg', 'job-breadcrumb');
     const actId = msg.metadata?.job_id;
     if (actId && !localBoard.jobs.some(a => a.id === actId)) {
-        el.style.display = 'none';
         el.dataset.hiddenReason = 'no-job-data';
     }
     if (actId) {
@@ -151,11 +158,17 @@ function _unhideResolvedBreadcrumbs() {
         if (!link) return;
         const onclick = link.getAttribute('onclick') || '';
         const m = onclick.match(/openJobFromBreadcrumb\((\d+)\)/);
-        if (m && validIds.has(Number(m[1]))) {
-            el.style.display = '';
-            delete el.dataset.hiddenReason;
-        }
+        if (m && validIds.has(Number(m[1]))) delete el.dataset.hiddenReason;
     });
+    document.querySelectorAll('.job-group').forEach(_countJobGroup);
+}
+
+/** Says how many of the jobs in a group still exist. */
+function _countJobGroup(group) {
+    const count = group.querySelectorAll('.job-breadcrumb:not([data-hidden-reason])').length;
+    const summary = group.querySelector('.job-group-summary');
+    summary.innerHTML = summary.innerHTML.replace(/\d+ jobs? (was|were) started/, count === 1 ? '1 job was started' : `${count} jobs were started`);
+    group.hidden = count === 0;
 }
 
 function _collapseJobBreadcrumbs(container, newEl) {
@@ -163,7 +176,8 @@ function _collapseJobBreadcrumbs(container, newEl) {
     const crumbs = [newEl];
     let prev = newEl.previousElementSibling;
     let existingGroup = null;
-    while (prev) {
+    const channel = newEl.dataset.channel;
+    while (prev && prev.dataset.channel === channel) {
         if (prev.classList.contains('job-breadcrumb')) {
             crumbs.unshift(prev);
             prev = prev.previousElementSibling;
@@ -171,7 +185,7 @@ function _collapseJobBreadcrumbs(container, newEl) {
             // Already a collapsed group — absorb its children
             existingGroup = prev;
             const inner = [...prev.querySelectorAll('.job-breadcrumb')];
-            inner.forEach(c => crumbs.unshift(c));
+            crumbs.unshift(...inner);
             prev = prev.previousElementSibling;
             existingGroup.remove();
             break;
@@ -188,6 +202,8 @@ function _collapseJobBreadcrumbs(container, newEl) {
     // Build the group wrapper
     const group = document.createElement('div');
     group.className = 'job-group';
+    group.dataset.channel = channel;
+    if (channel !== window.activeChannel) group.style.display = 'none';
     const summary = document.createElement('div');
     summary.className = 'job-group-summary';
     summary.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px;margin-right:4px;opacity:0.6"><rect x="2" y="1" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="8" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>${crumbs.length} jobs were started`;
@@ -199,9 +215,11 @@ function _collapseJobBreadcrumbs(container, newEl) {
     const list = document.createElement('div');
     list.className = 'job-group-list';
     for (const c of crumbs) {
+        c.style.display = '';  // the group is what a channel switch hides
         list.appendChild(c); // moves from container into list
     }
     group.appendChild(list);
+    _countJobGroup(group);
 
     // Insert group at the position where the crumbs were
     container.insertBefore(group, insertBefore);
@@ -215,13 +233,11 @@ function _repairJobGroup(group) {
         group.remove();
     } else if (remaining.length === 1) {
         // Unwrap single breadcrumb out of the group
+        remaining[0].dataset.channel = group.dataset.channel;
+        remaining[0].style.display = group.style.display;
         group.replaceWith(remaining[0]);
     } else {
-        // Update the count text
-        const summary = group.querySelector('.job-group-summary');
-        if (summary) {
-            summary.innerHTML = summary.innerHTML.replace(/\d+ jobs were started/, `${remaining.length} jobs were started`);
-        }
+        _countJobGroup(group);
     }
 }
 
@@ -255,7 +271,6 @@ function setupJobsGrip() {
         const newWidth = Math.min(Math.max(startWidth + delta, 260), window.innerWidth * 0.5);
         panel.style.setProperty('--panel-w', newWidth + 'px');
         panel.style.width = newWidth + 'px';
-        panel.style.minWidth = newWidth + 'px';
     });
 
     document.addEventListener('mouseup', () => {
@@ -462,6 +477,7 @@ function _animateJobViewSwitch(exitView, enterView, direction, onDone) {
 function showJobsListView(onDone) {
     const listView = document.getElementById('jobs-list-view');
     const convView = document.getElementById('jobs-conversation-view');
+    keepJobDraft();
     board.openId = null;
     updateJobReplyTargetUI();
     if (!convView.classList.contains('hidden')) {
@@ -579,18 +595,21 @@ async function reorderJobWithinGroup(status, draggedId, targetId, insertAfter) {
     if (from < insertAt) insertAt -= 1;
     ordered.splice(insertAt, 0, moved);
 
+    const b = board;
     _beginJobReorderMute({ ids: ordered, status });
     _applyLocalJobOrder(status, ordered);
     _flipRenderJobs();
     try {
         await _persistJobOrder(status, ordered);
     } catch (err) {
-        console.error(err);
+        showToast('Could not save the order. Please try again.', 'error');
         // Reload canonical state from server on failure.
         try {
-            const resp = await board.request('');
+            const resp = await b.request('');
             if (resp.ok) {
-                board.jobs = await resp.json();
+                const list = await resp.json();
+                b.jobs = b.channel ? list.map(j => cleanJob(j, b.channel)).filter(Boolean) : list;
+                if (board !== b) return;
                 syncJobUnreadCache();
                 renderJobsList();
             }
@@ -649,6 +668,7 @@ async function moveJob(id, status) {
         const response = await board.request(`/${id}`, 'PATCH', { status });
         if (!response.ok) throw new Error('Job update rejected');
         const saved = await response.json();
+        if (status === 'restore' && ['done', 'open'].includes(saved.status)) status = saved.status;
         if (Number(saved.id) !== Number(id) || saved.status !== status) throw new Error('Unexpected job response');
         const job = b.jobs.find(item => Number(item.id) === Number(id));
         if (!job || job.updated_at > saved.updated_at) return;
@@ -797,10 +817,16 @@ function renderJobsList() {
                 if (status === group.key) continue;
                 const button = document.createElement('button');
                 button.type = 'button';
-                button.textContent = label;
+                button.textContent = board.channel && status === 'archived' ? 'Remove' : label;
                 button.dataset.status = status;
                 button.onclick = () => moveJob(a.id, status);
                 controls.appendChild(button);
+            }
+            if (board.channel && group.key === 'archived') {
+                const undo = document.createElement('button');
+                undo.textContent = 'Undo';
+                undo.onclick = () => moveJob(a.id, 'restore');
+                controls.appendChild(undo);
             }
             card.appendChild(controls);
             card.draggable = true;
@@ -930,7 +956,7 @@ function renderJobsList() {
         });
 
         // Add trash zone at the bottom of archived group — always visible
-        if (group.key === 'archived' && group.items.length > 0) {
+        if (!board.channel && group.key === 'archived' && group.items.length > 0) {
             const trashZone = document.createElement('div');
             trashZone.className = 'archive-trash-zone visible';
             trashZone.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="archive-trash-hint">Drag here to delete</span>`;
@@ -985,6 +1011,7 @@ async function openJobConversation(jobId) {
     if (board.openId !== jobId) clearJobAttachments();
     const job = board.jobs.find(a => a.id === jobId);
     if (!job) return;
+    if (board.openId !== jobId) keepJobDraft();
     board.openId = jobId;
     markJobRead(jobId);
 
@@ -993,10 +1020,8 @@ async function openJobConversation(jobId) {
 
     // Prepare content while conv view is still hidden
     // Set header — click to edit title inline
-    const titleEl = document.getElementById('jobs-conv-title');
-    titleEl.textContent = job.title;
-    titleEl.onclick = () => startEditJobTitle(job, titleEl);
-    updateJobToggles(job.status);
+    document.getElementById('jobs-conv-title').textContent = job.title;
+    showOpenJob(job);
 
     // Render unified brief card header
     let briefEl = convView.querySelector('.job-brief-card');
@@ -1065,8 +1090,11 @@ async function loadJobMessages(jobId) {
         const msgs = (await resp.json()).map(m => b.channel ? cleanJobMessage(m, b.channel) : m).filter(Boolean);
         if (left()) return [];
         const visibleMsgs = msgs.filter(msg => !msg?.deleted);
+        // A second click or a live message may have filled the view while this was on its way.
+        const late = [...container.querySelectorAll('.job-msg')].filter(row => !msgs.some(m => String(m.id) === row.dataset.msgId));
+        container.innerHTML = '';
 
-        if (visibleMsgs.length === 0) {
+        if (visibleMsgs.length === 0 && late.length === 0) {
             // Only show empty state if there's no brief card either
             const convView = document.getElementById('jobs-conversation-view');
             const hasBrief = !!convView.querySelector('.job-brief-card');
@@ -1080,6 +1108,7 @@ async function loadJobMessages(jobId) {
         for (const msg of visibleMsgs) {
             appendJobMessage(msg);
         }
+        container.append(...late);
 
         container.scrollTop = container.scrollHeight;
         return msgs;
@@ -1165,15 +1194,12 @@ async function confirmDeleteJobMessage(jobId, msgId, event) {
     _clearJobMsgDeleteTimer(jobId, msgId);
     try {
         const resp = await board.request(`/${jobId}/messages/${msgId}`, 'DELETE');
-        if (!resp.ok) {
-            cancelDeleteJobMessage(jobId, msgId);
-            return;
-        }
+        if (!resp.ok) throw resp;
         const msgEl = document.querySelector(`.job-msg[data-msg-id="${msgId}"]`);
         _animateRemoveJobMessage(msgEl);
     } catch (err) {
-        console.error('Failed to delete job message:', err);
         cancelDeleteJobMessage(jobId, msgId);
+        jobFailed(err, 'The message was not deleted. Please try again.');
     }
 }
 
@@ -1247,8 +1273,9 @@ function appendJobMessage(msg) {
 // Job attachments
 // ---------------------------------------------------------------------------
 
+let jobSending = false;
 async function sendJobMessage() {
-    if (!board.openId) return;
+    if (!board.openId || jobSending) return;
     const input = document.getElementById('jobs-conv-input-text');
     const text = input.value.trim();
     if (jobUploads > 0 || (!text && jobPendingAttachments.length === 0)) return;
@@ -1264,21 +1291,26 @@ async function sendJobMessage() {
         }
     }
 
+    jobSending = true;
     try {
-        const b = board, jobId = b.openId;
+        const b = board, jobId = b.openId, written = input.value;
+        const sent = new Set(jobPendingAttachments);
         const resp = await b.request(`/${jobId}/messages`, 'POST', {
             text: outboundText,
             ...(b.shared ? { file_ids: jobPendingAttachments.map(a => a.file_id) } : { sender: b.self, attachments: jobPendingAttachments }),
         });
         if (!resp.ok) throw resp;
         if (board === b && b.openId === jobId) {
-            input.value = '';
+            input.value = input.value.startsWith(written) ? input.value.slice(written.length) : input.value;
             input.style.height = 'auto';
-            clearJobAttachments();
+            jobPendingAttachments = jobPendingAttachments.filter(item => !sent.has(item));
+            renderJobAttachments();
             updateJobReplyTargetUI();
-        }
+        } else if (b.drafts[jobId] === written) delete b.drafts[jobId];
     } catch (e) {
         jobFailed(e, 'The message was not sent. Please try again.');
+    } finally {
+        jobSending = false;
     }
 }
 
@@ -1329,8 +1361,17 @@ function clearJobAttachments() {
 // Job title editing and status toggles
 // ---------------------------------------------------------------------------
 
+/** The title and state of the open job, also when somebody else changes them. */
+function showOpenJob(job) {
+    const titleEl = document.getElementById('jobs-conv-title');
+    if (!titleEl.querySelector('input')) titleEl.textContent = job.title;
+    titleEl.onclick = () => startEditJobTitle(job, titleEl);
+    updateJobToggles(job.status);
+}
+
 function startEditJobTitle(job, titleEl) {
     if (titleEl.querySelector('input')) return; // already editing
+    const b = board;
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'job-title-input';
@@ -1345,12 +1386,14 @@ function startEditJobTitle(job, titleEl) {
         const newTitle = input.value.trim();
         if (newTitle && newTitle !== job.title) {
             try {
-                await board.request(`/${job.id}`, 'PATCH', { title: newTitle });
+                const resp = await b.request(`/${job.id}`, 'PATCH', { title: newTitle });
+                if (!resp.ok) throw resp;
                 job.title = newTitle;
-            } catch (e) { console.error('Failed to update title:', e); }
+            } catch (e) { jobFailed(e, 'The title was not changed. Please try again.'); }
         }
-        titleEl.textContent = job.title;
-        titleEl.onclick = () => startEditJobTitle(job, titleEl);
+        if (!titleEl.contains(input)) return;  // another job is open now
+        input.remove();
+        showOpenJob(b.jobs.find(j => j.id === job.id) || job);
     };
 
     input.addEventListener('keydown', (e) => {
@@ -1441,6 +1484,7 @@ async function submitCreateJob(btn) {
     const bodyInput = form.querySelector('.job-create-body');
     const jobBody = bodyInput ? bodyInput.value.trim() : '';
 
+    btn.disabled = true;
     try {
         const resp = await board.request('', 'POST', {
                 title,
@@ -1453,6 +1497,7 @@ async function submitCreateJob(btn) {
         if (!resp.ok) throw resp;
         form.remove();
     } catch (e) {
+        btn.disabled = false;
         jobFailed(e, 'The job was not created. Please try again.');
     }
 }
@@ -1482,6 +1527,7 @@ function handleJobEvent(action, data, b = localBoard) {
     } else if (action === 'update') {
         const idx = b.jobs.findIndex(a => a.id === data.id);
         if (idx >= 0) b.jobs[idx] = data;
+        if (idx >= 0 && here && b.openId === data.id) showOpenJob(data);
         if (!Object.prototype.hasOwnProperty.call(b.unread, data.id)) {
             b.unread[data.id] = 0;
         }
@@ -1558,7 +1604,6 @@ function handleJobEvent(action, data, b = localBoard) {
             markJobRead(data.job_id);
         }
     } else if (action === 'delete') {
-        delete b.drafts[data.id];
         b.jobs = b.jobs.filter(a => a.id !== data.id);
         delete b.unread[data.id];
         // Remove breadcrumb from timeline and fix stale group wrappers
@@ -1576,6 +1621,7 @@ function handleJobEvent(action, data, b = localBoard) {
         if (here && b.openId === data.id) {
             showJobsListView();
         }
+        delete b.drafts[data.id];
     }
     if (!here) return;
     updateJobsBadge();
@@ -1772,8 +1818,9 @@ async function acceptProposal(msgId) {
     const title = msgEl.dataset.proposalTitle;
     const body = msgEl.dataset.proposalBody;
     const proposalSender = msgEl.dataset.proposalSender;
-    if (!title) return;
+    if (!title || msgEl.dataset.busy) return;
 
+    msgEl.dataset.busy = '1';
     try {
         const resp = await board.request('', 'POST', {
                 title,
@@ -1783,6 +1830,7 @@ async function acceptProposal(msgId) {
                 created_by: proposalSender,
                 anchor_msg_id: msgId,
             });
+        if (!resp.ok) throw resp;
         const job = await resp.json();
         if (job && job.id) {
             // Update the proposal card to show "Accepted"
@@ -1806,34 +1854,33 @@ async function acceptProposal(msgId) {
             }, 200);
         }
     } catch (e) {
-        console.error('Failed to accept proposal:', e);
+        delete msgEl.dataset.busy;
+        jobFailed(e, 'Could not accept the proposal. Please try again.');
     }
 }
 
+/** Turns a proposal into an ordinary chat message. */
 async function dismissProposal(msgId) {
-    // Demote on server — converts proposal to regular chat message
+    const msgEl = document.querySelector(`.message[data-id="${msgId}"]`);
+    if (!msgEl || msgEl.dataset.busy) return false;
+    msgEl.dataset.busy = '1';
     try {
-        await fetch(`/api/messages/${msgId}/demote`, {
+        const resp = await fetch(`/api/messages/${msgId}/demote`, {
             method: 'POST',
             headers: { 'X-Session-Token': window.SESSION_TOKEN },
         });
+        if (!resp.ok) throw resp;
+        return true;
     } catch (e) {
-        console.error('Failed to demote proposal:', e);
+        delete msgEl.dataset.busy;
+        jobFailed(e, 'Could not change the proposal. Please try again.');
+        return false;
     }
 }
 
 async function requestChangesProposal(msgId) {
-    // Demote proposal to chat message, then open a reply to it
-    try {
-        await fetch(`/api/messages/${msgId}/demote`, {
-            method: 'POST',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
-        });
-        // Wait briefly for WS edit event to re-render the message as chat
-        setTimeout(() => window.startReply(msgId), 200);
-    } catch (e) {
-        console.error('Failed to request changes on proposal:', e);
-    }
+    // Wait briefly for WS edit event to re-render the message as chat, then open a reply to it
+    if (await dismissProposal(msgId)) setTimeout(() => window.startReply(msgId), 200);
 }
 
 // ---------------------------------------------------------------------------
@@ -1862,23 +1909,19 @@ async function openJobFromBreadcrumb(jobId) {
 // Suggestion accept/dismiss in jobs
 // ---------------------------------------------------------------------------
 
-async function acceptSuggestion(jobId, msgIndex) {
-    try {
-        await board.request(`/${jobId}/messages/${msgIndex}/resolve`, 'POST', { resolution: 'accepted' });
-        // Reload conversation to reflect change
-        await loadJobMessages(jobId);
-    } catch (e) {
-        console.error('Failed to accept suggestion:', e);
-    }
-}
+const acceptSuggestion = (jobId, msgIndex) => resolveSuggestion(jobId, msgIndex, 'accepted');
+const dismissSuggestion = (jobId, msgIndex) => resolveSuggestion(jobId, msgIndex, 'dismissed');
 
-async function dismissSuggestion(jobId, msgIndex) {
+async function resolveSuggestion(jobId, msgIndex, resolution) {
+    for (const button of document.querySelectorAll(`.job-msg[data-msg-id="${msgIndex}"] .suggestion-actions button`)) button.disabled = true;
     try {
-        await board.request(`/${jobId}/messages/${msgIndex}/resolve`, 'POST', { resolution: 'dismissed' });
-        await loadJobMessages(jobId);
+        const resp = await board.request(`/${jobId}/messages/${msgIndex}/resolve`, 'POST', { resolution });
+        if (!resp.ok) throw resp;
     } catch (e) {
-        console.error('Failed to dismiss suggestion:', e);
+        jobFailed(e, 'Could not answer the suggestion. Please try again.');
     }
+    // Shows what the server has now, also when somebody else was first.
+    if (board.openId === jobId) await loadJobMessages(jobId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1964,6 +2007,7 @@ function animateJobListReflow(prevTops) {
 }
 
 async function deleteArchiveIds(ids, trashZone) {
+    const origin = board;
     const normalizedIds = [...new Set(
         (ids || []).map(id => Number(id)).filter(id => Number.isFinite(id))
     )];
@@ -1979,19 +2023,27 @@ async function deleteArchiveIds(ids, trashZone) {
     }
     trashZone.classList.add('chomping');
     const deletedIds = [];
+    let problem = null;
     for (const id of normalizedIds) {
         try {
-            const resp = await board.request(`/${id}?permanent=true`, 'DELETE');
-            if (resp.ok) deletedIds.push(id);
-        } catch (err) { console.error('Failed to delete job:', err); }
+            const resp = await origin.request(`/${id}?permanent=true`, 'DELETE');
+            if (!resp.ok) throw resp;
+            deletedIds.push(id);
+        } catch (err) { problem = err; }
+    }
+    if (problem) {
+        for (const el of itemsContainer?.querySelectorAll('.archive-removing') || []) el.classList.remove('archive-removing');
+        jobFailed(problem, normalizedIds.length > 1 ? 'Some jobs were not deleted. Please try again.' : 'The job was not deleted. Please try again.');
     }
     if (deletedIds.length > 0) {
         const deletedSet = new Set(deletedIds);
-        board.jobs = board.jobs.filter(a => !deletedSet.has(Number(a.id)));
-        for (const id of deletedIds) delete board.unread[id];
-        renderJobsList();
-        animateJobListReflow(prevTops);
-        updateJobsBadge();
+        origin.jobs = origin.jobs.filter(a => !deletedSet.has(Number(a.id)));
+        for (const id of deletedIds) delete origin.unread[id];
+        if (board === origin) {
+            renderJobsList();
+            animateJobListReflow(prevTops);
+            updateJobsBadge();
+        }
     }
     setTimeout(() => { trashZone.classList.remove('chomping'); }, 500);
     setTimeout(() => { archiveDeleteBatchIds = null; }, 1200);
@@ -2122,7 +2174,7 @@ function updateJobMentionMenu() {
     }
 
     menu.innerHTML = '';
-    jobMentionIndex = Math.min(jobMentionIndex, matches.length - 1);
+    jobMentionIndex = jobMentionVisible ? Math.min(jobMentionIndex, matches.length - 1) : 0;
 
     matches.forEach((item, i) => {
         const row = document.createElement('div');
@@ -2164,7 +2216,22 @@ function selectJobMention(name) {
 // Hub subscriptions -- handle job WebSocket events
 // ---------------------------------------------------------------------------
 
+const boardWarnings = new Set();
+window.warnDamagedBoard = function (damaged, channel = '') {
+    if (!Array.isArray(damaged)) return;
+    const names = ['jobs', 'rules'].filter(name => damaged.includes(name) && !boardWarnings.has(channel + '/' + name));
+    if (!names.length) return;
+    names.forEach(name => boardWarnings.add(channel + '/' + name));
+    const where = channel ? 'The host saved a backup.' : 'A backup was saved beside the original file.';
+    showToast('Could not load ' + names.join(' or ') + '. ' + where, 'error');
+};
+
 Hub.on('jobs', function (event) {
+    window.warnDamagedBoard(event.damaged);
+    if (event.set_aside?.length && !boardWarnings.has('files')) {
+        boardWarnings.add('files');
+        showToast(`Could not read: ${event.set_aside.join(', ')}. WingsDesk started without it and kept the damaged file in its data folder.`, 'error');
+    }
     localBoard.jobs = event.data || [];
     if (board === localBoard) {
         syncJobUnreadCache();
@@ -2173,6 +2240,11 @@ Hub.on('jobs', function (event) {
     }
     // Unhide breadcrumbs that were hidden because board.jobs was empty during replay
     _unhideResolvedBreadcrumbs();
+});
+
+Hub.on('channel_renamed', function (event) {
+    for (const job of localBoard.jobs) if ((job.channel || 'general') === event.old_name) job.channel = event.new_name;
+    if (board === localBoard) queueMicrotask(renderJobsList);  // after the open channel has its new name too
 });
 
 Hub.on('job', function (event) {

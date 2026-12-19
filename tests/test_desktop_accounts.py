@@ -274,6 +274,7 @@ class Window(Fakes):
             font = d.font()
             font.setPixelSize(22)
             d.setFont(font)
+            d.setMaximumHeight(230)  # Keep the viewport constrained when the dialog grows to fit.
             d.resize(300, 230)
             d.show_status("claude", dict(state="in", account=email, detail="Max plan"),
                           "Sign-out could not be confirmed.")

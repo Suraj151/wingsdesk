@@ -204,8 +204,8 @@
             return { text: list(who.names), more: [who.names.map(label).join(', ') + '.', only, off].filter(Boolean).join(' ') };
         }
         if (who.missing.length) return { text: `${guest() ? 'People only' : 'Nobody'} (${list(who.missing)} ${why(who.missing[0])})`, more: off };
-        return { text: 'Nobody yet', more: who.session
-            ? 'A session is running here, so agents take turns. Pick or tag an agent to ask one.'
+        return { text: who.session ? 'Next agent in the session' : 'Nobody yet', more: who.session
+            ? 'A session is running here. The agent whose turn comes next reads your message. Tag an agent to ask it now.'
             : 'You can pick an agent here, or ask one after sending.' };
     }
 

@@ -86,11 +86,11 @@ class SessionChoiceTests(unittest.TestCase):
         assert sessions.get(1)['current_turn'] == 0
         assert trigger.trigger_sync.call_count == 1
 
-    def test_typed_interruption_can_resume_without_clicking_choice(self):
+    def test_typed_answer_without_clicking_choice_goes_on(self):
         sessions, messages, engine, trigger, timers = self.fixture
         ask(messages)
         messages.add('Ben', '@claude Use red instead.')
-        assert sessions.get(1)['state'] == 'paused'
+        assert sessions.get(1)['state'] == 'waiting'  # writing never stops a session
         assert sessions.get(1)['choice_message_id'] is None
         messages.add('claude', 'Using red.')
         timers[0]()

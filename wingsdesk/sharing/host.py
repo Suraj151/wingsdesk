@@ -23,7 +23,7 @@ from wingsdesk.server import refs
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
 from wingsdesk.sharing.lan import Lan
-from wingsdesk.sharing import network
+from wingsdesk.sharing import letters, network, teamwork
 from wingsdesk.sharing.work import Actor, HostedChannel
 from wingsdesk.sharing.agent_policy import AgentPolicy
 from wingsdesk.sharing.channel_agents import ChannelAgents
@@ -32,6 +32,7 @@ from wingsdesk.sharing.avatars import clean_png, picture, revision
 
 from wingsdesk.sharing.live import Signal, clean, member_states
 from wingsdesk.sharing.relay import Relay, Publish, Answer, targeted
+from wingsdesk.sharing.safe_db import sound
 
 class Message(Body):
     agent_id: str | None = Field(default=None, max_length=128)
@@ -86,7 +87,7 @@ class Host:
         self.presence_versions = {}
         self.messages = {}
         path = Path(directory) / "channel-sharing.sqlite3"
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(sound(path, "shared channels"))
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             PRAGMA foreign_keys=ON;
@@ -109,9 +110,13 @@ class Host:
             CREATE TABLE IF NOT EXISTS listener(port INTEGER);
         """)
         self.relay = Relay(self)
+        self.letters = letters.Letters(self.db)
+        self.team = teamwork.TeamWork(self.db)
         self.work_root=Path(directory)/"channel-work"
         self.workspaces={}
         self.work_changed=lambda channel,version:None
+        self.letter_came=lambda channel:None
+        self.team_changed=lambda channel:None
         self.db.execute("CREATE TABLE IF NOT EXISTS work_versions(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, version INTEGER)")
         self.lan = Lan(self, Path(directory) / "network")
         self.policy = AgentPolicy(self, instances, changed)
@@ -369,6 +374,7 @@ class Host:
             if key[0] == member:
                 del self.rates[key]
         self.policy.refresh_permissions()
+        self.team_changed(channel)
         self.notice(channel, f"{self.owner} removed {person[0]} from #{channel}." if cancel_invites
                     else f"{person[0]} left #{channel}.")
         self.policy.changed(channel)
@@ -523,6 +529,8 @@ class Host:
             info["routes"] = [r.wire() for r in self.lan.routes]
         info.update(self.work(room).sync(member["id"],work_since))
         info["inbox"] = self.relay.inbox(member["id"])
+        info["letters"] = self.letters.newest(room, member["id"])
+        info["team"] = self.team.version(room)
         info["allow_agents"] = any(a["state"] == "allowed" for a in info["agent_access"])
         return dict(info, revision=member["revision"], removed=removed,
                     messages=[self.public(r, member["channel"]) for r in rows[:100]], more=len(rows)>100)
@@ -597,6 +605,13 @@ def guest_app(host, route=None):
             if request.method == "PUT":
                 limit = 65536
             length = request.headers.get("content-length", "")
+            if request.url.path == "/work" and length.isdecimal() and len(length) < 11 and int(length) > limit:
+                # A change to another member's workspace is larger than other requests. Known members only.
+                try:
+                    host.rate(host.auth(request), "letters", 60)
+                except HTTPException as error:
+                    return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+                limit = letters.SIZE + 65536
             if (not length.isdecimal() or len(length) > 10 or int(length) > limit
                     or "transfer-encoding" in request.headers):
                 return JSONResponse({"detail": "Request too large or missing length"}, status_code=413)

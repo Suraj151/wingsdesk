@@ -140,7 +140,8 @@ with LiveRoom(1280, 800) as room:
     room.js("showToast('Only asha or the host can delete this job.', 'error')")
     for width in (1280, 360):
         room.resize(width, 800)
-        check(f"a notice stays readable at {width}px", room.js("document.querySelector('.toast').offsetWidth") > 250)
+        check(f"a notice stays readable at {width}px", room.js("[...document.querySelectorAll('.toast')].every(t => {const r = t.getBoundingClientRect(); return r.width > 250 && r.left >= 0 && r.right <= innerWidth;}) && !!document.querySelector('.toast')"),
+              room.js("[...document.querySelectorAll('.toast')].map(t => [t.textContent, t.offsetWidth, t.parentElement.offsetWidth, innerWidth])"))
         time.sleep(.2)
         shot(f"jobs-{width}")
     room.resize(1280, 800)
@@ -150,8 +151,8 @@ with LiveRoom(1280, 800) as room:
     rules = "[...document.querySelectorAll('#rules-list .rule-text')].map(e => e.firstChild.textContent).join()"
     press = lambda text: room.js(f"[...document.querySelectorAll('#rules-list button')].find(b => b.textContent === {text!r}).click()")
     room.js("toggleRulesPanel(); __work.boards.launch.rules.push({id: 7, text: 'Use short sentences', status: 'pending', author: 'asha', creator_id: 'm1'}); __work.news('launch')")
-    room.wait(f"{rules} === 'Use short sentences'", "a suggestion waits for the host")
-    check("the panel says whose rules these are", room.js("document.querySelector('#rules-title').textContent") == "Rules in #launch" and "You approve" in room.js("document.querySelector('#rules-guide').textContent"))
+    room.wait(f"{rules} === 'Use short sentences'", "a suggestion waits for a member")
+    check("the panel says whose rules these are", room.js("document.querySelector('#rules-title').textContent") == "Rules in #launch" and "Any member can approve" in room.js("document.querySelector('#rules-guide').textContent"))
     shot("rules-host-1280")
     press("Approve")
     room.wait("document.querySelector('#rules-counter').textContent === '1 active'", "approved")
@@ -183,4 +184,6 @@ with LiveRoom(1280, 800) as room:
     room.js("openJobConversation(5)")
     time.sleep(.5)
     check("markup in titles, names, times and rules stays text", room.js("__hit") == 0)
+    room.js("__work.boards.launch.damaged = ['rules']; __work.news('launch')")
+    room.wait("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('Could not load rules. The host saved a backup.'))", "a damaged channel board explains recovery")
 print("channel_work: all passed")

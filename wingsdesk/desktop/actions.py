@@ -19,7 +19,7 @@ ACTIONS = (
     Action("Agent overview", "overview-toggle"),
     Action("Changes and Git status", "changes-toggle"),
     Action("Approvals", "approvals-toggle"),
-    Action("Open the session launcher", "session-launch-btn"),
+    Action("Open the session launcher", "session-new"),
     Action("Show or hide jobs", "jobs-toggle"),
     Action("Show or hide pinned tasks", "pins-toggle"),
     Action("Show or hide room rules", "rules-toggle"),

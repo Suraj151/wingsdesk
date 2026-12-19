@@ -35,6 +35,9 @@ async def open_path(body: dict):
 
     p = Path(path)
     try:
+        # A name may hold spaces and dots, so a link takes what follows along: "/home/me/a.txt and so on."
+        while not p.exists() and (path := path[:-1] if path.endswith(".") else path.rpartition(" ")[0]):
+            p = Path(path)
         if sys.platform == "win32":
             if p.is_file():
                 subprocess.Popen(["explorer", "/select,", str(p)])

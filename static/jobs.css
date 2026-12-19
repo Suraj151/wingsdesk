@@ -928,7 +928,9 @@ body.archive-no-select * {
     z-index: 21;
 }
 
-#job-mention-menu.hidden { display: none; }
+#job-mention-menu.hidden,
+.job-reply-target-row.hidden,
+.job-reply-target-clear.hidden { display: none; }
 
 .job-input-row textarea {
     flex: 1;
@@ -1218,6 +1220,9 @@ body.archive-no-select * {
 .message.job-breadcrumb {
     font-style: normal;
 }
+
+/* The job of this line is deleted, or not known yet. */
+.job-breadcrumb[data-hidden-reason] { display: none !important; }
 
 .job-breadcrumb-link {
     cursor: pointer;

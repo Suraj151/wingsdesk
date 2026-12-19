@@ -233,7 +233,7 @@ async def _handle_new_message(msg: dict):
                               "template": draft_json, "errors": errors, "valid": False},
                 )
             else:
-                draft_json.setdefault("id", f"draft-{draft_id}")
+                draft_json["id"] = f"draft-{draft_id}"  # an agent's own could replace a built-in template
                 state.store.add(
                     "system",
                     f"Session draft from {sender}: **{draft_json.get('name', '?')}**",

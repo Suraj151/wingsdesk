@@ -63,12 +63,12 @@
 .shared-from .shared-icon { margin: 0; }
 
 /* A channel someone else hosts: only what works there. #shared-note says why. */
-.in-joined-channel :is(#session-launch-btn, #schedule-btn, #clear-chat-btn), .in-joined-channel:not(.can-ask-agents) :is(#recipients-btn, #recipients-menu) { display: none; }
+.in-joined-channel :is(#schedule-btn, #clear-chat-btn), .in-joined-channel:not(.can-ask-agents) :is(#recipients-btn, #recipients-menu) { display: none; }
 @media (max-width: 480px) {
     .in-joined-channel #input-row .send-group { margin-left: auto; }
     /* Room for the paperclip and the whole "Everyone". */
     #input-row { column-gap: 5px; }
-    #input-row :is(#attach-btn, #session-launch-btn, #mic) { padding: 0 8px; }
+    #input-row :is(#attach-btn, #mic) { padding: 0 8px; }
     #input-row .send-group #send { padding: 0 10px 0 14px; }
     #input-row #recipients-btn { padding: 0 8px; }
 }

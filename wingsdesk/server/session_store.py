@@ -80,7 +80,7 @@ class SessionStore:
                 log.warning("Failed to load template %s: %s", f.name, exc)
 
     def get_templates(self) -> list[dict]:
-        return list(self._templates.values())
+        return sorted(self._templates.values(), key=lambda t: (t.get("is_custom", False), t.get("order", 99)))
 
     def get_template(self, template_id: str) -> dict | None:
         return self._templates.get(template_id)
@@ -139,9 +139,9 @@ class SessionStore:
     # --- Session lifecycle ---
 
     def create(self, template_id: str, channel: str, cast: dict,
-               started_by: str, goal: str = "") -> dict | None:
+               started_by: str, goal: str = "", setup: dict | None = None, plan: dict | None = None) -> dict | None:
         """Create and persist a new session run."""
-        tmpl = self._templates.get(template_id)
+        tmpl = plan or self._templates.get(template_id)
         if not tmpl:
             return None
 
@@ -166,6 +166,8 @@ class SessionStore:
                 "last_message_id": None,
                 "output_message_id": None,
                 "goal": goal.strip()[:500],
+                "setup": setup or {},
+                "plan": plan,
             }
             self._next_id += 1
             self._sessions.append(session)
@@ -173,6 +175,20 @@ class SessionStore:
 
         self._fire("create", session)
         return session
+
+    def rename_channel(self, old_name: str, new_name: str):
+        with self._lock:
+            moved = [s for s in self._sessions if s.get("channel") == old_name]
+            for s in moved:
+                s["channel"] = new_name
+            for s in self._sessions:
+                setup = s.get("setup") or {}
+                if setup.get("origin") == old_name:
+                    setup["origin"], moved = new_name, True
+                if old_name in setup.get("channels", []):
+                    setup["channels"], moved = [new_name if c == old_name else c for c in setup["channels"]], True
+            if moved:
+                self._save()
 
     def get(self, session_id: int) -> dict | None:
         with self._lock:
@@ -195,6 +211,13 @@ class SessionStore:
         if channel:
             result = [s for s in result if s.get("channel") == channel]
         return result
+
+    def past(self, channel: str, most: int = 10) -> list[dict]:
+        """Finished sessions with a result, newest first: those of this channel and those started from it."""
+        with self._lock:
+            found = [dict(s) for s in self._sessions if s["state"] == "complete" and s.get("output_message_id") is not None
+                     and channel in (s.get("channel"), (s.get("setup") or {}).get("origin"))]
+        return sorted(found, key=lambda s: -s["updated_at"])[:most]
 
     def advance_turn(self, session_id: int, message_id: int | None = None) -> dict | None:
         """Advance to the next turn within the current phase."""
@@ -258,8 +281,20 @@ class SessionStore:
         self._fire("update", result)
         return result
 
+    def change(self, session_id: int, **values) -> dict | None:
+        """Other things a running session has to remember."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] not in ("active", "waiting", "paused"):
+                return None
+            session.update(values, updated_at=time.time())
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
+
     def pause(self, session_id: int) -> dict | None:
-        """Pause session (human interruption)."""
+        """Pause session: an answer that comes meanwhile waits until it goes on."""
         with self._lock:
             session = self._find(session_id)
             if not session or session["state"] not in ("active", "waiting"):

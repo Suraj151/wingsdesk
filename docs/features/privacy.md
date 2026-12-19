@@ -16,7 +16,8 @@ Check who can read a message, which files leave your computer and what to keep w
 | Information | Where it goes |
 |---|---|
 | Private history, jobs and rules | The room’s local data directory. Agents you use can read the context available to them. |
-| Workspace links | Each computer stores its own folder mapping. Shared members see the workspace name. |
+| Workspace links | Each computer stores its own folder mapping. Shared members see the workspace name and who has a copy. |
+| Files in a workspace you opened to a member | They travel through the channel’s host to that member. The host keeps them only until that member’s app has fetched them, at most seven days. That member’s agents may pass them to their AI provider. |
 | Shared messages, uploads and review snapshots | The host stores them. Channel members can read them. Removing someone cannot recall a downloaded copy. |
 | AI prompts and code | Your configured agent may pass them to its provider. Check that provider’s settings. |
 | Dictation | Host dictation sends audio to the room server for in-memory transcription. Browser dictation may use a speech service. |

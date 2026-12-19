@@ -110,6 +110,25 @@ def advertise(service, ips, port):
         raise
 
 
+def free(address, taken):
+    """Another port, for good. From a fixed range first: a port the system picks is one it also gives to outgoing
+    connections, so it could be in use when this computer opens it again after a restart."""
+    for port in [*range(taken + 1, taken + 60), 0]:
+        sock = socket.socket()
+        try:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((address, port))
+            sock.listen()
+            return sock, sock.getsockname()[1]
+        except OSError:
+            sock.close()
+            if not port:
+                raise
+
+
 class Lan:
     def __init__(self, host, folder):
         self.host, self.folder = host, folder
@@ -159,6 +178,7 @@ class Lan:
             self.watch = asyncio.create_task(self.monitor())
 
     async def monitor(self):
+        wait, tries = .5, 0
         while True:
             async with self.lock:
                 if not self.needed():
@@ -166,9 +186,16 @@ class Lan:
                     return
                 try:
                     await self.ensure()
+                    wait, tries = .5, 0
                 except (HTTPException, OSError, ValueError, ImportError):
+                    # Often the port is busy only for a moment, for example after a restart. Members wait, so it is tried
+                    # every second at first and every 5 seconds after a minute.
                     log.warning("Shared channel network unavailable. Retrying.")
-            await asyncio.sleep(5)
+                    pause, tries = wait, tries + 1
+                    wait = 1 if tries < 60 else 5
+                else:
+                    pause = 5
+            await asyncio.sleep(pause)
 
     async def invite(self, channel, options):
         async with self.lock:
@@ -233,11 +260,8 @@ class Lan:
                     if saved or len(sockets) > 1:
                         raise
                     sock.close()
-                    sock = socket.socket()
+                    sock, port = free(address, port)
                     sockets[0] = sock
-                    sock.bind((address, 0))
-                    sock.listen()
-                    port = sock.getsockname()[1]
             self.routes = tuple(network.Direct(ip, port, network.hostname()) for ip in ips)
             route = self.routes[0]
             config = uvicorn.Config(
