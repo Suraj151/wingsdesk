@@ -133,6 +133,10 @@ class SessionEngine:
         channel = msg.get("channel", "general")
         sender = msg.get("sender", "")
 
+        # A guest must not pause the owner's session or take a participant's turn.
+        if msg.get("origin") == "guest":
+            return
+
         # Ignore system-generated messages (banners, phase markers, etc.)
         if sender == "system" or msg.get("type", "chat") not in ("chat", "decision"):
             return

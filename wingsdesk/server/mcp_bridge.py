@@ -261,6 +261,9 @@ def chat_send(
             _presence[sender] = time.time()
 
         # Route @mentions in job messages to trigger other agents
+        from wingsdesk.server import state
+        if state.sharing and state.sharing.policy.guest_elsewhere(sender):
+            return f"Sent to job #{job_id} (msg_id={msg['id']}). You are working for a guest, so no other agent was asked."
         if router and agents:
             job = jobs.get(job_id)
             if job:

@@ -121,8 +121,8 @@ def inject(text: str, *, tmux_session: str, delay: float = 0.3, identity=None,
 
 
 def _wait_for_model_choice(identity, stop_requested):
-    """Hold the queued mention instead of pressing Enter on a visible model menu."""
-    from wingsdesk.approvals.requests import model_menu
+    """Hold the queued mention while Codex shows a menu or asks for permission."""
+    from wingsdesk.approvals.requests import LIMIT_NOTICE, parse_prompt
     while not (stop_requested and stop_requested()):
         pane = _owned_pane(identity)
         if not pane:
@@ -133,8 +133,14 @@ def _wait_for_model_choice(identity, stop_requested):
             return False
         from wingsdesk.approvals.codex_live_permissions import menu_open
         screen = result.stdout.decode("utf-8", "replace")
-        if not model_menu(screen) and not menu_open(screen):
-            return True
+        # The usage-limit notice is not a question, so it must not hold the queue.
+        asking = parse_prompt("codex", screen) not in (None, LIMIT_NOTICE)
+        # Narrow terminals wrap the footer, so join the last lines.
+        footer = " ".join(screen.split()[-16:])
+        if not asking and not menu_open(screen) and not re.search(
+                r"(?i)\benter to (?:confirm|select|continue|submit)\b.{0,40}\besc\b"
+                r"|\besc to cancel$", footer):
+            return not (stop_requested and stop_requested())
         time.sleep(1)
     return False
 
@@ -416,8 +422,10 @@ def run_agent(
     def deliver_locked(text):
         target = identity
         if target and Path(command).stem.lower() == "codex":
-            if not _wait_for_model_choice(target, lambda: identity != target):
-                return False
+            # Checked before the paste and again before Enter: Enter on a
+            # permission question would answer it for the owner.
+            return inject(text, tmux_session=session_name, delay=inject_delay, identity=target,
+                          wait_for_input=lambda: _wait_for_model_choice(target, lambda: identity != target))
         if target and Path(command).stem.lower() == "claude":
             def ready():
                 # The lifecycle loop owns stop/switch requests. Calling its

@@ -474,7 +474,7 @@ with LiveRoom() as room:
     room.js(ask_host)
     room.wait("document.querySelector('#agent-requests').checkVisibility()", "request shown in another channel too")
     words = room.js("document.querySelector('#agent-requests').innerText")
-    check("who wants what, where", "asha wants to use Claude in #launch" in words and "Approvals still come only to you" in words, words)
+    check("who wants what, where", "asha wants to use Claude in #launch" in words and "accept only people you trust" in words, words)
     for width, height in ((1280, 800), (360, 740)):
         room.resize(width, height)
         time.sleep(.2)

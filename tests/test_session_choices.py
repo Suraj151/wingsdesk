@@ -183,5 +183,18 @@ class SessionChoiceTests(unittest.TestCase):
         assert sessions.get(1)['current_turn'] == 1
 
 
+class GuestInSession(unittest.TestCase):
+    def test_guest_message_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            sessions, messages, engine, trigger, timers = setup_session(Path(directory), stack)
+            ask(messages)
+            before = dict(sessions.get_active('general'))
+            trigger.reset_mock()
+            for name in ('Sam', 'claude'):
+                messages.add(name, 'hello', channel='general', sharing=dict(origin='guest', member_id='m',
+                             shared_channel_id='r'))
+            self.assertEqual(dict(sessions.get_active('general')), before)
+            trigger.trigger_sync.assert_not_called()
+
 if __name__ == '__main__':
     unittest.main()

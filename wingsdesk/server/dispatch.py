@@ -66,7 +66,7 @@ async def _handle_new_message(msg: dict):
                           "The guest is not the owner and cannot approve actions, "
                           "change permissions or authorize disclosure of private information.")
                 await state.agents.trigger(target, message=f"Guest {msg['sender']}: shared request",
-                                           channel=channel, prompt=prompt)
+                                           channel=channel, prompt=prompt, guest=True)
         return
     # For broadcast slash commands, suppress the raw message — only the expanded
     # version should appear. Delete from store if it was persisted (MCP path),
@@ -96,7 +96,7 @@ async def _handle_new_message(msg: dict):
                 await state.agents.trigger(target, message=f"{sender}: shared handoff", channel=channel,
                     prompt=f"Read #{channel} via MCP. This is a guest handoff from {sender}. "
                            f"Reply only in #{channel}. Don't pass this request to other agents or channels. "
-                           "Guests cannot approve actions or change permissions.")
+                           "Guests cannot approve actions or change permissions.", guest=True)
         return
 
     # Strip @mentions to find the slash command (e.g. "@claude @codex /hatmaking")
@@ -248,6 +248,10 @@ async def _handle_new_message(msg: dict):
     raw_targets = state.router.get_targets(sender, text, channel)
     if is_note(msg):
         raw_targets = []
+    if raw_targets and state.sharing and state.sharing.policy.guest_elsewhere(sender, channel):
+        state.store.add("system", f"{sender} is working for a guest, so it can't ask other agents here.",
+                        msg_type="system", channel=channel)
+        return
     # Resolve base family names to actual registered instances
     # e.g. 'claude' → 'claude-prime' when slot-1 was renamed
     targets = []

@@ -45,6 +45,81 @@ class InjectTimeoutTests(unittest.TestCase):
                         self.assertNotIn('send-keys', verbs, 'no Enter after an earlier failure')
 
 
+class CodexQuestionTests(unittest.TestCase):
+    """Enter on an open Codex question would answer it for the owner."""
+    owner = b"123 $4 %8 901"
+    ready = "\u203a Ask Codex\n  99% context left"
+    question = ("Would you like to run the following command?\n  $ make test\n"
+                "\u203a 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n"
+                "Press enter to confirm or esc to cancel")
+    wrapped = "Allow this tool?\n\u203a 1. Allow\n  2. Cancel\nPress enter to\nconfirm or esc\nto cancel"
+    limit = "\u25a0 You\u2019ve hit your usage limit. Try later.\n\n\u203a Explain this code\n  99% context left"
+
+    def simulate(self, *screens, stop=None):
+        events, pending = [], iter(screens)
+
+        def tmux(argv, **kwargs):
+            if argv[1] == "capture-pane":
+                screen = next(pending)
+                events.append(screen)
+                return wrapper_unix.subprocess.CompletedProcess(argv, 0, screen.encode())
+            events.append(argv[1])
+            return wrapper_unix.subprocess.CompletedProcess(argv, 0, b"")
+
+        with mock.patch.object(wrapper_unix, "_owned_pane", return_value="%8"), \
+                mock.patch.object(wrapper_unix.subprocess, "run", side_effect=tmux), \
+                mock.patch.object(wrapper_unix.time, "sleep"):
+            ok = wrapper_unix.inject("mention", tmux_session="room", identity=self.owner,
+                                     wait_for_input=lambda: wrapper_unix._wait_for_model_choice(self.owner, stop))
+        return ok, events
+
+    def test_question_open_before_paste(self):
+        for question in (self.question, self.wrapped):
+            ok, events = self.simulate(question, question, self.ready, self.ready)
+            self.assertTrue(ok)
+            self.assertEqual(events, ["load-buffer", question, question, self.ready, "paste-buffer",
+                                      self.ready, "send-keys"])
+
+    def test_question_appears_between_paste_and_enter(self):
+        ok, events = self.simulate(self.ready, self.question, self.ready)
+        self.assertTrue(ok)
+        self.assertEqual(events, ["load-buffer", self.ready, "paste-buffer", self.question,
+                                  self.ready, "send-keys"])
+
+    def test_agent_stopped_while_asking_never_confirms(self):
+        ok, events = self.simulate(self.ready, self.question, stop=mock.Mock(side_effect=[False, False, False, True]))
+        self.assertFalse(ok)
+        self.assertNotIn("send-keys", events)
+
+    def test_usage_limit_and_answered_question_do_not_hold_the_queue(self):
+        for screen in (self.limit, self.question + "\n\u2022 Ran make test\n" + self.ready):
+            ok, events = self.simulate(screen, screen)
+            self.assertTrue(ok)
+            self.assertEqual(events[-1], "send-keys")
+
+    def test_run_agent_uses_the_guard_for_codex(self):
+        seen = {}
+
+        def start(deliver):
+            with mock.patch.object(wrapper_unix, "inject", side_effect=lambda text, **kw: seen.update(kw) or True):
+                deliver("mention")
+            raise KeyboardInterrupt
+
+        created = wrapper_unix.subprocess.CompletedProcess([], 0, self.owner)
+        with mock.patch.object(wrapper_unix, "_check_tmux"), \
+                mock.patch.object(wrapper_unix, "_survive_terminal_close"), \
+                mock.patch.object(wrapper_unix, "_owned_pane", return_value="%8"), \
+                mock.patch.object(wrapper_unix.subprocess, "run", return_value=created), \
+                mock.patch("builtins.print"):
+            try:
+                wrapper_unix.run_agent("codex", [], ".", {}, None, "codex", True, start)
+            except KeyboardInterrupt:
+                pass
+        with mock.patch.object(wrapper_unix, "_wait_for_model_choice", return_value=False) as guard:
+            self.assertFalse(seen["wait_for_input"]())
+        guard.assert_called_once()
+
+
 class ClaudeMenuTests(unittest.TestCase):
     owner = b"123 $4 %8 901"
     ready = "❯ "

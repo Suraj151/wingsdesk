@@ -268,11 +268,14 @@ class Host:
             raise HTTPException(403, "Membership unavailable")
         return row
 
-    def revoke(self, channel, member):
+    def revoke(self, channel, member, *, cancel_invites=False):
         room = self.rooms.get(channel)
         with self.db:
             if not self.db.execute("DELETE FROM members WHERE room=? AND id=?", (room, member)).rowcount:
                 raise HTTPException(404, "Unknown member")
+            if cancel_invites:
+                # Otherwise a removed person could rejoin with an invite that is still open.
+                self.db.execute("DELETE FROM invites WHERE room=?", (room,))
             self.bump(room)
         self.policy.refresh_permissions()
         self.policy.changed(channel)

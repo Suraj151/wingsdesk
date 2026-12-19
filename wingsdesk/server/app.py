@@ -120,6 +120,10 @@ def configure(cfg: dict, session_token: str = ""):
         if state._event_loop and not state._event_loop.is_closed():
             state._event_loop.call_soon_threadsafe(_progress.queued, name, channel)
     state.agents.on_queued = queued
+    def normal_work(name):
+        if state.sharing:
+            state.sharing.policy.normal_work(name)
+    state.agents.on_normal_work = normal_work
 
     # Sessions
     ROOT = Path(__file__).resolve().parents[2]

@@ -46,7 +46,7 @@ def _check_unread_mentions():
     from wingsdesk.server.mention_watch import reminder
     for name, channel in mcp_bridge.mentions.due(mcp_bridge.is_active):
         if state.agents.is_available(name):
-            state.agents.trigger_sync(name, channel=channel, prompt=reminder(channel))
+            state.agents.trigger_sync(name, channel=channel, prompt=reminder(channel), guest=True)
     current = {}
     for name in state.registry.get_all_names():
         row = mcp_bridge.mentions.unread(name)

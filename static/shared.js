@@ -466,7 +466,7 @@
         bar.replaceChildren(...open.map(r => {
             const line = el('div', 'agent-request'), words = el('div', 'agent-request-words'), error = problem();
             words.append(el('strong', '', `${r.member} wants to use ${r.agent} in #${r.channel}`),
-                el('span', '', `${r.agent} will work in your project when ${r.member} asks. Approvals still come only to you.`), error);
+                el('span', '', `${r.agent} will work in your project when ${r.member} asks. It can read your channels, so accept only people you trust.`), error);
             const answer = allow => async e => {
                 const all = [...line.querySelectorAll('button')];
                 all.forEach(b => { b.disabled = true; });
@@ -747,7 +747,7 @@
                     await refreshHosted();
                 }, error), 'danger');
                 yes.setAttribute('aria-label', `Yes, remove ${m.name}`);
-                line.append(el('span', 'member-ask', 'Remove from this channel?'), yes, button('Cancel', () => { confirming = null; draw(); }));
+                line.append(el('span', 'member-ask', 'Remove? Open invites stop working too.'), yes, button('Cancel', () => { confirming = null; draw(); }));
             } else {
                 const remove = button('Remove', () => { confirming = m.id; draw(); list.querySelector('.danger').focus(); });
                 remove.setAttribute('aria-label', `Remove ${m.name}`);

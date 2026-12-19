@@ -140,7 +140,7 @@ async def cancel(channel: str, invite_id: str):
 
 @routes.post("/{channel}/revoke")
 async def revoke(channel: str, data: Revoke):
-    return current().revoke(channel, data.member_id)
+    return current().revoke(channel, data.member_id, cancel_invites=True)
 
 
 @routes.post("/{channel}/upload")

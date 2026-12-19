@@ -25,6 +25,9 @@ class AgentPolicy:
         host.db.execute("""CREATE TABLE IF NOT EXISTS guest_context(
             room TEXT REFERENCES rooms(id) ON DELETE CASCADE, agent TEXT, member TEXT,
             PRIMARY KEY(room,agent))""")
+        # Agents whose latest wake-up came from a guest, and that guest's room.
+        # A plain dict, because chat tools read it on worker threads.
+        self.working = {r["agent"]: r["room"] for r in host.db.execute("SELECT room,agent FROM guest_context")}
         self.refresh_permissions()
 
     def running(self):
@@ -144,12 +147,25 @@ class AgentPolicy:
             return
         # Keep the restriction even if the guest leaves or loses access.
         # Only a fresh owner instruction clears it for this channel and agent.
+        if member:
+            self.working[key] = room
+        else:
+            self.working.pop(key, None)
         with self.host.db:
             if member:
                 self.host.db.execute("INSERT OR REPLACE INTO guest_context VALUES(?,?,?)",
                                      (room, key, member))
             else:
                 self.host.db.execute("DELETE FROM guest_context WHERE room=? AND agent=?", (room, key))
+
+    def normal_work(self, name):
+        """The agent was woken by the owner's side, not for a guest."""
+        self.working.pop(self.key_for(name), None)
+
+    def guest_elsewhere(self, sender, channel=None):
+        """True when this agent works for a guest of another channel. Jobs pass no channel."""
+        room = self.working.get(self.key_for(sender))
+        return room is not None and room != self.host.rooms.get(channel)
 
     def context(self, channel, sender):
         room = self.host.rooms.get(channel)

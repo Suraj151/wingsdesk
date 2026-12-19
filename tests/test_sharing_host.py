@@ -185,6 +185,73 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(state.sharing.policy.context("one", "claude"))
         self.assertEqual(state.sharing.policy.context("one", "codex"), self.member)
 
+    async def test_agent_working_for_a_guest_cannot_wake_others_elsewhere(self):
+        from wingsdesk.server.agents import AgentTrigger
+        from wingsdesk.server.router import Router
+        await self.access_setup()
+        (await self.owner.post("one/agents/decide", json=self.decision)).raise_for_status()
+        policy = state.sharing.policy
+        registry = state.registry
+        registry.get_all_names = lambda: list(self.agents)
+        registry.resolve_to_instances = lambda n: [n]
+        registry.get_instance = lambda n: self.agents[n]
+        registry.is_registered = lambda n: n in self.agents
+        registry.is_agent_family = lambda n: False
+        registry.is_pending = lambda n: False
+        registry.get_bases = lambda: []
+        agents = AgentTrigger(registry, data_dir=str(self.home / "queues"))
+        agents.on_normal_work = policy.normal_work
+        router = Router(["claude", "codex"])
+        self.enterContext(patch.multiple(state, router=router, session_engine=None, agents=agents))
+        self.enterContext(patch.object(mcp_bridge, "mentions"))
+        self.enterContext(patch.object(mcp_bridge, "is_online", return_value=True))
+        self.enterContext(patch.object(dispatch, "broadcast", new_callable=AsyncMock))
+
+        def woken(name):
+            path = self.home / "queues" / (name + "_queue.jsonl")
+            return len(path.read_text().splitlines()) if path.exists() else 0
+
+        async def say(sender, text, channel="general", **more):
+            await dispatch._handle_new_message(self.store.add(sender, text, channel=channel, **more))
+
+        (await self.guest.post("messages", json=dict(text="@claude hi", client_id="1"))).raise_for_status()
+        await dispatch._handle_new_message(self.store.get_recent(1)[0])
+        self.assertEqual(woken("claude"), 1)
+        for kind in ("chat", "summary"):
+            for channel in ("general", "two"):
+                await say("claude", "@codex do this", channel, msg_type=kind)
+        self.assertEqual(woken("codex"), 0)
+        self.assertIn("working for a guest", self.store.get_recent(1)[0]["text"])
+        # A job is private too, whichever channel it belongs to.
+        jobs = Mock(add_message=lambda *a, **k: {"id": 1}, get=lambda i: {"channel": "one"})
+        with patch.multiple(mcp_bridge, jobs=jobs, router=router, agents=agents, registry=registry):
+            reply = await asyncio.to_thread(mcp_bridge.chat_send, "claude", "@codex do this", job_id=1)
+        self.assertIn("no other agent was asked", reply)
+        self.assertEqual(woken("codex"), 0)
+        # Reminders keep the limit; so does a restart of WingsDesk.
+        agents.trigger_sync("claude", channel="one", prompt="reminder", guest=True)
+        self.assertTrue(policy.guest_elsewhere("claude", "general"))
+        await sharing.shutdown()
+        await sharing.startup()
+        policy = state.sharing.policy
+        agents.on_normal_work = policy.normal_work
+        self.assertTrue(policy.guest_elsewhere("claude", "general"))
+        # The owner's next message, in any channel, makes it normal work again.
+        await say("Maya", "@claude continue")
+        await say("claude", "@codex do this")
+        self.assertEqual(woken("codex"), 1)
+
+    async def test_removed_person_cannot_rejoin_with_an_open_invite(self):
+        code = await self.invite(uses=3)
+        member = await self.join(code)
+        other = await self.join(code, "Other")
+        (await self.guest.post("leave")).raise_for_status()
+        self.assertEqual(len((await self.owner.get("one/invites")).json()["invites"]), 1)
+        (await self.owner.post("one/revoke", json=dict(member_id=member))).raise_for_status()
+        self.assertEqual((await self.owner.get("one/invites")).json()["invites"], [])
+        again = await self.guest.post("join", json={"invite": code, "name": "Sam"})
+        self.assertGreaterEqual(again.status_code, 400)
+
     async def test_registry_restart(self):
         from wingsdesk.server.registry import RuntimeRegistry
         registry = RuntimeRegistry(str(self.home))

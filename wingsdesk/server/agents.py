@@ -10,6 +10,7 @@ log = logging.getLogger(__name__)
 class AgentTrigger:
     def __init__(self, registry, data_dir: str = "./data"):
         self.on_queued = None
+        self.on_normal_work = None
         self._registry = registry
         self._data_dir = Path(data_dir)
 
@@ -34,6 +35,8 @@ class AgentTrigger:
     async def trigger(self, agent_name: str, message: str = "", channel: str = "general",
                       job_id: int | None = None, **kwargs):
         """Write to the agent's queue file. The worker terminal picks it up."""
+        if self.on_normal_work and not kwargs.get("guest"):
+            self.on_normal_work(agent_name)
         queue_file = self._data_dir / f"{agent_name}_queue.jsonl"
         self._data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -60,6 +63,8 @@ class AgentTrigger:
     def trigger_sync(self, agent_name: str, message: str = "", channel: str = "general",
                      job_id: int | None = None, **kwargs):
         """Synchronous version of trigger — writes to queue file without async."""
+        if self.on_normal_work and not kwargs.get("guest"):
+            self.on_normal_work(agent_name)
         queue_file = self._data_dir / f"{agent_name}_queue.jsonl"
         self._data_dir.mkdir(parents=True, exist_ok=True)
 
