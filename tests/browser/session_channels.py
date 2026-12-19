@@ -129,8 +129,38 @@ with LiveRoom() as room:
     shot(room, "session-running")
     readable(desk, "a running session")
     desk.click((".session-control", "Skip turn"))
-    desk.wait("document.querySelector('#session-bar .session-phase').textContent.includes('(3/3)')", "a turn is skipped", 400)
-    claude.tool("chat_send", channel=own, message=f"# Final plan\n\n1. Copy\n2. Check @{codex.name} <img src=x onerror=__hit++>")
+    phase = "document.querySelector('#session-bar .session-phase').textContent"
+    desk.wait(f"{phase} === 'Step 3 of 4: Discussion · round 1 of at most 3'", "a turn is skipped and the discussion starts", 400)
+    check("the bar says what writing does", "Every agent answers you" in desk.text(f"{BAR} .session-help"))
+
+    # --- They argue until nothing is open ---
+    def turn(agent, text):
+        desk.wait(f"document.querySelector('{BAR} .session-waiting').textContent === 'Waiting for {agent.name}'", f"{agent.name} is asked", 400)
+        latest = desk.api(f"messages?channel={own}&limit=1")[-1]["id"]  # as the request says after a skipped turn
+        agent.tool("chat_send", channel=own, message=text, reply_to=latest)
+    turn(claude, "codex 2: keep it, a copy protects the orders.\nStill open: none")
+    turn(codex, "claude 1 fails when the disk is full.\nStill open: claude 1")
+    desk.wait(f"{phase}.includes('round 2')", "an open point starts another round", 400)
+    turn(claude, "Right. I check the space first.\nStill open: none")
+    turn(codex, "That settles it.\nStill open: none")
+    desk.wait(f"{phase} === 'Step 4 of 4: Plan'", "then the result is written", 400)
+    turn(claude, f"# First plan @{codex.name}")
+
+    # --- Only a person ends it ---
+    accept = "#session-accept-btn"
+    desk.wait(f"document.querySelector('{accept}').checkVisibility()", "the result waits for a person", 400)
+    check("skip and pause make no sense now", not desk.sees("#session-pause-btn") and not desk.sees("#session-done-btn"))
+    check("nothing came back yet", "First plan" not in json.dumps(desk.api(f"jobs/{job['id']}/messages")))
+    shot(room, "session-result")
+    readable(desk, "a result that waits")
+    desk.fill("#input", "@all what if the shop is open meanwhile?")
+    desk.key("Enter")
+    desk.wait(f"{phase}.includes('Discussion · round 1')", "a question goes back to the discussion", 400)
+    turn(claude, "We copy at night.\nStill open: none")
+    turn(codex, "Agreed, few orders then.\nStill open: none")
+    turn(claude, f"# Final plan\n\n1. Copy\n2. Check @{codex.name} <img src=x onerror=__hit++>")
+    desk.wait(f"document.querySelector('{accept}').checkVisibility()", "the new result", 400)
+    desk.click(accept)
     desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "complete", 400)
 
     # --- The result ---

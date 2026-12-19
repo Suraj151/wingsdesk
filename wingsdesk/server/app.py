@@ -24,6 +24,7 @@ from wingsdesk.server.rules import RuleStore
 from wingsdesk.server.schedules import ScheduleStore
 from wingsdesk.server.security import _install_security_middleware, _overview_local
 from wingsdesk.server.session_engine import SessionEngine
+from wingsdesk.server.session_setup import mark_deleted
 from wingsdesk.server.session_store import SessionStore
 from wingsdesk.server.settings import _load_settings
 from wingsdesk.server.store import MessageStore
@@ -145,6 +146,7 @@ def configure(cfg: dict, session_token: str = ""):
     )
     state.session_engine = SessionEngine(state.session_store, state.store, state.agents, state.registry)
     state.session_store.on_change(_on_session_change)
+    mark_deleted()  # results of versions that did not say that their channel is gone
 
     # Bridge: when ANY message is added to store (including via MCP),
     # broadcast to all WebSocket clients

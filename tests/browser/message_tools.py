@@ -298,6 +298,9 @@ with LiveRoom() as room:
         write(room, role)
         key(room, "Enter")
         soon(room, f"{LAST}.textContent === {json.dumps(role)}", f"an own role: {role}")
+        end = time.time() + 5  # the page shows it before the server has saved it
+        while not (api(room, "/api/roles")["codex"] == role and role in stored(room)["custom_roles"]) and time.time() < end:
+            time.sleep(.05)
         check("the server has it, and keeps it for later", api(room, "/api/roles")["codex"] == role and role in stored(room)["custom_roles"], (api(room, "/api/roles"), stored(room)["custom_roles"]))
         room.post("/api/send", {"text": "with the role " + role}, token)
         soon(room, f"[...document.querySelectorAll('.message')].at(-1).querySelector('.bubble-role')?.textContent === {json.dumps(role)}", "a new message shows it as it was typed")

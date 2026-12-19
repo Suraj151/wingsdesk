@@ -247,6 +247,7 @@
         if (!button) return;
         window.Shared?.endTyping();
         renderQuick();
+        window.FirstSteps?.draw();
         const who = current($('input').value.trim());
         const { text, more } = describe(who);
         const state = who.kind === 'command' ? 'command' : who.people?.length ? 'some' : who.names.length ? (who.all ? 'all' : 'some') : 'none';
@@ -474,7 +475,7 @@
         render();
     }
 
-    window.Recipients = {
+    window.Recipients = { running,
         init, render, agentsChanged, current, describe, address, sent, rename, renameChannel, addLine,
         replyTo(name, person) { reply = person ? { note: true, people: [person] } : name ? { names: [name] } : null; render(); },
     };

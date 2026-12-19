@@ -18,7 +18,7 @@
             headers: { 'X-Session-Token': SESSION_TOKEN, 'Content-Type': 'application/json' } })
             .catch(() => { throw new Error('WingsDesk can’t be reached. Check that it is running, then try again.'); });
         const got = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(got.error || `Not possible now (HTTP ${r.status}). Try again.`);
+        if (!r.ok) throw new Error(got.error || 'WingsDesk could not do this just now. Please try again.');
         return got;
     }
 
@@ -36,9 +36,19 @@
 
     function state(s) {
         if (s.state === 'paused') return 'Paused';
+        if (s.state === 'review') return 'Result ready: your decision';
         if (s.choice_message_id != null) return 'Waiting for your choice';
         const who = s.current_agent || s.waiting_on;
         return !who ? '' : who === me() ? 'Your turn' : `Waiting for ${who}`;
+    }
+
+    /** What happens with your next message. Said in the bar, so nobody has to guess. */
+    function help(s) {
+        if (s.state === 'review') return 'Read the result below. Something missing? Write it here: the agents discuss it and write a new result.';
+        if (s.choice_message_id != null) return '';
+        if (s.state === 'paused') return 'Nothing goes on until you click Continue.';
+        if (s.current_agent === me()) return s.own_words == null ? 'Write your answer below. You can send several messages.' : 'Add more, or click “My answer is complete”.';
+        return 'Write at any time. Every agent answers you when its turn comes.';
     }
 
     function dock(sessions) {
@@ -86,7 +96,8 @@
         const here = document.querySelector(`.message[data-id="${Number(s.message)}"]`);
         if (here) foot.append(button('Make it a job', () => { close(); showConvertToJobModal(s.message); }));
         foot.append(button('Send to…', () => { close(); CardSend.open('Session result', s.goal || s.name, s.text); }));
-        foot.append(button(s.channel === activeChannel ? 'Show in chat' : `Go to #${s.channel}`, () => {
+        if (s.message == null) foot.append(el('span', 'session-hint', `#${s.channel} was deleted. The result stays here.`));
+        else foot.append(button(s.channel === activeChannel ? 'Show in chat' : `Go to #${s.channel}`, () => {
             close();
             if (s.channel !== activeChannel) switchChannel(s.channel);
             requestAnimationFrame(() => window.scrollToMessage(s.message));
@@ -306,6 +317,11 @@
     }
 
     function countTurns(t, rounds) {
+        if ((t.phases || []).some(p => p.talk)) {  // a discussion ends early when all agree, but never after one round
+            const n = p => (p.participants || []).length, least = t.phases.reduce((sum, p) => sum + n(p) * (p.talk ? Math.min(2, rounds) : 1), 0);
+            const most = t.phases.reduce((sum, p) => sum + n(p) * (p.talk ? rounds : 1), 0);
+            return least === most ? most : `${least} to ${most}`;
+        }
         return (t.phases || []).reduce((n, p, i) => n + (p.participants || []).length * (t.rounds && i >= t.rounds[0] && i <= t.rounds[1] ? rounds : 1), 0);
     }
 
@@ -335,6 +351,6 @@
         try { await ask(`${s.id}/${action}`, {}); } catch (e) { showToast(e.message, 'error'); } finally { if (b) b.disabled = false; }
     }
 
-    window.SessionSetup = { show, dock, state, control, folds, loadPast };
+    window.SessionSetup = { show, dock, state, help, control, folds, loadPast };
     window.showSessionLauncher = () => show();
 })();

@@ -282,7 +282,7 @@ function _sidebarConfirmDelete(name, row, label) {
     const originalOnclick = row.onclick;
 
     row.classList.add('confirm-delete');
-    label.textContent = `delete #${name}?`;
+    label.textContent = _deleteQuestion(name);
     if (actions) actions.style.display = 'none';
 
     const confirmBar = document.createElement('span');
@@ -291,6 +291,7 @@ function _sidebarConfirmDelete(name, row, label) {
 
     const tickBtn = document.createElement('button');
     tickBtn.title = 'Confirm delete';
+    tickBtn.setAttribute('aria-label', 'Delete the channel and all its messages');
     tickBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     const crossBtn = document.createElement('button');
@@ -544,6 +545,11 @@ function showChannelRenameDialog(oldName) {
 // Delete
 // ---------------------------------------------------------------------------
 
+/** A running session ends with its channel, and the discussion is gone: that has to be said before the click. */
+function _deleteQuestion(name) {
+    return typeof activeSessionsByChannel === 'object' && activeSessionsByChannel[name] ? 'End session, delete all?' : `delete #${name}?`;
+}
+
 function deleteChannel(name) {
     if (name === 'general') return;
     const tab = document.querySelector(`.channel-tab[data-channel="${name}"]`);
@@ -556,7 +562,7 @@ function deleteChannel(name) {
 
     tab.classList.add('confirm-delete');
     tab.classList.remove('editing');
-    label.textContent = `delete #${name}?`;
+    label.textContent = _deleteQuestion(name);
     if (actions) actions.style.display = 'none';
 
     const confirmBar = document.createElement('span');
@@ -565,6 +571,7 @@ function deleteChannel(name) {
     const tickBtn = document.createElement('button');
     tickBtn.className = 'ch-confirm-yes';
     tickBtn.title = 'Confirm delete';
+    tickBtn.setAttribute('aria-label', 'Delete the channel and all its messages');
     tickBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     const crossBtn = document.createElement('button');

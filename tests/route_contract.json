@@ -789,7 +789,7 @@
    "guards": [],
    "params": {
     "session_id": "path <class 'int'> Path(PydanticUndefined)",
-    "action": "path typing.Literal['pause', 'continue', 'skip', 'ask'] Path(PydanticUndefined)"
+    "action": "path typing.Literal['pause', 'continue', 'skip', 'ask', 'done', 'accept', 'discuss'] Path(PydanticUndefined)"
    },
    "status_code": null
   },

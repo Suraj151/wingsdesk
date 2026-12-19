@@ -254,8 +254,8 @@ def request_switch(directory, name, provider, expected, parent):
     box.setWindowTitle("Switch session")
     target = "a new session" if not sid else "session " + sid
     box.setText(f"Switch @{name} to {target}?")
-    box.setInformativeText(f"This ends the current CLI and interrupts any work in progress. Unsaved input may be lost. "
-                           f"The chat name and launch options, including folder access, stay in effect.\n\n{folder}")
+    box.setInformativeText(f"Switching stops the agent's current work. Text in its terminal that was not sent may be lost. "
+                           f"Its name, folder and permissions stay the same.\n\n{folder}")
     go = box.addButton("Switch session", box.ButtonRole.DestructiveRole)
     cancel = box.addButton(box.StandardButton.Cancel)
     box.setDefaultButton(cancel)

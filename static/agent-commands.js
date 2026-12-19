@@ -97,11 +97,11 @@
         try { return await api[method](name); } catch (_) { return 'unavailable'; }
     }
     const COMPACT = {
-        sent: n => 'Compact sent to @' + n + '. Check the terminal for completion.',
-        cancelled: () => 'Compact cancelled.',
+        sent: n => '@' + n + ' is summarizing its older messages. Its terminal shows when it is done.',
+        cancelled: () => 'Nothing was changed.',
         busy: n => '@' + n + ' is busy. Try again when it is idle.',
-        unconfirmed: n => 'Compact was not confirmed for @' + n + '.',
-        unavailable: n => 'Compact is not available for @' + n + '. It works for Claude and Codex agents started by this desktop app.',
+        unconfirmed: n => '@' + n + ' did not confirm it. Look at its terminal.',
+        unavailable: n => '@' + n + ' can’t do this here. It works for Claude and Codex when you started them in this app.',
     };
     async function act(kind, name) {
         const c = card({ compact: 'Compact', stop: 'Stop agent', switch: 'Switch session' }[kind] + ' · @' + name, kind);

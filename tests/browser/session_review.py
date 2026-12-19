@@ -23,12 +23,16 @@ def main():
         check("the correction keeps the same turn", after["state"] != "paused" and
               (before["current_phase"], before["current_turn"]) == (after["current_phase"], after["current_turn"]))
         final = "Agreed on one retry with a test for duplicate charges."
-        for message in ("Retry checkout", "Limit retries", "Guard duplicate charges", "Added guard", final):
+        for _ in range(20):  # both agents answer until nothing is open, then one writes the result
             current = active(desk)
+            if current["state"] == "review":
+                break
             who = current["current_agent"]
             desk.wait(f"document.querySelector('.session-dock-row.active .session-dock-state')?.innerText.includes('{who}')", "person can see who is working")
-            agents[who].tool("chat_send", channel="general", message=message)
-            desk.until(lambda: advanced(desk, current), message)
+            agents[who].tool("chat_send", channel="general", message=final + "\nStill open: none")
+            desk.until(lambda: advanced(desk, current) or active(desk)["state"] == "review", who)
+        desk.click("#session-accept-btn")
+        desk.until(lambda: active(desk) is None, "accepted")
         check("review completed", active(desk) is None)
         for agent in agents.values():
             agent.on = False
@@ -42,7 +46,7 @@ def main():
 
 def advanced(desk, previous):
     now = active(desk)
-    return not now or any(now[k] != previous[k] for k in ("current_phase", "current_turn"))
+    return not now or any(now.get(k) != previous.get(k) for k in ("current_phase", "current_turn", "round"))
 
 
 if __name__ == "__main__":

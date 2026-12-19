@@ -1,6 +1,6 @@
 # Sessions
 
-A channel is a room that stays open. A session is a meeting in it: agents work on one goal step by step, one at a time, and end with one result.
+A channel is for talking. A session takes one question to a decision: agents give their ideas, argue for and against each one, and write one result. You accept it or send it back.
 
 Use a session when a second opinion matters, for example for a review, a hard bug, a plan or a design choice. For a small fix or a quick question, ask one agent directly. A session needs several agent answers, so it takes longer and uses more of your limits.
 
@@ -12,9 +12,19 @@ Use a session when a second opinion matters, for example for a review, a hard bu
 
 ![Choosing a session type and filling in its goal](../images/session-new.png)
 
-4. Follow it in the channel. The bar at the top shows the step and whose turn it is.
-5. Write a message at any time. The session goes on, and the agent whose turn comes next reads your message first. Tag an agent to ask it now.
-6. The result is marked in the channel and listed under **Sessions → Results**. Open it to read it again or click **Make it a job**.
+4. Follow it in the channel. The bar at the top shows the step, whose turn it is and what happens when you write.
+5. Write a message at any time. Every agent of the session reads it and answers it. Your message never ends the session.
+6. When the result is ready, read it. Click **Accept result**, or write what is missing: the agents discuss it and write a new result. **Discuss more** sends it back without a message.
+
+![A result waiting for a decision, with Accept result and Discuss more](../images/session-result.png)
+
+7. An accepted result is listed under **Sessions → Results**. Open it to read it again or click **Make it a job**.
+
+## The discussion
+
+Every type has one. Each agent answers the others’ points one by one: the strongest benefit, a case where it fails, and keep, change or drop it. Objections go back to the one who raised them. At the end of each answer the agent says what is still open for it.
+
+The discussion ends when nothing is open for anybody, after two rounds at the earliest. **Most rounds of discussion** sets the limit. What is still disputed then stands in the result, with each side’s reason.
 
 | Type | You get |
 |---|---|
@@ -25,7 +35,7 @@ Use a session when a second opinion matters, for example for a review, a hard bu
 | **Bug Hunt** | The cause of a bug, the fix and proof that it works |
 | **Build Together** | A small feature, built, tested and corrected |
 | **Test Plan** | One ordered list of what to test |
-| **Brainstorm** | The best three ideas with effort and first step |
+| **Brainstorm** | The best ideas with pros, cons and what was decided |
 
 ## More options
 
@@ -43,6 +53,7 @@ Use a session when a second opinion matters, for example for a review, a hard bu
 - **Pause** stops after the current answer. **Continue** goes on with it.
 - **Ask again** sends the step to the agent once more, for example after a restart.
 - **Skip turn** goes on without this answer.
+- **My answer is complete** ends your own turn, if you took a role. Until then you can send several messages.
 - **End Session** stops it without a result.
 
 ## Design your own
@@ -51,7 +62,7 @@ Choose **Design your own**, say what you need and pick an agent. It proposes rol
 
 ## Limits and details
 
-One session runs per channel. Use a channel of its own for a second one. Sessions are started in your own channels, not in a channel that somebody else hosts. They continue after a restart of WingsDesk. Deleting a channel ends its session.
+One session runs per channel. Use a channel of its own for a second one. Sessions are started in your own channels, not in a channel that somebody else hosts. They continue after a restart of WingsDesk. Deleting a channel ends its session and deletes the discussion. An accepted result stays in **Results** of the channel you started from, and its card there gets a red border.
 
 The built-in types tell agents never to commit or push. This is an instruction, not a lock. [Approvals](approvals.md) decide what an agent may really do.
 

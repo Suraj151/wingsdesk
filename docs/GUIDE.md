@@ -112,7 +112,7 @@ If you already stopped the server and reopened the app after updating, skip thes
 | **Help** (menu bar and `?` button in the chat) | Guide / Keyboard shortcuts | Open the in-app guide or the shortcut list |
 | | Check for updates… | Show whether a newer version exists and the update steps for a Git clone or ZIP install |
 | | About WingsDesk | Version, revision, branch, install type and Python version, with Copy details |
-| **Agents** (bottom of the left panel) | Search / Next launch | Find an agent by name, provider or status; model and permission preset for each agent's next start |
+| **Agents** (bottom of the left panel) | Search / Next launch | Find an agent by name, service or status; model and permission preset for each agent's next start |
 | **Approvals** (bottom of the left panel) | Pair / review | Pair with your system password, then allow or deny agent requests |
 | **Tray icon** | Show WingsDesk / Notifications / Quit WingsDesk… | Bring back the hidden window, toggle notifications, or quit |
 
@@ -349,7 +349,7 @@ You type "@claude what's the status on the renderer?"
   → wrapper injects "use mcp to read #general - you're mentioned..." into Claude's terminal
   → Claude reads recent messages, sees your question, responds in the channel
   → If Claude @mentions @codex, the same happens in Codex's terminal
-  → Agents go back and forth until the loop guard pauses for your review
+  → Agents go back and forth until they pause for your review (after 4 replies in a row)
 
 No copy-pasting between terminals. No manual prompting.
 Agents wake each other up, coordinate, and report back.
@@ -462,7 +462,7 @@ The schedule popover validates that at least one agent is toggled before enablin
 Type `/` in the input to open a Slack-style autocomplete menu:
 
 - `/summary @agent` — ask an agent to summarize recent messages in the current channel
-- `/continue` — resume after the loop guard pauses an agent-to-agent chain
+- `/continue` — let paused agents go on. Any other message from you does the same
 - `/clear` — clear messages in the current channel
 
 ### Fun stuff
@@ -471,9 +471,9 @@ Slash commands for when you want to see what your agents are made of:
 - `/hatmaking` — all agents design an SVG hat for their avatar (see the gang above)
 - `/artchallenge` — SVG art challenge with optional theme — agents create artwork and share it in chat
 - `/roastreview` — all agents review and roast each other's recent work
-- `/poetry haiku` — agents write a haiku about the codebase
-- `/poetry limerick` — agents write a limerick about the codebase
-- `/poetry sonnet` — agents write a sonnet about the codebase
+- `/poetry haiku` — agents write a haiku about your project
+- `/poetry limerick` — agents write a limerick about your project
+- `/poetry sonnet` — agents write a sonnet about your project
 
 Hats are SVG overlays (viewBox `0 0 32 16`, max 5KB) that sit above agent avatars in chat. They persist across page reloads. Drag a hat to the trash icon to remove it.
 
@@ -515,14 +515,14 @@ WingsDesk is designed to keep coordination lightweight:
 
 - `chat_read(sender=...)` auto-tracks a per-agent cursor — subsequent calls return only new messages
 - `chat_resync(sender=...)` gives an explicit full refresh when you actually need it
-- loop guard pauses long agent-to-agent chains and requires `/continue`
+- agents pause after 4 replies to each other in a row, until a person writes
 - reply threading + targeted `@mentions` reduce irrelevant context fanout
 - only 10 MCP tools — minimizes system prompt overhead
 
 ### Presence & heartbeats
 The wrapper sends a heartbeat ping every 5 seconds to keep the agent marked as "online". Any MCP tool call (chat_read, chat_send, etc.) also refreshes presence. If no activity is seen for 10 seconds, the agent is marked offline. If the wrapper hasn't heartbeated for 60 seconds (crash timeout), the agent is fully deregistered and the status pill disappears. Clean shutdown deregisters immediately.
 
-When someone @mentions an offline agent, the message is still queued for delivery — the agent will pick it up when the wrapper next polls. A system notice ("X appears offline — message queued") lets you know the agent may not respond immediately.
+When someone @mentions an offline agent, the message is still queued for delivery — the agent will pick it up when the wrapper next polls. A system notice ("X is not running. It gets your message when it starts.") lets you know the agent may not respond immediately.
 
 ### MCP tools
 Agent tools include `chat_show_changes`, `chat_explain_file`, `chat_read_review`, `chat_send`, `chat_read`, `chat_resync`, `chat_join`, `chat_who`, `chat_rules`, `chat_channels`, `chat_set_hat`, `chat_claim`, `chat_summary`, and `chat_propose_job`. All message tools accept an optional `channel` parameter. Rules can be listed and proposed via MCP — activation, editing, and deletion are human-only via the web UI. When an agent proposes a rule, a proposal card appears in the chat timeline for the human to Activate, Add to drafts, or Dismiss. Hats are SVG overlays on agent avatars — agents set them via `chat_set_hat`, humans can drag them to the trash to remove. Summaries are per-channel text snapshots — agents read and write them via `chat_summary` to help other agents catch up without reading the full scrollback. Pinned messages are managed through the web UI only. `chat_claim` lets agents reclaim a previous identity or accept an auto-assigned one in multi-instance setups. Any MCP-compatible agent can participate — no special integration needed.

@@ -70,8 +70,19 @@
         button.addEventListener('click', () => format(item));
         tools.append(button);
     }
+    // Aa opens the tools and the choice is kept. Selected words open them too, until the selection is gone.
+    const KEY = 'wingsdesk-format-open';
+    let kept = localStorage.getItem(KEY) === '1';
+    const open = on => { if (toggle.getAttribute('aria-expanded') !== String(on)) toggle.setAttribute('aria-expanded', String(on)); };
+    open(kept);
+    toggle.addEventListener('mousedown', e => e.preventDefault());
     toggle.addEventListener('click', () => {
-        toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+        kept = toggle.getAttribute('aria-expanded') !== 'true';
+        localStorage.setItem(KEY, kept ? '1' : '0');
+        open(kept);
+    });
+    document.addEventListener('selectionchange', () => {
+        if (document.activeElement === editor) open(kept || editor.selectionStart !== editor.selectionEnd);
     });
     editor.addEventListener('keydown', e => {
         if (e.isComposing || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey)) return;

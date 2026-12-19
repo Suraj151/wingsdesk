@@ -30,6 +30,7 @@
         } catch { /* the other kinds still work */ }
         if (turn !== turns) return;
         workspaces = found;
+        window.FirstSteps?.draw();
         update();  // a # typed before the list arrived opens it now
     }
 
@@ -193,5 +194,6 @@
         window.Workspaces?.open(r.type === 'file' ? r.id.split(':')[0] : r.id);
     }
 
+    window.tagWorkspaces = () => workspaces;
     window.Tags = { update, key, refs, clear, hide, restore, decorate, load };
 })();

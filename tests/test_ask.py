@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
@@ -68,6 +68,13 @@ class AskTests(unittest.TestCase):
         self.assertEqual(self.mark("hello", note=True), {"note": True})
         self.assertIsNone(self.mark("@claude hello", note=True))       # a typed tag wins
         self.assertEqual(self.mark("hello", note="yes"), {"asked": []})
+
+    def test_a_running_session_reads_every_message(self):
+        sessions = Mock()
+        sessions.get_active.side_effect = lambda channel: {"id": 1} if channel == "ideas" else None
+        with patch.object(state, "session_store", sessions):
+            self.assertIsNone(ask.mark({"channel": "ideas"}, "Ben", "Keep it simple"))
+            self.assertEqual(ask.mark({"channel": "general"}, "Ben", "hello"), {"asked": []})
 
     def test_agent_and_system_messages_are_never_marked(self):
         for sender in ("claude", "Codex", "gemini", "claude-2", "system"):

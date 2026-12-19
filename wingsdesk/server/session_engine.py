@@ -6,6 +6,7 @@ import threading
 import time
 
 from wingsdesk.server.session_setup import brief
+from wingsdesk.server.session_store import RUNNING
 from wingsdesk.server.store import member_agent
 
 log = logging.getLogger(__name__)
@@ -15,6 +16,25 @@ _DISSENT_LINE = "Provide your own independent analysis. Do not repeat or defer t
 
 # Roles that get the dissent mandate
 _DISSENT_ROLES = {"reviewer", "red_team", "critic", "challenger", "against"}
+
+
+# How a discussion works. The template says what it is about; this says how to argue.
+_TALK = """HOW TO DISCUSS:
+- Read every message of this session first. Answer the others' points one by one and name each, for example "codex 3".
+- For each point: its strongest benefit, a concrete case where it fails, then keep, change or drop it, with the reason.
+- Answer every objection to your own points: defend it with a reason or an example, or change your point. Say what you checked and what changed your mind.
+- Don't agree out of politeness and don't disagree for show. "I agree" needs a reason of your own. Bring something new each time.
+- If you raised an objection, say whether the answer settles it. Nobody else can settle it for you.
+- Don't write the result yet. Use short points, at most 250 words.
+- Last line: "Still open: none" if every objection is settled for you, otherwise "Still open:" and the points."""
+
+_OPEN = re.compile(r"^[\W_]*still open[\W_]*?:(.*)$", re.I | re.M)
+
+
+def settled(text: str) -> bool:
+    """The last line of an answer in a discussion says that nothing is open for this agent."""
+    found = _OPEN.findall(text or "")
+    return bool(found) and re.fullmatch(r"[\W_]*(none|nothing)[\W_]*", found[-1], re.I) is not None
 
 
 LATE = 900  # Seconds in which an agent may still answer a request that was taken back
@@ -105,7 +125,7 @@ class SessionEngine:
         phase = phases[phase_idx]
         self._messages.add(
             sender="system",
-            text=f"Phase: {phase['name']}",
+            text=f"Step: {phase['name']}" + (f" · round {session.get('round', 1)}" if phase.get("talk") else ""),
             msg_type="session_phase",
             channel=session.get("channel", "general"),
             metadata={
@@ -129,11 +149,20 @@ class SessionEngine:
         return session.get("plan") or self._store.get_template(session.get("template_id", ""))
 
     def control(self, session_id: int, action: str) -> dict | None:
-        """What a person does to a running session: pause, continue, skip (this turn) or ask (again)."""
+        """What a person does to a running session: pause, continue, skip (this turn) or ask (again), done (with the own
+        turn), and with a written result: accept it, or discuss more."""
         with self._lock:
             session = self._store.get(session_id)
-            if not session or session["state"] not in ("active", "waiting", "paused"):
+            if not session or session["state"] not in RUNNING:
                 return None
+            if session["state"] == "review" or action in ("accept", "discuss", "done"):
+                if session["state"] == "review" and action == "accept":
+                    return self._finish(session_id, session["draft_message_id"])
+                if session["state"] == "review" and action == "discuss":
+                    self._reopen(session)
+                elif action == "done" and session["state"] == "waiting" and session.get("own_words") is not None:
+                    self._advance_current(session, session["own_words"])
+                return self._store.get(session_id)
             if action == "pause":
                 return self._store.pause(session_id) or session
             early = session.get("early_answer")
@@ -172,7 +201,7 @@ class SessionEngine:
         """List all active/waiting/paused sessions, enriched for the frontend."""
         active = []
         for session in self._store.list_all():
-            if session.get("state") in ("active", "waiting", "paused"):
+            if session.get("state") in RUNNING:
                 active.append(self._enrich(session))
         return active
 
@@ -219,6 +248,11 @@ class SessionEngine:
         if not session:
             return
 
+        if session["state"] == "review":  # words about the result are never the result: the agents answer them
+            if not self._is_agent(sender) and msg.get("type", "chat") == "chat":
+                self._reopen(session, msg["id"])
+            return
+
         expected_agent = self._get_expected_agent(session)
         if not expected_agent:
             return
@@ -247,7 +281,12 @@ class SessionEngine:
                 # An older card must not release the current question.
                 return
 
-        # A person may speak at any time. The next one whose turn comes is told to read it first.
+        # A person's own turn ends with a click, so a remark or a question is never taken as the answer.
+        if not sender_is_agent and sender == expected_agent:
+            self._store.change(session["id"], own_words=msg["id"])
+            return
+
+        # A person may speak at any time. Every agent of the session is told to read it before its next answer.
         if not sender_is_agent and sender != expected_agent and self._is_agent(expected_agent):
             self._store.change(session["id"], said=[*session.get("said", []), msg["id"]][-20:])
             if choice_id is not None:  # answered in their own words
@@ -271,6 +310,45 @@ class SessionEngine:
         return
 
     # --- Engine core ---
+
+    def takes(self, channel: str, message_id) -> bool:
+        """This message sends a written result back to the discussion: the session asks its agents, nobody else does."""
+        session = self._store.get_active(channel)
+        return bool(session) and (session["state"] == "review" or session.get("reopened_by") == message_id)
+
+    def _finish(self, session_id: int, message_id: int | None) -> dict | None:
+        """The result is kept with the session: it outlives its message and its channel."""
+        msg = self._messages.get_by_id(message_id) if message_id is not None else None
+        return self._store.complete(session_id, message_id, **(dict(result=msg["text"], result_by=msg["sender"]) if msg else {}))
+
+    def _agents(self, session: dict, roles=None) -> set:
+        cast = session.get("cast", {})
+        return {a for r, a in cast.items() if (roles is None or r in roles) and self._is_agent(a)}
+
+    def _untold(self, session: dict, agent: str) -> list[int]:
+        told = session.get("told") or {}
+        return [i for i in session.get("said", []) if agent not in told.get(str(i), [])]
+
+    def _reopen(self, session: dict, message_id: int | None = None):
+        """Back to the discussion. A type without one lets the writer correct the result."""
+        phases = self._plan(session)["phases"]
+        back = max((i for i, p in enumerate(phases[:session["current_phase"]]) if p.get("talk")), default=session["current_phase"])
+        said = [*session.get("said", []), message_id][-20:] if message_id is not None else session.get("said", [])
+        session = self._store.go_to(session["id"], back, said=said, reopened_by=message_id, reopened=True, round=1, open={})
+        if session:
+            self.emit_current_phase_banner(session)
+            self._trigger_current(session)
+
+    def _next_round(self, session: dict, phase: dict, message_id) -> int | None:
+        """The number of the next round of a discussion, or None when it is over."""
+        number, limit = session.get("round", 1), (self._plan(session) or {}).get("limit", 3)
+        agents = self._agents(session, phase["participants"])
+        if any(self._untold(session, a) for a in agents):
+            return number + 1  # a person said something that not everybody has answered
+        still = session.get("open") or {}
+        if number >= limit or not agents or all(still.get(a) is False for a in agents) and (number > 1 or session.get("reopened")):
+            return None
+        return number + 1
 
     def _advance(self, session: dict, message_id: int):
         """Advance once, only if this response still belongs to the current turn."""
@@ -304,6 +382,14 @@ class SessionEngine:
 
         phase = phases[phase_idx]
         participants = phase.get("participants", [])
+        agent = self._get_expected_agent(session)
+        done = {"own_words": None}
+        if message_id is not None:
+            done["turns"] = [*session.get("turns", []), [message_id, agent]][-60:]
+        if phase.get("talk"):
+            words = (self._messages.get_by_id(message_id) or {}).get("text", "") if message_id is not None else ""
+            done["open"] = {**(session.get("open") or {}), agent: not settled(words)}
+        session = self._store.change(session["id"], **done) or session
 
         next_turn = turn_idx + 1
         if next_turn < len(participants):
@@ -311,28 +397,27 @@ class SessionEngine:
             session = self._store.advance_turn(session["id"], message_id)
             if session:
                 self._trigger_current(session)
+        elif phase.get("talk") and (number := self._next_round(session, phase, message_id)):
+            session = self._store.go_to(session["id"], phase_idx, message_id, round=number)
+            if session:
+                self.emit_current_phase_banner(session)
+                self._trigger_current(session)
         else:
             # Phase complete
             next_phase = phase_idx + 1
             if next_phase < len(phases):
                 # More phases
-                session = self._store.advance_phase(session["id"], message_id)
+                session = self._store.go_to(session["id"], next_phase, message_id, round=1, open={})
                 if session:
-                    next_phase_obj = phases[next_phase]
-                    self._messages.add(
-                        sender="system",
-                        text=f"Phase: {next_phase_obj['name']}",
-                        msg_type="session_phase",
-                        channel=session.get("channel", "general"),
-                        metadata={"session_id": session["id"],
-                                  "phase": next_phase, "phase_name": next_phase_obj["name"]},
-                    )
+                    self.emit_current_phase_banner(session)
                     self._trigger_current(session)
             else:
                 # Session complete - check if this was the output phase
                 is_output = phase.get("is_output", False)
-                self._store.complete(session["id"],
-                                     message_id if is_output else None)
+                if is_output and message_id is not None and self._is_agent(agent):
+                    self._store.change(session["id"], state="review", draft_message_id=message_id)  # a person decides
+                    return
+                self._finish(session["id"], message_id if is_output else None)
                 log.info("Session %d complete", session["id"])
 
     def _trigger_current(self, session: dict):
@@ -373,8 +458,13 @@ class SessionEngine:
 
         # Assemble the prompt
         prompt = self._assemble_prompt(session, tmpl, phase, role)
-        if session.get("said"):
-            self._store.change(session["id"], said=[])
+        if unread := self._untold(session, agent):
+            told = {k: list(v) for k, v in (session.get("told") or {}).items()}
+            for i in unread:
+                told.setdefault(str(i), []).append(agent)
+            everyone = self._agents(session)
+            kept = [i for i in session["said"] if not everyone <= set(told.get(str(i), []))]
+            self._store.change(session["id"], said=kept, told={str(i): told.get(str(i), []) for i in kept})
 
         # Trigger the agent
         channel = session.get("channel", "general")
@@ -401,12 +491,22 @@ class SessionEngine:
         if session.get("goal"):
             lines.append(f"GOAL: {session['goal']}")
         lines += brief(session.get("setup") or {})
-        if session.get("said"):
-            lines.append("A PERSON WROTE DURING THIS SESSION: read message " + ", ".join(f"#{i}" for i in session["said"])
-                         + " in this channel first and follow it.")
+        if turns := session.get("turns"):
+            lines.append("SAID IN THIS SESSION: " + ", ".join(f"#{i} {who}" for i, who in turns)
+                         + f". Read all you don't know yet: chat_read(channel='{channel}', since_id={turns[0][0] - 1}).")
+        if unread := self._untold(session, session.get("cast", {}).get(role)):
+            lines.append("A PERSON WROTE DURING THIS SESSION: read message " + ", ".join(f"#{i}" for i in unread)
+                         + " in this channel first. Answer every point of it and follow it.")
+        elif session.get("reopened") and phase.get("talk"):
+            lines.append("A PERSON READ THE RESULT AND WANTS MORE DISCUSSION: go deeper into what is disputed or was not argued.")
         lines.append(f"PHASE: {phase['name']} ({phase_idx + 1}/{total_phases})")
         lines.append(f"YOUR ROLE: {role}")
         lines.append(f"INSTRUCTION: {phase.get('prompt', '')}")
+        if phase.get("talk"):
+            still = [a for a, is_open in (session.get("open") or {}).items() if is_open]
+            lines.append(f"ROUND: {session.get('round', 1)} of at most {tmpl.get('limit', 3)}."
+                         + (f" Points are still open for {', '.join(still)}." if still else ""))
+            lines.append(_TALK)
 
         # Dissent mandate for review/critique roles
         if role.lower() in _DISSENT_ROLES:
@@ -459,9 +559,11 @@ class SessionEngine:
             if phase_idx < len(phases):
                 phase = phases[phase_idx]
                 session["phase_name"] = phase["name"]
+                if phase.get("talk"):
+                    session.update(talk=True, limit=tmpl.get("limit", 3))
                 participants = phase.get("participants", [])
                 turn_idx = session["current_turn"]
-                if turn_idx < len(participants):
+                if turn_idx < len(participants) and session["state"] != "review":
                     role = participants[turn_idx]
                     session["current_role"] = role
                     session["current_agent"] = session.get("cast", {}).get(role)

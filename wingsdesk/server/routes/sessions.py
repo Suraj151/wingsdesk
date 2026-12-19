@@ -30,13 +30,16 @@ async def get_active_session(channel: str = "general"):
 
 @routes.get("/api/sessions/past")
 async def past_sessions(channel: str = "general"):
-    """The results of a channel's sessions. A result whose message was deleted is left out."""
+    """The results of a channel's sessions. A result stays when the channel of its session was deleted."""
     found = []
     for s in state.session_store.past(channel) if state.session_store else []:
         result = state.store.get_by_id(s["output_message_id"])
+        there = bool(result) and s["channel"] in state.room_settings.get("channels", [])
+        if not result and s.get("result"):
+            result = dict(sender=s.get("result_by", ""), id=None, text=s["result"])
         if result:
             found.append(dict(id=s["id"], name=s["template_name"], goal=s.get("goal", ""), channel=s["channel"], at=s["updated_at"],
-                              by=result["sender"], message=result["id"], text=result["text"]))
+                              by=result["sender"], message=result["id"] if there else None, text=result["text"]))
     return found
 
 
@@ -135,7 +138,7 @@ async def end_session(session_id: int):
 
 
 @routes.post("/api/sessions/{session_id}/{action}")
-async def control_session(session_id: int, action: Literal["pause", "continue", "skip", "ask"]):
+async def control_session(session_id: int, action: Literal["pause", "continue", "skip", "ask", "done", "accept", "discuss"]):
     session = state.session_engine.control(session_id, action) if state.session_engine else None
     if not session:
         return JSONResponse({"error": "This session has ended already."}, status_code=404)
@@ -156,7 +159,7 @@ async def request_session_draft(request: Request):
     mention_str = f"@{agent_name}"
     state.store.add(
         "system",
-        f"Requested session draft from {mention_str}. Wait for a proposal.",
+        f"{mention_str} is preparing a session for you. It appears here when it is ready.",
         channel=channel,
     )
     state.store.add(
@@ -165,9 +168,11 @@ async def request_session_draft(request: Request):
         "Respond with a single chat message containing a fenced JSON code block with this exact structure:\n"
         "```session\n"
         '{"name": "...", "description": "...", "roles": ["role1", "role2", ...], '
-        '"phases": [{"name": "...", "participants": ["role1"], "prompt": "...", "is_output": false}, ...]}\n'
+        '"phases": [{"name": "...", "participants": ["role1"], "prompt": "...", "talk": false, "is_output": false}, ...]}\n'
         "```\n"
-        "Rules: max 6 roles, max 6 phases, max 4 participants per phase, max 200 chars per prompt. "
+        "Rules: max 6 roles, max 8 phases, max 4 participants per phase, max 400 chars per prompt. "
+        "Set `talk: true` on one phase before the result where at least two roles argue about what was said: "
+        "they answer each other in rounds until nothing is open. "
         "Mark exactly one phase as `is_output: true` (the final deliverable). "
         f"Keep it focused and sequential. Use the chat_send tool to post your response in the #{channel} channel. "
         "Do NOT respond only in your terminal.",

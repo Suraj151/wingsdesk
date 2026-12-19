@@ -23,10 +23,11 @@ class Types(unittest.TestCase):
             self.assertTrue(t["gives"] and t["goal"])
             self.assertTrue(t["phases"][-1].get("is_output"), t["id"])
             self.assertEqual({r for p in t["phases"] for r in p["participants"]}, set(t["roles"]), t["id"])
-            self.assertEqual("rounds" in t, any(o["key"] == "rounds" for o in t["options"]), t["id"])
+            self.assertTrue(any(o["key"] == "rounds" for o in t["options"]), t["id"])
 
     def test_rounds_repeat_only_their_steps(self):
-        t = json.loads((TYPES / "design-critique.json").read_text("utf-8"))
+        t = {"id": "own", "name": "Own", "roles": ["a"], "rounds": [1, 2],
+             "phases": [{"name": n, "participants": ["a"], "prompt": ""} for n in ("Present", "Critique", "Respond", "Synthesis")]}
         names = [p["name"] for p in session_setup.plan(t, 2)["phases"]]
         self.assertEqual(names, ["Present", "Critique · round 1", "Respond · round 1", "Critique · round 2", "Respond · round 2", "Synthesis"])
         self.assertEqual([p["name"] for p in session_setup.plan(t, 1)["phases"]], ["Present", "Critique", "Respond", "Synthesis"])
@@ -197,6 +198,7 @@ class Control(unittest.TestCase):
         self.due()
         self.messages.add("codex", "Result")
         self.due()
+        self.engine.control(self.id, "accept")
         self.store.rename_channel("start", "begin")
         self.store.rename_channel("read", "seen")
         found = self.store.past("begin")

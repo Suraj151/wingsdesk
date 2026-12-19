@@ -89,7 +89,7 @@ def _on_session_change(action: str, session: dict):
                 state.store.update_message(output_id, {"metadata": meta})
         state.store.add(
             sender="system",
-            text=f"Session complete: {session.get('template_name', '?')}",
+            text=f"Session finished: {session.get('template_name', '?')}",
             msg_type="session_end",
             channel=session.get("channel", "general"),
             metadata={"session_id": session.get("id"), "output_message_id": output_id},

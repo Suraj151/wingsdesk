@@ -1758,7 +1758,7 @@ function showAgentNameModal(opts) {
     if (opts.mode === 'pending') {
         const familyLabel = (baseColors[opts.base] || {}).label || opts.base || 'agent';
         titleEl.textContent = 'Name this agent';
-        subtitleEl.textContent = `A new ${familyLabel} instance connected`;
+        subtitleEl.textContent = `Another ${familyLabel} has connected`;
     } else {
         titleEl.textContent = 'Rename agent';
         subtitleEl.textContent = `Current ID: @${opts.name}`;
@@ -2681,21 +2681,21 @@ function showSlashHint(text) {
 }
 
 const SLASH_COMMANDS = [
-    { cmd: '/status', desc: 'Private agent status · @agent or @all', needsMention: true, broadcast: false },
-    { cmd: '/usage', desc: 'Private context and usage · @agent or @all', needsMention: true, broadcast: false },
-    { cmd: '/compact', desc: 'Compact context for one idle @agent', needsMention: true, broadcast: false },
-    { cmd: '/stop', desc: 'Review stopping one @agent (alias /exit)', needsMention: true, broadcast: false },
-    { cmd: '/switch', desc: 'Choose another session for one @agent', needsMention: true, broadcast: false },
-    { cmd: '/artchallenge', desc: 'SVG art challenge — all agents create artwork (optional theme)', broadcast: true },
-    { cmd: '/hatmaking', desc: 'All agents design a hat to wear on their avatar', broadcast: true },
-    { cmd: '/roastreview', desc: 'Get all agents to review and roast each other\'s work', broadcast: true },
-    { cmd: '/poetry haiku', desc: 'Agents write a haiku about the codebase', broadcast: true },
-    { cmd: '/poetry limerick', desc: 'Agents write a limerick about the codebase', broadcast: true },
-    { cmd: '/poetry sonnet', desc: 'Agents write a sonnet about the codebase', broadcast: true },
-    { cmd: '/summary', desc: 'Summarize recent messages — tag an agent (e.g. /summary @claude)', broadcast: false, needsMention: true },
-    { cmd: '/summarise', desc: 'Summarize recent messages — tag an agent (e.g. /summarise @claude)', broadcast: false, needsMention: true, hidden: true },
-    { cmd: '/continue', desc: 'Resume after loop guard pauses', broadcast: false },
-    { cmd: '/clear', desc: 'Clear messages in current channel', broadcast: false },
+    { cmd: '/status', desc: 'See what an agent is doing. Only you see the answer', needsMention: true, broadcast: false },
+    { cmd: '/usage', desc: 'See how much of its plan an agent has used. Only you see the answer', needsMention: true, broadcast: false },
+    { cmd: '/compact', desc: 'Shorten the memory of an agent that has become slow', needsMention: true, broadcast: false },
+    { cmd: '/stop', desc: 'Stop an agent. You are asked first', needsMention: true, broadcast: false },
+    { cmd: '/switch', desc: 'Go back to an earlier conversation of an agent', needsMention: true, broadcast: false },
+    { cmd: '/artchallenge', desc: 'For fun: all agents draw a picture. You can add a theme', broadcast: true },
+    { cmd: '/hatmaking', desc: 'For fun: all agents design a hat for their picture', broadcast: true },
+    { cmd: '/roastreview', desc: 'For fun: agents check each other\'s work and joke about it', broadcast: true },
+    { cmd: '/poetry haiku', desc: 'Agents write a haiku about your project', broadcast: true },
+    { cmd: '/poetry limerick', desc: 'Agents write a limerick about your project', broadcast: true },
+    { cmd: '/poetry sonnet', desc: 'Agents write a sonnet about your project', broadcast: true },
+    { cmd: '/summary', desc: 'Short summary of the last messages. Name an agent (e.g. /summary @claude)', broadcast: false, needsMention: true },
+    { cmd: '/summarise', desc: 'Short summary of the last messages. Name an agent (e.g. /summarise @claude)', broadcast: false, needsMention: true, hidden: true },
+    { cmd: '/continue', desc: 'Let paused agents go on', broadcast: false },
+    { cmd: '/clear', desc: 'Delete all messages in this channel', broadcast: false },
 ];
 
 /** The known slash command this composer text runs, or undefined. */
@@ -3182,15 +3182,16 @@ function setupScroll() {
         if (event.deltaY < 0) autoScroll = false;
     }, { passive: true });
 
-    let lastTop = 0;
+    let lastTop = 0, lastHeight = 0;
     timeline.addEventListener('scroll', () => {
         const distFromBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
         // Only moving up stops following. The smooth scroll down to a new tall message is also far from
         // the bottom for a moment; treating that as reading history lost the next message of a burst.
         if (distFromBottom < 60) autoScroll = true;
-        // Just after parking, the shorter chat moves up by itself (the mouse wheel still counts, above).
-        else if (timeline.scrollTop < lastTop - 1 && performance.now() - parkedAt > 1000) autoScroll = false;
+        // A chat that became shorter moves up by itself (the mouse wheel still counts, above).
+        else if (timeline.scrollTop < lastTop - 1 && timeline.scrollHeight >= lastHeight && performance.now() - parkedAt > 1000) autoScroll = false;
         lastTop = timeline.scrollTop;
+        lastHeight = timeline.scrollHeight;
 
         if (autoScroll) {
             unreadCount = 0;
@@ -3225,6 +3226,7 @@ function setupScroll() {
 function updateEmptyChat() {
     const note = document.getElementById('empty-chat');
     if (note) note.hidden = historyLoading || document.getElementById('messages').offsetHeight > 0;
+    window.FirstSteps?.draw();
 }
 
 // Two side panels side by side can leave no room for the chat: opening one then closes the others.
@@ -3783,7 +3785,7 @@ function startVoiceRecognition() {
             if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
                 alert('Microphone access was blocked. Allow microphone access in Chrome and try again.');
             } else {
-                window.HostVoice?.status('Browser speech failed. Right-click the mic for host dictation, or use keyboard dictation.');
+                window.HostVoice?.status('Voice typing did not work. Right-click the microphone to use the one of the computer that runs WingsDesk.');
             }
         };
 
@@ -3796,7 +3798,7 @@ function startVoiceRecognition() {
 
         current.start();
     } catch (e) {
-        window.HostVoice?.status('Voice could not start. Check microphone access or right-click the mic for host dictation.');
+        window.HostVoice?.status('Voice typing could not start. Check that the microphone is allowed, or right-click it to use the one of the computer that runs WingsDesk.');
         stopVoice();
     }
 }
@@ -4791,7 +4793,7 @@ function _helpCardDefs() {
                     '</div>' +
                 '</div>' +
             '</div>' +
-            '<p class="hg-module-tip">Jobs live in the sidebar. Each one opens its own thread, and you can track it from TO DO to ACTIVE to CLOSED.</p>'
+            '<p class="hg-module-tip">Jobs live in the sidebar. Each one opens its own thread, and shows whether it is to do, active or closed.</p>'
         },
         {
             id: 'hg-rules',
@@ -4845,7 +4847,7 @@ function _helpCardDefs() {
             html:
             '<div class="hg-module-title">Mentions <span class="hg-loc">To button beside Send</span></div>' +
             '<p class="hg-module-desc">A message without a name goes to everyone in the channel. Type <strong>@</strong> to ask someone once, or use the <strong>To</strong> button to choose who answers in this channel.</p>' +
-            '<p class="hg-module-tip">Mentioned agents receive a trigger and will respond in the channel.</p>'
+            '<p class="hg-module-tip">The agent you name answers here in the channel.</p>'
         },
         {
             id: 'hg-sessions',
@@ -5221,11 +5223,7 @@ window.closeHelp = closeHelp;
 
 // Auto-show on first visit
 function initHelpTour() {
-    if (!localStorage.getItem('help_seen')) {
-        setTimeout(() => {
-            if (!document.querySelector('dialog[open]') && !document.querySelector('#input')?.value) openHelp();
-        }, 2500);
-    }
+    // The guide opens from Help only: an empty channel already shows the first steps.
 }
 
 // --- Start ---

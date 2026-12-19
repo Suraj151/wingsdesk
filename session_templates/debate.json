@@ -11,55 +11,52 @@
   "user_required": false,
   "phases": [
     {
-      "name": "Frame",
+      "name": "Question",
       "participants": [
         "proposer"
       ],
-      "prompt": "State the question or decision to debate. Provide context.",
+      "prompt": "State the question, the choices and what a good decision must achieve. Take no side.",
       "turn_order": "sequential"
     },
     {
-      "name": "Opening Arguments",
+      "name": "Opening",
       "participants": [
         "for",
         "against"
       ],
-      "prompt": "Make your opening case. Be specific and evidence-based.",
+      "prompt": "Make your opening case with numbered arguments. Give evidence or an example for each.",
       "turn_order": "sequential"
     },
     {
-      "name": "Rebuttals",
+      "name": "Discussion",
       "participants": [
         "against",
         "for"
       ],
-      "prompt": "Respond directly to the opposing argument. Where are they wrong? Provide your own independent analysis.",
-      "turn_order": "sequential"
+      "prompt": "Answer the other side’s arguments. Say which evidence would change your mind and whether the other side gave it. Admit the points they win.",
+      "turn_order": "sequential",
+      "talk": true
     },
     {
       "name": "Verdict",
       "participants": [
         "moderator"
       ],
-      "prompt": "Weigh both sides. Who made the stronger case? What is the recommended decision and why?",
+      "prompt": "Start with the decision in one or two sentences. Then one table: argument, for, against, which side it supports. Then “Still disputed” with each side’s reason, or “Nothing”. Then the first step. Report what was really said, also against your own view.",
       "turn_order": "sequential",
       "is_output": true
     }
   ],
   "order": 3,
   "goal": "For example: should we move to PostgreSQL?",
-  "rounds": [
-    2,
-    2
-  ],
   "options": [
     {
       "key": "rounds",
-      "label": "Rounds",
+      "label": "Most rounds of discussion",
       "choices": [
-        "1",
+        "3",
         "2",
-        "3"
+        "5"
       ]
     },
     {

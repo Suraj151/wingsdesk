@@ -4,7 +4,7 @@
     const errors = {
         invalid: 'Choose a file inside this agent’s working folder.',
         missing: 'This reference was not found in the working folder.',
-        unavailable: 'Check that the agent is running locally and VS Code is on PATH.',
+        unavailable: 'VS Code did not open. Check that it is installed and that the agent runs on this computer.',
         busy: 'Finish the current editor request first.',
     };
 

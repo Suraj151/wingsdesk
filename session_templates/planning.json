@@ -10,11 +10,11 @@
   "user_required": false,
   "phases": [
     {
-      "name": "Frame",
+      "name": "First plan",
       "participants": [
         "planner"
       ],
-      "prompt": "State the goal, constraints, context, and success criteria.",
+      "prompt": "Write a first plan: the goal, the limits, how success is measured, and numbered concrete steps.",
       "turn_order": "sequential"
     },
     {
@@ -22,15 +22,25 @@
       "participants": [
         "challenger"
       ],
-      "prompt": "Test the plan. Find gaps, raise risks, question assumptions. Provide your own independent analysis.",
+      "prompt": "Test each step: what is missing, what can go wrong, what is too big or not needed. Number your points.",
       "turn_order": "sequential"
+    },
+    {
+      "name": "Discussion",
+      "participants": [
+        "planner",
+        "challenger"
+      ],
+      "prompt": "Planner: answer each point and change the plan where it is right. Challenger: check the changed steps and say whether your point is settled.",
+      "turn_order": "sequential",
+      "talk": true
     },
     {
       "name": "Plan",
       "participants": [
         "synthesiser"
       ],
-      "prompt": "Write the final plan: ordered actions, decisions made, risks acknowledged, and open questions.",
+      "prompt": "Write the final plan: numbered steps with who, effort and how it is checked. Start with the decision in one or two sentences. Then one table: risk, what was argued, decision and why. Then “Still disputed” with each side’s reason, or “Nothing”. Then the first step. Report what was really said, also against your own view.",
       "turn_order": "sequential",
       "is_output": true
     }
@@ -38,6 +48,15 @@
   "order": 2,
   "goal": "For example: plan the move to version 2",
   "options": [
+    {
+      "key": "rounds",
+      "label": "Most rounds of discussion",
+      "choices": [
+        "3",
+        "2",
+        "5"
+      ]
+    },
     {
       "key": "limits",
       "label": "Limits",

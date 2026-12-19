@@ -19,7 +19,7 @@
         ['about', 'About'],
     ];
 
-    var ROOM = 'Room-wide: changes apply for everyone in this room.';
+    var ROOM = 'This changes it for everyone in this WingsDesk.';
 
     // Existing controls, moved from the strip. `move` is the element that is
     // relocated (defaults to the control itself).
@@ -40,12 +40,12 @@
           note: 'Who answers when you do not tag or choose anyone.',
           help: 'Everyone asks all running agents in the channel. “Nobody, show Ask buttons” sends the message and lets you pick an agent under it. “The agent I asked last” carries on with the same one. A choice made in the “To” button beside Send comes first, and so does a typed @name. Saved on this device.' },
         { cat: 'general', id: 'setting-hops', move: function () { return byId('setting-hops').closest('.sched-num-wrap'); },
-          label: 'Loop guard', room: true,
-          note: 'Agent-to-agent hops allowed before the room pauses.',
-          help: 'When agents keep triggering each other without a human message, the router pauses after this many hops so they cannot loop forever. A human message resets the count. Range 1 to 50.' },
-        { cat: 'general', id: 'setting-rules-refresh', label: 'Rule refresh', room: true,
-          note: 'How often the active rules are re-sent to agents.',
-          help: 'Agents can drift from the room rules over long sessions. Re-sending the rules every few triggers keeps them in view, at the cost of a few extra tokens. “On rule changes” only sends them when a rule is added or edited.' },
+          label: 'Agent replies in a row', room: true,
+          note: 'How often agents may answer each other before they pause.',
+          help: 'This stops agents from talking to each other without end. Any message from you lets them go on and starts the count again. Range 1 to 50.' },
+        { cat: 'general', id: 'setting-rules-refresh', label: 'Remind agents of the rules', room: true,
+          note: 'How often agents get the rules again.',
+          help: 'In long work agents can forget the rules. A reminder every few messages helps, and uses a little more of your agent plan. “Only when a rule changes” sends them once after each change.' },
 
         { cat: 'appearance', id: 'appearance-theme', label: 'Theme',
           note: 'Colour scheme for this device.',
@@ -54,25 +54,25 @@
           note: 'Highlight colour for buttons, links and your messages.',
           help: 'Changes the accent used across the interface. Agent colours are not affected. Saved on this device.' },
         { cat: 'appearance', id: 'setting-font', label: 'Font', room: true,
-          note: 'Monospace or sans-serif text for the chat.',
+          note: 'The kind of letters used in the chat.',
           help: 'Sets the typeface of the chat. This is a room setting, so it changes the font for everyone who opens this room.' },
         { cat: 'appearance', id: 'appearance-size', label: 'Text size',
           note: 'Base text size for this device.',
           help: 'Scales the chat text. In the desktop app you can also zoom the whole window with Ctrl + and Ctrl −. Saved on this device.' },
-        { cat: 'appearance', id: 'appearance-density', label: 'Density',
-          note: 'Spacing between messages and controls.',
+        { cat: 'appearance', id: 'appearance-density', label: 'Spacing',
+          note: 'Space between messages and buttons.',
           help: 'Compact fits more messages on screen, Spacious adds breathing room. Saved on this device.' },
         { cat: 'appearance', id: 'setting-contrast', label: 'Contrast', room: true,
           note: 'High contrast makes text and borders stronger.',
           help: 'Raises the contrast of text and borders for readability. This is a room setting, so it applies to everyone who opens this room.' },
         { cat: 'appearance', id: 'appearance-motion', label: 'Animations',
-          note: 'Reduce or allow interface motion on this device.',
+          note: 'Turn movement on the screen on or off.',
           help: '“Follow system” respects your operating system’s reduced-motion setting. “Reduced” turns transitions off. The desktop app never runs endless animations either way.' },
         { cat: 'appearance', id: 'setting-channel-sidebar', label: 'Channels',
           note: 'Show channels in the left panel or in a top bar.',
           help: 'The left panel suits many channels; the top bar saves width. Saved on this device.' },
         { cat: 'appearance', id: 'appearance-reset', label: 'Reset appearance',
-          note: 'Restore theme, accent, text size, density and animations.',
+          note: 'Restore theme, accent, text size, spacing and animations.',
           help: 'Puts this device’s appearance settings back to their defaults. Room settings such as Font and Contrast are not changed.' },
 
         { cat: 'history', id: 'setting-history', label: 'History', room: true,
@@ -247,7 +247,7 @@
             providers.replaceChildren();
             if (typeof workspaceProviders === 'undefined') return;
             Object.values(workspaceProviders).forEach(function (p) {
-                providers.appendChild(el('p', 'sd-note', p.label + (p.installed ? ' · CLI installed' : ' · CLI not installed')));
+                providers.appendChild(el('p', 'sd-note', p.label + (p.installed ? ' · installed' : ' · not installed')));
             });
             providers.dataset.search = providers.textContent.toLowerCase();
             providers.hidden = !providers.childElementCount;
@@ -347,7 +347,7 @@
                     if (!d) throw new Error('no data');
                     version.textContent = d.current || 'unknown';
                     update.textContent = { current: 'Up to date', update_available: 'Update available: ' + d.latest,
-                        upstream_update: 'Upstream update available: ' + d.latest }[d.state] || 'Unknown';
+                        upstream_update: 'A newer version is available from the project: ' + d.latest }[d.state] || 'Unknown';
                 })
                 .catch(function () { version.textContent = 'unknown'; update.textContent = 'Unknown'; fetched = false; });
         });

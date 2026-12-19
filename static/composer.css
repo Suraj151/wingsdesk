@@ -59,13 +59,11 @@
     color: var(--accent-text); background: var(--accent-soft);
 }
 #input-row button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
-#input-row .composer-actions #format-toggle { display: none; }
+#format-toggle[aria-expanded=false] + #format-tools { display: none; }  /* closed until Aa is clicked or words are selected */
 .message mark { background: #ffda70; color: #30220b; border-radius: 2px; }
 @container composer (max-width: 780px) {
     .composer-actions { flex-wrap: wrap; }
-    #input-row .composer-actions #format-toggle { display: inline-flex; }
     #format-tools { order: 5; flex: 1 0 100%; flex-wrap: wrap; border: none; padding: 0; }
-    #format-toggle[aria-expanded=false] + #format-tools { display: none; }
     #input-row #recipients-btn { flex: 1 1 0; }
     #input-row .send-group #send { padding: 0 10px; }
 }

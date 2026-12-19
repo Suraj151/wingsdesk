@@ -159,7 +159,7 @@ class Server:
                 threading.Thread(target=self._monitor, args=(self.child,), daemon=True).start()
                 return
             time.sleep(0.15)
-        raise StartupError("Timed out waiting for the chat and both MCP listeners.")
+        raise StartupError("The chat and the agent connections took too long to start. Open WingsDesk again.")
 
     def _monitor(self, child):
         while not self.stopping.wait(1):

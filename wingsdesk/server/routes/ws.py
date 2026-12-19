@@ -252,7 +252,7 @@ async def _serve_page(websocket: WebSocket):
                         continue
                     if cmd == "/continue":
                         state.router.continue_routing()
-                        state.store.add("system", "Resuming agent conversation...", msg_type="system", channel=channel)
+                        state.store.add("system", "The agents can answer each other again.", msg_type="system", channel=channel)
                         await broadcast_status()
                         continue
                     # Broadcast slash commands — expand without storing the raw command.
@@ -577,6 +577,9 @@ async def _serve_page(websocket: WebSocket):
                 if state.sharing:
                     state.sharing.delete(name)
                 state.store.delete_channel(name)
+                from wingsdesk.server.session_setup import mark_deleted
+                for card in mark_deleted() if state.session_store else []:
+                    await _broadcast(json.dumps({"type": "message_update", "message": card}))
                 from wingsdesk.server import mcp_bridge
                 mcp_bridge.migrate_cursors_delete(name)
                 _save_settings()

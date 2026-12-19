@@ -79,8 +79,8 @@ def start(data_dir):
                     flag.unlink()
                     state.store.add(
                         "system",
-                        f"Agent routing for {agent_name} interrupted — auto-recovered. "
-                        "If agents aren't responding, try sending your message again."
+                        f"{agent_name} lost the connection for a moment and is back. "
+                        "If it doesn't answer, send your message again."
                     )
             except Exception:
                 pass

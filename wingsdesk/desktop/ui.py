@@ -365,6 +365,14 @@ class DesktopApi:
         except (OSError, TimeoutError):
             return None
 
+    def start_agent_menu(self):
+        """Opens the app's own "Start agent" menu at the mouse. The page can't choose or start an agent."""
+        bridge = getattr(self._ui, "stop_bridge", None)
+        if not self._trusted() or bridge is None or getattr(getattr(self._ui, "room_server", None), "guest", False):
+            return False
+        bridge.start_menu.emit()
+        return True
+
     def review_account(self, name):
         if not isinstance(name, str) or not _NAME.fullmatch(name):
             return "unavailable"

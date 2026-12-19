@@ -296,10 +296,6 @@ function setupJobsInput() {
             sendJobMessage();
             return;
         }
-        if (e.key === 'Tab' && !jobMentionVisible && board.openId) {
-            e.preventDefault();
-            cycleJobReplyTarget(e.shiftKey ? -1 : 1);
-        }
     });
     // Auto-grow
     input.addEventListener('input', () => {
@@ -384,69 +380,26 @@ function resolveJobDefaultRecipient(job, messages = []) {
     return '';
 }
 
+/** The list "Who answers" of the open job: every agent by name, or nobody. */
 function updateJobReplyTargetUI() {
-    const row = document.getElementById('job-reply-target-row');
-    const btn = document.getElementById('job-reply-target-btn');
-    const dot = document.getElementById('job-reply-target-dot');
-    const nameEl = document.getElementById('job-reply-target-name');
-    const clearBtn = document.getElementById('job-reply-target-clear');
-    if (!row || !btn || !dot || !nameEl || !clearBtn) return;
-    if (!board.openId) {
-        row.classList.add('hidden');
-        return;
+    const row = document.getElementById('job-reply-target-row'), list = document.getElementById('job-reply-target');
+    if (!row || !list) return;
+    const opts = board.openId ? getJobRecipientOptions() : [];
+    row.classList.toggle('hidden', !opts.length);
+    if (!opts.length) return;
+    const chosen = _normalizeJobRecipient(board.replyTargets[board.openId], opts);
+    if (!chosen && board.replyTargets[board.openId]) board.replyTargets[board.openId] = null;
+    const all = [...opts.map(o => [o.name, o.label || o.name]), ['', 'Nobody, only a note']], key = JSON.stringify(all);
+    if (list.dataset.key !== key) {
+        list.dataset.key = key;
+        list.replaceChildren(...all.map(([value, text]) => new Option(text, value)));
     }
-    const opts = getJobRecipientOptions();
-    if (opts.length === 0) {
-        row.classList.add('hidden');
-        return;
-    }
-    const hasStored = Object.prototype.hasOwnProperty.call(board.replyTargets, board.openId);
-    let selected = null;
-    if (hasStored) {
-        const stored = board.replyTargets[board.openId];
-        if (stored !== null) {
-            const normalized = _normalizeJobRecipient(stored, opts);
-            selected = opts.find(o => o.name === normalized) || null;
-        }
-    }
-    if (!selected && hasStored && board.replyTargets[board.openId] !== null) {
-        board.replyTargets[board.openId] = null;
-    }
-    if (selected) {
-        dot.style.background = selected.color || 'var(--accent)';
-        nameEl.textContent = selected.label || selected.name;
-        btn.title = `Reply target: ${selected.label || selected.name} (Tab to cycle)`;
-    } else {
-        nameEl.textContent = 'none';
-        btn.title = 'Reply target: none (Tab to choose)';
-    }
-    btn.classList.toggle('no-target', !selected);
-    clearBtn.classList.toggle('hidden', !selected);
-    row.classList.remove('hidden');
+    list.value = chosen;
 }
 
-function cycleJobReplyTarget(step = 1) {
+function chooseJobReplyTarget(name) {
     if (!board.openId) return;
-    const opts = getJobRecipientOptions();
-    if (opts.length === 0) return;
-    const current = _normalizeJobRecipient(board.replyTargets[board.openId], opts);
-    let idx = opts.findIndex(o => o.name === current);
-    if (idx < 0) {
-        idx = step < 0 ? opts.length - 1 : 0;
-    } else {
-        idx = (idx + step + opts.length) % opts.length;
-    }
-    board.replyTargets[board.openId] = opts[idx].name;
-    updateJobReplyTargetUI();
-    document.getElementById('jobs-conv-input-text')?.focus();
-}
-
-function clearJobReplyTarget(event) {
-    event?.preventDefault?.();
-    event?.stopPropagation?.();
-    if (!board.openId) return;
-    board.replyTargets[board.openId] = null;
-    updateJobReplyTargetUI();
+    board.replyTargets[board.openId] = name || null;
     document.getElementById('jobs-conv-input-text')?.focus();
 }
 
@@ -813,7 +766,7 @@ function renderJobsList() {
             controls.className = 'job-controls';
             controls.addEventListener('pointerdown', e => e.stopPropagation());
             controls.addEventListener('click', e => e.stopPropagation());
-            for (const [status, label] of [['done', 'Make active'], ['open', 'To Do'], ['archived', 'Close job']]) {
+            for (const [status, label] of [['done', 'Make active'], ['open', 'Back to To do'], ['archived', 'Close job']]) {
                 if (status === group.key) continue;
                 const button = document.createElement('button');
                 button.type = 'button';
@@ -1407,30 +1360,37 @@ async function toggleJobStatus(status) {
     if (!board.openId) return;
     const job = board.jobs.find(a => a.id === board.openId);
     if (!job) return;
-    const oldStatus = job.status;
-    const statusLabels = { 'open': 'TO DO', 'done': 'ACTIVE', 'archived': 'CLOSED' };
-
     try {
         const resp = await board.request(`/${board.openId}`, 'PATCH', { status });
         if (!resp.ok) throw resp;
-        // Update local data
         job.status = status;
-        if (status === 'archived') {
-            jobsBack();
-        } else {
-            updateJobToggles(status);
-        }
+        if (status === 'archived' && board.channel) jobsBack();  // a removed job of a shared channel is gone from the board
+        else updateJobToggles(status);
         renderJobsList();
     } catch (e) {
         jobFailed(e, 'Could not move the job. Please try again.');
     }
 }
 
-function updateJobToggles(activeStatus) {
-    const toggles = document.querySelectorAll('#jobs-status-toggles .job-toggle');
-    toggles.forEach(t => {
-        t.classList.toggle('active', t.dataset.status === activeStatus);
-    });
+/** Where the open job stands, as text, and beside it what a click does. The two never look alike. */
+function updateJobToggles(status) {
+    const row = document.getElementById('job-state-row');
+    if (!row || row.dataset.status === status && row.dataset.board === (board.channel || '')) return;
+    row.dataset.status = status;
+    row.dataset.board = board.channel || '';
+    const state = document.createElement('span');
+    state.className = 'job-state ' + status;
+    state.textContent = { open: 'To do', done: 'Active', archived: 'Closed' }[status] || '';
+    const close = board.channel ? 'Remove job' : 'Close job';
+    const moves = { open: [['done', 'Make active'], ['archived', close]], done: [['open', 'Back to To do'], ['archived', close]], archived: [['done', 'Open again']] }[status] || [];
+    row.replaceChildren(state, ...moves.map(([to, text]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'review-plain job-move-to';
+        button.textContent = text;
+        button.onclick = () => toggleJobStatus(to);
+        return button;
+    }));
 }
 
 // ---------------------------------------------------------------------------
@@ -2272,8 +2232,7 @@ window.toggleJobStatus = toggleJobStatus;
 window.openJobConversation = openJobConversation;
 window.openJobFromBreadcrumb = openJobFromBreadcrumb;
 window.sendJobMessage = sendJobMessage;
-window.cycleJobReplyTarget = cycleJobReplyTarget;
-window.clearJobReplyTarget = clearJobReplyTarget;
+window.chooseJobReplyTarget = chooseJobReplyTarget;
 window.startDeleteJobMessage = startDeleteJobMessage;
 window.confirmDeleteJobMessage = confirmDeleteJobMessage;
 window.cancelDeleteJobMessage = cancelDeleteJobMessage;

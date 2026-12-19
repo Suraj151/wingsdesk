@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=274">
-    <link rel="stylesheet" href="/static/sessions.css?v=229">
-    <link rel="stylesheet" href="/static/jobs.css?v=233">
+    <link rel="stylesheet" href="/static/style.css?v=275">
+    <link rel="stylesheet" href="/static/sessions.css?v=230">
+    <link rel="stylesheet" href="/static/jobs.css?v=234">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
     <link rel="stylesheet" href="/static/overview.css?v=23">
@@ -15,12 +15,12 @@
     <link rel="stylesheet" href="/static/activity.css?v=4">
     <link rel="stylesheet" href="/static/help.css?v=2">
     <link rel="stylesheet" href="/static/recipients.css?v=3">
-    <script src="/static/desktop.js?v=5"></script>
+    <script src="/static/desktop.js?v=6"></script>
     <link rel="stylesheet" href="/static/changes.css?v=6">
     <link rel="stylesheet" href="/static/reviews.css?v=5">
     <link rel="stylesheet" href="/static/shared.css?v=8">
     <link rel="stylesheet" href="/static/search.css?v=5">
-    <link rel="stylesheet" href="/static/composer.css?v=1">
+    <link rel="stylesheet" href="/static/composer.css?v=2">
 </head>
 <body>
     <div id="app">
@@ -115,9 +115,9 @@
                 </select>
             </div>
             <div class="settings-field">
-                <label for="setting-hops">Loop guard</label>
+                <label for="setting-hops">Agent replies in a row</label>
                 <div class="sched-num-wrap">
-                    <input type="number" id="setting-hops" class="sched-pop-num" min="1" max="50" value="4" title="Max agent-to-agent hops before pausing">
+                    <input type="number" id="setting-hops" class="sched-pop-num" min="1" max="50" value="4" title="Agents pause after this many replies to each other">
                     <div class="sched-num-btns">
                         <button type="button" onclick="stepNumInput('setting-hops',1)" tabindex="-1">&#9650;</button>
                         <button type="button" onclick="stepNumInput('setting-hops',-1)" tabindex="-1">&#9660;</button>
@@ -150,14 +150,14 @@
                 </select>
             </div>
             <div class="settings-field">
-                <label for="setting-rules-refresh">Rule refresh</label>
-                <select id="setting-rules-refresh" title="How often to re-send active rules to agents">
-                    <option value="0">On rule changes</option>
+                <label for="setting-rules-refresh">Remind agents of the rules</label>
+                <select id="setting-rules-refresh" title="How often agents get the rules again">
+                    <option value="0">Only when a rule changes</option>
                     <option value="1" selected>Every message</option>
-                    <option value="5">Every 5 triggers</option>
-                    <option value="10">Every 10 triggers</option>
-                    <option value="20">Every 20 triggers</option>
-                    <option value="50">Every 50 triggers</option>
+                    <option value="5">Every 5 messages</option>
+                    <option value="10">Every 10 messages</option>
+                    <option value="20">Every 20 messages</option>
+                    <option value="50">Every 50 messages</option>
                 </select>
             </div>
             <div class="settings-divider"></div>
@@ -195,10 +195,14 @@
                 <span class="session-template"></span>
                 <span class="session-phase"></span>
                 <span class="session-waiting"></span>
+                <span class="session-help"></span>
             </div>
             <div id="session-end-controls" class="session-end-controls">
                 <button id="session-jump-btn" class="session-jump-btn hidden" onclick="jumpToSessionChannel()">Go to channel</button>
                 <button type="button" id="session-pause-btn" class="session-jump-btn session-control">Pause</button>
+                <button type="button" id="session-accept-btn" class="session-jump-btn session-main" onclick="SessionSetup.control('accept', this)">Accept result</button>
+                <button type="button" id="session-discuss-btn" class="session-jump-btn" onclick="SessionSetup.control('discuss', this)">Discuss more</button>
+                <button type="button" id="session-done-btn" class="session-jump-btn session-main" onclick="SessionSetup.control('done', this)">My answer is complete</button>
                 <button type="button" id="session-ask-btn" class="session-jump-btn session-control" onclick="SessionSetup.control('ask', this)" title="Send this step to the agent once more">Ask again</button>
                 <button type="button" class="session-jump-btn session-control" onclick="SessionSetup.control('skip', this)" title="Go on without this answer">Skip turn</button>
                 <button id="session-end-btn" class="session-end-btn" onclick="toggleEndSessionConfirm(event)">End Session</button>
@@ -249,7 +253,7 @@
                     <span>Loading messages...</span>
                 </div>
                 <div id="messages"></div>
-                <div id="empty-chat" hidden>No messages here yet.<br>Type below to start. Use @name to ask an agent.</div>
+                <div id="empty-chat" hidden></div>
                 <div id="unread-notice" class="hidden" role="status"></div>
                 <div id="activity-bar" role="group" aria-label="Happening now" hidden></div>
             </main>
@@ -269,25 +273,16 @@
                     <div class="jobs-conv-header">
                         <button class="jobs-back-btn" onclick="jobsBack()" title="Back">&larr;</button>
                         <span class="jobs-conv-title" id="jobs-conv-title"></span>
-                        <div class="jobs-status-toggles" id="jobs-status-toggles">
-                            <button class="job-toggle open" data-status="open" onclick="toggleJobStatus('open')" title="To Do">TO DO</button>
-                            <button class="job-toggle done" data-status="done" onclick="toggleJobStatus('done')" title="Active">ACTIVE</button>
-                            <button class="job-toggle archived" data-status="archived" onclick="toggleJobStatus('archived')" title="Closed">CLOSED</button>
-                        </div>
+                        <div class="job-state-row" id="job-state-row"></div>
                     </div>
                     <div class="jobs-conv-messages" id="jobs-conv-messages"></div>
                     <div class="jobs-conv-input">
                         <div id="job-mention-menu" class="mention-menu hidden"></div>
                         <div id="job-attachments" class="job-attachments"></div>
                         <div id="job-attachment-status" class="attachment-status" role="status"></div>
-                        <div class="job-reply-target-row hidden" id="job-reply-target-row">
-                            <button class="job-reply-target-btn" id="job-reply-target-btn" type="button" onclick="cycleJobReplyTarget()" title="Reply target">
-                                <span class="job-reply-target-prefix">To</span>
-                                <span class="job-reply-target-dot" id="job-reply-target-dot"></span>
-                                <span class="job-reply-target-name" id="job-reply-target-name"></span>
-                            </button>
-                            <button class="job-reply-target-clear hidden" id="job-reply-target-clear" type="button" onclick="clearJobReplyTarget(event)" title="Clear reply target" aria-label="Clear reply target">&times;</button>
-                        </div>
+                        <label class="job-reply-target-row hidden" id="job-reply-target-row">Who answers
+                            <select id="job-reply-target" onchange="chooseJobReplyTarget(this.value)"></select>
+                        </label>
                         <div class="job-input-row">
                             <button id="job-attach-btn" class="attach-btn" type="button" onclick="pickFiles(true)" title="Attach files" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.9-2.9l8.5-8.4"/></svg></button>
                             <textarea id="jobs-conv-input-text" placeholder="Message..." rows="1"></textarea>
@@ -343,6 +338,7 @@
             <div id="agent-requests" role="region" aria-label="Requests to use your agents" hidden></div>
             <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
             <div id="composer-tools">
+                <div id="who-answers" role="status" hidden></div>
                 <div id="recipients-quick" role="group" aria-label="Ask an agent"></div>
                 <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()" title="Clear chat in this channel">Clear Chat</button>
             </div>
@@ -368,7 +364,7 @@
                         <line x1="8" y1="23" x2="16" y2="23"/>
                     </svg>
                 </button>
-                <button type="button" id="format-toggle" aria-label="Formatting" title="Formatting" aria-expanded="false" aria-controls="format-tools">Aa</button>
+                <button type="button" id="format-toggle" aria-label="Formatting" title="Bold, lists, code and more" aria-expanded="false" aria-controls="format-tools">Aa</button>
                 <div id="format-tools" role="group" aria-label="Format message"></div>
                 <button id="recipients-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="recipients-menu">
                     <span class="recipients-text">To: <span id="recipients-names">Everyone</span></span>
@@ -473,43 +469,44 @@
     <script src="/static/core.js?v=225"></script>
     <script src="/static/store.js?v=223"></script>
     <script src="/static/card-send.js?v=1"></script>
-    <script src="/static/session-setup.js?v=3"></script>
-    <script src="/static/sessions.js?v=231"></script>
+    <script src="/static/session-setup.js?v=4"></script>
+    <script src="/static/sessions.js?v=232"></script>
     <script src="/static/attachments.js?v=10"></script>
     <script src="/static/channel-data.js?v=1"></script>
-    <script src="/static/jobs.js?v=236"></script>
-    <script src="/static/channels.js?v=243"></script>
-    <script src="/static/rules-panel.js?v=232"></script>
+    <script src="/static/jobs.js?v=237"></script>
+    <script src="/static/channels.js?v=244"></script>
+    <script src="/static/rules-panel.js?v=233"></script>
     <script src="/static/activity.js?v=3"></script>
     <script src="/static/help.js?v=4"></script>
-    <script src="/static/agent-commands.js?v=2"></script>
+    <script src="/static/agent-commands.js?v=3"></script>
     <script src="/static/voice.js?v=2"></script>
-    <script src="/static/changes.js?v=10"></script>
-    <script src="/static/tags.js?v=4"></script>
-    <script src="/static/workspaces.js?v=3"></script>
+    <script src="/static/changes.js?v=11"></script>
+    <script src="/static/tags.js?v=5"></script>
+    <script src="/static/workspaces.js?v=4"></script>
     <script src="/static/code-colors.js?v=2"></script>
     <script src="/static/reviews.js?v=4"></script>
     <script src="/static/review-share.js?v=1"></script>
     <script src="/static/workspace-use.js?v=1"></script>
-    <script src="/static/team-work.js?v=2"></script>
+    <script src="/static/team-work.js?v=3"></script>
     <script src="/static/people.js?v=2"></script>
-    <script src="/static/shared.js?v=8"></script>
+    <script src="/static/shared.js?v=9"></script>
     <script src="/static/channel-work.js?v=2"></script>
-    <script src="/static/recipients.js?v=4"></script>
-    <script src="/static/chat.js?v=322"></script>
-    <script src="/static/composer.js?v=1"></script>
-    <script src="/static/editor-links.js?v=1"></script>
+    <script src="/static/first-steps.js?v=1"></script>
+    <script src="/static/recipients.js?v=5"></script>
+    <script src="/static/chat.js?v=323"></script>
+    <script src="/static/composer.js?v=2"></script>
+    <script src="/static/editor-links.js?v=2"></script>
     <script src="/static/search.js?v=6"></script>
-    <script src="/static/settings-dialog.js?v=6"></script>
+    <script src="/static/settings-dialog.js?v=7"></script>
     <dialog id="agent-overview" aria-labelledby="overview-title">
         <div class="ov-top"><h2 id="overview-title">Agent overview</h2><button type="button" aria-label="Close overview" id="overview-close">×</button></div>
         <p id="overview-note" role="status"></p>
         <div class="ov-pick" id="ov-pick" hidden>
-            <input type="search" id="ov-search" placeholder="Search agents by name, provider or status" aria-label="Search agents" aria-controls="ov-picklist" autocomplete="off">
+            <input type="search" id="ov-search" placeholder="Search by agent name, service or status" aria-label="Search agents" aria-controls="ov-picklist" autocomplete="off">
             <div id="ov-picklist" role="listbox" aria-label="Agents"></div>
         </div>
         <div id="overview-list"></div>
-        <p class="ov-help">Activity reflects local session events. Context is estimated from the last request. A dash means the CLI has not reported a value.</p>
+        <p class="ov-help">Activity shows what happened on this computer. How full the agent’s memory is comes from its last request and is an estimate. A dash means there is no number yet.</p>
     </dialog>
     <dialog id="pair-welcome" aria-labelledby="pair-title" aria-describedby="pair-info pair-existing">
         <button type="button" id="pair-close" aria-label="Close pairing reminder">×</button>

@@ -328,7 +328,7 @@ def request_stop(directory, name, expected, confirm):
     return ""
 
 
-def add_stop_menu(menu, ui):
+def add_stop_menu(menu, ui, start=None):
     from qtpy import QtCore, QtWidgets
     from wingsdesk.desktop.theme import MessageBox
 
@@ -340,6 +340,13 @@ def add_stop_menu(menu, ui):
         account = QtCore.Signal(str, object, object)
         terminal = QtCore.Signal(str)
         changes_folder = QtCore.Signal(object)
+        start_menu = QtCore.Signal()
+
+        @QtCore.Slot()
+        def show_start_menu(self):
+            if start and not ui.quitting:
+                from qtpy import QtGui
+                start.popup(QtGui.QCursor.pos())
 
         @QtCore.Slot(object)
         def choose_changes_folder(self, future):
@@ -405,11 +412,11 @@ def add_stop_menu(menu, ui):
             try:
                 box = MessageBox(ui.window.native)
                 box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-                box.setWindowTitle("Compact conversation")
-                box.setText(f"Send /compact to @{name}?")
-                box.setInformativeText("The CLI summarizes older conversation context. Details may be lost. "
-                                       "Keep the terminal input empty until the request finishes.")
-                go = box.addButton("Compact", box.ButtonRole.AcceptRole)
+                box.setWindowTitle("Summarize older messages")
+                box.setText(f"Summarize older messages for @{name}?")
+                box.setInformativeText("The agent becomes faster, but some details may be lost. "
+                                       "Don't type in its terminal until this finishes.")
+                go = box.addButton("Summarize", box.ButtonRole.AcceptRole)
                 cancel = box.addButton(box.StandardButton.Cancel)
                 box.setDefaultButton(cancel)
                 box.setEscapeButton(cancel)
@@ -470,6 +477,7 @@ def add_stop_menu(menu, ui):
     bridge.account.connect(bridge.review_account)
     bridge.terminal.connect(bridge.show_terminal)
     bridge.changes_folder.connect(bridge.choose_changes_folder)
+    bridge.start_menu.connect(bridge.show_start_menu)
     ui.stop_bridge = bridge
     submenu = menu.addMenu("Stop agent")
     def refresh():
@@ -526,15 +534,15 @@ def add_agents(menu, ui):
             duplicate = any(r.get("base") == provider for r in live_instances(ui.data_dir).values()) or any(
                 a.name == provider and a.state != "offline" for a in ui.snapshot.agents)
             details = (f"Folder    {folder}\nModel    {model}\nPermissions    {preset}\n\n"
-                       "The CLI opens in a separate terminal. Review its trust and sign-in prompts there.")
+                       "A separate terminal opens. Check it: it may ask you to sign in or to allow something.")
             if provider == "gemini":
-                details += "\n\nReview folder trust, MCP and tool permissions in the Gemini terminal."
+                details += "\n\nGemini asks in its terminal whether it may use this folder and its tools."
                 if preset == "auto_edit":
                     details += " Gemini can edit files without an individual confirmation."
             if provider in ("claude", "codex"):
                 choose = box.addButton("Choose session…", MessageBox.ButtonRole.ActionRole)
             if duplicate:
-                details += "\n\nThis agent is already connected. This starts another instance. Existing sessions stay connected."
+                details += "\n\nThis agent is already running. This starts a second one. The first keeps working."
             if writable:
                 details += ("\n\nCodex can run commands and change or delete files in writable folders "
                             "without asking. Select only trusted folders for this launch.")
@@ -588,4 +596,4 @@ def add_agents(menu, ui):
     for name in PROVIDERS:
         action = submenu.addAction(f"{name.capitalize()}…")
         action.triggered.connect(lambda checked=False, provider=name: launch(provider))
-    add_stop_menu(menu, ui)
+    add_stop_menu(menu, ui, submenu)

@@ -145,10 +145,10 @@ async def _handle_new_message(msg: dict):
     # Check for slash commands — use stripped text (sans @mentions)
     if stripped == "/continue":
         if sender in known_agents:
-            state.store.add("system", f"Loop guard: only humans can /continue. {sender} tried to self-resume.", channel=channel)
+            state.store.add("system", f"{sender} tried to end the pause. Only a person can do that: write any message.", channel=channel)
             return
         state.router.continue_routing(channel)
-        state.store.add("system", f"Routing resumed by {sender}.", channel=channel)
+        state.store.add("system", "The agents can answer each other again.", channel=channel)
         await broadcast_status()
         return
 
@@ -226,7 +226,7 @@ async def _handle_new_message(msg: dict):
             if errors:
                 state.store.add(
                     "system",
-                    f"Session draft from {sender} has errors:\n" + "\n".join(f"- {e}" for e in errors),
+                    f"{sender} suggested a session that can't be used yet. Ask for a correction:\n" + "\n".join(f"- {e}" for e in errors),
                     msg_type="session_draft",
                     channel=channel,
                     metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
@@ -236,7 +236,7 @@ async def _handle_new_message(msg: dict):
                 draft_json["id"] = f"draft-{draft_id}"  # an agent's own could replace a built-in template
                 state.store.add(
                     "system",
-                    f"Session draft from {sender}: **{draft_json.get('name', '?')}**",
+                    f"{sender} suggests a session: **{draft_json.get('name', '?')}**",
                     msg_type="session_draft",
                     channel=channel,
                     metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
@@ -245,11 +245,11 @@ async def _handle_new_message(msg: dict):
         except json.JSONDecodeError:
             state.store.add(
                 "system",
-                f"Session draft from {sender} contains invalid JSON.",
+                f"{sender} suggested a session, but it can't be read. Ask {sender} to send it again.",
                 msg_type="session_draft",
                 channel=channel,
                 metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
-                           "errors": ["Invalid JSON in session block"], "valid": False},
+                           "errors": ["The suggestion is not complete"], "valid": False},
             )
 
     raw_targets = state.router.get_targets(sender, text, channel, owner=owner)
@@ -277,8 +277,8 @@ async def _handle_new_message(msg: dict):
             state.router.set_guard_emitted(channel)
             state.store.add(
                 "system",
-                f"Loop guard: {state.router.max_hops} agent-to-agent hops reached. "
-                "Type /continue to resume.",
+                f"The agents answered each other {state.router.max_hops} times in a row, so they are paused. "
+                "Write any message to let them go on.",
                 channel=channel
             )
         return
@@ -294,6 +294,8 @@ async def _handle_new_message(msg: dict):
     allowed_agent = state.session_engine.get_allowed_agent(channel) if state.session_engine and sender_is_agent else None
 
     from wingsdesk.server import mcp_bridge
+    if not sender_is_agent and state.session_engine and state.session_engine.takes(channel, msg.get("id")):
+        targets = []
     for target in targets:
         # Skip pending instances — they haven't been named/claimed yet
         if state.registry:
@@ -304,7 +306,7 @@ async def _handle_new_message(msg: dict):
         if allowed_agent and target != allowed_agent:
             continue
         if not mcp_bridge.is_online(target):
-            state.store.add("system", f"{target} appears offline — message queued.", msg_type="system", channel=channel)
+            state.store.add("system", f"{target} is not running. It gets your message when it starts.", msg_type="system", channel=channel)
         if not sender_is_agent and msg.get("id") is not None and not is_hidden_session_request:
             mcp_bridge.mentions.note(target, channel, msg["id"])
         if state.agents.is_available(target):

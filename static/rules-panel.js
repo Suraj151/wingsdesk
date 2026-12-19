@@ -190,7 +190,7 @@ async function remindAgents() {
     btn.disabled = true;
     try {
         if (!await ruleBook.send('remind')) return;
-        showToast('Active rules queued for the next agent turn.');
+        showToast('Agents get the active rules the next time they work.');
     } finally {
         delete btn.dataset.busy;
         updateRuleControls(ruleBook.rules.filter(r => ['active', 'approved'].includes(r.status)).length);

@@ -76,7 +76,7 @@ def exercise(ws, url):
         assert js("document.activeElement.id") == 'sd-tab-sounds'
         assert js(visible + "('#sound-default')")
         assert js(visible + "('#sound-gemini')")
-        assert js("document.querySelector('#sd-panel-agents').textContent.includes('Gemini · CLI not installed')")
+        assert js("document.querySelector('#sd-panel-agents').textContent.includes('Gemini · not installed')")
         assert js("!agentConfig.gemini")
         if width == 1280:
             js("const g=document.querySelector('#sound-gemini'); g.value='none'; g.dispatchEvent(new Event('change'))")
@@ -87,7 +87,7 @@ def exercise(ws, url):
         assert js("document.querySelector('#sd-tab-sounds').getAttribute('aria-selected')") == 'true'
 
         # Search filters across categories.
-        find('loop')
+        find('in a row')
         assert js(visible + "('#setting-hops')")
         assert not js(visible + "('#sound-default')")
         find('sound')

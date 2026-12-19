@@ -2,25 +2,21 @@
   "id": "brainstorm",
   "name": "Brainstorm",
   "order": 8,
-  "description": "Collect different ideas, combine them and pick the best.",
+  "description": "Collect ideas, argue for and against each one, and choose the best.",
   "goal": "For example: how can new users start faster?",
   "roles": [
     "first",
     "second",
-    "picker"
-  ],
-  "rounds": [
-    0,
-    0
+    "writer"
   ],
   "options": [
     {
       "key": "rounds",
-      "label": "Rounds",
+      "label": "Most rounds of discussion",
       "choices": [
-        "1",
+        "3",
         "2",
-        "3"
+        "5"
       ]
     },
     {
@@ -36,27 +32,29 @@
         "first",
         "second"
       ],
-      "prompt": "Give up to five ideas, one line each. Different ones, not variations of what was said.",
+      "prompt": "Give up to five different ideas, numbered, one or two lines each: what it is and whom it helps. Don’t judge any idea yet. Don’t repeat one that is there.",
       "turn_order": "sequential"
     },
     {
-      "name": "Combine",
+      "name": "Discussion",
       "participants": [
-        "second"
+        "second",
+        "first"
       ],
-      "prompt": "Combine ideas that fit together and remove the ones that break the limits.",
-      "turn_order": "sequential"
+      "prompt": "Discuss every idea of the other one: the strongest benefit, a case where it fails, and keep, change or drop it. Defend or improve your own ideas. You may join two ideas into a better one.",
+      "turn_order": "sequential",
+      "talk": true
     },
     {
-      "name": "Pick",
+      "name": "Result",
       "participants": [
-        "picker"
+        "writer"
       ],
-      "prompt": "Pick the best three. For each: why, the effort and the first step.",
+      "prompt": "Start with the decision in one or two sentences. Then one table: idea, for, against, decision and why. Then “Still disputed” with each side’s reason, or “Nothing”. Then the first step. Report what was really said, also against your own view. Put the best three ideas first.",
       "turn_order": "sequential",
       "is_output": true
     }
   ],
   "user_required": false,
-  "gives": "The best three ideas with effort and first step."
+  "gives": "The best ideas with pros, cons and what was decided."
 }

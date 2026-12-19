@@ -250,8 +250,8 @@ async function refresh() {
             for (const record of records) {
                 if (record.tool !== 'Save launch settings') received.add(record.provider);
             }
-            const signals = received.size ? 'CLI requests seen since reload from ' + [...received].join(', ')
-                : 'No CLI requests seen since reload. If prompts stay in a terminal, review its PermissionRequest hook in /hooks.';
+            const signals = received.size ? 'Requests arrived from ' + [...received].join(', ')
+                : 'No agent has asked since you opened this window. If a question waits in an agent’s terminal, answer it there.';
             statusLine.textContent = 'Paired in this window · ' +
                 (records.length ? records.length + ' awaiting your decision' : 'No requests to answer here') + ' · ' + signals;
         }

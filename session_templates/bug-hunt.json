@@ -11,6 +11,15 @@
   ],
   "options": [
     {
+      "key": "rounds",
+      "label": "Most rounds of discussion",
+      "choices": [
+        "3",
+        "2",
+        "5"
+      ]
+    },
+    {
       "key": "steps",
       "label": "How to see it",
       "placeholder": "What you did, what happened, what you expected"
@@ -43,11 +52,21 @@
       "turn_order": "sequential"
     },
     {
+      "name": "Discussion",
+      "participants": [
+        "finder",
+        "checker"
+      ],
+      "prompt": "Decide which cause is the real one. Run what proves or disproves each explanation and say what it showed. Agree on the smallest fix and what it could break.",
+      "turn_order": "sequential",
+      "talk": true
+    },
+    {
       "name": "Fix",
       "participants": [
         "fixer"
       ],
-      "prompt": "Make or propose the smallest fix for the cause. Respect CHANGES. Never commit or push.",
+      "prompt": "Make or propose the agreed fix. Respect CHANGES. Never commit or push.",
       "turn_order": "sequential"
     },
     {
@@ -55,7 +74,7 @@
       "participants": [
         "checker"
       ],
-      "prompt": "Check the fix with the steps of the first phase and what it could break. Say what was run, what it showed and what is open.",
+      "prompt": "Check the fix with the steps of the first phase and what it could break. Say the cause, which explanations were ruled out and why, what was run, what it showed and what is open.",
       "turn_order": "sequential",
       "is_output": true
     }

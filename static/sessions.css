@@ -505,3 +505,15 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
     .session-foot { flex-wrap: wrap; }
     .session-foot .review-warn-text:not(:empty) { flex-basis: 100%; }
 }
+
+/* What happens next, said in words; and the decision a person takes about a result. */
+.session-info .session-help { flex-basis: 100%; color: var(--text-dim); font-size: var(--fs-sm, 12px); }
+.session-info .session-help:empty { display: none; }
+#session-bar.session-review { border-bottom-color: var(--success, #4ade80); }
+.session-jump-btn.session-main { background: var(--accent); border-color: transparent; color: var(--text-on-accent); }
+.session-jump-btn.session-main:disabled { opacity: .5; cursor: default; }
+.session-result-card.deleted { border-color: var(--error-color); }
+.session-result-card.deleted .proposal-pill { background: var(--error-soft); color: var(--danger); }
+.session-result-gone { margin: 8px 0 0; color: var(--danger); font-size: 13px; }
+
+.session-result :is(ol, ul) { margin: 6px 0; padding-left: 24px; }

@@ -58,8 +58,12 @@ window._messageRenderers['session_end'] = function (el, msg) {
 
 window._messageRenderers['session_result'] = function (el, msg) {
     el.classList.add('system-msg', 'session-result-msg');
-    const [title, ...text] = (msg.text || '').split('\n');
-    el.innerHTML = `<div class="session-result-card"><span class="proposal-pill">Session result</span><strong>${window.escapeHtml(title.replace(/:$/, ''))}</strong><div class="session-result">${renderMarkdown(text.join('\n').trim())}</div></div>`;
+    const [title, ...text] = (msg.text || '').split('\n'), gone = !!msg.metadata?.deleted;
+    el.innerHTML = `<div class="session-result-card${gone ? ' deleted' : ''}"><span class="proposal-pill">${gone ? 'Deleted session' : 'Session result'}</span><strong>${window.escapeHtml(title.replace(/:$/, ''))}</strong><div class="session-result">${renderMarkdown(text.join('\n').trim())}</div></div>`;
+    if (gone) {
+        el.firstChild.insertAdjacentHTML('beforeend', '<p class="session-result-gone">The channel of this session was deleted. Only this text is left.</p>');
+        return;
+    }
     const send = document.createElement('button');
     send.type = 'button';
     send.className = 'session-output-link';
@@ -278,6 +282,7 @@ function updateSessionBar() {
             ? targetName
             : channelListText;
         waitingEl.style.display = 'none';
+        bar.querySelector('.session-help').textContent = '';
         if (jumpBtn) {
             jumpBtn.textContent = extraCount > 0
                 ? `Go to #${targetChannel} (+${extraCount})`
@@ -286,7 +291,8 @@ function updateSessionBar() {
             jumpBtn.style.display = '';
         }
         if (endBtn) endBtn.style.display = 'none';
-        for (const b of bar.querySelectorAll('.session-control')) b.style.display = 'none';
+        bar.classList.remove('session-review');
+        for (const b of bar.querySelectorAll('.session-control, #session-accept-btn, #session-discuss-btn, #session-done-btn')) b.style.display = 'none';
         return;
     }
 
@@ -295,12 +301,12 @@ function updateSessionBar() {
     sessionIndicatorTargetChannel = null;
     const s = activeSession;
     const templateName = s.template_name || s.template_id || '?';
-    const phaseName = s.phase_name || `Phase ${(s.current_phase || 0) + 1}`;
+    const phaseName = (s.phase_name || `Step ${(s.current_phase || 0) + 1}`) + (s.talk ? ` · round ${s.round || 1} of at most ${s.limit}` : '');
     const totalPhases = s.total_phases || '?';
     const phaseNum = (s.current_phase || 0) + 1;
 
     templateEl.textContent = templateName;
-    phaseEl.textContent = `${phaseName} (${phaseNum}/${totalPhases})`;
+    phaseEl.textContent = `Step ${phaseNum} of ${totalPhases}: ${phaseName}`;
     if (jumpBtn) {
         jumpBtn.classList.add('hidden');
         jumpBtn.style.display = 'none';
@@ -312,9 +318,16 @@ function updateSessionBar() {
     const paused = s.state === 'paused', pause = document.getElementById('session-pause-btn');
     pause.textContent = paused ? 'Continue' : 'Pause';
     pause.onclick = () => SessionSetup.control(paused ? 'continue' : 'pause', pause);
-    for (const b of bar.querySelectorAll('.session-control')) b.style.display = '';
+    const review = s.state === 'review', mine = !review && !paused && s.current_agent === window.username;
+    bar.classList.toggle('session-review', review);
+    bar.querySelector('.session-help').textContent = SessionSetup.help(s);
+    for (const b of bar.querySelectorAll('.session-control')) b.style.display = review ? 'none' : '';
+    for (const id of ['session-accept-btn', 'session-discuss-btn']) document.getElementById(id).style.display = review ? '' : 'none';
+    const done = document.getElementById('session-done-btn');
+    done.style.display = mine ? '' : 'none';
+    done.disabled = s.own_words == null;
     // Asking again makes sense only for an agent that did not answer.
-    document.getElementById('session-ask-btn').style.display = paused || s.current_agent === window.username ? 'none' : '';
+    document.getElementById('session-ask-btn').style.display = review || paused || mine ? 'none' : '';
 }
 
 function jumpToSessionChannel() {
@@ -568,6 +581,11 @@ function scrollToSessionOutput(messageId) {
 
 Hub.on('session', function (event) {
     handleSessionEvent(event.action, event.data);
+});
+
+Hub.on('message_update', function ({ message }) {
+    const el = message?.type === 'session_result' && document.querySelector(`.message[data-id="${message.id}"]`);
+    if (el) window._messageRenderers['session_result'](el, message);
 });
 
 Hub.on('channel_renamed', function (event) {

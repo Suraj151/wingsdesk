@@ -68,10 +68,10 @@
                 const result = await api({ ...from(), status: 'true' }, state.listCtl?.signal);
                 if (!details.isConnected || agent !== state.key) return;
                 const tracking = result.upstream ?
-                    result.upstream + (result.ahead == null ? '' : ' · ' + result.ahead + ' ahead · ' + result.behind + ' behind') :
-                    'No upstream branch';
+                    result.upstream + (result.ahead == null ? '' : ' · ' + result.ahead + ' commits not pushed · ' + result.behind + ' not pulled') :
+                    'This branch is not linked to an online copy';
                 body.replaceChildren(el('p', null, tracking),
-                    el('small', null, 'Local tracking data · use Refresh after fetching'),
+                    el('small', null, 'As of your last git fetch. Click Refresh after the next one.'),
                     el('p', null, [result.staged + ' staged', result.unstaged + ' unstaged',
                         untracked + ' untracked shown', result.conflicts + ' conflicts'].join(' · ')));
                 if (result.truncated) body.append(el('p', null, 'Counts are partial.'));
@@ -219,14 +219,14 @@
         openBtn.onclick = () => bridge && bridge(state.key, f.path, f.firstLine || 1);
         const close = el('button', 'changes-close', '×');
         close.type = 'button';
-        close.setAttribute('aria-label', 'Close diff');
+        close.setAttribute('aria-label', 'Close comparison');
         close.onclick = () => { state.diffCtl?.abort(); state.file = null; renderDiff(); };
         bar.append(openBtn, close);
         wrap.append(bar);
         box.append(wrap);
         if (f.error) { wrap.append(el('p', 'changes-error', f.error)); return; }
-        if (f.diff == null) { wrap.append(el('p', 'changes-muted', 'Loading diff…')); return; }
-        if (f.binary) { wrap.append(el('p', 'changes-muted', 'Binary file: no text diff.')); return; }
+        if (f.diff == null) { wrap.append(el('p', 'changes-muted', 'Loading changes…')); return; }
+        if (f.binary) { wrap.append(el('p', 'changes-muted', 'This file is not text, so its changes can’t be shown.')); return; }
         const diff = diffLines(f.diff, Code.painter(f.path, f.diff));
         const pre = el('div', 'changes-lines review-colors');
         const more = el('button', 'changes-more');
@@ -240,7 +240,7 @@
         };
         more.onclick = addLines;
         addLines();
-        if (f.truncated) wrap.append(el('p', 'changes-note', 'Diff is too large: only the start is shown.'));
+        if (f.truncated) wrap.append(el('p', 'changes-note', 'There are too many changes. Only the first part is shown.'));
     }
 
     async function load() {

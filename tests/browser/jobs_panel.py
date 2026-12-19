@@ -156,20 +156,25 @@ def editing(desk, job):
 
 
 def statuses(desk, job):
-    on = lambda: desk.js("[...document.querySelectorAll('#jobs-status-toggles .active')].map(t => t.dataset.status).join()")
+    on = lambda: desk.js("document.querySelector('#job-state-row').dataset.status")
     check("the open job shows its state", on() == "done")
-    desk.click(("#jobs-status-toggles .job-toggle", "TO DO"))
-    desk.wait("document.querySelector('.job-toggle.open').classList.contains('active')", "to do")
+    desk.click(("#job-state-row button", "Back to To do"))
+    desk.wait("document.querySelector('.job-state').textContent === 'To do'", "to do")
     check("to do is stored", stored(desk, job)["status"] == "open" and on() == "open")
     desk.net("(m, p) => m === 'PATCH' ? [500, {detail: 'No.'}] : null")
-    desk.click(("#jobs-status-toggles .job-toggle", "CLOSED"))
+    desk.click(("#job-state-row button", "Close job"))
     desk.told("No.")
     check("a refused state is not shown", on() == "open" and desk.sees("#jobs-conversation-view"))
     desk.net(None)
     desk.api(f"jobs/{job}", "PATCH", {"status": "done"})
-    desk.wait("document.querySelector('.job-toggle.done').classList.contains('active')", "another person's move shows in the open job")
-    desk.click(("#jobs-status-toggles .job-toggle", "CLOSED"))
-    desk.wait("document.querySelector('#jobs-list-view').checkVisibility()", "closing a job leads back to the list")
+    desk.wait("document.querySelector('.job-state').textContent === 'Active'", "another person's move shows in the open job")
+    desk.click(("#job-state-row button", "Close job"))
+    desk.wait("document.querySelector('.job-state').textContent === 'Closed'", "a closed job stays open and says so")
+    desk.click(("#job-state-row button", "Open again"))
+    desk.wait("document.querySelector('.job-state').textContent === 'Active'", "one click takes it back")
+    desk.click(("#job-state-row button", "Close job"))
+    desk.wait("document.querySelector('.job-state').textContent === 'Closed'", "closed again")
+    desk.click(".jobs-back-btn")
     check("closed is stored", stored(desk, job)["status"] == "archived")
     folded = lambda: desk.js(f"document.querySelector('{group('archived')}').nextElementSibling.offsetHeight") < 5
     check("a closed group is folded", folded())
@@ -179,7 +184,7 @@ def statuses(desk, job):
     desk.until(folded, "folded again")
     desk.click(group("archived"))
     time.sleep(.4)
-    desk.click(move(job, "To Do"))
+    desk.click(move(job, "Back to To do"))
     desk.until(lambda: stored(desk, job)["status"] == "open", "a button moves it")
     desk.net("(m, p) => m === 'PATCH' ? new Promise(done => setTimeout(done, 300)) : null")
     time.sleep(.4)
@@ -288,11 +293,14 @@ def deleting(desk):
     check("text can be selected again", not desk.js("document.body.classList.contains('archive-no-select')"))
 
 
+NOBODY = "Nobody, only a note"
+
+
 def talking(desk, claude, codex):
     job, other = make(desk, "Talk"), make(desk, "Other")
     msgs = "#jobs-conv-messages .job-msg"
     open_job(desk, job)
-    check("nobody is chosen at first", desk.text("#job-reply-target-name") == "none")
+    check("nobody is chosen at first", desk.js("document.querySelector('#job-reply-target').selectedOptions[0].textContent") == NOBODY)
     desk.click("#job-send")
     desk.click(INPUT)
     desk.type("   ")
@@ -328,22 +336,18 @@ def talking(desk, claude, codex):
     check("and doesn't stretch the panel", not desk.fits("#jobs-panel, #jobs-panel .job-msg"))
 
     # --- Who gets it ---
-    name = lambda: desk.text("#job-reply-target-name")
+    name = lambda: desk.js("document.querySelector('#job-reply-target').selectedOptions[0].textContent")
+    choose = lambda agent: desk.js(f"(l => {{ l.value = {json.dumps(agent)}; l.dispatchEvent(new Event('change', {{bubbles: true}})); }})(document.querySelector('#job-reply-target'))")
+    shown = desk.js("[...document.querySelectorAll('#job-reply-target option')].map(o => o.value)")
+    check("every agent is in the list, and nobody", {claude.name, codex.name, ""} <= set(shown), shown)
     desk.click(INPUT)
+    before = name()
     desk.key("Tab")
-    first = name()
-    desk.key("Tab")
-    second = name()
-    desk.key("Tab", shift=True)
-    check("Tab and Shift+Tab choose an agent", {first, second} >= {claude.name, codex.name} or first != second, (first, second))
-    check("Shift+Tab goes back", name() == first)
-    desk.click("#job-reply-target-clear")
-    check("× chooses nobody", name() == "none" and not desk.sees("#job-reply-target-clear"))
-    desk.click(INPUT)
-    desk.key("Tab", shift=True)
-    last = name()
-    check("Shift+Tab starts at the end", last not in ("none", ""), last)
-    desk.click("#job-reply-target-btn")
+    check("Tab only moves on", name() == before and desk.js(f"document.activeElement !== document.querySelector('{INPUT}')"))
+    choose("")
+    check("nobody can be chosen", name() == NOBODY and desk.js("board.replyTargets[board.openId]") is None)
+    choose(codex.name)
+    check("the choice is shown by name", codex.name in name().lower(), name())
     target = desk.js("board.replyTargets[board.openId]")
     desk.type("hello")
     desk.key("Enter")
@@ -383,7 +387,7 @@ def talking(desk, claude, codex):
     desk.key("Escape")
     desk.key("Enter")
     desk.until(lambda: stored(desk, job)["messages"][-1]["text"] == f"@{codex.name} look", "a named agent gets it as written")
-    desk.wait(f"document.querySelector('#job-reply-target-name').textContent.toLowerCase().includes({json.dumps(codex.name)})", "and is the next receiver too")
+    desk.wait(f"document.querySelector('#job-reply-target').selectedOptions[0].textContent.toLowerCase().includes({json.dumps(codex.name)})", "and is the next receiver too")
 
     # --- Answers ---
     count = desk.js(f"document.querySelectorAll('{msgs}').length")
@@ -615,7 +619,7 @@ def proposals(desk, claude):
     jobs = desk.api("jobs")
     check("accepted twice by a double click is one job", len(jobs) == 1, len(jobs))
     check("made by the agent, with its text", jobs[0]["title"] == HTML and jobs[0]["created_by"] == claude.name and jobs[0]["body"].startswith("Do **this**"))
-    check("the agent is the receiver", claude.name in desk.text("#job-reply-target-name").lower())
+    check("the agent is the receiver", claude.name in desk.js("document.querySelector('#job-reply-target').selectedOptions[0].textContent").lower())
     desk.wait("document.querySelector('#messages .proposal-status-resolved')?.textContent === 'Accepted'", "the card says so")
     claude.tool("chat_propose_job", title="Second", body="")
     desk.wait("document.querySelectorAll('#messages .proposal-actions').length === 1", "another")

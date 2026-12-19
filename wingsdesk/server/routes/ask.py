@@ -33,6 +33,8 @@ def mark(event, sender, text):
     owner = host.owner if host and event.get("channel") in host.rooms else None
     if event.get("note") is True and not router.parse_mentions(text, owner):
         return {"note": True}
+    if state.session_store and state.session_store.get_active(event.get("channel", "general")):
+        return None  # every agent of the session reads it and answers when its turn comes
     targets = _running(router.human_targets(text, owner))
     if owner:
         targets = [n for n in targets if host.selection.includes(host.rooms[event["channel"]], n)]

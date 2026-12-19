@@ -463,56 +463,12 @@ body.archive-no-select * {
 }
 .job-title-input:focus { border-color: var(--accent-text); }
 
-.jobs-status-toggles {
-    display: flex;
-    gap: 4px;
-    margin-left: auto;
-    background: var(--bg-subtle);
-    border-radius: var(--radius-md);
-    padding: 2px;
-    min-height: 24px;
-    align-items: center;
-    order: 2;
-}
-
-.job-toggle {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    font-family: inherit;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 0 8px;
-    min-height: 20px;
-    height: 20px;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    transition: all 0.15s;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
-}
-
-.job-toggle:hover {
-    color: var(--text);
-    background: var(--white-06);
-}
-
-.job-toggle.active.open {
-    background: var(--white-08);
-    color: var(--text);
-}
-
-.job-toggle.active.done {
-    background: var(--success-soft);
-    color: color-mix(in srgb, var(--success) 75%, var(--text-strong));
-}
-
-.job-toggle.active.archived {
-    background: color-mix(in srgb, var(--danger) 15%, transparent);
-    color: color-mix(in srgb, var(--danger) 75%, var(--text-strong));
-}
+/* The state is text, the moves are buttons below the title. */
+.job-state-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; order: 3; width: 100%; }
+.job-state { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; color: var(--text); font-size: 12px; }
+.job-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); }
+.job-state.done::before { background: var(--success); }
+.job-state.archived { color: var(--text-dim); }
 
 .job-brief-card {
     padding: 10px 12px;
@@ -795,84 +751,16 @@ body.archive-no-select * {
     position: relative;
 }
 
-.job-reply-target-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.job-reply-target-btn {
-    border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
-    background: color-mix(in srgb, var(--accent) 8%, var(--white-02));
-    color: var(--text);
-    border-radius: var(--radius-full);
-    padding: 2px 10px 2px 8px;
-    font-family: inherit;
-    font-size: 11px;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    max-width: 100%;
-}
-
-.job-reply-target-btn:hover {
-    background: color-mix(in srgb, var(--accent) 14%, var(--white-02));
-}
-
-.job-reply-target-btn.no-target {
-    border-color: color-mix(in srgb, var(--text-dim) 40%, var(--border));
-    background: color-mix(in srgb, var(--text-dim) 8%, var(--white-02));
-}
-
-.job-reply-target-btn.no-target .job-reply-target-dot {
-    display: none;
-}
-
-.job-reply-target-clear {
-    border: 1px solid var(--border);
-    background: var(--white-03);
-    color: var(--text-dim);
-    border-radius: var(--radius-full);
-    width: 20px;
-    height: 20px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-family: inherit;
-    font-size: 13px;
-    line-height: 1;
-    cursor: pointer;
-}
-
-.job-reply-target-clear:hover {
-    color: var(--text);
-    border-color: color-mix(in srgb, var(--text) 45%, var(--border));
-    background: var(--white-06);
-}
-
-.job-reply-target-prefix {
-    color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    font-size: 9px;
-}
-
-.job-reply-target-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-full);
-    background: var(--accent);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
-    flex-shrink: 0;
-}
-
-.job-reply-target-name {
+.job-reply-target-row { display: flex; align-items: center; gap: 8px; color: var(--text-dim); font-size: 12px; }
+#job-reply-target {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    max-width: 100%;
+    padding: 4px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--bg-input);
+    color: var(--text);
+    font: inherit;
 }
 
 .job-input-row {
@@ -933,8 +821,7 @@ body.archive-no-select * {
 }
 
 #job-mention-menu.hidden,
-.job-reply-target-row.hidden,
-.job-reply-target-clear.hidden { display: none; }
+.job-reply-target-row.hidden { display: none; }
 
 .job-input-row textarea {
     flex: 1;

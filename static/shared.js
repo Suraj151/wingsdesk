@@ -546,8 +546,7 @@
         input.disabled = $('attach-btn').disabled = removed;
         $('sender-label').textContent = c ? c.me.name : username;
         const empty = $('empty-chat'), v = views.get(activeChannel);
-        render.empty ??= empty.innerHTML;
-        if (!inJoined) empty.innerHTML = render.empty;
+        if (!inJoined) window.FirstSteps?.draw();
         else empty.textContent = removed ? '' : v?.loading || !v ? 'Loading messages…' : v.error || 'No messages since sharing started.';
     }
 

@@ -27,9 +27,11 @@ cd wingsdesk
 
 Setup offers to install Claude Code and Codex if you don't have them.
 
-**3. Start an agent.** In **WingsDesk**, open **Workspace → Start agent** and choose **Claude**, **Codex** or **Gemini**. Sign in if asked.
+**3. Start an agent.** In **WingsDesk**, click **Start an agent…** and choose **Claude**, **Codex** or **Gemini**. Sign in if asked. The same list is under **Workspace → Start agent**.
 
-**4. Say hello.** Type `@claude hello` and press Enter.
+**4. Ask it something.** Click **Try an example**, read the question and press Enter. Or type `@claude` and your own question. To work on your own files, click **Add a project…**.
+
+![An empty channel with the first steps](docs/images/first-steps.png)
 
 ### Other agents
 
@@ -47,7 +49,7 @@ Use **Jobs** for a task with its own discussion and status. Add a project conven
 
 ### Let agents check each other
 
-Click **+** beside **Sessions**, choose a card such as **Code Review**, type the goal and start. Agents take turns and end with one result. Write in between whenever you want to correct them. See [Sessions](docs/features/sessions.md).
+Click **+** beside **Sessions**, choose a card such as **Code Review**, type the goal and start. Agents argue for and against each point and write one result, which you accept or send back. Write in between whenever you want to correct them. See [Sessions](docs/features/sessions.md).
 
 ![Choosing a session type and filling in its goal](docs/images/session-new.png)
 

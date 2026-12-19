@@ -45,13 +45,17 @@
             if (w.linked) {
                 tools.append(button('View changes', () => view(id, w.name), w.git ? 'review-main' : 'review-plain'), ...(window.TeamWork?.tools(w) || []));
                 card.append(tools);
+                // What can't be used yet stays in sight, grey, and the missing step stands beside it.
+                const share = tools.querySelector('[data-needs=commit]');
                 if (!w.git) {
-                    for (const b of tools.children) { b.disabled = true; b.title = 'Start change tracking first'; }
-                    const off = el('p', 'workspace-off', 'Change tracking is off in this folder. ');
+                    for (const b of [...tools.children]) { if (b === tools.firstChild || b === share) b.disabled = true; else b.remove(); }
+                    const off = el('p', 'workspace-off');
                     const start = button('Start change tracking', () => run(() => ask('POST', `/${encodeURIComponent(id)}/track`)), 'workspace-start');
-                    start.title = 'Turns on Git in this folder. Your files stay as they are.';
-                    off.append(start);
+                    off.append(start, el('span', '', ` to enable ${share ? 'these' : 'View changes'}. Your files stay as they are.`));
                     card.append(off);
+                } else if (share && w.commits === false) {
+                    share.disabled = true;
+                    card.append(el('p', 'workspace-off', 'Make your first commit in this folder to share it.'));
                 }
             } else {
                 card.append(el('p', 'review-dim', native ? 'Choose the project’s folder on this computer.' : 'To choose its folder, open WingsDesk’s own window.'));

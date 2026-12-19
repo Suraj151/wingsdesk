@@ -127,7 +127,9 @@
     function tools(w) {
         if (channel !== activeChannel || !shared()) return [];
         const mine = data.mine.some(m => m.workspace === String(w.id));
-        return [...(mine ? [] : [button('Show what I’m working on…', () => share(w))]), button('Share a commit…', () => pick(w))];
+        const commit = button('Share a commit…', () => pick(w));
+        commit.dataset.needs = 'commit';
+        return [...(mine ? [] : [button('Show what I’m working on…', () => share(w))]), commit];
     }
 
     function commit(w, c) {

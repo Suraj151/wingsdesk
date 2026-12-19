@@ -76,6 +76,8 @@ class SessionChoiceTests(unittest.TestCase):
         assert trigger.trigger_sync.call_args.args == ('codex',)
         messages.add('codex', 'Done.')
         timers[-1]()
+        assert sessions.get(1)['state'] == 'review'
+        engine.control(1, 'accept')
         assert sessions.get(1)['state'] == 'complete'
 
     def test_question_blocks_already_queued_advance(self):

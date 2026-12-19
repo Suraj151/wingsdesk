@@ -84,7 +84,7 @@ def launching(desk):
     desk.click(".session-x")
 
 
-START_ERRORS = (("[409, {error: 'One is running.'}]", "One is running."), ("'offline'", "can’t be reached"), ("[502, '<html>']", "HTTP 502"))
+START_ERRORS = (("[409, {error: 'One is running.'}]", "One is running."), ("'offline'", "can’t be reached"), ("[502, '<html>']", "Please try again"))
 
 
 def running(desk, claude, codex):
@@ -95,7 +95,7 @@ def running(desk, claude, codex):
     check("goal kept across types", desk.js("document.querySelector('#session-goal-input').value") == "Decide " + HTML)
     desk.click(".session-more > summary")
     check("automatic assignments rotate", casts(desk)[0][1] in (claude.name, codex.name) and casts(desk)[1][1] != casts(desk)[0][1], casts(desk))
-    check("phase names", "Frame" in desk.text("#session-step-cast") and "Opening Arguments" in desk.text("#session-step-cast"))
+    check("phase names", "Question" in desk.text("#session-step-cast") and "Opening" in desk.text("#session-step-cast"))
     for role, name in (("proposer", claude.name), ("for", codex.name), ("against", claude.name), ("moderator", codex.name)):
         cast_to(desk, role, name)
     check("one selection per role", len(casts(desk)) == 4)
@@ -111,9 +111,9 @@ def running(desk, claude, codex):
     session = active(desk)
     check("one session, no complaint", len(desk.api("sessions/active-all")) == 1 and not desk.js("__said.length"), desk.js("__said"))
     check("the server has the cast and the goal", session["cast"] == {"proposer": claude.name, "for": codex.name, "against": claude.name, "moderator": codex.name} and session["goal"] == "Decide " + HTML, session)
-    check("the bar says what is going on", desk.text(BAR + " .session-template") == "Debate" and desk.text(BAR + " .session-phase") == "Frame (1/5)" or "Frame (1/" in desk.text(BAR + " .session-phase"), desk.text(BAR))
+    check("the bar says what is going on", desk.text(BAR + " .session-template") == "Debate" and desk.text(BAR + " .session-phase") == "Step 1 of 4: Question", desk.text(BAR))
     check("and for whom it waits", desk.text(BAR + " .session-waiting") == f"Waiting for {claude.name}")
-    check("the chat shows the goal as text", HTML in desk.text("#messages .session-banner-start") and desk.text("#messages .session-banner-phase").endswith("Phase: Frame"))
+    check("the chat shows the goal as text", HTML in desk.text("#messages .session-banner-start") and desk.text("#messages .session-banner-phase").endswith("Step: Question"))
     launcher(desk)
     choose(desk, "Planning")
     desk.click((MODAL + " button", "Start session"))
@@ -122,7 +122,7 @@ def running(desk, claude, codex):
 
     # --- Turns ---
     claude.tool("chat_send", channel="general", message="The question is this")
-    desk.wait("document.querySelector('#session-bar .session-phase').textContent.startsWith('Opening Arguments (2/')", "the next phase")
+    desk.wait("document.querySelector('#session-bar .session-phase').textContent.includes('2 of 4: Opening')", "the next phase")
     check("another one is waited for", desk.text(BAR + " .session-waiting") == f"Waiting for {codex.name}")
     codex.tool("chat_send", channel="general", message="Which way?", choices=["A", "B"])
     desk.wait("document.querySelector('#session-bar .session-waiting').textContent === 'Waiting for your choice'", "a question to the person")
@@ -140,7 +140,7 @@ def running(desk, claude, codex):
     codex.tool("chat_send", channel="general", message="Yes, because")
     desk.wait(f"document.querySelector('#session-bar .session-waiting').textContent === 'Waiting for {claude.name}'", "the answer goes on with it")
     desk.open()
-    desk.wait(f"document.querySelector('{BAR}').checkVisibility() && document.querySelector('#session-bar .session-phase').textContent.startsWith('Opening Arguments')", "there after loading the page again")
+    desk.wait(f"document.querySelector('{BAR}').checkVisibility() && document.querySelector('#session-bar .session-phase').textContent.includes('2 of 4: Opening')", "there after loading the page again")
 
 
 def ending(desk):
@@ -190,7 +190,7 @@ def elsewhere(desk, claude):
     time.sleep(.4)
     check("the session goes on in the renamed channel", desk.sees(BAR) and (active(desk, "uno") or {}).get("id") == first, active(desk, "uno"))
     claude.tool("chat_send", channel="uno", message="Step one")
-    desk.wait("document.querySelector('#session-bar .session-phase').textContent.includes('(2/')", "and takes its turns")
+    desk.wait("document.querySelector('#session-bar .session-phase').textContent.startsWith('Step 2 of 4')", "and takes its turns")
     desk.api(f"sessions/{first}/end", "POST")
     desk.js("switchChannel('general')")
     desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "no session left")
@@ -201,7 +201,7 @@ def drafts(desk, claude, codex):
     buttons = f"{DRAFT} .proposal-actions button"
     draft(claude, "{ not json")
     desk.wait(f"document.querySelector('{card}')?.textContent === 'Invalid session draft'", "a broken draft")
-    check("with its reason", desk.texts(DRAFT + " .session-draft-errors li") == ["Invalid JSON in session block"])
+    check("with its reason", desk.texts(DRAFT + " .session-draft-errors li") == ["The suggestion is not complete"])
     check("can't be run or saved", set(desk.texts(buttons)) == {"Request Changes", "Dismiss"})
     for answer, words in (("[500, {}]", "Failed to dismiss"), ("'offline'", "Failed to dismiss")):
         fail(desk, "/demote", answer)
@@ -292,10 +292,11 @@ def drafts(desk, claude, codex):
     # An earlier turn was cancelled. Reply to the new phase, as the prompt requests.
     latest = desk.api("messages?channel=general&limit=1")[-1]["id"]
     claude.tool("chat_send", channel="general", message="Once", reply_to=latest)
-    desk.wait("document.querySelector('#session-bar .session-phase').textContent === 'Judge (2/2)'", "second phase")
+    desk.wait("document.querySelector('#session-bar .session-phase').textContent === 'Step 2 of 2: Judge'", "second phase")
     codex.tool("chat_send", channel="general", message="Good")
     desk.wait(f"document.querySelector('#session-bar .session-waiting').textContent === 'Waiting for {claude.name}'", "second turn")
     claude.tool("chat_send", channel="general", message="The final text")
+    desk.click("#session-accept-btn")
     desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "complete")
     desk.wait("document.querySelector('#messages .message.session-output .msg-text')?.textContent.includes('The final text')", "its result is marked")
     desk.js("document.querySelector('#timeline').scrollTop = 0; document.querySelectorAll('.session-output').forEach(e => e.classList.remove('session-output')); 0")
@@ -370,7 +371,7 @@ def designing(desk, claude):
     desk.click(".session-start-btn")
     warning(desk, "Say what you need")
     desk.fill("#session-design-desc", "Plan " + HTML)
-    for answer, words in (("[500, {}]", "HTTP 500"), ("'offline'", "can’t be reached")):
+    for answer, words in (("[500, {}]", "Please try again"), ("'offline'", "can’t be reached")):
         fail(desk, "/request-draft", answer)
         desk.click(".session-start-btn")
         warning(desk, words)
@@ -378,7 +379,7 @@ def designing(desk, claude):
     desk.net(None)
     desk.click(".session-start-btn")
     desk.wait(f"!document.querySelector('{MODAL}')", "asked")
-    desk.wait("document.querySelector('#messages').textContent.includes('Requested session draft from @')", "proposal requested")
+    desk.wait("document.querySelector('#messages').textContent.includes('is preparing a session for you')", "proposal requested")
     for path in ("sessions/templates", "sessions/active"):  # reading fails: the page works on
         desk.net(f"(m, p) => p.includes('{path}') ? 'offline' : null")
         desk.js("Sessions.init()")

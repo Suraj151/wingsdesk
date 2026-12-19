@@ -14,7 +14,7 @@
       "participants": [
         "presenter"
       ],
-      "prompt": "Explain the work, goals, constraints, and what feedback you need.",
+      "prompt": "Show the work: who uses it, for what, its limits and where you are unsure.",
       "turn_order": "sequential"
     },
     {
@@ -22,34 +22,41 @@
       "participants": [
         "critic"
       ],
-      "prompt": "Identify strengths, weaknesses, risks, and concrete improvements. Provide your own independent analysis.",
+      "prompt": "Use it like a newcomer, step by step, and say where you stop or guess. Number what is good and what is not, with a better way for each.",
       "turn_order": "sequential"
     },
     {
-      "name": "Respond",
+      "name": "Discussion",
       "participants": [
-        "presenter"
+        "presenter",
+        "critic"
       ],
-      "prompt": "Answer the critique point by point. Say what you change now and what you keep, with the reason.",
-      "turn_order": "sequential"
+      "prompt": "Presenter: answer each point, change the design or defend it. Critic: walk through the changed design as a newcomer again and say what is settled.",
+      "turn_order": "sequential",
+      "talk": true
     },
     {
-      "name": "Synthesis",
+      "name": "Result",
       "participants": [
         "synthesiser"
       ],
-      "prompt": "Turn the discussion into prioritised recommendations: what to keep, what to change, what to investigate.",
+      "prompt": "Start with the decision in one or two sentences. Then one table: point, for, against, keep or change, and why. Then “Still disputed” with each side’s reason, or “Nothing”. Then the first step. Report what was really said, also against your own view. Most important first.",
       "turn_order": "sequential",
       "is_output": true
     }
   ],
   "order": 4,
   "goal": "For example: is the settings window easy to use?",
-  "rounds": [
-    1,
-    2
-  ],
   "options": [
+    {
+      "key": "rounds",
+      "label": "Most rounds of discussion",
+      "choices": [
+        "3",
+        "2",
+        "5"
+      ]
+    },
     {
       "key": "focus",
       "label": "Look most at",
@@ -59,15 +66,6 @@
         "Looks",
         "Accessibility",
         "Architecture"
-      ]
-    },
-    {
-      "key": "rounds",
-      "label": "Rounds",
-      "choices": [
-        "1",
-        "2",
-        "3"
       ]
     }
   ],

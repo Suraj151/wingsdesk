@@ -447,6 +447,10 @@ def chat_send(
     return _sent(sender, msg, channel, f"Sent (id={msg['id']})")
 
 
+# The board's words. The stored names are older: an agent that reads "done" for an active job skips the work.
+JOB_STATES = {"open": "to do", "done": "active", "archived": "closed"}
+
+
 def chat_channel_work(sender: str, channel: str, kind: str, action: str, item_id: int = 0,
                       text: str = "", body: str = "", ctx: Context | None = None) -> str:
     """Shared channels only. Use only on a member's explicit request.
@@ -467,7 +471,8 @@ def chat_channel_work(sender: str, channel: str, kind: str, action: str, item_id
         rows = _work(ctx, channel, "GET", kind + "s")
         if rows is None:
             return "Error: unavailable."
-        return json.dumps([{k: row[k] for k in ("id", "status", "title" if kind == "job" else "text")}
+        return json.dumps([dict({k: row[k] for k in ("id", "status", "title" if kind == "job" else "text")},
+                                **({"status": JOB_STATES.get(row["status"], "")} if kind == "job" else {}))
                            for row in rows], ensure_ascii=False)
     if action not in ("add", "edit", "remove") or (action != "add" and item_id < 1):
         return "Error: invalid action or ID."
@@ -812,7 +817,7 @@ def chat_read(
             "job_id": job_id,
             "title": title,
             "body": body,
-            "status": job.get("status", ""),
+            "status": JOB_STATES.get(job.get("status"), ""),
             "channel": job.get("channel", ""),
             "created_by": job.get("created_by", ""),
             "assignee": job.get("assignee", ""),

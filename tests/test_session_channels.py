@@ -74,6 +74,8 @@ class SessionChannels(unittest.TestCase):
         self.pending.pop()()
         result = self.messages.add('codex', 'final')
         self.pending.pop()()
+        self.assertEqual(self.engine.get_active('general')['state'], 'review')
+        self.engine.control(self.first, 'accept')
         self.assertIsNone(self.engine.get_active('general'))
         new = self.start('general')
         restored = SessionStore(str(self.root / 'session_runs.json'))

@@ -21,7 +21,7 @@ Type these in the message field. Results appear as a card marked "Only you see t
 |---|---|
 | `/status @agent` (or `@all`) | State, model, permission preset, context used and last update |
 | `/usage @agent` (or `@all`) | Context used, plus 5-hour and weekly usage with reset times when the agent reports them |
-| `/compact @agent` | Ask the agent's CLI to compact its context. “Compact sent” means the command was submitted. Check the terminal for completion. |
+| `/compact @agent` | Ask an agent that has become slow to summarize its older messages. Its terminal shows when it is done. |
 | `/stop @agent` (also `/exit`) | Open the native Stop confirmation for that agent |
 | `/switch @agent` | Open the session picker to resume a different saved conversation |
 

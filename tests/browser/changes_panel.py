@@ -70,7 +70,7 @@ def main():
         room.js("document.querySelector('.changes-git summary').click()")
         room.wait("!!document.querySelector('.changes-git textarea')", "Git status")
         assert room.js("document.querySelector('.changes-git textarea').value") == "Update demo"
-        assert "2 ahead" in room.js("document.querySelector('.changes-git').innerText")
+        assert "2 commits not pushed" in room.js("document.querySelector('.changes-git').innerText")
         room.js("document.querySelector('.changes-git summary').click()")
         assert "Shared folder" in text and "list is cut short" in text, text
 
@@ -86,7 +86,7 @@ def main():
         assert body[2][:3] == ["add", "", "11"], body
         assert body[-1] == ["ctx", "12", "14", " ctx2"], body
         assert not room.js("!!document.querySelector('.changes-lines img') || !!window.__xss"), "diff parsed as HTML"
-        assert "only the start is shown" in room.js("document.querySelector('.changes-diff').innerText")
+        assert "Only the first part is shown" in room.js("document.querySelector('.changes-diff').innerText")
         assert room.js("document.querySelector('.changes-file.active .changes-path').textContent") == "src/a.py"
         assert room.js("document.querySelector('.changes-open').hidden"), "no editor bridge in a browser"
 

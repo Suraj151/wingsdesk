@@ -11,6 +11,15 @@
   ],
   "options": [
     {
+      "key": "rounds",
+      "label": "Most rounds of discussion",
+      "choices": [
+        "3",
+        "2",
+        "5"
+      ]
+    },
+    {
       "key": "done",
       "label": "Done when",
       "placeholder": "For example: the file opens in Excel"
@@ -30,15 +39,26 @@
       "participants": [
         "planner"
       ],
-      "prompt": "Write the smallest plan that reaches the goal: files, steps and how it will be tested.",
+      "prompt": "Write the smallest plan that reaches the goal: files, numbered steps and how it will be tested.",
       "turn_order": "sequential"
+    },
+    {
+      "name": "Discussion",
+      "participants": [
+        "builder",
+        "tester",
+        "planner"
+      ],
+      "prompt": "Builder: what is hard, missing or not needed in the plan. Tester: how a user could break it. Planner: answer each point and change the plan. Agree on the plan before anything is built.",
+      "turn_order": "sequential",
+      "talk": true
     },
     {
       "name": "Build",
       "participants": [
         "builder"
       ],
-      "prompt": "Build it as planned. Respect CHANGES. Never commit or push. Say where you left the plan.",
+      "prompt": "Build it as agreed. Respect CHANGES. Never commit or push. Say where you left the plan.",
       "turn_order": "sequential"
     },
     {
@@ -58,11 +78,19 @@
       "turn_order": "sequential"
     },
     {
+      "name": "Test again",
+      "participants": [
+        "tester"
+      ],
+      "prompt": "Repeat every step that failed and what the corrections could break. Say what passes now and what does not.",
+      "turn_order": "sequential"
+    },
+    {
       "name": "Result",
       "participants": [
         "planner"
       ],
-      "prompt": "Compare the result with the goal. Say what works, what was tested, what is open and how to try it.",
+      "prompt": "Compare the result with the goal. Say what works, what was tested, what is open or disputed and how to try it.",
       "turn_order": "sequential",
       "is_output": true
     }

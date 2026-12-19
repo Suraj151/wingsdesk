@@ -193,7 +193,7 @@ def exercise(ws, url):
             evaluate("document.querySelector('input').value = 'synthetic'")
         evaluate("document.querySelector('form button').click()")
         wait_for("document.querySelector('form').hidden && document.querySelector('#result').textContent.includes('Paired')")
-        assert evaluate("document.querySelector('#result').textContent.includes('No CLI requests seen')")
+        assert evaluate("document.querySelector('#result').textContent.includes('No agent has asked')")
         assert evaluate("document.querySelector('#result').textContent.includes('No requests to answer here')")
         evaluate("sessionStorage.clear()")
         print("Synthetic pairing passed", mode)

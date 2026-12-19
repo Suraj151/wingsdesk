@@ -16,7 +16,7 @@
         size: [['12', '12 px'], ['13', '13 px'], ['14', '14 px'], ['15', '15 px'], ['16', '16 px'], ['18', '18 px']],
         motion: [['system', 'Follow system'], ['reduce', 'Reduced'], ['full', 'Full']],
     };
-    var LABELS = { theme: 'Theme', accent: 'Accent', density: 'Density', size: 'Text size', motion: 'Animations' };
+    var LABELS = { theme: 'Theme', accent: 'Accent', density: 'Spacing', size: 'Text size', motion: 'Animations' };
 
     function valid(key, value) {
         return OPTIONS[key].some(function (o) { return o[0] === value; });

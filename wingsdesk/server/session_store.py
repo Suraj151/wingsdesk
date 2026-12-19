@@ -8,6 +8,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+RUNNING = ("active", "waiting", "paused", "review")  # review: the result is written and a person reads it
+
 
 class SessionStore:
     def __init__(self, path: str, templates_dir: str | None = None):
@@ -148,7 +150,7 @@ class SessionStore:
         with self._lock:
             # One active session per channel
             for s in self._sessions:
-                if s.get("channel") == channel and s.get("state") in ("active", "waiting", "paused"):
+                if s.get("channel") == channel and s.get("state") in RUNNING:
                     return None
 
             session = {
@@ -201,7 +203,7 @@ class SessionStore:
         """Get the active/waiting/paused session for a channel."""
         with self._lock:
             for s in self._sessions:
-                if s.get("channel") == channel and s.get("state") in ("active", "waiting", "paused"):
+                if s.get("channel") == channel and s.get("state") in RUNNING:
                     return dict(s)
             return None
 
@@ -218,6 +220,20 @@ class SessionStore:
             found = [dict(s) for s in self._sessions if s["state"] == "complete" and s.get("output_message_id") is not None
                      and channel in (s.get("channel"), (s.get("setup") or {}).get("origin"))]
         return sorted(found, key=lambda s: -s["updated_at"])[:most]
+
+    def go_to(self, session_id: int, phase: int, message_id: int | None = None, **values) -> dict | None:
+        """The first turn of any step: the next round of a discussion, or back to it from the result."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] not in RUNNING:
+                return None
+            session.update(values, current_phase=phase, current_turn=0, state="active", updated_at=time.time())
+            if message_id is not None:
+                session["last_message_id"] = message_id
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
 
     def advance_turn(self, session_id: int, message_id: int | None = None) -> dict | None:
         """Advance to the next turn within the current phase."""
@@ -270,7 +286,7 @@ class SessionStore:
         """Keep the current turn while its participant asks the human a question."""
         with self._lock:
             session = self._find(session_id)
-            if not session or session["state"] not in ("active", "waiting", "paused"):
+            if not session or session["state"] not in RUNNING:
                 return None
             session["choice_message_id"] = message_id
             if message_id is not None:
@@ -285,7 +301,7 @@ class SessionStore:
         """Other things a running session has to remember."""
         with self._lock:
             session = self._find(session_id)
-            if not session or session["state"] not in ("active", "waiting", "paused"):
+            if not session or session["state"] not in RUNNING:
                 return None
             session.update(values, updated_at=time.time())
             self._save()
@@ -319,13 +335,13 @@ class SessionStore:
         self._fire("update", result)
         return result
 
-    def complete(self, session_id: int, output_message_id: int | None = None) -> dict | None:
+    def complete(self, session_id: int, output_message_id: int | None = None, **values) -> dict | None:
         """Mark session as complete."""
         with self._lock:
             session = self._find(session_id)
             if not session:
                 return None
-            session["state"] = "complete"
+            session.update(values, state="complete")
             session["updated_at"] = time.time()
             if output_message_id is not None:
                 session["output_message_id"] = output_message_id
@@ -370,13 +386,13 @@ def validate_session_template(tmpl: dict) -> list[str]:
     if not isinstance(roles, list) or len(roles) == 0:
         errors.append("'roles' must be a non-empty array")
     elif len(roles) > 6:
-        errors.append(f"Too many roles ({len(roles)}, max 6)")
+        errors.append(f"Too many roles ({len(roles)}). Use at most 6")
 
     phases = tmpl.get("phases", [])
     if not isinstance(phases, list) or len(phases) == 0:
         errors.append("'phases' must be a non-empty array")
-    elif len(phases) > 6:
-        errors.append(f"Too many phases ({len(phases)}, max 6)")
+    elif len(phases) > 8:
+        errors.append(f"Too many steps ({len(phases)}). Use at most 8")
 
     roles_set = set(roles) if isinstance(roles, list) else set()
     output_count = 0
@@ -396,10 +412,12 @@ def validate_session_template(tmpl: dict) -> list[str]:
             if p not in roles_set:
                 errors.append(f"Phase {i + 1}: participant '{p}' not in roles list")
         prompt = phase.get("prompt", "")
-        if isinstance(prompt, str) and len(prompt) > 200:
-            errors.append(f"Phase {i + 1}: prompt too long ({len(prompt)} chars, max 200)")
+        if isinstance(prompt, str) and len(prompt) > 400:
+            errors.append(f"Phase {i + 1}: prompt too long ({len(prompt)} chars, max 400)")
         if phase.get("is_output"):
             output_count += 1
+        if phase.get("talk") and isinstance(participants, list) and len(set(participants)) < 2:
+            errors.append(f"Phase {i + 1}: a discussion needs two participants")
 
     if output_count == 0 and isinstance(phases, list) and len(phases) > 0:
         errors.append("No phase marked as 'is_output: true'")

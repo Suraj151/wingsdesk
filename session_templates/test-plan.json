@@ -11,6 +11,15 @@
   ],
   "options": [
     {
+      "key": "rounds",
+      "label": "Most rounds of discussion",
+      "choices": [
+        "3",
+        "2",
+        "5"
+      ]
+    },
+    {
       "key": "places",
       "label": "Where it must work",
       "placeholder": "For example: Windows, slow network, phone"
@@ -33,7 +42,7 @@
       "participants": [
         "tester"
       ],
-      "prompt": "List the test cases: what to do and what must happen.",
+      "prompt": "List numbered test cases: what to do and what must happen.",
       "turn_order": "sequential"
     },
     {
@@ -41,15 +50,25 @@
       "participants": [
         "breaker"
       ],
-      "prompt": "Find what is missing: limits, errors, wrong use, interruptions. Do not repeat cases that are there.",
+      "prompt": "Find what is missing: limits, errors, wrong use, interruptions. Also name cases that would pass although the feature is broken.",
       "turn_order": "sequential"
+    },
+    {
+      "name": "Discussion",
+      "participants": [
+        "tester",
+        "breaker"
+      ],
+      "prompt": "Tester: take in, change or refuse each gap, with the reason. Breaker: try to find a fault that the changed list would still miss.",
+      "turn_order": "sequential",
+      "talk": true
     },
     {
       "name": "List",
       "participants": [
         "editor"
       ],
-      "prompt": "Write one list in the order to test it, most important first. Mark what can be automated.",
+      "prompt": "Write one list in the order to test, most important first, and mark what can be automated. Then “Left out” with the reason, and “Still disputed” with each side’s reason, or “Nothing”.",
       "turn_order": "sequential",
       "is_output": true
     }

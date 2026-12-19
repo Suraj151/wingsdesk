@@ -95,6 +95,20 @@ def uses_git(path):
         return False
 
 
+def has_commit(path):
+    """False only for a folder whose Git has no commit yet. Read from disk, like uses_git."""
+    try:
+        root = next((p / ".git" for p in (path, *path.parents) if (p / ".git").exists()), None)
+        if root is None or not root.is_dir():  # another worktree keeps its branches elsewhere: it has commits
+            return root is not None
+        head = (root / "HEAD").read_text("utf-8").strip()
+        if not head.startswith("ref: "):
+            return True
+        return (root / head[5:]).exists() or (root / "packed-refs").exists() or (root / "reftable").exists()
+    except (OSError, UnicodeError):
+        return True
+
+
 def link(folder, token, selected):
     path = Path(selected).resolve(strict=True) if selected else None
     if path and not path.is_dir():
@@ -160,7 +174,7 @@ async def create(channel, label, token=None):
     row = (await entries(channel, label))[0]
     if path:
         link(folder, row["link_id"], path)
-        row.update(linked=True, git=uses_git(Path(path)), folder=Path(path).name)
+        row.update(linked=True, git=uses_git(Path(path)), commits=has_commit(Path(path)), folder=Path(path).name)
     return row
 
 
@@ -173,7 +187,7 @@ async def relink(channel, key, token):
     path = picked(folder, token)
     await unique(folder, path, but=row["link_id"])
     link(folder, row["link_id"], path)
-    return {**row, "linked": True, "git": uses_git(Path(path)), "folder": Path(path).name}
+    return {**row, "linked": True, "git": uses_git(Path(path)), "commits": has_commit(Path(path)), "folder": Path(path).name}
 
 
 def track(config, token):

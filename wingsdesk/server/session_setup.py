@@ -21,6 +21,9 @@ def words(value, size):
 def plan(tmpl, rounds=1):
     """The steps with the repeated part written out. 'rounds': the numbers of the steps that repeat."""
     result = {k: copy.deepcopy(tmpl[k]) for k in ("id", "name", "roles", "phases") if k in tmpl}
+    if any(p.get("talk") for p in tmpl.get("phases", [])):
+        result["limit"] = rounds  # a discussion ends when all agree, at the latest after so many rounds
+        return result
     part = tmpl.get("rounds")
     if part and rounds > 1:
         phases, (first, last) = result["phases"], part
@@ -93,6 +96,18 @@ def give_back(session):
         return state.sharing.notice(origin, f"{title}:\n\n{result['text'][:4000]}")
     state.store.add("system", f"{title}:\n\n{result['text']}", msg_type="session_result", channel=origin,
                     metadata=dict(session_id=session["id"], title=title, by=result["sender"]))
+
+
+def mark_deleted():
+    """The cards whose session lost its channel, now marked. A new channel of the same name does not bring it back."""
+    changed, channels = [], state.room_settings.get("channels", [])
+    for msg in state.store.get_recent(1_000_000):
+        meta = msg.get("metadata") or {}
+        if msg.get("type") == "session_result" and not meta.get("deleted"):
+            session = state.session_store.get(meta.get("session_id"))
+            if session and session["channel"] not in channels:
+                changed.append(state.store.update_message(msg["id"], {"metadata": {**meta, "deleted": True}}))
+    return changed
 
 
 def brief(setup):
