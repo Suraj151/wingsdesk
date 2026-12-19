@@ -121,3 +121,8 @@
 #picture-status { flex-basis: 100%; font-size: 12px; }
 
 :is(#members-btn, #invite-btn, .attach-btn, #shared-note button, #setting-picture button, .shared-dialog button):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.add-item { display: block; }
+.add-item span { display: block; color: var(--text); }
+.add-item small { display: block; font-size: 12px; opacity: .85; }
+.tab-draft { margin-left: 4px; font-size: 12px; color: var(--accent-text); }

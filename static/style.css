@@ -4562,6 +4562,10 @@ a.file-attachment:hover { border-color: var(--accent); }
     .header-right { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
     #agent-status:not(:empty) { flex: 1 1 100%; }
 }
+@media (max-width: 900px) {
+    /* No room for channels, chat and a side panel together: the channels come back when the panel closes. */
+    #content-area:has(> :is(#jobs-panel, #changes-panel, #rules-panel):not(.hidden)) > #channel-sidebar { display: none; }
+}
 @media (max-width: 620px), (max-height: 680px) {
     .input-hint { display: none; }
     #app .ov-strip { max-height: 74px; }

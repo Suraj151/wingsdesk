@@ -25,7 +25,9 @@
     let canJoin = false, canHost = false;
     let news = 0;               // counts the lists the server sent by itself, which are always newer than an answer
     let known = false;          // the list of joined channels has arrived at least once
-    let unsent = null, sending = false;  // `unsent`: the last message that failed, and its number
+    const unsent = new Map();   // channel -> the last message that failed there, and its number
+    const drafts = new Map();   // channel -> {text, files, reply} not sent yet, while another channel is open
+    let sending = false, draftOf = null;  // `draftOf`: the channel the text box belongs to
     const waiting = [];         // sent while another was on its way
 
     const is = name => KEY.test(name || '');
@@ -401,6 +403,12 @@
             row.firstElementChild.append(el('span', 'tab-host', ' · ' + c.owner));
         }
         if (joined.has(name) || hosted.has(name)) row.firstElementChild.after(html(ICON));
+        if (drafts.has(name) && name !== activeChannel) {
+            const pen = el('span', 'tab-draft', '✎');
+            pen.title = 'Not sent yet';
+            pen.setAttribute('aria-label', 'Not sent yet');
+            row.append(pen);
+        }
     }
 
     const uploadPath = channel => is(channel) || hosted.has(channel) ? base(channel) + '/upload' : '/api/upload';
@@ -437,8 +445,8 @@
         const note = $('shared-note'), away = c?.status === 'offline';
         note.hidden = !c;
         $('shared-forget').hidden = !removed;
-        const text = !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it.`
-            : away ? `${possessive(c.owner)} computer can’t be reached right now. What you write stays in the box until it is sent.`
+        const text = !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it. To come back, ask ${c.owner} for a new invite link.`
+            : away ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… You can send again when it is back.`
                 : 'Commands, sessions, jobs and scheduled messages work only in your own channels.';
         if ($('shared-note-text').textContent !== text) $('shared-note-text').textContent = text;
         note.classList.toggle('problem', !!(removed || away));
@@ -466,7 +474,7 @@
         bar.replaceChildren(...open.map(r => {
             const line = el('div', 'agent-request'), words = el('div', 'agent-request-words'), error = problem();
             words.append(el('strong', '', `${r.member} wants to use ${r.agent} in #${r.channel}`),
-                el('span', '', `${r.agent} will work in your project when ${r.member} asks. It can read your channels, so accept only people you trust.`), error);
+                el('span', '', `${r.agent} will work in your project when ${r.member} asks. It can read and post in your other channels too, so accept only people you trust.`), error);
             const answer = allow => async e => {
                 const all = [...line.querySelectorAll('button')];
                 all.forEach(b => { b.disabled = true; });
@@ -492,6 +500,36 @@
         if (!is(activeChannel)) return false;
         showToast(`${what} work only in your own channels. #${label(activeChannel)} is hosted by ${joined.get(activeChannel)?.owner || 'someone else'}.`);
         return true;
+    }
+
+    // --- Drafts: the text box belongs to the open channel, so nothing written for one goes to another ---
+
+    const inBox = () => ({ text: $('input').value, files: pendingAttachments, reply: replyingTo });
+    function toBox({ text, files, reply }) {
+        const input = $('input');
+        pendingAttachments = files;
+        renderAttachments();
+        if (reply) { replyingTo = reply; renderReplyPreview(); } else if (replyingTo) cancelReply();
+        if (input.value === text) return;
+        input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    function swapDraft(name) {
+        const from = draftOf, next = drafts.get(name);
+        if (from === name) return;
+        draftOf = name;
+        const now = inBox(), some = now.text.trim() || now.files.length || now.reply;
+        drafts.delete(name);
+        // A channel that is gone can't keep a draft: its text stays in view.
+        if (!next && some && !channelList.includes(from) && !joined.has(from)) return;
+        if (some) drafts.set(from, now);
+        toBox(next || { text: '', files: [], reply: null });
+        if (some || next) renderChannelTabs();
+    }
+    /** The open channel was renamed: its draft stays. */
+    function renamed(from, to) {
+        if (draftOf === from) draftOf = to;
+        if (drafts.has(from)) { drafts.set(to, drafts.get(from)); drafts.delete(from); }
     }
 
     // --- Sending ---
@@ -520,31 +558,34 @@
         const { key, channel, body, who } = item, input = $('input'), status = $('attachment-status');
         // The same message sent again after a failure keeps its number, so the host shows it once.
         const same = JSON.stringify([key, body]);
-        if (unsent?.same !== same) unsent = { same, id: crypto.randomUUID() };
+        if (unsent.get(key)?.same !== same) unsent.set(key, { same, id: crypto.randomUUID() });
         sending = true;
         status.textContent = '';
         const done = beginActivity('Sending…');
         try {
-            const { message } = await ask('POST', `/api/shared/${key}/messages`, { ...body, client_id: unsent.id });
-            unsent = null;
+            const { message } = await ask('POST', `/api/shared/${key}/messages`, { ...body, client_id: unsent.get(key).id });
+            unsent.delete(key);
             if (who && key === activeChannel) Recipients.sent(who);
             if (joined.has(key)) {
                 if (key === activeChannel) autoScroll = true;
                 add(key, message);
             }
         } catch (error) {
-            const back = [item, ...waiting.splice(0)], files = back.flatMap(i => i.files);
-            input.value = [...back.map(i => i.draft), input.value].filter(t => t.trim()).join('\n\n');
-            if (files.length) { pendingAttachments = [...files, ...pendingAttachments]; renderAttachments(); }
-            if (item.reply && !replyingTo && key === activeChannel) { replyingTo = item.reply; renderReplyPreview(); }
-            input.dispatchEvent(new Event('input', { bubbles: true }));
+            // Everything meant for this channel comes back, in order, to this channel's own draft only.
+            const back = [item, ...waiting.filter(i => i.key === key)];
+            waiting.splice(0, waiting.length, ...waiting.filter(i => i.key !== key));
+            const now = key === activeChannel ? inBox() : drafts.get(key) || { text: '', files: [], reply: null };
+            const draft = { text: [...back.map(i => i.draft), now.text].filter(t => t.trim()).join('\n\n'),
+                files: [...back.flatMap(i => i.files), ...now.files], reply: now.reply || item.reply };
+            if (key === activeChannel) toBox(draft);
+            else if (joined.has(key)) { drafts.set(key, draft); renderChannelTabs(); }
             const reason = error.status === 502 ? `${possessive(channel.owner)} computer can’t be reached. Try again in a moment.` : error.message;
             if (key === activeChannel) status.textContent = 'Not sent. ' + reason;
-            else showToast(`Not sent to #${channel.channel}. ${reason}`, 'error');
+            else showToast(`Not sent to #${channel.channel}. ${reason} Your message waits in that channel.`, 'error');
         } finally {
             done();
             sending = false;
-            if (key === activeChannel) input.focus();
+            if (key === activeChannel && !document.querySelector('dialog[open]')) input.focus();
             if (waiting.length) deliver(waiting.shift());
         }
     }
@@ -552,7 +593,7 @@
     // --- The "+" menu ---
 
     function addMenu(event) {
-        if (!canJoin) return showChannelCreateDialog();
+        if (!canJoin && !canHost) return showChannelCreateDialog();
         const from = event.currentTarget;
         const menu = el('div', 'help-menu');
         menu.id = 'channel-add-menu';
@@ -564,8 +605,12 @@
             if (back) from.focus();
         };
         const outside = e => { if (!menu.contains(e.target)) close(false); };
-        for (const [text, run] of [['New channel', showChannelCreateDialog], ['Join with an invite', join]]) {
-            const item = button(text, () => { close(false); run(); }, 'help-item');
+        const choices = [['New channel', 'For you and your agents', showChannelCreateDialog],
+            canJoin && ['Join channel', 'With an invite link you received', join],
+            canHost && ['New shared channel', 'Invite other people to it', newShared]];
+        for (const [text, hint, run] of choices.filter(Boolean)) {
+            const item = button('', () => { close(false); run(); }, 'help-item add-item');
+            item.append(el('span', '', text), el('small', '', hint));
             item.setAttribute('role', 'menuitem');
             menu.append(item);
         }
@@ -635,12 +680,12 @@
     const onEnter = (input, run) => { input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); run(); } }; };
 
     function join() {
-        const { d, body } = dialog('join-dialog', 'Join with an invite');
+        const { d, body } = dialog('join-dialog', 'Join channel');
         let saved = '';
         try { saved = localStorage.getItem(NAME_KEY) || ''; } catch (_) { /* storage blocked */ }
         const invite = el('input'), name = nameField(saved || username);
         const card = el('div', 'shared-card'), inviteError = problem(), nameError = problem(), later = el('div');
-        invite.placeholder = 'Paste the invite here';
+        invite.placeholder = 'Paste the link here';
         later.hidden = true;
         let shown = '', turn = 0, checking = 0, timer, nameTimer;
 
@@ -653,9 +698,12 @@
             later.hidden = true;
             inviteError.textContent = nameError.textContent = '';
             if (!text) return;
+            inviteError.className = 'help-muted';
+            inviteError.textContent = 'Checking the link…';
             try {
                 const found = await ask('POST', '/api/shared/preview', { invite: text });
                 if (mine !== turn || !d.isConnected) return;
+                inviteError.textContent = '';
                 card.replaceChildren(el('strong', '', '# ' + found.channel), el('span', '', 'Hosted by ' + found.owner));
                 go.textContent = 'Join #' + found.channel;
                 later.hidden = false;
@@ -663,7 +711,7 @@
                 name.select();
                 checkName();
             } catch (e) {
-                if (mine === turn) { inviteError.textContent = e.message; shown = ''; }
+                if (mine === turn) { inviteError.className = 'shared-error'; inviteError.textContent = e.message; shown = ''; }
             }
         }
         function suggest(text, suggestion) {
@@ -708,7 +756,7 @@
         name.oninput = () => { checking++; nameError.textContent = ''; clearTimeout(nameTimer); nameTimer = setTimeout(checkName, 300); };
         onEnter(name, () => go.click());
         later.append(card, field('Username', name), nameError, el('p', 'help-muted', 'This is how people tag you in this channel, with an @ in front.'), actions(go));
-        body.append(field('Invite', invite), inviteError, later);
+        body.append(field('Invite link', invite), inviteError, later);
         invite.focus();
     }
 
@@ -732,7 +780,7 @@
             if (c && m.access) line.append(...accessButtons(c, m, error));
             if (c || !m.external || m.agent) return line;
             for (const a of (hosted.get(name)?.access || []).filter(a => a.member_id === m.id)) {
-                const stop = button(`Uses ${a.agent} ✕`, () => during(stop, async () => {
+                const stop = button(`Uses ${a.agent} · Stop`, () => during(stop, async () => {
                     await ask('POST', base(name) + '/agents/remove', { member_id: m.id, agent_id: a.agent_id });
                     await refreshHosted();
                 }, error), 'allowed');
@@ -747,7 +795,7 @@
                     await refreshHosted();
                 }, error), 'danger');
                 yes.setAttribute('aria-label', `Yes, remove ${m.name}`);
-                line.append(el('span', 'member-ask', 'Remove? Open invites stop working too.'), yes, button('Cancel', () => { confirming = null; draw(); }));
+                line.append(el('span', 'member-ask', `Remove ${m.name}? Open invites stop working too.`), yes, button('Cancel', () => { confirming = null; draw(); }));
             } else {
                 const remove = button('Remove', () => { confirming = m.id; draw(); list.querySelector('.danger').focus(); });
                 remove.setAttribute('aria-label', `Remove ${m.name}`);
@@ -768,8 +816,7 @@
         draw();
         if (c) leaveButtons(foot, c, error, d);
         else if (canHost && name === 'general') {
-            body.append(el('p', 'help-lead', '#general stays private to you and your agents. To work with other people, make a channel for it.'));
-            foot.append(button('New shared channel', () => { d.close(); newShared(); }, 'primary'));
+            body.append(el('p', 'help-lead', '#general stays private to you and your agents. To work with other people, click + beside the channels and choose New shared channel.'));
         } else if (canHost) foot.append(button('Invite people', () => { d.close(); invitePeople(); }, 'primary'));
         body.append(find, list, error, foot);
         d.redraw = () => { if (confirming === null) draw(); };
@@ -823,10 +870,10 @@
         name.maxLength = 20;
         name.placeholder = 'channel-name';
         name.oninput = () => { name.value = name.value.toLowerCase().replace(/[^a-z0-9-]/g, ''); };
-        const go = button('Next', () => during(go, async () => {
+        const go = button('Create and invite', () => during(go, async () => {
             const wanted = name.value;
             if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(wanted)) throw new Error('Start the channel name with a letter or number.');
-            if (channelList.includes(wanted)) throw new Error(`There is already a channel called #${wanted}.`);
+            if (channelList.includes(wanted)) throw new Error(`There is already a channel called #${wanted}. Open it and choose Invite people, or use another name.`);
             window._setPendingChannelSwitch(wanted);
             ws.send(JSON.stringify({ type: 'channel_create', name: wanted }));
             await until(() => activeChannel === wanted, 'The channel could not be made. Try again.');
@@ -834,7 +881,7 @@
             invitePeople();
         }, error), 'primary');
         onEnter(name, () => go.click());
-        body.append(field('Channel name', name), error, actions(go));
+        body.append(field('Channel name', name), el('p', 'help-muted', 'Up to 20 small letters, numbers or hyphens.'), error, actions(go));
         name.focus();
     }
 
@@ -874,21 +921,23 @@
                 showOpen();
             }
             try { await copyChatContent(link.value); } catch (_) { link.focus(); throw new Error('Copying failed. Press Ctrl+C to copy the selected link.'); }
-            copy.textContent = 'Copied. Copy again';
+            copy.textContent = 'Link copied. Copy it again';
+            another.hidden = false;
         }, error), 'primary');
+        const another = button('Make another link', () => { fresh(); copy.focus(); });
         const fresh = () => {  // no link on show: the next copy makes one with the limits chosen
             words.textContent = `${uses.value === '1' ? 'Works once' : `Works for ${uses.value} people`}, for ${time.selectedOptions[0].text}.`;
-            made.hidden = true;
+            made.hidden = another.hidden = true;
             copy.textContent = 'Copy invite link';
         };
         uses.onchange = time.onchange = fresh;
         fresh();
         limits.append(words, ' ', change);
         if (!hosted.has(name)) {
-            body.append(el('p', 'help-lead', `People you invite will see messages in #${name} from this point on, also if they join later. They won’t see older messages or your other channels.`));
+            body.append(el('p', 'help-lead', `People you invite will see messages in #${name} from the first invite link on, also if they join later. They won’t see older messages or your other channels.`));
         }
-        if (me) body.append(field('Your username', me), el('p', 'help-muted', 'People in the channel see it and tag you with it.'));
-        body.append(made, actions(copy), limits, options, error, open);
+        if (me) body.append(field('Your username', me), el('p', 'help-muted', 'People tag you with it. It is your name everywhere in WingsDesk; you can change it in Settings.'));
+        body.append(made, actions(copy, another), limits, options, error, open);
 
         async function showOpen() {
             let invites;
@@ -930,7 +979,7 @@
         Hub.on('sharing_changed', async () => { await refreshHosted(); $('members-dialog')?.redraw?.(); });
         Hub.on('shared_messages', receive);
         Hub.on('shared_removed', ({ key, ids }) => { for (const id of ids || []) $(`message-${key}-${Number(id)}`)?.remove(); });
-        Hub.on('channel_renamed', refreshHosted);
+        Hub.on('channel_renamed', e => { renamed(e.old_name, e.new_name); refreshHosted(); });
         Hub.on('message', ({ data }) => {
             const info = hosted.get(data?.channel);
             if (data?.origin === 'guest' && !info?.members.some(m => m.member_id === data.member_id)) refreshHosted();
@@ -939,9 +988,10 @@
             if (!e.channel) { views.clear(); if (is(activeChannel)) load(activeChannel); }
             shareLines();
         }));
+        draftOf = activeChannel;
         Store.watch('activeChannel', name => {
             $('attachment-status').textContent = '';
-            if (replyingTo && (is(name) || is(String(replyingTo.id).replace(/-\d+$/, '')))) cancelReply();
+            swapDraft(name);
             if (is(name)) {
                 closeSchedulePopover();
                 if (known && !view(name).loaded) load(name);
@@ -953,5 +1003,5 @@
         render();
     }
 
-    window.Shared = { is, label, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, agentsHere, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
+    window.Shared = { is, label, renamed, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, agentsHere, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
 })();

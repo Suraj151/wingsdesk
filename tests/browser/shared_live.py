@@ -104,7 +104,7 @@ def invite():
 
 
 def join(link, name, taken):
-    ben.js("document.querySelector('#channel-add-btn').click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     put(ben, "#join-dialog input", link)
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
     put(ben, "#join-dialog .shared-card ~ label input", taken)
@@ -159,7 +159,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("looking at sharing switches nothing on", not list((maya.tmp / "data").glob("channel-sharing*")))
 
     # --- invite and join ---
-    maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .primary').click()")
+    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(maya, "#new-shared-dialog input", "launch")
     maya.js("document.querySelector('#new-shared-dialog .primary').click()")
     maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")

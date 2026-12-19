@@ -115,7 +115,7 @@ CONTRAST = r"""
   const bad = [];
   let seen = 0;
   const root = document.querySelector('dialog[open], #channel-add-menu') || document;
-  for (const e of root.querySelectorAll('#channel-head *, #shared-note *, .shared-dialog *, dialog.shared-dialog *, .help-item, .shared-from *, .msg-owner, .person-avatar')) {
+  for (const e of root.querySelectorAll('#channel-head *, #shared-note *, .shared-dialog *, dialog.shared-dialog *, .help-item, .help-item *, .shared-from *, .msg-owner, .person-avatar')) {
     if (!e.checkVisibility() || e.disabled || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
     const layers = [];
     for (let p = e; p; p = p.parentElement) layers.unshift(getComputedStyle(p).backgroundColor);
@@ -181,17 +181,31 @@ with LiveRoom() as room:
     room.js("ws.send(JSON.stringify({type: 'message', text: 'A local message in my own general', channel: 'general'}))")
     room.wait("document.querySelectorAll('#messages .message.self').length === 1", "local message")
 
+    # --- Channels on the left unless someone chose otherwise; a narrow window has the top bar ---
+    side = "[document.querySelector('#channel-sidebar').checkVisibility(), document.querySelector('#channel-bar').checkVisibility(), document.querySelector('#setting-channel-sidebar').value].join()"
+    check("channels are in the left panel by default", room.js(side) == "true,false,sidebar", room.js(side))
+    room.resize(480, 800)
+    room.wait(side + " === 'false,true,top'", "top bar in a narrow window")
+    room.resize(1280, 800)
+    room.wait(side + " === 'true,false,sidebar'", "left panel again")
+    room.js("setChannelSidebarMode('top')")
+    room.resize(500, 800)
+    room.resize(1280, 800)
+    time.sleep(.2)
+    check("a chosen layout stays", room.js(side) == "false,true,top", room.js(side))
+    room.js("localStorage.removeItem('agentchattr-channel-sidebar-mode'); setChannelSidebarMode('sidebar', false)")
+
     # --- The "+" menu and joining ---
     check("no Team button or panel", room.js("!document.querySelector('[id^=team]') && typeof Team === 'undefined'"))
-    room.js("document.querySelector('#channel-add-btn').focus()")
+    room.js("document.querySelector('#channel-sidebar-add').focus()")
     press(room, "Enter", 13)
-    check("Enter on + offers both", room.js("[...document.querySelectorAll('#channel-add-menu button')].map(b => b.textContent).join()") == "New channel,Join with an invite")
+    check("Enter on + offers all three", room.js("[...document.querySelectorAll('#channel-add-menu button span')].map(b => b.textContent).join()") == "New channel,Join channel,New shared channel")
     shot(room, "menu-1280")
     press(room, "Escape", 27)
-    check("Escape closes the menu and returns", room.js("!document.querySelector('#channel-add-menu') && document.activeElement.id === 'channel-add-btn'"))
+    check("Escape closes the menu and returns", room.js("!document.querySelector('#channel-add-menu') && document.activeElement.id === 'channel-sidebar-add'"))
     press(room, "Enter", 13)
     press(room, "ArrowDown", 40)
-    check("arrow keys move in the menu", room.js("document.activeElement.textContent") == "Join with an invite")
+    check("arrow keys move in the menu", room.js("document.activeElement.firstChild.textContent") == "Join channel")
     press(room, "Enter", 13)
 
     put(room, "#join-dialog input", "nonsense")
@@ -301,6 +315,39 @@ with LiveRoom() as room:
     check("sending twice shows one message", room.js(f"{ACTIVE}.filter(e => e.dataset.rawText === 'Sent twice').length") == 1)
     posts = room.js("__fake.calls.filter(c => c[2]?.text === 'Sent twice').map(c => c[2].client_id)")
     check("both tries carry the same number", len(posts) == 2 and len(set(posts)) == 1, posts)
+
+    # Each channel keeps its own unsent text: nothing written for one shows up in another.
+    box, pens = "document.querySelector('#input').value", "[...document.querySelectorAll('.channel-sidebar-row')].filter(r => r.querySelector('.tab-draft')).map(r => r.dataset.channel).join()"
+    room.js("document.querySelector('#toasts')?.replaceChildren()")
+    room.js(f"__fake.offline = true; document.querySelector('#input').value = 'late one'; sendMessage(); switchChannel('general'); document.querySelector('#input').value = 'private words'; 0")
+    room.wait("/Not sent to #/.test(document.querySelector('#toasts').textContent)", "failed after leaving the channel")
+    check("a late failure leaves the open channel's text alone", room.js(box) == "private words", room.js(box))
+    check("the channel with unsent text is marked", room.js(pens) == KEY, room.js(pens))
+    room.js(f"__fake.offline = false; switchChannel('{KEY}')")
+    check("the failed text waits in its own channel", room.js(box) == "late one" and room.js(pens) == "general", room.js(box))
+    put(room, "#input", "")
+    room.js(f"document.querySelector('#message-{KEY}-301 .reply-btn').click()")
+    put(room, "#input", "half a reply")
+    room.js("switchChannel('general')")
+    check("back to the private words, no reply", room.js(box) == "private words" and room.js("!replyingTo && !document.querySelector('#reply-preview')"))
+    put(room, "#input", "")
+    room.js(f"switchChannel('{KEY}')")
+    check("text and reply are back", room.js(box) == "half a reply" and "MARKER hello" in room.js("document.querySelector('#reply-preview').textContent") and room.js(pens) == "")
+    room.js("cancelReply()")
+    put(room, "#input", "")
+    room.js("window._setPendingChannelSwitch('notes'); ws.send(JSON.stringify({type: 'channel_create', name: 'notes'}))")
+    room.wait("activeChannel === 'notes'", "own channel")
+    put(room, "#input", "about notes")
+    room.js("""(() => { document.querySelector('.channel-sidebar-row[data-channel="notes"] [title=Rename]').click();
+        const i = document.querySelector('#channel-sidebar-list input'); i.value = 'plans'; i.parentElement.querySelector('.confirm-btn').click(); })()""")
+    room.wait("activeChannel === 'plans'", "renamed")
+    check("renaming keeps the text", room.js(box) == "about notes", room.js(box))
+    room.js("switchChannel('general'); switchChannel('plans')")
+    check("and it follows the new name", room.js(box) == "about notes", room.js(box))
+    put(room, "#input", "")
+    room.js("ws.send(JSON.stringify({type: 'channel_delete', name: 'plans'}))")
+    room.wait("activeChannel === 'general'", "deleted")
+    room.js(f"switchChannel('{KEY}')")
 
     room.js(f"document.querySelector('#message-{KEY}-301 .reply-btn').click()")
     check("reply preview", "MARKER hello" in room.js("document.querySelector('#reply-preview').textContent"))
@@ -413,7 +460,8 @@ with LiveRoom() as room:
     # --- Hosting ---
     room.js("document.querySelector('#members-btn').click()")
     check("general explains itself", "#general stays private" in room.js("document.querySelector('#members-dialog').innerText") and not room.js("document.querySelector('#invite-btn').checkVisibility()"))
-    room.js("document.querySelector('#members-dialog .primary').click()")
+    check("the members window makes no channels", not room.js("!!document.querySelector('#members-dialog .primary')"))
+    room.js("document.querySelector('#members-dialog').close(); [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(room, "#new-shared-dialog input", "launch")
     press(room, "Enter", 13)
     room.wait("activeChannel === 'launch' && !!document.querySelector('#invite-dialog')", "new shared channel")
@@ -421,7 +469,7 @@ with LiveRoom() as room:
     room.wait("[...document.querySelectorAll('#messages .message')].some(e => e.dataset.rawText === 'Private, before sharing')", "older message")
     room.js(f"__fake.sharedFrom = Number({ACTIVE}.at(-1).dataset.id) + 1")
     words = room.js("document.querySelector('#invite-dialog').innerText")
-    check("first share says what people will see", "from this point on, also if they join later" in words and "Works once, for 15 minutes." in words, words)
+    check("first share says what people will see", "from the first invite link on, also if they join later" in words and "Works once, for 15 minutes." in words, words)
     room.js("document.querySelector('#invite-dialog .primary').click()")
     check("a username is needed first", "Choose a username first" in room.js("document.querySelector('#invite-dialog').innerText") and room.js("__fake.invites.length") == 0)
     put(room, "#invite-dialog input", "User")
@@ -516,6 +564,11 @@ with LiveRoom() as room:
     room.js("uploadFiles([new File(['x'], 'h.png', {type: 'image/png'})])")
     room.wait("pendingAttachments[0]?.url.startsWith('/api/sharing/launch/files/')", "host's file goes to the shared store")
     room.js("switchChannel('general')")
+    check("a file stays with its channel", room.js("pendingAttachments.length === 0 && !document.querySelector('#attachments').children.length"))
+    room.js("switchChannel('launch')")
+    check("and is there again on return", room.js("pendingAttachments.length === 1 && document.querySelector('#attachments').children.length === 1"))
+    # A channel can become shared, or stop being, while a file waits: that file is still refused.
+    room.js("window.__kept = pendingAttachments; clearAttachments(); switchChannel('general'); pendingAttachments = __kept; renderAttachments()")
     send(room, "wrong place")
     check("a file of one channel is not sent in another", "added for another channel" in room.js("document.querySelector('#attachment-status').textContent"))
     room.js("clearAttachments(); document.querySelector('#input').value = ''")
@@ -554,8 +607,8 @@ with LiveRoom() as room:
         for look in THEMES:
             theme(room, look)
             for state, opener in (("chat", "0"), ("members", "document.querySelector('#members-btn').click()"),
-                                  ("menu", "document.querySelector('#channel-add-btn').click()"),
-                                  ("join", "document.querySelector('#channel-add-btn').click(); document.querySelectorAll('#channel-add-menu button')[1].click()")):
+                                  ("menu", "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click()"),
+                                  ("join", "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")):
                 room.js(opener)
                 if state == "join":
                     put(room, "#join-dialog input", "http://127.0.0.1:9/#good")

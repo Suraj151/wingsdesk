@@ -849,6 +849,7 @@ function handleServerEvent(event) {
         }
         // Update active channel if we were on the renamed one
         if (activeChannel === event.old_name) {
+            window.Shared?.renamed(event.old_name, event.new_name);
             activeChannel = event.new_name;
             localStorage.setItem('agentchattr-channel', event.new_name);
             Store.set('activeChannel', event.new_name);

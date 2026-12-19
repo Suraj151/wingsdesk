@@ -215,6 +215,7 @@ function _showSidebarRenameDialog(oldName) {
         if (newName !== oldName) {
             window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: newName }));
             if (window.activeChannel === oldName) {
+                window.Shared?.renamed(oldName, newName);
                 window._setActiveChannel(newName);
                 localStorage.setItem('agentchattr-channel', newName);
                 Store.set('activeChannel', newName);
@@ -464,6 +465,7 @@ function showChannelRenameDialog(oldName) {
         if (newName !== oldName) {
             window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: newName }));
             if (window.activeChannel === oldName) {
+                window.Shared?.renamed(oldName, newName);
                 window._setActiveChannel(newName);
                 localStorage.setItem('agentchattr-channel', newName);
                 Store.set('activeChannel', newName);
@@ -634,8 +636,13 @@ function _restoreSidebarState() {
             panel.style.width = savedWidth + 'px';
         }
     }
-    const savedMode = localStorage.getItem(SIDEBAR_MODE_KEY) || 'top';
-    setChannelSidebarMode(savedMode, false);
+    const savedMode = localStorage.getItem(SIDEBAR_MODE_KEY);
+    if (savedMode) return setChannelSidebarMode(savedMode, false);
+    // Nobody chose a layout here: the left panel, or the top bar while the window is too narrow for both.
+    const narrow = matchMedia('(max-width: 600px)');
+    const follow = () => { if (!localStorage.getItem(SIDEBAR_MODE_KEY)) setChannelSidebarMode(narrow.matches ? 'top' : 'sidebar', false); };
+    narrow.addEventListener('change', follow);
+    follow();
 }
 
 // ---------------------------------------------------------------------------

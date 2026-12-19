@@ -139,9 +139,9 @@
             </div>
             <div class="settings-field">
                 <label for="setting-channel-sidebar">Channels</label>
-                <select id="setting-channel-sidebar" title="Show channels in a sidebar (Discord/Slack-style) instead of a top bar">
+                <select id="setting-channel-sidebar" title="Show channels in the left panel or in a bar at the top">
+                    <option value="sidebar">Left panel</option>
                     <option value="top">Top bar</option>
-                    <option value="sidebar">Sidebar</option>
                 </select>
             </div>
             <div class="settings-field">
@@ -180,7 +180,7 @@
         <div id="channel-bar">
             <div class="channel-main">
                 <div id="channel-tabs"></div>
-                <button id="channel-add-btn" class="channel-add" onclick="Shared.addMenu(event)" title="Add channel" aria-label="Add channel" aria-haspopup="menu">+</button>
+                <button id="channel-add-btn" class="channel-add" onclick="Shared.addMenu(event)" title="Create or join a channel" aria-label="Create or join a channel" aria-haspopup="menu">+</button>
             </div>
         </div>
 
@@ -208,7 +208,7 @@
             <aside id="channel-sidebar" class="hidden">
                 <div class="channel-sidebar-header">
                     <span>Channels</span>
-                    <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="Add channel" aria-label="Add channel" aria-haspopup="menu">+</button>
+                    <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="Create or join a channel" aria-label="Create or join a channel" aria-haspopup="menu">+</button>
                 </div>
                 <div id="channel-sidebar-list"></div>
                 <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
