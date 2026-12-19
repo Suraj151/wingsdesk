@@ -304,8 +304,6 @@ with LiveRoom() as room:
     room.js("(() => { const i = document.getElementById('input'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); })()")
 
     # Stopped, then started again. The name is reserved for a while, so it comes back as another Claude.
-    room.resize(1280, 800)
-    choose(room, "agent:claude")
     room.post("/api/deregister/claude", {}, agents.pop("claude"))
     room.wait(LABEL + " === 'Nobody (Claude not running)'", "stopped agent shown")
     name, token = room.register("claude")
