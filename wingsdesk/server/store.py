@@ -3,10 +3,8 @@
 import json
 import os
 import time
-import threading
-import tempfile
 import uuid
-from pathlib import Path
+from wingsdesk.server.work_store import Store
 
 # Agent disconnect lines are no longer written. The ones already in a saved
 # log stay on disk but are left out of every read, so they neither clutter the
@@ -14,21 +12,23 @@ from pathlib import Path
 _HIDDEN_TYPES = frozenset({"leave"})
 
 
+def member_agent(message):
+    """Identify remote agents by membership, even when a local agent has the same name."""
+    return message.get("owner_member_id") not in (None, "owner")
+
+
 def reserved_channel(channel):
     """A remote membership key is never a destination for local history."""
     return isinstance(channel, str) and channel.strip().casefold().startswith("shared-")
 
 
-class MessageStore:
+class MessageStore(Store):
     def __init__(self, path: str):
-        self._path = Path(path)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        super().__init__(path)
         self._todos_path = self._path.parent / "todos.json"
         self._messages: list[dict] = []
         self._next_id: int = 0  # monotonically increasing, survives deletions
         self._todos: dict[int, str] = {}  # msg_id → "todo" | "done"
-        self._lock = threading.Lock()
-        self._callbacks: list = []  # called on each new message
         self._todo_callbacks: list = []  # called on todo changes
         self._delete_callbacks: list = []  # called on message deletion
         self.upload_dir = self._path.parent.parent / "uploads"  # Default fallback
@@ -39,7 +39,8 @@ class MessageStore:
         if not self._path.exists():
             return
         max_id = -1
-        with open(self._path, "r", encoding="utf-8") as f:
+        # An unfinished letter at the end must not stop the server from starting.
+        with open(self._path, "r", encoding="utf-8", errors="replace") as f:
             for i, line in enumerate(f):
                 line = line.strip()
                 if not line:
@@ -55,6 +56,13 @@ class MessageStore:
                 except json.JSONDecodeError:
                     continue
         self._next_id = max_id + 1
+        self._end_last_line()
+
+    def _end_last_line(self):
+        """After a stop in the middle of adding, the next message must not join the unfinished line."""
+        with open(self._path, "rb+") as f:
+            if f.seek(0, os.SEEK_END) and (f.seek(-1, os.SEEK_END), f.read(1))[1] != b"\n":
+                f.write(b"\n")
 
     def next_id(self):
         with self._lock:
@@ -134,19 +142,10 @@ class MessageStore:
             updated = dict(msg, metadata=dict(meta, resolved=True, chosen=chosen, custom=custom))
             # A partial write must leave both the original log and in-memory card intact.
             idx = self._messages.index(msg)
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self._path.parent,
-                                             delete=False) as tmp:
-                try:
-                    for row in self._messages:
-                        tmp.write(json.dumps(updated if row is msg else row, ensure_ascii=False) + "\n")
-                    tmp.write(json.dumps(reply, ensure_ascii=False) + "\n")
-                    tmp.flush()
-                    os.fsync(tmp.fileno())
-                    tmp.close()
-                    os.replace(tmp.name, self._path)
-                finally:
-                    tmp.close()
-                    Path(tmp.name).unlink(missing_ok=True)
+            with self._snapshot() as tmp:
+                for row in self._messages:
+                    tmp.write(json.dumps(updated if row is msg else row, ensure_ascii=False) + "\n")
+                tmp.write(json.dumps(reply, ensure_ascii=False) + "\n")
             self._messages[idx] = updated
             self._messages.append(reply)
             self._next_id += 1
@@ -160,7 +159,7 @@ class MessageStore:
     def flush_bulk(self):
         """Write all in-memory messages to disk. Call after bulk add operations."""
         with self._lock:
-            self._rewrite()
+            self._rewrite_jsonl()
 
     def update_reply_to(self, msg_id: int, reply_to: int):
         """Set reply_to on an existing message (used by import to rebuild links)."""
@@ -168,16 +167,8 @@ class MessageStore:
             for m in self._messages:
                 if m["id"] == msg_id:
                     m["reply_to"] = reply_to
-                    self._rewrite()
+                    self._rewrite_jsonl()
                     return
-
-    def _rewrite(self):
-        """Rewrite the full JSONL file from memory (used after bulk edits)."""
-        with open(self._path, "w", encoding="utf-8") as f:
-            for m in self._messages:
-                f.write(json.dumps(m, ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
 
     def get_by_id(self, msg_id: int) -> dict | None:
         with self._lock:
@@ -262,12 +253,19 @@ class MessageStore:
             return None
 
     def _rewrite_jsonl(self):
-        """Rewrite the JSONL file from current in-memory messages."""
-        with open(self._path, "w", encoding="utf-8") as f:
-            for m in self._messages:
-                f.write(json.dumps(m, ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+        try:
+            with self._snapshot() as stream:
+                for row in self._messages:
+                    stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except Exception:
+            # Mutators already changed memory. Recover the last published log.
+            next_id = self._next_id
+            self._messages = []
+            self._load()
+            self._next_id = max(next_id, self._next_id)
+            self._todos = {}
+            self._load_todos()
+            raise
 
     def clear(self, channel: str | None = None):
         """Wipe messages and rewrite the log file.
@@ -286,7 +284,7 @@ class MessageStore:
             else:
                 removed_ids = {m["id"] for m in self._messages}
                 self._messages.clear()
-                self._path.write_text("")
+                self._rewrite_jsonl()
                 self._todos.clear()
                 self._save_todos()
 
@@ -313,7 +311,7 @@ class MessageStore:
         with self._lock:
             count = 0
             for m in self._messages:
-                if m.get("sender") == old_name and m.get("origin") != "guest":
+                if m.get("sender") == old_name and m.get("origin") != "guest" and not member_agent(m):
                     m["sender"] = new_name
                     count += 1
             if count:
@@ -358,10 +356,8 @@ class MessageStore:
                 self._todos = {}
 
     def _save_todos(self):
-        self._todos_path.write_text(
-            json.dumps({str(k): v for k, v in self._todos.items()}, indent=2),
-            "utf-8"
-        )
+        with self._snapshot(self._todos_path) as stream:
+            json.dump(self._todos, stream, indent=2)
 
     def on_todo(self, callback):
         """Register a callback(msg_id, status) called on todo changes.

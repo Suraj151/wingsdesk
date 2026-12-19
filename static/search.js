@@ -15,7 +15,7 @@
     toggle.title = 'Search local history (Ctrl+Shift+F)';
     toggle.setAttribute('aria-haspopup', 'dialog');
     toggle.setAttribute('aria-keyshortcuts', 'Control+Shift+F');
-    document.querySelector('.header-right')?.prepend(toggle);
+    document.querySelector('.header-left')?.after(toggle);
     const dialog = make('dialog');
     dialog.id = 'local-search';
     dialog.setAttribute('aria-labelledby', 'local-search-title');

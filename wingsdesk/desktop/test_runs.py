@@ -195,13 +195,14 @@ class Runner:
 def show_tests(ui, parent):
     """Open one modeless view; hidden views do no polling."""
     from qtpy import QtCore, QtWidgets as W
+    from wingsdesk.desktop.theme import Dialog, MessageBox
     if getattr(ui, "_tests_dialog", None):
         ui._tests_dialog.show()
         ui._tests_dialog.raise_()
         ui._tests_dialog.activateWindow()
         return
 
-    class Tests(W.QDialog):
+    class Tests(Dialog):
         def __init__(self):
             super().__init__(parent)
             self.setWindowTitle("Tests & Jobs")
@@ -266,21 +267,21 @@ def show_tests(ui, parent):
         def confirm(self, script):
             if not script:
                 return
-            box = W.QMessageBox(self)
+            box = MessageBox(self)
             box.setWindowTitle("Queue local test?")
             box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
             box.setText("This runs project code with your account’s permissions. Only run trusted projects.\n\n"
                         + script.description())
-            box.setStandardButtons(W.QMessageBox.StandardButton.Yes | W.QMessageBox.StandardButton.Cancel)
-            box.setDefaultButton(W.QMessageBox.StandardButton.Cancel)
-            if box.exec() == W.QMessageBox.StandardButton.Yes:
+            box.setStandardButtons(MessageBox.StandardButton.Yes | MessageBox.StandardButton.Cancel)
+            box.setDefaultButton(MessageBox.StandardButton.Cancel)
+            if box.exec() == MessageBox.StandardButton.Yes:
                 try:
                     self.runner.enqueue(script)
                     self.timer.start()
                     self.update_view()
                     self.list.setCurrentRow(len(self.rows) - 1)
                 except ValueError as exc:
-                    W.QMessageBox.warning(self, "Tests", str(exc))
+                    MessageBox.warning(self, "Tests", str(exc))
             box.deleteLater()
 
         def showEvent(self, event):

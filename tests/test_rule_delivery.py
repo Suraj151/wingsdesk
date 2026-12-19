@@ -62,3 +62,28 @@ class RuleDelivery(unittest.TestCase):
 
     def test_periodic_failure_retries_next_trigger(self):
         self.assertEqual(self.exercise(3, [True, True, False, True]), ([True, False, True, True], [1, 4]))
+
+    def test_separate_prompts_even_at_same_epoch(self):
+        stop = threading.Event()
+        prompts = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "queue"
+            path.write_text('{"channel":"alpha","job_id":1}\n{"channel":"beta","job_id":1}\n{"channel":"general"}\n')
+            def delay(seconds):
+                if seconds == 1:
+                    stop.set()
+            def rules(port, token, channel, job):
+                data = dict(epoch=7, rules=["local"], refresh_interval=0)
+                if channel != "general":
+                    data.update(room=channel, shared_rules=[channel + " only"])
+                return data
+            with patch.object(wrapper, "_fetch_role", return_value=""), patch.object(
+                    wrapper, "_fetch_active_rules", side_effect=rules), patch.object(
+                    wrapper, "_report_rule_sync"), patch.object(wrapper.time, "sleep", side_effect=delay):
+                wrapper._queue_watcher(lambda: ("claude", path), prompts.append, stop_event=stop)
+        self.assertEqual(len(prompts), 3)
+        for i, name in enumerate(("alpha", "beta")):
+            self.assertIn(name + " only", prompts[i])
+            self.assertNotIn(name + " only", prompts[1-i])
+            self.assertNotIn(name + " only", prompts[2])
+        self.assertIn("local", prompts[2])

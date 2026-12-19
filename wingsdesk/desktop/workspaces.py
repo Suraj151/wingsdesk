@@ -97,17 +97,18 @@ def position_workspace(window):
 def show_workspaces(ui, parent):
     """Choose an existing project. desktop.Instance focuses an already open room."""
     from qtpy import QtCore, QtWidgets as W
+    from wingsdesk.desktop.theme import FileDialog, MessageBox
     if getattr(getattr(ui, "room_server", None), "guest", False):
         return
-    path = W.QFileDialog.getExistingDirectory(parent, "Open project workspace")
+    path = FileDialog.getExistingDirectory(parent, "Open project workspace")
     if not path:
         return
     try:
         room = plan(path)
         if ui is not None and Path(ui.data_dir).resolve() == room.state / "data":
-            W.QMessageBox.information(parent, "Workspace", "This workspace is already open here.")
+            MessageBox.information(parent, "Workspace", "This workspace is already open here.")
             return
-        box = W.QMessageBox(parent)
+        box = MessageBox(parent)
         box.setWindowTitle("Open workspace")
         box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         box.setText(f"Open {room.project.name} in a separate window?")
@@ -128,4 +129,4 @@ def show_workspaces(ui, parent):
             # Reap the second invocation even when it only focuses an existing room.
             threading.Thread(target=child.wait, daemon=True).start()
     except (OSError, ValueError) as exc:
-        W.QMessageBox.warning(parent, "Could not open workspace", str(exc))
+        MessageBox.warning(parent, "Could not open workspace", str(exc))

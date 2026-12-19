@@ -553,6 +553,7 @@
     function openApprovals() {
         if (!preparedAt || performance.now() - preparedAt > 600) prepareApprovals();
         preparedAt = 0;
+        dialog.close();  // one window at a time
         if (!approvals.open) approvals.showModal();
         if (panelRoom && (!frame.src || frame.hidden || Date.now() - lastSeen > 5000)) connectOwner();
     }
@@ -587,6 +588,15 @@
     }
     const frame = document.querySelector('#ov-panel');
     const origin = 'http://127.0.0.1:8312';
+    // Owner decisions run on a separate origin. Send only appearance names.
+    function sendAppearance() {
+        if (!frame.src) return;
+        const {theme, accent} = document.documentElement.dataset;
+        frame.contentWindow?.postMessage({type:'appearance', theme, accent}, origin);
+    }
+    frame.addEventListener('load', sendAppearance);
+    new MutationObserver(sendAppearance).observe(document.documentElement,
+        {attributeFilter:['data-theme', 'data-accent']});
     const notice = el('button', '', 'ov-pair');
     notice.type = 'button';
     notice.id = 'ov-pair';

@@ -151,10 +151,14 @@ def install_access(page, server_url, guest=False):
 def install(ui):
     """Called on the pywebview worker. All Qt objects are created on the GUI thread."""
     from qtpy import QtCore, QtGui, QtWidgets
+    from wingsdesk.desktop.theme import Dialog, FileDialog, MessageBox
 
     def setup():
         from wingsdesk.desktop.ui import widen_dialogs
         widen_dialogs(QtWidgets.QApplication.instance())
+        # The window library's own questions ("Quit WingsDesk?") look like ours.
+        import webview.platforms.qt as platform
+        platform.QMessageBox = MessageBox
         parent = ui.window.native
         app = QtWidgets.QApplication.instance()
         app.setApplicationDisplayName("WingsDesk")
@@ -174,11 +178,11 @@ def install(ui):
         from wingsdesk.desktop.agents import add_agents
         def choose_destination(name):
             folder = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.StandardLocation.DownloadLocation)
-            return QtWidgets.QFileDialog.getSaveFileName(parent, "Save file", str(Path(folder) / name))[0]
+            return FileDialog.getSaveFileName(parent, "Save file", str(Path(folder) / name))[0]
         parent.webview.page().profile().downloadRequested.connect(
             lambda req: save_download(req, ui.server_url, choose_destination))
         menu = parent.menuBar().addMenu("Workspace")
-        dialog = QtWidgets.QDialog(parent)
+        dialog = Dialog(parent)
         dialog.setWindowTitle("Quick actions")
         dialog.setMinimumSize(460, 340)
         dialog.resize(520, 410)
@@ -292,6 +296,8 @@ def install(ui):
         def scale(percent):
             percent = min(200, max(70, percent))
             parent.webview.setZoomFactor(percent / 100)
+            if getattr(getattr(ui, "theme", None), "grips", None):
+                ui.theme.layout_frame()
             prefs.setValue("zoom", percent)
             reset.setText(f"Actual size  ({percent}%)")
         def change(step):

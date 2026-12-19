@@ -55,7 +55,7 @@
     padding: 3px 10px;
     cursor: pointer;
 }
-.changes-agent.active { background: var(--accent, #5b7cfa); border-color: transparent; color: #fff; }
+.changes-agent.active { background: var(--accent, #5b7cfa); border-color: transparent; color: var(--text-on-accent); }
 .changes-muted { color: var(--text-dim); }
 .changes-scope { margin: 2px 0 6px; font-size: 12px; }
 .changes-note {
@@ -149,6 +149,6 @@
     cursor: pointer;
 }
 .changes-more[hidden] { display: none; }
-.changes-git { margin: 8px 0; padding: 8px 10px; background: #8881; border-radius: 6px; overflow-wrap: anywhere; }
+.changes-git { margin: 8px 0; padding: 8px 10px; background: var(--bg-subtle); border-radius: 6px; overflow-wrap: anywhere; }
 .changes-git summary { cursor: pointer; font-weight: 600; }
-.changes-git textarea { box-sizing: border-box; display: block; width: 100%; color: inherit; background: transparent; border: 1px solid #8888; padding: 6px; margin: 6px 0; }
+.changes-git textarea { box-sizing: border-box; display: block; width: 100%; color: inherit; background: transparent; border: 1px solid var(--border-strong); padding: 6px; margin: 6px 0; }

@@ -10,7 +10,7 @@ view.resize(500, 300)
 view.show()
 source = (Path(__file__).resolve().parents[2] / 'static/chat.js').read_text()
 copy = source[source.index('async function copyChatContent'):source.index('function startReply')]
-toast = source[source.index('function toastStack'):source.index('// --- Export / Import')]
+toast = source[source.index('function placeToasts'):source.index('// --- Export / Import')]
 loaded = []
 view.loadFinished.connect(loaded.append)
 view.setHtml("""<html class="desktop"><body>

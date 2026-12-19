@@ -1,0 +1,86 @@
+"""One desktop facade for locally hosted and joined channel work."""
+
+import re
+from fastapi import APIRouter, Depends, HTTPException, Request
+from wingsdesk.server import state
+from wingsdesk.server.routes import sharing, shared
+from wingsdesk.server.store import reserved_channel
+from wingsdesk.sharing.work import Actor, JoinedChannel
+from wingsdesk.sharing.guest import Offline, Refused, SharedError
+
+routes = APIRouter(prefix="/api/channel-work", dependencies=[Depends(sharing.guard)])
+
+
+async def execute(channel, method="GET", path="", data=None, inst=None, expected=None):
+    data = {} if data is None else data
+    try:
+        if reserved_channel(channel):
+            guest = await shared._guest()
+            member = guest.current(channel)
+            if expected and member.channel_id != expected:
+                raise HTTPException(403,"Channel identity changed")
+            offer = ""
+            if inst:
+                registration = f"{inst['identity_id']}:{inst['epoch']}"
+                row = next(
+                    (
+                        r
+                        for r in guest.local.rows(channel)
+                        if r["registration"] == registration and r["offer"]
+                    ),
+                    None,
+                )
+                if not row or registration not in guest.local.running() or member.status != "live":
+                    raise HTTPException(403, "Agent unavailable")
+                offer = row["offer"]
+            actor = Actor(member.member_id, member.name, offer)
+            work = JoinedChannel(member)
+        else:
+            host = sharing.current()
+            room = host.rooms.get(channel)
+            if expected and room != expected:
+                raise HTTPException(403,"Channel identity changed")
+            work = host.work(room)
+            if inst and not host.selection.includes(room, inst["name"]):
+                raise HTTPException(403, "Agent not added to this channel")
+            actor = Actor("owner", host.owner, inst["name"] if inst else "")
+        return await work.run(channel, actor, method, path, data)
+    except SharedError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    except Refused as exc:
+        raise HTTPException(exc.status, "The host did not allow this action.") from None
+    except Offline:
+        raise HTTPException(503, "The channel host is unavailable.") from None
+
+
+@routes.get("/{channel}")
+async def snapshot(channel: str):
+    return await execute(channel)
+
+
+@routes.api_route("/{channel}/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
+async def handle(request: Request, channel: str, path: str):
+    if not re.fullmatch(
+        r"(?:rules|jobs(?:/reorder|/[0-9]{1,16}(?:/messages(?:/[0-9]{1,16}(?:/resolve)?)?)?)?)", path
+    ):
+        raise HTTPException(404, "Unknown channel operation")
+    if request.method in ("POST", "PATCH"):
+        try:
+            data = await request.json()
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "Invalid request") from None
+        if not isinstance(data, dict):
+            raise HTTPException(422, "Invalid request")
+    else:
+        data = dict(
+            permanent=request.query_params.get("permanent") == "true",
+            status=request.query_params.get("status"),
+        )
+    if (
+        path == "rules"
+        and request.method == "POST"
+        and data.get("action") != "propose"
+        and not reserved_channel(channel)
+    ):
+        sharing.owner_window(request)
+    return await execute(channel, request.method, path, data)

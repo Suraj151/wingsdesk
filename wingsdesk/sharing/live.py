@@ -35,6 +35,8 @@ def clean(rows):
         name, value, since = row.get("name"), row.get("activity"), row.get("since")
         if not isinstance(name, str) or not isinstance(value, str) or type(since) not in (int, float):
             continue
+        if not 0 < len(name) <= 64 or not name.isprintable():
+            continue  # It goes into everybody's answer: half a character would make that answer fail.
         if value.startswith("waiting:"):
             value = "waiting"
         if value in CATEGORIES and 0 < since <= time.time() + 60:
@@ -105,12 +107,18 @@ class Live:
         if host:
             for channel, room in list(host.rooms.items()):
                 signals = host.relay.signals.setdefault(room, {})
-                people = host.info(channel)["members"]
-                people[0]["agents"] = [a["name"] for a in host.policy.added(room).values()]
-                signals["owner"] = (now, self.local(channel, people[0]["agents"]))
+                names = [a["name"] for a in host.policy.added(room).values()]
+                signals["owner"] = (now, self.local(channel, names))
+                # Reading the members of a large channel every second costs: only while somebody is active.
+                people = []
+                if any(now - when < 7 and (d["typing"] or d["agents"]) for when, d in signals.values()):
+                    people = host.info(channel)["members"]
+                    people[0]["agents"] = names
                 full = snapshot(people, signals, None)
-                if self.sent.get(room) != full or full["typing"]:
-                    self.sent[room] = full
+                when, last = self.sent.get(room, (0, None))
+                # Each notice makes every guest read the channel again. They show typing for 6 seconds.
+                if full != last or (full["typing"] and now - when >= 3):
+                    self.sent[room] = (now, full)
                     host.notify(room)
                 await self.show(channel, snapshot(people, signals, "owner"))
         for key, m in list(self.guest.all.items()):

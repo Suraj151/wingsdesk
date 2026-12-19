@@ -34,6 +34,19 @@ def _parse_args():
     return parser.parse_args()
 
 
+def _wait_for_ports(*ports, limit=0.5):
+    """Return as soon as the agents' ports answer, so the window opens sooner. Never wait longer than the limit."""
+    import socket
+    until = time.monotonic() + limit
+    for port in ports:
+        while time.monotonic() < until:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
+                break
+            except OSError:
+                time.sleep(0.01)
+
+
 def main():
     from wingsdesk.server.config import desktop_tools
     desktop_tools()
@@ -99,7 +112,7 @@ def main():
 
     threading.Thread(target=mcp_bridge.run_http_server, daemon=True).start()
     threading.Thread(target=mcp_bridge.run_sse_server, daemon=True).start()
-    time.sleep(0.5)
+    _wait_for_ports(http_port, sse_port)
     logging.getLogger(__name__).info("MCP streamable-http on port %d, SSE on port %d", http_port, sse_port)
 
     # Mount static files
@@ -209,7 +222,9 @@ def main():
         sys.exit(1)
     desktop_gate.write_key(port, key=_app_module.desktop_key)
     # No per-request access log: the page polls every few seconds; errors and startup lines are still logged.
-    server = uvicorn.Server(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl))
+    # Compressing the chat history only costs time when the page is on this computer.
+    server = uvicorn.Server(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl,
+                                           ws_per_message_deflate=host not in ("127.0.0.1", "localhost", "::1")))
     server.run(sockets=[sock])
 
 

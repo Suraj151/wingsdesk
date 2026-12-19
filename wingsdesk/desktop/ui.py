@@ -48,12 +48,16 @@ DIALOG_STYLE = "QMessageBox QLabel#qt_msgbox_label { min-width: 480px; }"
 
 
 def widen_dialogs(app) -> None:
-    """Give every message box room for its text (applied once per QApplication)."""
+    """Give every message box room for its text, and every window the app's colours (once per QApplication)."""
     if app is None:
         return
     sheet = app.styleSheet() or ""
     if DIALOG_STYLE not in sheet:
         app.setStyleSheet((sheet + "\n" + DIALOG_STYLE).strip())
+    from qtpy import QtWidgets
+    if isinstance(app, QtWidgets.QApplication):
+        from wingsdesk.desktop.theme import Look
+        Look.of(app)
 
 
 def desktop_headers(port):
@@ -494,7 +498,8 @@ class _Tray:
                 self._account_notice = True
                 self._tray.showMessage(TITLE, text, self.QtWidgets.QSystemTrayIcon.Information, 8000)
             else:
-                self.QtWidgets.QMessageBox.information(self._ui.window.native, "Accounts", text)
+                from wingsdesk.desktop.theme import MessageBox
+                MessageBox.information(self._ui.window.native, "Accounts", text)
         self._run(apply)
 
     def sync_notifications(self, on):

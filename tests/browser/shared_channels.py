@@ -31,7 +31,7 @@ FAKE = r"""
   F.messages.push(F.make(301, 'asha', 'MARKER hello from the host'), F.make(302, 'Codex', 'The build is green', {kind: 'agent', owner_member_id: 'owner'}),
       F.make(303, 'Claude', 'I am a person, not an agent', {member_id: 'm-claude'}));
   F.channel = () => ({key: KEY, channel: 'general', owner: 'asha', me: {...F.me}, members: [...F.members, {...F.me, role: 'member', agents: []}],
-      allow_agents: false, agent_tags: F.tags !== false, live: !!F.live, agent_access: F.access?.map(a => ({...a})), agents: F.mine?.map(a => ({...a})), access: F.users, requests: F.asks, status: F.status || 'live'});
+      allow_agents: false, agent_tags: F.tags !== false, live: !!F.live, agent_access: F.access?.map(a => ({...a})), agents: F.mine?.map(a => ({...a})), access: F.users, requests: F.asks, status: F.status, problem: F.problem || 'live'});
   F.joined = sessionStorage.fakeJoined === '1';
   F.push = e => handleServerEvent(e);
   F.list = () => F.push({type: 'shared_channels', channels: F.joined ? [F.channel()] : []});
@@ -57,6 +57,7 @@ FAKE = r"""
     }
     if (path === '/api/shared/name') return body.name.toLowerCase() === 'asha' ? reply({available: false, reason: 'taken', suggestion: 'asha2'}) : reply({available: true});
     if (path === '/api/shared/join') {
+      if (body.name === 'moved') return reply({error: 'The host identity does not match the invite code.', reason: 'identity'}, 409);
       if (body.name === 'late') return reply({error: 'That name is already used or reserved in this channel. Choose a different name.', reason: 'name'}, 409);
       F.joined = true; sessionStorage.fakeJoined = '1'; F.me.name = body.name;
       F.list();  // the server's news (connected) comes before its older answer to this request
@@ -87,6 +88,10 @@ FAKE = r"""
       setTimeout(() => F.push({type: 'shared_messages', key: KEY, messages: [m]}), 20);
       return reply({message: m});
     }
+    if (path.endsWith('/reconnect')) {
+      if (body.invite !== 'WD1newcode') return reply({error: 'This code is for another channel.', reason: 'identity'}, 409);
+      F.offline = false; F.status = 'live'; F.problem = null; F.list(); return reply({ok: true});
+    }
     if (path.endsWith('/leave')) {
       if (F.offline && !body.forget) return away();
       F.joined = false; sessionStorage.removeItem('fakeJoined'); return reply({ok: true});
@@ -96,14 +101,14 @@ FAKE = r"""
     if (/\/avatars\//.test(path)) return reply({error: 'No picture'}, 404);
     if (path === '/api/sharing') return reply({channels: Object.values(F.hosted).map(h => JSON.parse(JSON.stringify(h)))});
     const [, , , name, what, id] = path.split('/');
-    if (what === 'invites' && method === 'GET') return reply({invites: F.invites});
+    if (what === 'invites' && method === 'GET') return reply({invites: F.invites, port: 8311, network: '192.168.1.0/24'});
     if (what === 'invites' && method === 'DELETE') { F.invites = F.invites.filter(i => i.id !== id); return reply({ok: true}); }
     if (what === 'invites') {
       F.hosted[name] ??= {channel: name, channel_id: 'x', shared: true, agent_tags: true, shared_from: F.sharedFrom, owner: username, allow_agents: false, access: [],
         agents: ['claude', 'codex'].map(a => ({name: a, label: a, added: body.agents.includes(a)})),
         members: [{member_id: 'owner', name: username, role: 'owner', agents: []}]};
       F.invites.push({id: 'i' + ++F.made, uses_left: body.uses, expires_at: now + body.expires_in});
-      return reply({invite: 'http://127.0.0.1:9999/#secret' + F.made, expires_at: now + body.expires_in});
+      return reply({invite: 'WD1' + 'x7Qe'.repeat(40) + 'secret' + F.made, expires_at: now + body.expires_in});
     }
     if (what === 'agents') {
       const h = F.hosted[name];
@@ -239,6 +244,19 @@ with LiveRoom() as room:
     ticks = "[...document.querySelectorAll('#join-dialog .choose-agents input')]"
     check("joining asks which of my agents may work there, none ticked", room.js(f"{ticks}.map(t => t.value + t.checked).join()") == "claudefalse,codexfalse"
           and "only if you trust the host" in room.js("document.querySelector('#join-dialog').innerText"))
+    # Another code: nothing of the first one may be used, not even by a click in the same moment.
+    fast = room.js(f"""(() => {{
+        const d = document.querySelector('#join-dialog'), i = d.querySelector('input'), name = d.querySelectorAll('input')[1], calls = __fake.calls.length;
+        {ticks}[0].checked = true; name.value = 'quick';
+        i.value = 'http://127.0.0.1:9/#other'; i.dispatchEvent(new Event('input'));
+        d.querySelector('.primary').click();
+        return [!name.checkVisibility(), {ticks}.some(t => t.checked), __fake.calls.slice(calls).some(c => /join$/.test(c[1]))];
+    }})()""")
+    check("a changed code hides the old channel, unticks the agents and cannot join", fast == [True, False, False], fast)
+    put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
+    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility()", "preview of the second code")
+    put(room, name, "asha")
+    room.wait("/asha is already used in this channel/.test(document.querySelector('#join-dialog').textContent)", "taken again")
     room.js("document.querySelector('#join-dialog .shared-error .shared-link').click()")
     check("one click takes the suggestion", room.js(f"document.querySelector('{name}').value") == "asha2")
     for bad in ("two words", "-dash", "a.b", "@ben"):
@@ -248,6 +266,12 @@ with LiveRoom() as room:
     press(room, "Enter", 13)
     room.wait("/already used or reserved/.test(document.querySelector('#join-dialog').textContent)", "409 while joining")
     check("the dialog stays after 409", room.js("document.querySelector('#join-dialog').open && !document.querySelector('#join-dialog .primary').disabled"))
+    put(room, name, "moved")
+    room.js("document.querySelector('#join-dialog .primary').click()")
+    room.wait("/identity does not match/.test(document.querySelector('#join-dialog').innerText) && document.activeElement === document.querySelector('#join-dialog input')", "another computer: said at the code")
+    put(room, "#join-dialog input", "")
+    put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
+    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility()", "preview again")
     put(room, name, "ben")
     room.js("document.querySelector('#join-dialog .primary').click()")
     room.wait(f"activeChannel === '{KEY}' && {ACTIVE}.length > 90", "joined channel open")
@@ -327,7 +351,30 @@ with LiveRoom() as room:
     room.wait("/^Not sent/.test(document.querySelector('#attachment-status').textContent)", "not sent")
     check("the text stays in the box", room.js("document.querySelector('#input').value") == "Sent twice")
     shot(room, "offline-1280")
-    room.js("__fake.offline = false; __fake.status = 'live'; __fake.list(); void sendMessage()")
+    # --- The host stays away, or somebody else answers at its address ---
+    note = "document.querySelector('#shared-note').innerText"
+    check("no new code is asked for in a short break", not room.js("document.querySelector('#shared-reconnect').checkVisibility()"))
+    room.js("window.__now = Date.now; Date.now = () => __now() + 61000; __fake.list()")
+    check("after a minute: what to check, and a way to enter a new code", "same network" in room.js(note)
+          and room.js("document.querySelector('#shared-reconnect').checkVisibility()"), room.js(note))
+    for width in (1280, 360):
+        room.resize(width, 800)
+        time.sleep(.2)
+        shot(room, f"away-long-{width}")
+    room.resize(1280, 800)
+    room.js("Date.now = __now; __fake.problem = 'identity'; __fake.list()")
+    check("another computer is named as such, at once", "Another computer answered instead of asha’s. Nothing was sent to it" in room.js(note)
+          and room.js("document.querySelector('#shared-reconnect').checkVisibility()"), room.js(note))
+    room.js("document.querySelector('#shared-reconnect').click()")
+    put(room, "#reconnect-dialog input", "wrong")
+    room.js("document.querySelector('#reconnect-dialog .primary').click()")
+    room.wait("/for another computer or channel/.test(document.querySelector('#reconnect-dialog').innerText)", "a wrong code is refused with the reason")
+    shot(room, "reconnect-1280")
+    put(room, "#reconnect-dialog input", " WD1new\tcode ")
+    room.js("document.querySelector('#reconnect-dialog .primary').click()")
+    room.wait("!document.querySelector('#reconnect-dialog') && !document.querySelector('#shared-note').classList.contains('problem')", "connected again with the new code")
+    check("the unsent text is still there", room.js("document.querySelector('#input').value") == "Sent twice")
+    room.js("void sendMessage()")
     room.wait("document.querySelector('#input').value === ''", "sent the second time")
     time.sleep(.2)
     check("sending twice shows one message", room.js(f"{ACTIVE}.filter(e => e.dataset.rawText === 'Sent twice').length") == 1)
@@ -628,7 +675,7 @@ with LiveRoom() as room:
     room.wait("[...document.querySelectorAll('#messages .message')].some(e => e.dataset.rawText === 'Private, before sharing')", "older message")
     room.js(f"__fake.sharedFrom = Number({ACTIVE}.at(-1).dataset.id) + 1")
     words = room.js("document.querySelector('#invite-dialog').innerText")
-    check("first share says what people will see", "from the first invite link on, also if they join later" in words and "Works once, for 15 minutes." in words, words)
+    check("first share says what people will see", "from the first invite code on, also if they join later" in words and "Works once, for 15 minutes." in words, words)
     room.js("document.querySelector('#invite-dialog .primary').click()")
     check("a username is needed first", "Choose a username first" in room.js("document.querySelector('#invite-dialog').innerText") and room.js("__fake.invites.length") == 0)
     put(room, "#invite-dialog input", "User")
@@ -636,15 +683,23 @@ with LiveRoom() as room:
     check("the default name is refused with its own reason", "is the default name" in room.js("document.querySelector('#invite-dialog').innerText") and room.js("__fake.invites.length") == 0)
     put(room, "#invite-dialog input", "maya")
     room.js("window.__copied = ''; copyChatContent = async t => { __copied = t; }; document.querySelector('#invite-dialog .primary').click()")
-    room.wait("/#secret1$/.test(window.__copied)", "invite copied")
+    room.wait("/secret1$/.test(window.__copied)", "invite copied")
     room.wait("username === 'maya' && /Open invites/.test(document.querySelector('#invite-dialog').innerText)", "username kept, invite listed")
     shot(room, "invite-1280")
     check("only the ticked agent is sent with the first invite", room.js("JSON.stringify(__fake.calls.find(c => c[0] === 'POST' && /invites$/.test(c[1]))[2].agents)") == '["claude"]')
     words = room.js("document.querySelector('#invite-dialog').innerText.toLowerCase()")
-    check("nothing technical in the words", not any(w in words for w in ("port", "token", "bridge", "loopback", "127.0.0.1")), words)
+    check("nothing technical in the words", not any(w in words for w in ("port", "token", "bridge", "loopback", "127.0.0.1", "192.168", "8311")), words)
+    room.js("document.querySelector('#invite-dialog .invite-help summary').click()")
+    check("firewall help: one command, only for the own network", "sudo ufw allow proto tcp from 192.168.1.0/24 to any port 8311" in room.js("document.querySelector('#invite-dialog .invite-help').innerText"))
+    for width in (1280, 360):
+        room.resize(width, 800)
+        time.sleep(.2)
+        check(f"the command stays inside the window at {width}px", room.js("(d => d.scrollWidth <= d.clientWidth)(document.querySelector('#invite-dialog'))"))
+        shot(room, f"invite-help-{width}")
+    room.resize(1280, 800)
     room.js("document.querySelector('#invite-dialog .invite-limits button').click()")
     room.js("(s => { s[0].value = '5'; s[1].value = '86400'; s[0].onchange(); document.querySelector('#invite-dialog .primary').click(); })(document.querySelectorAll('#invite-dialog select'))")
-    room.wait("/#secret2$/.test(__copied)", "second invite")
+    room.wait("/secret2$/.test(__copied)", "second invite")
     check("chosen limits are sent", room.js("JSON.stringify(__fake.calls.findLast(c => c[0] === 'POST' && /invites$/.test(c[1]))[2])") == '{"uses":5,"expires_in":86400}')
     room.wait("document.querySelectorAll('#invite-dialog .member-row').length === 2", "two open invites")
     room.js("document.querySelector('#invite-dialog .member-row button').click()")

@@ -60,6 +60,14 @@ class Files:
             raise HTTPException(413, "File too large")
         if used + self.pending.get(room, 0) + reservation > self.quota:
             raise HTTPException(507, "Channel storage is full")
+        # Count both unfinished uploads and completed drafts. Sending releases
+        # the draft allowance, while the channel quota still covers sent files.
+        personal = (room, author)
+        drafts = self.db.execute("""SELECT coalesce(sum(size),0) FROM files
+                WHERE room=? AND author=? AND uid IS NULL""", personal).fetchone()[0]
+        if author != "owner" and drafts + self.pending.get(personal, 0) + reservation > self.quota // 4:
+            raise HTTPException(507, "Send or discard pending attachments before adding more")
+        self.pending[personal] = self.pending.get(personal, 0) + reservation
         self.pending[room] = self.pending.get(room, 0) + reservation
         created = saved = False
         try:
@@ -83,7 +91,10 @@ class Files:
         except OSError as error:
             raise HTTPException(507, "Cannot save file on host") from error
         finally:
-            self.pending[room] -= reservation
+            for key in (room, personal):
+                self.pending[key] -= reservation
+                if not self.pending[key]:
+                    del self.pending[key]
             if created and not saved:
                 dest.unlink(missing_ok=True)
 

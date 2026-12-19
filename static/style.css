@@ -35,7 +35,7 @@
     --success-soft: rgba(52, 211, 153, 0.2);
     --online: #4ade80;
 
-    --danger: #ef4444;
+    --danger: #ff9494;
     --danger-soft: rgba(239, 68, 68, 0.1);
     --error-color: #f87171;
     --danger-fill: #c62828;  /* behind white text */
@@ -43,6 +43,7 @@
 
     --warning: #fbbf24;
     --pending: #da7756;
+    --on-pending: #1a1006;
     --info: #60a5fa;
 
     /* --- Neutral tints (white alpha for dark theme) --- */
@@ -156,25 +157,25 @@ html[data-theme] body.high-contrast {
 
 /* --- Header --- */
 
+/* One of two bars: this one is for the whole app, #channel-head (shared.css) for the open channel. */
 header {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    padding: 12px 16px;
+    box-sizing: border-box;
+    height: 44px;
+    padding: 0 12px;
     background: var(--bg-header);
-    border-bottom: none;
-    box-shadow: 0 1px 8px rgba(0, 0, 0, 0.3);
-    gap: 12px;
+    gap: 10px;
     flex-shrink: 0;
     z-index: 2;
 }
 
-/* The room name shortens and the agent row scrolls, so the buttons always stay on screen. */
+/* Both sides grow alike, which keeps the search in the middle. The room name shortens, the buttons never do. */
 .header-left {
     display: flex;
     align-items: center;
     gap: 10px;
-    flex: 0 1 auto;
+    flex: 1 1 0;
     min-width: 0;
 }
 
@@ -252,7 +253,7 @@ header h1 {
     justify-content: flex-end;
     gap: 8px;
     flex: 1 1 0;
-    min-width: 0;
+    min-width: max-content;
 }
 .header-right > button { flex: none; }
 
@@ -535,8 +536,8 @@ header h1 {
     text-align: center;
 }
 .toast--visible { opacity: 1; transform: none; }
-.toast--success { border-color: #10a37f; }
-.toast--error { border-color: #ef4444; }
+.toast--success { border-color: var(--success); }
+.toast--error { border-color: var(--danger); }
 
 #sound-settings {
     display: flex;
@@ -1328,7 +1329,7 @@ main#timeline {
 
 .channel-unread-dot {
     background: var(--pending);
-    color: #1a1006;
+    color: var(--on-pending);
     font-size: 10px;
     font-weight: 700;
     min-width: 16px;
@@ -1641,7 +1642,7 @@ main#timeline {
 
 .channel-sidebar-row-unread {
     background: var(--pending);
-    color: #1a1006;
+    color: var(--on-pending);
     font-size: 10px;
     font-weight: 700;
     min-width: 16px;
@@ -2095,7 +2096,7 @@ body.channels-in-sidebar #channel-bar {
     top: -4px;
     right: -4px;
     background: var(--pending);
-    color: #1a1006;
+    color: var(--on-pending);
     font-size: 10px;
     font-weight: 700;
     min-width: 16px;
@@ -2663,7 +2664,7 @@ pre:hover .code-copy-btn { opacity: 1; }
     bottom: 20px;
     left: 50%;
     transform: translateX(-50%);
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--text-on-accent);
     font-size: 13px;
     font-weight: 600;
 }
@@ -4296,8 +4297,8 @@ a.file-attachment:hover { border-color: var(--accent); }
     font-size: 14px;
 }
 .hg-mock-panel-badge {
-    background: var(--accent, #7c3aed);
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     font-size: 9px;
     padding: 1px 5px;
     border-radius: 99px;
@@ -4515,8 +4516,8 @@ a.file-attachment:hover { border-color: var(--accent); }
     font-size: 11px;
     padding: 3px 10px;
     border-radius: 99px;
-    background: #1a1a2e;
-    color: #fff;
+    background: var(--bg-input);
+    color: var(--text-strong);
     pointer-events: none;
     animation: hgFadeIn 0.5s ease 0.4s both;
 }
@@ -4544,12 +4545,12 @@ a.file-attachment:hover { border-color: var(--accent); }
    window it was narrower than that, so the chat grew wider than the window. */
 #content-area > :is(#jobs-panel, #changes-panel, #rules-panel).hidden { max-width: none; }
 
-@media (max-width: 1100px) {
-    /* The agent row gets its own line; the buttons sit under it. */
-    header { flex-wrap: wrap; gap: 6px 8px; padding: 8px; }
-    .header-left { flex: 1 1 100%; }
-    .header-right { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
-    #agent-status:not(:empty) { flex: 1 1 100%; }
+@media (max-width: 620px) {
+    header { gap: 6px; padding: 0 8px; }
+    .header-right { gap: 6px; }
+    header h1, .subtitle, header .discord-pill { display: none; }
+    /* The Agents button shows the same states. */
+    #agent-status { display: none; }
 }
 @media (max-width: 900px) {
     /* No room for channels, chat and a side panel together: the channels come back when the panel closes. */

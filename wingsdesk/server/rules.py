@@ -2,24 +2,19 @@
 
 import json
 import time
-import threading
+from wingsdesk.server.work_store import Store
 import uuid
-from pathlib import Path
 
 MAX_TEXT_CHARS = 160
 MAX_REASON_CHARS = 240
 
 
-class RuleStore:
+class RuleStore(Store):
     def __init__(self, path: str):
-        self._path = Path(path)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        super().__init__(path)
         self._rules: list[dict] = []
-        self._next_id = 1
         self._epoch = 0
         self._agent_sync: dict[str, int] = {}  # agent_name -> last_epoch_seen
-        self._lock = threading.Lock()
-        self._callbacks: list = []
         self._load()
 
     def _load(self):
@@ -63,22 +58,7 @@ class RuleStore:
             "epoch": self._epoch,
             "rules": self._rules,
         }
-        self._path.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-            "utf-8",
-        )
-
-    def on_change(self, callback):
-        """Register a callback(action, rule) fired on any change.
-        action is 'propose', 'activate', 'deactivate', 'edit', or 'delete'."""
-        self._callbacks.append(callback)
-
-    def _fire(self, action: str, rule: dict):
-        for cb in self._callbacks:
-            try:
-                cb(action, rule)
-            except Exception:
-                pass
+        self._write(data)
 
     def _bump_epoch(self):
         """Bump epoch when the active rule set changes."""
@@ -112,7 +92,7 @@ class RuleStore:
 
     # --- Writes ---
 
-    def propose(self, text: str, author: str, reason: str = "") -> dict | None:
+    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None) -> dict | None:
         with self._lock:
             r = {
                 "id": self._next_id,
@@ -123,6 +103,8 @@ class RuleStore:
                 "status": "pending",
                 "created_at": time.time(),
             }
+            if creator_id is not None:
+                r["creator_id"] = creator_id
             self._next_id += 1
             self._rules.append(r)
             self._save()

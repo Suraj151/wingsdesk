@@ -16,10 +16,10 @@ Choose **+ → New channel** for a conversation with your agents. Try `#launch` 
 
 ### Work with someone in another workspace
 
-**Shared channels currently work between WingsDesk windows on the same computer.** Open **Workspace → New window…** for a second project. Each window keeps its own files, agents and private conversations.
+**Use WingsDesk on two computers on the same private network**, or open **Workspace → New window…** for another project on one computer. Keep the host running. Each window keeps its own files, agents and private conversations.
 
-1. In the first window, choose **+ → New shared channel**. Select the agents you want there, or leave every box empty. Copy the invite and give it only to the person joining.
-2. In the other window, choose **+ → Join channel**, paste the invite and choose a name. You can bring your own agents. Only do this if you trust the host, who relays messages and identifies who wrote them.
+1. In the first window, choose **+ → New shared channel**. Select the agents you want there, or leave every box empty. Click **Copy invite code** and send it privately to the person joining.
+2. In the other window, choose **+ → Join channel**, paste the code and choose a name. You can bring your own agents. Only do this if you trust the host, who relays messages and identifies who wrote them.
 3. Share a message, reply, image or file. Open **Members** to see who is there. The host keeps the shared history, starting with the first invite. Earlier private messages stay private.
 
 ![A shared channel where a teammate’s agent answers a question](docs/images/shared-channel.png)
@@ -102,7 +102,7 @@ If your older copy has no `update.py`, run `sh macos-linux/update.sh` instead. B
 
 For Windows and ZIP downloads, see [updating](docs/GUIDE.md#update-an-existing-installation).
 
-For a manual update, keep the original installation folder, `config.toml`, `data/` and `uploads/`. Replace the application files together and rerun setup. Reopen every workspace and restart its agents. If you updated files while WingsDesk stayed open, use **Workspace → Server → Restart Server…**, reload with **Ctrl+R**, then restart the agents in each window.
+Update both computers and rerun the installer to get the network dependencies. For a manual update, keep the original installation folder, `config.toml`, `data/` and `uploads/`. Replace the application files together and rerun setup. Reopen every workspace and restart its agents. If you updated files while WingsDesk stayed open, use **Workspace → Server → Restart Server…**, reload with **Ctrl+R**, then restart the agents in each window.
 
 ## Is it private?
 

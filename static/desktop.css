@@ -16,6 +16,15 @@ html.desktop ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); back
 html.desktop :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 /* The window title already says WingsDesk; drop web-only promo pills. */
 html.desktop .discord-pill { display: none; }
+/* Linux: the window's menus and buttons lie on this bar (theme.py gives their widths). Keep 44px: they are that high too. */
+html.window-bar .header-left { padding-left: calc(var(--menus-width) + 4px); position: relative; }
+html.window-bar .header-logo { position: absolute; left: 0; }
+html.window-bar .header-right { padding-right: calc(var(--buttons-width) - 6px); }
+html.window-bar :is(#room-title, .subtitle) { display: none; }
+/* Dialogs dim the app but not its title bar, whose native buttons can't be dimmed along. */
+html.window-bar dialog::backdrop { top: 44px; }
+/* Which project this window is for, and how many agents wait. Empty in the main window. */
+html.window-bar .header-left::after { content: var(--window-name, ''); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The desktop window has its own Help menu with the same items. */
 html.desktop #help-btn { display: none; }
 @media (prefers-reduced-motion: reduce) {
@@ -48,7 +57,7 @@ html[data-theme="midnight"] body {
 html[data-theme="dimmed"] body {
     --bg: #22272e; --bg-header: #1c2128; --bg-input: #2d333b; --bg-msg: #262c34;
     --bg-msg-hover: #2d333b; --bg-elevated: #2d333b; --border: #373e47; --border-strong: #444c56;
-    --text: #bdc9d5; --text-dim: #a3aebb; --text-system: #a3aebb; --ink-mix: 45%; --user-color: var(--accent-text);
+    --danger: #ffa6a6; --error-color: #ffa6a6; --text: #bdc9d5; --text-dim: #a3aebb; --text-system: #a3aebb; --ink-mix: 45%; --user-color: var(--accent-text);
 }
 html[data-theme="solarized"] body {
     --bg: #002b36; --bg-header: #00232c; --bg-input: #073642; --bg-msg: #042f3a;
@@ -60,7 +69,7 @@ html[data-theme="nord"] body {
     --bg: #2e3440; --bg-header: #292e39; --bg-input: #3b4252; --bg-msg: #323845;
     --bg-msg-hover: #3b4252; --bg-elevated: #3b4252; --border: #434c5e; --border-strong: #4c566a;
     --text: #d8dee9; --text-dim: #bcc6d8; --text-system: #bcc6d8; --text-muted: #eceff4; --ink-mix: 35%;
-    --user-color: var(--accent-text); --error-color: #fca9a9; --danger: #fca9a9; --success: #6ee7b7;
+    --user-color: var(--accent-text); --error-color: #fca9a9; --danger: #fca9a9; --success: #6ee7b7; --info: #9dceff;
 }
 
 /* Light theme: surfaces, text and the white-alpha tints flip to dark-alpha. */
@@ -74,7 +83,7 @@ html[data-theme="light"] body {
     --white-02: rgba(0, 0, 0, 0.02); --white-03: rgba(0, 0, 0, 0.03); --white-06: rgba(0, 0, 0, 0.05);
     --white-08: rgba(0, 0, 0, 0.06); --white-10: rgba(0, 0, 0, 0.08); --white-12: rgba(0, 0, 0, 0.10);
     --white-15: rgba(0, 0, 0, 0.12);
-    --success: #04734f; --online: #16a34a; --warning: #8f4207; --error-color: #b91c1c; --danger: #b91c1c; --info: #1d4ed8;
+    --success: #04734f; --online: #087443; --pending: #984624; --on-pending: #fff; --warning: #8f4207; --error-color: #b91c1c; --danger: #b91c1c; --info: #1d4ed8;
 }
 
 /* Density: spacing scale and message padding. */

@@ -63,16 +63,8 @@ async def create_job(request: Request):
 async def update_job(job_id: int, request: Request):
     """Update a job's status, title, or assignee."""
     body = await request.json()
-    result = None
-    if "status" in body:
-        result = state.jobs.update_status(job_id, body["status"])
-    if "title" in body:
-        result = state.jobs.update_title(job_id, body["title"])
-    if "assignee" in body:
-        result = state.jobs.update_assignee(job_id, body["assignee"])
-    if result is None:
-        return JSONResponse({"error": "not found or invalid"}, status_code=404)
-    return result
+    from wingsdesk.sharing.work import patch_job
+    return patch_job(state.jobs,job_id,body)
 
 
 @routes.post("/api/jobs/reorder")
@@ -158,9 +150,9 @@ async def resolve_job_message(job_id: int, msg_index: int, request: Request):
     msgs = job.get("messages", [])
     if msg_index < 0 or msg_index >= len(msgs):
         return JSONResponse({"error": "invalid message index"}, status_code=400)
-    msg = msgs[msg_index]
-    msg["resolved"] = resolution
-    state.jobs._save()
+    msg = state.jobs.resolve_message(job_id,msg_index,resolution)
+    if msg is None:
+        return JSONResponse({"error":"Message no longer available"},status_code=409)
 
     # If accepted, trigger the suggesting agent with context
     if resolution == "accepted" and msg.get("sender"):

@@ -4,6 +4,7 @@ import math
 import sys
 import time
 from PySide6 import QtCore, QtGui, QtWidgets
+from wingsdesk.desktop.theme import Dialog
 
 
 def visible(text):
@@ -52,26 +53,12 @@ def readable(detail, tool=None):
 def review(data):
     if data["deadline"] <= time.monotonic():
         return "deny"
-    dialog = QtWidgets.QDialog()
+    dialog = Dialog()
     dialog.setWindowTitle("WingsDesk · Private review")
     # This process has no Qt parent. The pairing dialog can otherwise retain focus.
     dialog.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
     screen = dialog.screen().availableGeometry()
     dialog.resize(min(980, int(screen.width() * .9)), min(720, int(screen.height() * .88)))
-    dialog.setStyleSheet("""
-        QDialog { background:#171722; color:#f2f0ff; }
-        QLabel, QCheckBox { color:#c6c5db; font-size:14px; }
-        QLabel#heading { font-size:20px; font-weight:600; color:#faf9ff; }
-        QLabel#clock { color:#ffcf78; font-weight:600; }
-        QPlainTextEdit { background:#0e0f18; color:#ebecf7; border:1px solid #40415a;
-                         border-radius:8px; padding:12px; selection-background-color:#51448e; }
-        QPushButton { color:#f3f1fb; background:#2a2b3d; border:1px solid #4c4d64;
-                      border-radius:7px; padding:9px 17px; font-size:14px; font-weight:600; }
-        QPushButton#allow { background:#6341c6; border-color:#9275ed; }
-        QPushButton#deny { color:#ffb6ba; border-color:#904859; }
-        QPushButton:hover, QPushButton#allow:hover { background:#493c78; }
-        QPushButton:focus { border:2px solid #dad1ff; }
-    """)
     layout = QtWidgets.QVBoxLayout(dialog)
     layout.setContentsMargins(20, 18, 20, 18)
     layout.setSpacing(12)

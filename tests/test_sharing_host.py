@@ -16,6 +16,11 @@ from wingsdesk.server.store import MessageStore
 
 class Sharing(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # Exercise legacy loopback credentials without exposing the test host on a real LAN.
+        async def local(lan,channel,options):
+            await lan.host.start()
+            return lan.host.invite(channel,options)
+        self.enterContext(patch("wingsdesk.sharing.lan.Lan.invite",local))
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.home = Path(directory)
         self.store = MessageStore(str(self.home / "log"))

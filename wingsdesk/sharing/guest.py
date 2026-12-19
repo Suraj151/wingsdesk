@@ -17,6 +17,7 @@ import tempfile
 import time
 from urllib.parse import quote, urlsplit
 
+import wingsdesk.sharing.network as network
 from wingsdesk.team.credentials import CredentialStore
 
 log = logging.getLogger(__name__)
@@ -84,8 +85,11 @@ def _number(value):
 
 
 def parse_invite(invite):
-    """(address, secret). In this version the host is a program on this computer, so only loopback is accepted."""
+    """Unpack a LAN code or a legacy loopback invite. Plain HTTP stays local."""
     try:
+        if isinstance(invite, str) and invite.startswith("WD1_"):
+            dest, secret = network.Destination.decode(invite)
+            return dest.encode(), secret
         if not isinstance(invite, str) or len(invite) > 512:
             raise ValueError
         invite = invite.strip()
@@ -96,6 +100,8 @@ def parse_invite(invite):
                 or url.password is not None or url.path not in ("", "/") or url.query or not url.port
                 or not _SECRET.fullmatch(url.fragment)):
             raise ValueError
+    except ImportError:
+        raise SharedError(503, "Run the WingsDesk update once, then try again.") from None
     except ValueError:
         raise SharedError(400, "This is not a complete invite. Copy the whole invite and paste it again.") from None
     host = "[::1]" if url.hostname == "::1" else url.hostname
@@ -105,6 +111,12 @@ def parse_invite(invite):
 def _saved_url(url):
     """The same rule for an address read back from storage."""
     try:
+        if isinstance(url, str) and url.startswith("https://"):
+            try:
+                network.Destination.decode(url, saved=True)
+                return True
+            except ValueError:
+                return False
         return parse_invite(f"{url}/#{'x' * 16}")[0] == url
     except SharedError:
         return False
@@ -197,6 +209,11 @@ class Link:
     def __init__(self, url, token="", transport=None):
         import httpx
         self.url, self._token = url, token
+        self.network = None
+        if url.startswith("https://"):
+            dest, _ = network.Destination.decode(url, saved=True)
+            self.network = transport = network.PinnedTransport(dest)
+            url = dest.routes[0].origin
         self.client = httpx.AsyncClient(base_url=url, trust_env=False, follow_redirects=False, transport=transport,
                                         timeout=TIMEOUT, limits=httpx.Limits())
 
@@ -228,6 +245,10 @@ class Link:
                             raise Offline
                         raw.extend(chunk)
                     return bytes(raw)
+        except network.Mismatch:
+            if not self._token:
+                raise SharedError(409, "The host identity does not match the invite code.", reason="identity") from None
+            raise Offline from None
         except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, RuntimeError):
             raise Offline from None
 
@@ -289,9 +310,11 @@ class Membership:
         self.transfers = asyncio.Semaphore(TRANSFERS)
         self.picture = None    # What the host has of this person's picture: (picture or None,)
         self.task = None
+        self.work_version = None
 
     def public(self):
-        return {**(self.guest.local.public(self) if self.guest.local else {}), "live":self.live_supported,"key": self.key, "channel": self.channel, "owner": self.owner,
+        return {**({"problem":"identity"} if self.link.network and self.link.network.mismatch else {}),
+                **(self.guest.local.public(self) if self.guest.local else {}), "live":self.live_supported,"key": self.key, "channel": self.channel, "owner": self.owner,
                 "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
                 "allow_agents": self.allow_agents, "agent_tags": self.agent_tags, "agent_access": self.agent_access, "status": self.status}
 
@@ -302,9 +325,29 @@ class Membership:
     # --- reading from the host ---
     async def fetch(self, since, wait=0):
         params = {"since": since, "wait": wait}
+        if self.work_version is not None:
+            params["work_since"]=self.work_version
         if self.revision is not None:
             params["revision"] = self.revision
         raw = await self.link.call("GET", "/sync", params=params, wait=wait)
+        if self.link.network:
+            dest = self.link.network.destination
+            if raw.get("channel_id") != dest.channel:
+                raise Offline
+            try:
+                routes = network.direct_routes(raw.get("routes", []))
+            except ValueError:
+                routes = ()
+            if routes and routes != dest.routes:
+                updated = network.Destination(dest.pin, dest.service, dest.channel, routes)
+                if self.saved:
+                    try:
+                        await asyncio.to_thread(self.guest.credentials(self.key).save, updated.encode(), self.link._token)
+                    except OSError:
+                        raise Offline from None
+                self.link.network.routes = routes
+                self.link.network.destination = updated
+                self.link.url = updated.encode()
         channel = _need(_line(raw.get("channel")))
         rows, removed, revision = raw.get("messages"), raw.get("removed", []), raw.get("revision")
         if (not isinstance(rows, list) or len(rows) > 1000 or not isinstance(removed, list)
@@ -325,7 +368,7 @@ class Membership:
                 found[r["id"]]["no_trigger"] = True
         for number in (*self.gone, *removed):
             found.pop(number, None)
-        return {"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
+        return {"work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
                 "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access"),MEMBERS*AGENTS if raw.get("live") is True else AGENTS),
                 "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
@@ -438,7 +481,13 @@ class Membership:
         self.last = max(self.last or 0, reply["end"])
         self.revision = reply["revision"]
         self.keep(rows)
+        previous=self.work_version
+        self.work_version=reply.get("work_version")
+        if self.work_version is not None and previous!=self.work_version:
+            await self.guest.send(dict(type="channel_work",channel=self.key,version=self.work_version))
         if self.guest.local:
+            if not continuous or previous is None:
+                reply["work_mentions"]=[]
             await self.guest.local.receive(self,reply,rows if continuous else [])
         self.ready.set()
         if was != self.public():
@@ -509,7 +558,7 @@ class Membership:
                 pass
             except Exception as error:  # Never print the reply: only the kind of error.
                 log.warning("Shared channel stopped for a moment: %s", type(error).__name__)
-            if self.status in ("live", "connecting"):
+            if self.status in ("live", "connecting") or self.link.network and self.link.network.mismatch:
                 self.status = "offline"
                 if self.guest.local:
                     self.guest.local.reset(self.key)
@@ -551,6 +600,7 @@ class Guest:
         self.picture = picture        # Returns this person's own picture, or None
         self.local = None
         self.all = {}
+        self.pending_joins = {}
         self.unread = []              # Saved memberships whose credential could not be read this time
         self.change = asyncio.Lock()  # Join, leave, opening and closing happen one at a time.
         self.writing = asyncio.Lock()
@@ -621,6 +671,7 @@ class Guest:
     async def close(self):
         async with self.change:
             self.closed = True
+            self.pending_joins.clear()
             if self.local:
                 for key in self.all:
                     self.local.reset(key)
@@ -659,8 +710,11 @@ class Guest:
 
     async def ask_host(self, link, secret):
         raw = await link.call("POST", "/preview", {"invite": secret})
+        if link.network and raw.get("channel_id") != link.network.destination.channel:
+            raise SharedError(409, "The channel does not match this invite.")
         return {"channel": _need(_line(raw.get("channel"))), "owner": _need(_line(raw.get("owner"))),
-                "channel_id": _id(raw.get("channel_id")), "member_count": _number(raw.get("member_count"))}
+                "channel_id": _id(raw.get("channel_id")), "member_count": _number(raw.get("member_count")),
+                "retry_join": raw.get("retry_join") is True}
 
     async def with_invite(self, invite, work):
         """Asks a host that this person has not joined."""
@@ -709,12 +763,26 @@ class Guest:
                 raise SharedError(409, "You are in the most shared channels possible. Leave one first.")
             link, member = await asyncio.to_thread(Link, url, "", self.transport), None
             try:
-                found = await self.ask_host(link, secret)
+                attempt = (url, secret, name)
+                pending = self.pending_joins.get(attempt)
+                found = pending[0] if pending else await self.ask_host(link, secret)
                 # Before the invite is used up: a second membership would show everything twice.
-                if found["channel_id"] and any(m.link.url == url and m.channel_id == found["channel_id"]
+                if found["channel_id"] and any(m.channel_id == found["channel_id"]
                                                and m.status != "removed" for m in self.all.values()):
                     raise SharedError(409, "You are already in this channel.", reason="member")
-                raw = await link.call("POST", "/join", {"invite": secret, "name": name})
+                payload = {"invite": secret, "name": name}
+                if found.get("retry_join"):
+                    # Keep the key only in memory for an ambiguous network outcome.
+                    if not pending:
+                        if len(self.pending_joins) >= CHANNELS:
+                            self.pending_joins.pop(next(iter(self.pending_joins)))
+                        pending = self.pending_joins[attempt] = (found, secrets.token_hex(32))
+                    payload["retry_key"] = pending[1]
+                try:
+                    raw = await link.call("POST", "/join", payload)
+                except Refused:
+                    self.pending_joins.pop(attempt, None)
+                    raise
                 token = raw.get("token")
                 if not isinstance(token, str) or not _TOKEN.fullmatch(token):
                     raise Offline
@@ -736,6 +804,7 @@ class Guest:
                 except OSError:
                     saved = False  # No private storage here: the membership lasts until WingsDesk closes.
                 member = self.all[key] = Membership(self, key, link, row, saved)
+                self.pending_joins.pop(attempt, None)
             except Refused as refused:
                 raise self.explain_invite(refused) from None
             except Offline:
@@ -755,6 +824,40 @@ class Guest:
         if member.status == "removed":
             raise SharedError(403, self.REMOVED)
         return member
+
+    async def reconnect(self, key, invite):
+        url, _ = parse_invite(invite)
+        async with self.change:
+            member = self.current(key)
+            old = member.link
+            if not old.network or not url.startswith("https://"):
+                raise SharedError(409, "This membership needs its original connection.")
+            dest, _ = network.Destination.decode(url, saved=True)
+            if old.network.destination.pin != dest.pin or dest.channel != member.channel_id:
+                raise SharedError(409, "Different host or channel. Your membership was not changed.", reason="identity")
+            link = Link(url, old._token)
+            try:
+                try:
+                    result = await link.call("GET", "/sync", params={"since":member.last or 0})
+                except Offline:
+                    if link.network.mismatch:
+                        raise SharedError(409, "Host identity does not match.", reason="identity") from None
+                    raise
+                if result.get("channel_id") != member.channel_id:
+                    raise SharedError(409, "Different channel.")
+                await member.stop()
+                if member.saved:
+                    try:
+                        await asyncio.to_thread(self.credentials(key).save, url, old._token)
+                    except OSError:
+                        member.start()
+                        raise SharedError(503, "Could not save the new address.") from None
+                member.link = link
+                member.status = "connecting"
+                member.start()
+            finally:
+                await (old if member.link is link else link).client.aclose()
+            return {"ok":True}
 
     async def post(self, key, text, client_id, files=None, reply_to=None, agent_id=None):
         member, text, files = self.current(key), "" if text is None else text, files or []

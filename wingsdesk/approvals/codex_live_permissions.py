@@ -13,7 +13,8 @@ MODES = {
 
 def choose(parent, name):
     from qtpy import QtWidgets
-    dialog = QtWidgets.QDialog(parent)
+    from wingsdesk.desktop.theme import Dialog
+    dialog = Dialog(parent)
     dialog.setWindowTitle(f"Current session permissions · @{name}")
     layout = QtWidgets.QVBoxLayout(dialog)
     layout.addWidget(QtWidgets.QLabel("Only this running Codex session changes. Next launch stays unchanged."))

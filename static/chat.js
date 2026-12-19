@@ -532,6 +532,7 @@ function parkOlderHistory(live = false) {
         if (container.contains(active) && range.intersectsNode(active)) return;
     }
     box.append(range.extractContents());
+    allShownIn = null;
 }
 
 // Live messages park older rows too. Without this every message of a long day stayed rendered
@@ -546,29 +547,32 @@ function parkAfterLive() {
     scrollToBottom(true);
 }
 
-// Move the newest parked rows (from `start` to the end of the box) back above the view,
-// keeping what is on screen where it was.
-function revealOlderHistory(start) {
+// Move the newest parked rows of the open channel, `count` messages with their day dividers, back
+// above the view, keeping what is on screen where it was. Other channels' rows stay parked: moving
+// thousands of them along made every switch between channels slow. Each channel keeps its own order.
+function revealOlderHistory(count = HISTORY_REVEAL) {
     const box = olderHistoryBox();
     if (!box) return false;
-    if (!start) {
-        let count = 0;
-        for (start = box.lastElementChild; start.previousElementSibling; start = start.previousElementSibling) {
-            if (isActiveRow(start) && ++count >= HISTORY_REVEAL) break;
-        }
+    const here = el => (el.dataset.channel || 'general') === activeChannel;
+    const rows = [];
+    for (let el = box.lastElementChild; el && count > 0; el = el.previousElementSibling) {
+        if (!here(el)) continue;
+        rows.push(el);
+        if (isActiveRow(el)) count--;
     }
-    start = withDivider(start);
+    if (!rows.length) return false;
+    const divider = withDivider(rows.at(-1));
+    if (divider !== rows.at(-1) && here(divider)) rows.push(divider);
     const timeline = document.getElementById('timeline');
-    const anchor = box.nextElementSibling;
+    const anchor = autoScroll ? null : box.nextElementSibling;
     const before = anchor ? anchor.getBoundingClientRect().top : 0;
-    const range = document.createRange();
-    range.setStartBefore(start);
-    range.setEndAfter(box.lastChild);
-    const rows = range.extractContents();
-    // Channel switches only filter visible rows; match the active channel now.
-    for (const el of rows.children) el.style.display = (el.dataset.channel || 'general') === activeChannel ? '' : 'none';
-    box.after(rows);
-    if (anchor && !autoScroll) {
+    const shown = document.createDocumentFragment();
+    for (const el of rows.reverse()) {
+        el.style.display = '';  // a channel switch only filters rows outside the box
+        shown.append(el);
+    }
+    box.after(shown);
+    if (anchor) {
         const shift = anchor.getBoundingClientRect().top - before;
         if (shift) timeline.scrollTo({ top: timeline.scrollTop + shift, behavior: 'instant' });
     }
@@ -582,11 +586,9 @@ function revealMessage(el) {
     while (el.parentElement !== box) el = el.parentElement;
     // Bring some older rows too, so the jump does not land at the top edge, where
     // revealing more would interrupt a smooth scroll.
-    for (let n = 0; el.previousElementSibling && n < HISTORY_REVEAL; ) {
-        el = el.previousElementSibling;
-        if (isActiveRow(el)) n++;
-    }
-    revealOlderHistory(el);
+    let count = HISTORY_REVEAL;
+    for (; el; el = el.nextElementSibling) if (isActiveRow(el)) count++;
+    revealOlderHistory(count);
 }
 window.revealMessage = revealMessage;
 
@@ -594,26 +596,22 @@ window.revealMessage = revealMessage;
 // rendered, revealing parked ones if it has fewer on show.
 function fillVisibleHistory() {
     if (historyLoading) return;
+    allShownIn = null;
     parkOlderHistory();
-    const container = document.getElementById('messages');
-    const hasActive = box => [...box.children].some(isActiveRow);
-    for (let guard = 0; guard < 1000; guard++) {
-        const box = olderHistoryBox();
-        if (!box || !hasActive(box)) return;
-        let shown = 0;
-        for (const el of container.children) if (isActiveRow(el) && ++shown >= HISTORY_KEEP) return;
-        revealOlderHistory();
-    }
+    let shown = 0;
+    for (const el of document.getElementById('messages').children) if (isActiveRow(el) && ++shown >= HISTORY_KEEP) return;
+    revealOlderHistory(Math.ceil((HISTORY_KEEP - shown) / HISTORY_REVEAL) * HISTORY_REVEAL);
 }
 window.fillVisibleHistory = fillVisibleHistory;
 
 let revealPending = false;
+let allShownIn = null;  // the channel without parked rows, so scrolling there does not look for them each time
 function maybeRevealOnScroll(timeline) {
-    if (revealPending || timeline.scrollTop > timeline.clientHeight || !olderHistoryBox()) return;
+    if (revealPending || timeline.scrollTop > timeline.clientHeight || allShownIn === activeChannel || !olderHistoryBox()) return;
     revealPending = true;
     requestAnimationFrame(() => {
         revealPending = false;
-        if (timeline.scrollTop <= timeline.clientHeight) revealOlderHistory();
+        if (timeline.scrollTop <= timeline.clientHeight && !revealOlderHistory()) allShownIn = activeChannel;
     });
 }
 
@@ -1264,7 +1262,7 @@ function appendMessage(msg, options = {}) {
         // Track unread for background channels (skip joins/leaves and initial history load)
         if (!options.history && soundEnabled && msg.type !== 'join' && msg.type !== 'leave') {
             channelUnread[msgChannel] = (channelUnread[msgChannel] || 0) + 1;
-            renderChannelTabs();
+            updateUnread(msgChannel);
             // Play soft pluck for cross-channel chat messages from others (only when focused)
             if (document.hasFocus() && msg.type === 'chat' && msg.sender && msg.sender.toLowerCase() !== username.toLowerCase()) {
                 playCrossChannelSound();
@@ -2455,6 +2453,20 @@ function setupSettingsKeys() {
 
 // --- Toast notifications ---
 
+/** Over the chat, or over the whole window where the chat has too little room to read a sentence. */
+function placeToasts(box) {
+    const area = document.getElementById('timeline')?.getBoundingClientRect();
+    if (!area) return;
+    const roomy = area.width >= 300;
+    box.style.bottom = Math.max(12, Math.min(window.innerHeight / 2, window.innerHeight - area.bottom + 12)) + 'px';
+    box.style.left = roomy ? area.left + 'px' : 0;
+    box.style.right = roomy ? Math.max(0, window.innerWidth - area.right) + 'px' : 0;
+}
+window.addEventListener('resize', () => {
+    const box = document.getElementById('toasts');
+    if (box?.children.length) placeToasts(box);
+});
+
 /** The shared stack for short messages. It sits above the composer, and above an open dialog. */
 function toastStack() {
     let box = document.getElementById('toasts');
@@ -2465,12 +2477,7 @@ function toastStack() {
         if ('popover' in box) box.popover = 'manual';
         document.body.appendChild(box);
     }
-    const area = document.getElementById('timeline')?.getBoundingClientRect();
-    if (area) {
-        box.style.bottom = Math.max(12, Math.min(window.innerHeight / 2, window.innerHeight - area.bottom + 12)) + 'px';
-        box.style.left = area.left + 'px';
-        box.style.right = Math.max(0, window.innerWidth - area.right) + 'px';
-    }
+    placeToasts(box);
     if (box.popover === 'manual') {
         try { if (box.matches(':popover-open')) box.hidePopover(); box.showPopover(); } catch (_) { /* plain fixed box */ }
     }
@@ -4625,8 +4632,8 @@ function _helpCardDefs() {
             anchor: '#agent-status',
             row: 'top',
             html:
-            '<div class="hg-module-title">Agents <span class="hg-loc">header pills</span></div>' +
-            '<p class="hg-module-desc">The status pills in the header show who is here and what they\'re doing.</p>' +
+            '<div class="hg-module-title">Agents <span class="hg-loc">the open channel’s bar</span></div>' +
+            '<p class="hg-module-desc">The agents in the channel’s bar: who is here and what they are doing.</p>' +
             '<div class="hg-mock-row">' +
                 '<div class="hg-mock-pill hg-pill-available">' +
                     '<span class="hg-mock-dot" style="background:#f97316"></span>' +
@@ -4688,7 +4695,7 @@ function _helpCardDefs() {
             anchor: '#rules-toggle',
             row: 'top',
             html:
-            '<div class="hg-module-title">Rules <span class="hg-loc">top-right panel</span></div>' +
+            '<div class="hg-module-title">Rules <span class="hg-loc">the open channel’s bar</span></div>' +
             '<p class="hg-module-desc">Rules tell agents how to work in this room. Active rules are followed automatically.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
@@ -4717,7 +4724,7 @@ function _helpCardDefs() {
             light: true,
             wide: true,
             html:
-            '<div class="hg-module-title">Channels <span class="hg-loc">top bar</span></div>' +
+            '<div class="hg-module-title">Channels <span class="hg-loc">left side</span></div>' +
             '<p class="hg-module-desc">Split conversations by topic. Each channel has its own message history.</p>' +
             '<div class="hg-mock-channels">' +
                 '<span class="hg-mock-ch active"># general</span>' +
@@ -4921,7 +4928,10 @@ function _positionHelpRows() {
     var footer = document.querySelector('footer');
 
     var headerBottom = header ? header.getBoundingClientRect().bottom : 48;
-    var channelBarBottom = channelBar ? channelBar.getBoundingClientRect().bottom : headerBottom + 30;
+    // The tab row is hidden while the channels are at the side; the open channel's own bar is always there.
+    var channelHead = document.getElementById('channel-head');
+    var channelBarBottom = Math.max(headerBottom, channelBar ? channelBar.getBoundingClientRect().bottom : 0,
+        channelHead ? channelHead.getBoundingClientRect().bottom : 0);
     var footerTop = footer ? footer.getBoundingClientRect().top : window.innerHeight - 60;
 
     var topRow = document.getElementById('hg-row-top');

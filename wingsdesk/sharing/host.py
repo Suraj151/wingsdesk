@@ -1,5 +1,6 @@
 """Channel memberships and text-only guest transport. Runs on the desktop event loop."""
 import asyncio
+import hmac
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -14,11 +15,15 @@ import unicodedata
 from fastapi import FastAPI, UploadFile, Form, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from typing import Annotated
 from pydantic import Field
 import uvicorn
 
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
+from wingsdesk.sharing.lan import Lan
+from wingsdesk.sharing import network
+from wingsdesk.sharing.work import Actor, HostedChannel
 from wingsdesk.sharing.agent_policy import AgentPolicy
 from wingsdesk.sharing.channel_agents import ChannelAgents
 from wingsdesk.sharing.avatars import clean_png, picture, revision
@@ -28,17 +33,21 @@ from wingsdesk.sharing.live import Signal,clean
 from wingsdesk.sharing.relay import Relay, Publish, Answer, targeted
 
 class Message(Body):
-    agent_id: str | None = None
+    agent_id: str | None = Field(default=None, max_length=128)
     client_id: str = Field(min_length=1, max_length=128)
     text: str = Field(default="", max_length=16384)
     reply_to: int | None = Field(default=None, ge=1, le=2**63-1)
-    file_ids: list[str] = Field(default_factory=list, max_length=20)
+    file_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(default_factory=list, max_length=20)
 
 
 class InviteOptions(Body):
     agents: list[str] | None = Field(default=None, max_length=128)
     uses: int = Field(default=1, ge=1, le=50, strict=True)
     expires_in: int = Field(default=900, ge=60, le=86400, strict=True)
+
+
+class ChannelJoin(Join):
+    retry_key: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class Preview(Body):
@@ -97,6 +106,11 @@ class Host:
             CREATE TABLE IF NOT EXISTS listener(port INTEGER);
         """)
         self.relay = Relay(self)
+        self.work_root=Path(directory)/"channel-work"
+        self.workspaces={}
+        self.work_changed=lambda channel,version:None
+        self.db.execute("CREATE TABLE IF NOT EXISTS work_versions(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, version INTEGER)")
+        self.lan = Lan(self, Path(directory) / "network")
         self.policy = AgentPolicy(self, instances, changed)
         self.files = Files(directory, self.db, config or {})
         self.rates = {}
@@ -153,6 +167,9 @@ class Host:
     def delete(self, channel):
         if channel in self.rooms:
             room = self.rooms.pop(channel)
+            self.workspaces.pop(room,None)
+            for filename in ("jobs.json","rules.json"):
+                (self.work_root/room/filename).unlink(missing_ok=True)
             self.files.purge("room=?", (room,))
             with self.db:
                 for row in self.db.execute("SELECT uid FROM feed WHERE room=?", (room,)):
@@ -161,6 +178,20 @@ class Host:
             self.selection.refresh()
             self.policy.refresh_permissions()
             self.notify(room)
+
+    def work(self,room):
+        if not room or room not in self.rooms.values():
+            raise HTTPException(404,"Unknown shared channel")
+        if room not in self.workspaces:
+            self.workspaces[room]=HostedChannel(self,room)
+        return self.workspaces[room]
+
+    async def work_trigger(self,channel,name,jid,writer):
+        from wingsdesk.server import state
+        if state.sharing is self and state.agents and state.agents.is_available(name):
+            self.policy.remember(channel,name,None if writer=="owner" else writer)
+            await state.agents.trigger(name,channel=channel,job_id=jid,guest=writer!="owner",
+                prompt=f"Use MCP chat_read(channel='{channel}', job_id={jid}) and reply in this job only with chat_send(channel='{channel}', job_id={jid}).")
 
     def owner_image(self):
         try:
@@ -199,8 +230,10 @@ class Host:
                       for m in self.db.execute("SELECT id,name FROM members WHERE room=?", (room,)))
         revisions = dict(self.db.execute("SELECT member,rev FROM avatars JOIN members ON member=id WHERE room=?", (room,)))
         revisions["owner"] = revision(self.owner_image())
-        for person in people[1:]:
-            person["agents"] = [r[0] for r in self.db.execute("SELECT name FROM offers WHERE member=?", (person["member_id"],))]
+        by_id = {p["member_id"]: p for p in people}
+        for mid, label in self.db.execute("""SELECT o.member, o.name FROM offers o
+                JOIN members m ON m.id=o.member WHERE m.room=?""", (room,)):
+            by_id[mid]["agents"].append(label)
         for person in people:
             if value := revisions.get(person["member_id"]):
                 person["avatar_rev"] = value
@@ -208,7 +241,7 @@ class Host:
         return dict(channel=channel, channel_id=room, shared_from=row[0] if row else None, shared=bool(room), owner=self.owner,
                     members=people, live=True, allow_agents=False, agent_tags=True)
 
-    def invite(self, channel, options):
+    def invite(self, channel, options, *, lan=False):
         self.info(channel)
         first = channel not in self.rooms
         room = self.rooms.get(channel) or secrets.token_hex(16)
@@ -220,12 +253,14 @@ class Host:
                 self.selection.initial(room, options.agents or [])
             self.db.execute("DELETE FROM invites WHERE expires<=?", (time.time(),))
             self.db.execute("INSERT INTO invites VALUES(?,?,?,?,?)", (digest(secret), secrets.token_hex(12), room, until, options.uses))
+            if lan:
+                self.db.execute("INSERT INTO lan_invites VALUES(?)", (digest(secret),))
         self.rooms[channel] = room
         if first:
             self.selection.refresh()
             for name in dict.fromkeys(options.agents or []):
                 self.notice(channel, f"{self.owner} added {self.owner}/{name} to #{channel}.")
-        return dict(invite=f"http://127.0.0.1:{self.port}/#{secret}", expires_at=until, channel_id=room)
+        return dict(invite=secret if lan else f"http://127.0.0.1:{self.port}/#{secret}", expires_at=until, channel_id=room)
 
     def preview(self, secret):
         row = self.one("""SELECT channel,room FROM invites JOIN rooms ON room=id
@@ -233,7 +268,7 @@ class Host:
         if not row:
             raise HTTPException(410, "Invite unavailable")
         return dict(channel=row["channel"], channel_id=row["room"], owner=self.owner,
-                    member_count=len(self.info(row["channel"])["members"]))
+                    member_count=len(self.info(row["channel"])["members"]), retry_join=True)
 
     def guest_name_taken(self, name):
         # Owner and agent names are global, so check every hosted channel.
@@ -244,12 +279,14 @@ class Host:
         room = self.preview(data.invite)["channel_id"]
         name = data.name
         key = normalized(name)
-        reserved = {"user", "host", "owner", "system", "all", "both", "everyone",
-                    "claude", "codex", "gemini", "minimax", "copilot", "cursor", "opencode",
+        agent_names = {"claude", "codex", "gemini", "minimax", "copilot", "cursor", "opencode",
                     "grok", "aider", "qwen", "deepseek", "ollama", "chatgpt"}
-        reserved.update(normalized(a) for a in self.agents())
+        agent_names.update(normalized(a) for a in self.agents())
+        reserved = agent_names | {"user", "host", "owner", "system", "all", "both", "everyone"}
         taken = {normalized(r[0]) for r in self.db.execute("SELECT name FROM members WHERE room=?", (room,))}
         taken.add(normalized(self.owner))
+        if re.sub(r"-[0-9]+$", "", key) in agent_names and key not in agent_names:
+            return dict(available=False, reason="reserved")
         if key in reserved or key in taken:
             for index in range(2, len(taken) + len(reserved) + 4):
                 suffix = str(index)
@@ -261,10 +298,30 @@ class Host:
             return dict(available=False, reason="invalid")
         return dict(available=True)
 
-    def join(self, data):
+    @staticmethod
+    def join_token(data, member):
+        # A new member ID also rotates the token after leaving and rejoining.
+        # Only the existing membership token digest is stored on the host.
+        if not getattr(data, "retry_key", None):
+            return secrets.token_urlsafe(32)
+        return hmac.new(bytes.fromhex(data.retry_key), digest(data.invite) + member.encode(),
+                        sha256).hexdigest()
+
+    def join(self, data, *, lan=False):
         name = data.name
-        token, member = secrets.token_urlsafe(32), secrets.token_hex(16)
+        member = secrets.token_hex(16)
         with self.db:
+            if getattr(data, "retry_key", None):
+                prior = self.one("""SELECT m.id, m.hash, m.room, r.channel FROM members m
+                    JOIN rooms r ON r.id=m.room JOIN invites i ON i.room=m.room
+                    WHERE i.hash=? AND i.expires>? AND m.name=?""", digest(data.invite), time.time(), name)
+                if prior:
+                    token = self.join_token(data, prior["id"])
+                    if hmac.compare_digest(prior["hash"], digest(token)):
+                        return dict(member_id=prior["id"], token=token, channel_id=prior["room"],
+                                    channel=prior["channel"], owner=self.owner,
+                                    member_count=len(self.info(prior["channel"])["members"]))
+            token = self.join_token(data, member)
             result = self.preview(data.invite)
             room = result["channel_id"]
             check = self.check_name(data)
@@ -275,6 +332,8 @@ class Host:
             self.db.execute("UPDATE invites SET uses=uses-1 WHERE hash=?", (digest(data.invite),))
             self.db.execute("INSERT INTO members VALUES(?,?,?,?)", (member, room, name, digest(token)))
             self.bump(room)
+            if lan:
+                self.db.execute("INSERT INTO lan_members VALUES(?)", (member,))
         self.notice(result["channel"], f"{name} joined #{result['channel']}.")
         self.policy.changed(result["channel"])
         return dict(result, member_id=member, token=token)
@@ -286,6 +345,8 @@ class Host:
         row = self.one("""SELECT members.*,channel,revision FROM members JOIN rooms ON room=rooms.id
                           WHERE hash=?""", digest(token))
         if not row or row["channel"] not in self.settings["channels"]:
+            raise HTTPException(403, "Membership unavailable")
+        if bool(self.one("SELECT 1 FROM lan_members WHERE id=?", row["id"])) != (request.url.scheme == "https"):
             raise HTTPException(403, "Membership unavailable")
         return row
 
@@ -299,6 +360,10 @@ class Host:
                 # Otherwise a removed person could rejoin with an invite that is still open.
                 self.db.execute("DELETE FROM invites WHERE room=?", (room,))
             self.bump(room)
+        self.files.purge("room=? AND author=? AND uid IS NULL", (room, member))
+        for key in list(self.rates):
+            if key[0] == member:
+                del self.rates[key]
         self.policy.refresh_permissions()
         self.notice(channel, f"{self.owner} removed {person[0]} from #{channel}." if cancel_invites
                     else f"{person[0]} left #{channel}.")
@@ -415,8 +480,9 @@ class Host:
             raise HTTPException(409, "Message removed")
         return {"message": self.public(row, member["channel"])}
 
-    async def sync(self, request, since, revision, wait):
+    async def sync(self, request, since, revision, wait, work_since=None):
         member = self.auth(request)
+        self.rate(member, "sync", 600)
         room = member["room"]
         if wait and revision == member["revision"] and not self.one(
                 "SELECT 1 FROM feed WHERE room=? AND id>? AND removed IS NULL LIMIT 1", room, since):
@@ -439,6 +505,9 @@ class Host:
         signals=self.relay.signals.get(room,{})
         info["signals"] = {mid:data for mid,(when,data) in signals.items()
                            if mid!=member["id"] and time.monotonic()-when<6}
+        if request.url.scheme == "https" and self.lan.route:
+            info["routes"] = [r.wire() for r in self.lan.routes]
+        info.update(self.work(room).sync(member["id"],work_since))
         info["inbox"] = self.relay.inbox(member["id"])
         info["allow_agents"] = any(a["state"] == "allowed" for a in info["agent_access"])
         return dict(info, revision=member["revision"], removed=removed,
@@ -462,7 +531,7 @@ class Host:
             if self.task and not self.task.done():
                 return
             previous = self.one("SELECT port FROM listener")
-            sock = socket.socket()
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)
             if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             else:
@@ -485,6 +554,7 @@ class Host:
                 await asyncio.sleep(.01)
 
     async def close(self):
+        await self.lan.close()
         if self.task:
             self.server.should_exit = True
             for event in self.events.values():
@@ -493,12 +563,19 @@ class Host:
         self.db.close()
 
 
-def guest_app(host):
+def guest_app(host, route=None):
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
     @app.middleware("http")
     async def private(request, next_handler):
-        if "origin" in request.headers or request.headers.get("host") != f"127.0.0.1:{host.port}":
+        if route:
+            source = request.client.host if request.client else ""
+            if (not network.private(source) or request.url.scheme != "https" or "origin" in request.headers
+                    or request.headers.get("host") not in {f"{r.ip}:{r.port}" for r in host.lan.routes}):
+                return JSONResponse({"detail": "Private network required"}, status_code=403)
+            if request.url.path in ("/name", "/preview", "/join") and not host.lan.limit(source, 240):
+                return JSONResponse({"detail": "Too many attempts"}, status_code=429)
+        elif "origin" in request.headers or request.headers.get("host") != f"127.0.0.1:{host.port}":
             return JSONResponse({"detail": "Local bridge required"}, status_code=403)
         if request.method in ("POST", "PUT"):
             is_upload = request.url.path == "/upload"
@@ -524,10 +601,12 @@ def guest_app(host):
 
     @app.post("/preview")
     async def preview(data: Preview):
+        host.lan.check(data.invite, route is not None)
         return host.preview(data.invite)
 
     @app.post("/name")
     async def check_name(data: Join):
+        host.lan.check(data.invite, route is not None)
         return host.check_name(data)
 
     @app.post("/upload")
@@ -542,13 +621,31 @@ def guest_app(host):
         return host.files.download(member["room"], file_id, member["id"])
 
     @app.post("/join")
-    async def join(data: Join):
-        return host.join(data)
+    async def join(data: ChannelJoin):
+        host.lan.check(data.invite, route is not None)
+        return host.join(data, lan=route is not None)
 
     @app.get("/sync")
     async def sync(request: Request, since: int = Query(0, ge=0, le=2**63-1),
                    revision: int | None = Query(None, ge=0, le=2**63-1), wait: int = Query(0, ge=0, le=20)):
-        return await host.sync(request, since, revision, wait)
+        raw=request.query_params.get("work_since","")
+        return JSONResponse(await host.sync(request,since,revision,wait,int(raw) if raw.isascii() and raw.isdecimal() and len(raw)<17 else None))
+
+    @app.post("/work")
+    async def work(request: Request,body: dict):
+        m=host.auth(request)
+        host.rate(m,"work",240)
+        method,path,agent=body.get("method"),body.get("path"),body.get("agent","")
+        if method not in ("GET","POST","PATCH","DELETE") or not isinstance(path,str) or not isinstance(agent,str):
+            raise HTTPException(422,"Invalid action")
+        if agent:
+            offer=host.one("SELECT name FROM offers WHERE member=? AND id=?",m["id"],agent)
+            if not offer:
+                raise HTTPException(403,"Agent unavailable")
+            agent=offer[0]
+        actor=Actor(m["id"],m["name"],agent)
+        result=await host.work(m["room"]).run(m["channel"],actor,method,path,body.get("data",{}))
+        return {"result":result}
 
     @app.post("/agents/{agent_id}/request")
     async def request_agent(request: Request, agent_id: str):

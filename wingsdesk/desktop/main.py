@@ -346,11 +346,12 @@ def main():
             print(message, file=sys.stderr)
         if not args.check and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             with contextlib.suppress(Exception):
-                from qtpy.QtWidgets import QApplication, QMessageBox
+                from qtpy.QtWidgets import QApplication
+                from wingsdesk.desktop.theme import MessageBox
                 app = QApplication.instance() or QApplication([])
                 from wingsdesk.desktop.ui import widen_dialogs
                 widen_dialogs(app)
-                QMessageBox.critical(None, "WingsDesk", message)
+                MessageBox.critical(None, "WingsDesk", message)
         return 1
 
 

@@ -23,7 +23,7 @@ class Publish(Body):
 
 
 class Answer(Body):
-    request: str
+    request: str = Field(max_length=64)
     allow: StrictBool
 
 
@@ -78,10 +78,11 @@ class Relay:
         rows = h.db.execute("SELECT * FROM offers WHERE member=?", (mid,)).fetchall()
         off = {a.key for a in data.agents if not a.online}
         self.stopped[mid] = {r["id"] for r in rows if r["token"] in off}
-        for verb, name in notices:
-            if ("removed" if verb == "added" else "added", name) in notices:
-                continue  # the same agent, started again
-            h.notice(m["channel"], f"{m['name']} {verb} {m['name']}/{name}.")
+        # An agent that is in both lists only started again. One line for each kind, however many agents.
+        added, removed = ([n for verb, n in notices if verb == v] for v in ("added", "removed"))
+        for verb, names, other in (("removed", removed, added), ("added", added, removed)):
+            if names := [f"{m['name']}/{n}" for n in names if n not in other]:
+                h.notice(m["channel"], f"{m['name']} {verb} {', '.join(names)}.")
         h.policy.changed(m["channel"])
         return {"agents": [dict(key=r["token"], id=r["id"]) for r in rows]}
 

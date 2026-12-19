@@ -50,7 +50,7 @@
 #ov-count {color: var(--warning)}
 
 #live-room { width:100%; flex:1; border:none; min-height:0; }
-#ov-chat { background:var(--accent); color:white; border:0; border-radius:8px; padding:8px 12px; cursor:pointer; }
+#ov-chat { background:var(--accent); color:var(--text-on-accent); border:0; border-radius:8px; padding:8px 12px; cursor:pointer; }
 
 .ov-strip {flex:none; display:grid; padding:4px 12px; background:var(--bg-header); border-top:1px solid var(--border); max-height:120px; overflow:auto}
 .ov-row, .ov-name {font:inherit; font-size:12px; display:flex; align-items:center; gap:8px; min-width:0; cursor:pointer; color:var(--text-muted); background:transparent; border:0; border-radius:6px; padding:4px 6px}
@@ -112,8 +112,8 @@ html[data-theme="light"] body { --wait: var(--warning); }
     color: var(--error-color); font-weight: 600;
 }
 
-#ov-pair.needs-pair { background:#ffda85; color:#2b210e; border-color:#d69b30; }
-#ov-pair.needs-pair:hover, #ov-pair.needs-pair:focus-visible { background:#ffe5ad; }
+#ov-pair.needs-pair { background:var(--warning); color:var(--bg); border-color:var(--warning); }
+#ov-pair.needs-pair:hover, #ov-pair.needs-pair:focus-visible { background:color-mix(in srgb, var(--warning) 85%, var(--text-strong)); }
 #pair-welcome {
     box-sizing:border-box; width:min(448px, 92vw); max-height:90dvh; margin:auto;
     padding:clamp(18px, 4vw, 28px); border:1px solid var(--border-strong); border-radius:18px;
@@ -121,15 +121,15 @@ html[data-theme="light"] body { --wait: var(--warning); }
     font:14px/1.5 system-ui; overflow:auto;
 }
 #pair-welcome::backdrop { background:rgba(5,5,14,.7); }
-#pair-welcome strong { display:inline-block; border-radius:6px; padding:3px 9px; font-size:12px; background:#ffda85; color:#2b210e; }
+#pair-welcome strong { display:inline-block; border-radius:6px; padding:3px 9px; font-size:12px; background:var(--warning); color:var(--bg); }
 #pair-welcome h2 { margin:14px 0 10px; font-size:22px; line-height:1.2; }
 #pair-welcome p { margin:10px 0; }
 #pair-existing { padding:10px 12px; background:var(--bg-input); border-radius:8px; }
 #pair-welcome div { display:flex; flex-wrap:wrap; gap:10px; margin-top:22px; }
 #pair-welcome button { flex:1 0 auto; font:600 14px system-ui; padding:11px 14px; border-radius:9px;
     color:var(--text); background:var(--bg-input); border:1px solid var(--border-strong); cursor:pointer; }
-#pair-welcome #pair-now { color:#fff; background:#6040c5; border-color:#896bec; }
-#pair-welcome button:hover { filter:brightness(1.15); }
+#pair-welcome #pair-now { color:var(--text-on-accent); background:var(--accent); border-color:var(--accent); }
+#pair-welcome button:hover { outline:2px solid var(--accent-text); outline-offset:2px; }
 #pair-welcome button:disabled { opacity:.55; cursor:wait; }
 
 #pair-welcome #pair-close { float:right; padding:0 7px; font-size:21px; line-height:26px; }

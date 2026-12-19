@@ -31,6 +31,7 @@ async def startup():
         try:
             host = current(create=True)
             if host.rooms:
+                await host.lan.start()
                 await host.start()
         except HTTPException:
             logging.getLogger(__name__).warning("Shared channels offline: listener unavailable")
@@ -71,6 +72,8 @@ def current(*, create=False):
                 else:
                     loop.call_soon_threadsafe(host.removed, ids)
         state.store.on_delete(removed)
+        host.work_changed=lambda channel,version: asyncio.create_task(_broadcast(json.dumps(
+            dict(type="channel_work",channel=channel,version=version))))
         state.sharing = host
     return state.sharing
 
@@ -149,13 +152,21 @@ async def invite(channel: str, options: InviteOptions, request: Request):
     if channel not in state.room_settings["channels"]:
         raise HTTPException(404, "Unknown channel")
     host = current(create=True)
-    await host.start()
-    return host.invite(channel, options)
+    return await host.lan.invite(channel, options)
 
 
 @routes.get("/{channel}/invites")
-async def invites(channel: str):
-    return current().invites(channel) if state.sharing else {"invites": []}
+async def invites(channel: str, request: Request):
+    result = current().invites(channel) if state.sharing else {"invites": []}
+    if state.sharing and current().lan.route:
+        try:
+            owner_window(request)
+        except HTTPException:
+            return result
+        from wingsdesk.sharing.network import subnet
+        route = current().lan.route
+        result.update(port=route.port, network=await asyncio.to_thread(subnet,route.ip))
+    return result
 
 
 @routes.delete("/{channel}/invites/{invite_id}")

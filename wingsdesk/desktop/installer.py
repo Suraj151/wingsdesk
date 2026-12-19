@@ -221,7 +221,7 @@ def dedicated_room():
 def check_sharing_files(root):
     """Catch incomplete ZIP replacements before touching user settings or launching."""
     files = ["wingsdesk/sharing/" + name + ".py" for name in
-             ("channel_agents", "host", "guest", "member_agents", "relay", "live")]
+             ("channel_agents", "host", "guest", "member_agents", "relay", "live", "network", "lan")]
     files += ["static/shared.js", "static/activity.js", "static/activity.css"]
     missing = [path for path in files if not (root / path).is_file()]
     if missing:

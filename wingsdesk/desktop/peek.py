@@ -112,6 +112,7 @@ def snapshot(directory, selected):
 
 def show_peek(ui, parent):
     from qtpy import QtCore, QtGui, QtWidgets as W
+    from wingsdesk.desktop.theme import Dialog
     from wingsdesk.desktop.compact import idle, submit
     if getattr(getattr(ui, "room_server", None), "guest", False):
         return None
@@ -120,7 +121,7 @@ def show_peek(ui, parent):
         previous.raise_()
         previous.activateWindow()
         return previous
-    dialog = ui._peek_dialog = W.QDialog(parent)
+    dialog = ui._peek_dialog = Dialog(parent)
     dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
     dialog.setWindowTitle("Terminal preview")
     area = dialog.screen().availableGeometry()

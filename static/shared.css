@@ -2,13 +2,21 @@
 .shared-icon { flex: none; margin-left: 5px; vertical-align: -1px; }
 
 #channel-head {
-    display: flex; align-items: center; gap: 8px; flex: none; box-sizing: border-box; min-height: 36px; padding: 3px 16px;
+    display: flex; align-items: center; gap: 8px; flex: none; box-sizing: border-box; height: 38px; padding: 0 12px;
     background: var(--bg-header); border-top: 1px solid var(--border); font-size: 13px; color: var(--text);
 }
-#channel-head-name { font-weight: 600; color: var(--text-strong); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#channel-head-name { font-weight: 600; color: var(--text-strong); flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #channel-head-icon { margin-left: -6px; display: flex; }
 #channel-head-icon[hidden] { display: none; }
 #channel-head-by { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+#channel-tools { display: flex; gap: 6px; flex: none; }
+#channel-head #agent-status { gap: 6px; }
+@media (max-width: 620px) {
+    #channel-head { gap: 6px; padding: 0 8px; }
+    #channel-tools { gap: 4px; margin-left: auto; }
+    #channel-head-by { display: none; }
+    #members-faces .avatar-wrap + .avatar-wrap { display: none; }
+}
 #members-btn, #invite-btn {
     flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; cursor: pointer;
     background: none; color: var(--text); border: 1px solid transparent; border-radius: var(--radius-md); font: inherit; font-weight: 600;
@@ -96,6 +104,12 @@
 .shared-error:empty { display: none; }
 .shared-dialog .help-muted { margin: 4px 0 0; }
 .shared-link { padding: 0 2px; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+#shared-note button + button { margin-left: 6px; }
+.invite-help { margin-top: 14px; font-size: 13px; }
+.invite-help summary { color: var(--accent-text); cursor: pointer; }
+.invite-help summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.invite-help p { margin: 8px 0; }
+.invite-help code { display: block; padding: 8px 10px; border-radius: 8px; background: var(--bg-input); color: var(--text-strong); overflow-wrap: anywhere; user-select: all; }
 .invite-limits { margin: 12px 0 0; }
 .invite-options { display: flex; gap: 12px; }
 .invite-options[hidden] { display: none; }
@@ -133,3 +147,12 @@
 .choose-agents label { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
 .choose-agents .avatar { margin: 0; }
 .shared-dialog .choose-agents input { flex: none; width: 18px; height: 18px; margin: 0; }
+
+/* Jobs and rules: whose they are, and what can't be shown. */
+#jobs-title, #rules-title { min-width: 0; overflow-wrap: anywhere; }
+#jobs-all { display: flex; align-items: center; gap: 4px; margin-left: auto; font-size: 12px; font-weight: 400; cursor: pointer; }
+#jobs-all[hidden] { display: none; }
+#jobs-all ~ .jobs-create-btn { margin-left: 0; }
+#jobs-all[hidden] ~ .jobs-create-btn { margin-left: auto; }
+.work-problem { margin: 0; padding: 10px 12px; color: var(--text); font-size: 13px; }
+.rule-by { display: block; margin-top: 2px; color: var(--text-dim); font-size: 12px; }

@@ -4,6 +4,8 @@ import logging
 import threading
 import time
 
+from wingsdesk.server.store import member_agent
+
 log = logging.getLogger(__name__)
 
 # Dissent mandate injected for review/critique roles
@@ -134,7 +136,7 @@ class SessionEngine:
         sender = msg.get("sender", "")
 
         # A guest must not pause the owner's session or take a participant's turn.
-        if msg.get("origin") == "guest":
+        if msg.get("origin") == "guest" or member_agent(msg):
             return
 
         # Ignore system-generated messages (banners, phase markers, etc.)

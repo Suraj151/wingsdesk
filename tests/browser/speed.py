@@ -1,0 +1,65 @@
+"""Work that must stay small in a long chat, on a throwaway server (live_harness). Counts, not times.
+
+Switching channels moves only the rows it shows, a message elsewhere changes one unread count, and the page's
+socket is not compressed. Run: ../../.tools/desktop-qt/bin/python speed.py"""
+from live_harness import LiveRoom
+
+IDS = "[...document.querySelectorAll('#messages .message')].filter(isActiveRow).map(e => +e.dataset.id)"
+SHOWN = "[...document.querySelectorAll('#messages > .message')].filter(e => e.offsetHeight).length"
+
+
+def check(name, ok, detail=""):
+    assert ok, f"{name}: {detail}"
+    print("ok:", name, flush=True)
+
+
+def main():
+    with LiveRoom() as room:
+        room.call("Page.addScriptToEvaluateOnNewDocument", source="""localStorage.setItem('help_seen', '1');
+            window.errors = []; addEventListener('error', e => errors.push(e.message));""")
+        room.open_page()
+        room.wait("!historyLoading", "history")
+        check("no compression between the page and its own computer", room.js("ws.extensions") == "")
+
+        # 3000 saved messages. #side has every tenth one, #rare three near the start.
+        room.js("""channelList = ['general', 'side', 'rare']; renderChannelTabs();
+            historyLoading = firstHistory = true; historyReceived = false;
+            handleServerEvent({type: 'history', messages: Array.from({length: 3000}, (_, i) => ({
+                id: 1000 + i, channel: i % 10 === 0 ? 'side' : i < 40 && i % 13 === 1 ? 'rare' : 'general', type: 'chat',
+                sender: 'test', time: '12:00', timestamp: 1700000000 + i * 3000, text: 'row ' + i}))});
+            handleServerEvent({type: 'history_complete'});""")
+        room.wait("!historyLoading && !!document.querySelector('#history-older')", "history drawn")
+        for channel in ("side", "general", "rare", "side", "general"):
+            room.js(f"switchChannel('{channel}')")
+            shown, moved = room.js(SHOWN), room.js("document.querySelector('#messages').childElementCount")
+            check(f"#{channel} shows its newest rows", shown == 3 if channel == "rare" else 150 <= shown <= 250, shown)
+            check(f"#{channel} leaves other channels' rows parked", moved < 900, moved)
+            ids = room.js(IDS)
+            check(f"#{channel} keeps every message in order", ids == sorted(ids) and len(ids) == {"side": 300, "rare": 3, "general": 2697}[channel], len(ids))
+
+        # Everything older can still be reached by scrolling up.
+        room.js("switchChannel('side')")
+        room.js("""{ const t = document.querySelector('#timeline'); t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100}));
+            window.first = document.querySelector('#message-2000'); t.scrollTo({top: 0, behavior: 'instant'}); }""")
+        room.wait(SHOWN + " === 300", "older messages of #side")
+        check("scrolling up brings the rest", True)
+        room.js("switchChannel('general'); scrollToMessage(1041)")
+        room.wait("(() => { const r = document.querySelector('#message-1041').getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; })()", "jump")
+        check("a jump to an old message shows it", True)
+
+        # Messages in other channels.
+        room.js("""soundEnabled = true; window.built = 0;
+            new MutationObserver(r => { built += r.filter(x => x.target.id === 'channel-tabs' || x.target.id === 'channel-sidebar-list').length; })
+                .observe(document.body, {childList: true, subtree: true});
+            for (let i = 0; i < 120; i++) handleServerEvent({type: 'message', data: {id: 9000 + i, channel: 'side', type: 'chat',
+                sender: 'test', time: '12:00', timestamp: 1800000000, text: 'news'}});""")
+        counts = room.js("[...document.querySelectorAll('[data-channel=side] > .channel-unread-dot, [data-channel=side] > .channel-sidebar-row-unread')].map(e => e.textContent + '|' + e.nextElementSibling.className)")
+        check("unread counts in both lists", counts == ["99+|channel-tab-actions", "99+|channel-sidebar-row-actions"], counts)
+        check("unread counts change without building the lists again", room.js("built") == 0, room.js("built"))
+        room.js("switchChannel('side')")
+        check("opening the channel clears its count", not room.js("document.querySelectorAll('.channel-unread-dot, .channel-sidebar-row-unread').length"))
+        check("no page errors", not room.js("errors"), room.js("errors"))
+
+
+if __name__ == "__main__":
+    main()

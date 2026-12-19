@@ -165,6 +165,14 @@ function publish(next) {
 window.addEventListener('message', e => {
     if (parent === window || e.source !== parent) return;
     if (!['http://127.0.0.1:8300','http://localhost:8300','http://127.0.0.1:8311'].includes(e.origin)) return;
+    if (e.data?.type === 'appearance') {
+        const {theme, accent} = e.data;
+        if (['default','midnight','dimmed','solarized','nord','light'].includes(theme))
+            document.documentElement.dataset.theme = theme;
+        if (['violet','blue','teal','orange','green','pink'].includes(accent))
+            document.documentElement.dataset.accent = accent;
+        return;
+    }
     // The Approvals window just opened: show current requests now, not on the next tick.
     if (e.data?.type === 'refresh') {
         ready();

@@ -1,31 +1,316 @@
-"""Match Qt menus and the Linux window frame to the room's computed CSS colors."""
+"""One look for everything Qt draws: the colours of the theme chosen on the page.
+
+Look            the colours of the whole app, also before a page is open
+Dressed         what every window of its own has: those colours and, on Linux, a title bar in them
+├─ Dialog       base of every dialog
+├─ MessageBox   short questions and notices
+└─ FileDialog   choosing files and folders
+Theme           reads the page's colours, hands them to Look, and draws the main window's frame on Linux
+
+A new window starts from Dialog or MessageBox, never from the Qt class, and sets no colours itself.
+tests/test_desktop_theme.py checks both.
+"""
+import json
+from pathlib import Path
 import re
+import sys
 
 from qtpy import QtCore, QtGui, QtWidgets
 
 Qt = QtCore.Qt
+KEYS = ('header', 'bg', 'field', 'text', 'border', 'accent', 'strong', 'on_accent', 'line', 'danger')
+CSS_NAMES = ('bg-header', 'bg', 'bg-input', 'text', 'border', 'accent', 'text-strong', 'text-on-accent',
+             'border-strong', 'error-color')
+DARK = '#14141f|#0f0f17|#1a1a2e|#b8b8c8|#2a2a3e|#7c3aed|#f0f0f5|#ffffff|#3a3a55|#f87171'
+# Painted on a canvas, so mixed, named and half transparent colours all arrive as plain red, green and blue.
 READ_COLORS = """(() => {
     if (!document.body) return '';
-    const css = getComputedStyle(document.body);
-    return ['bg-header','bg','bg-input','text','border','accent'].map(key =>
-        css.getPropertyValue('--' + key).trim()).join('|');
-})()"""
+    const css = getComputedStyle(document.body), probe = document.createElement('i');
+    const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+    const paint = name => { probe.style.color = 'var(--' + name + ')'; c.fillStyle = getComputedStyle(probe).color; c.fillRect(0, 0, 1, 1); };
+    document.body.append(probe);
+    const all = NAMES.map(name => {
+        if (!css.getPropertyValue('--' + name).trim()) return '';
+        c.clearRect(0, 0, 1, 1); paint('bg-header'); paint(name);
+        return '#' + [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
+    });
+    probe.remove();
+    return all.join('|');
+})()""".replace('NAMES', json.dumps(CSS_NAMES))
 
 
 def colors(value):
-    if not isinstance(value, str) or len(value) > 160:
+    """The ten colours, or None. They go into style sheets, so nothing but #rrggbb gets through."""
+    if not isinstance(value, str) or len(value) > 100:
         return None
     result = value.split('|')
-    if len(result) != 6:
+    if len(result) != len(KEYS) or not all(re.fullmatch('#[a-f0-9]{6}', c) for c in result):
         return None
-    for i, color in enumerate(result):
-        if re.fullmatch('#[a-fA-F0-9]{6}', color):
-            continue
-        rgb = re.fullmatch(r'rgb\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\)', color)
-        if not rgb or max(map(int, rgb.groups())) > 255:
-            return None
-        result[i] = '#' + bytes(map(int, rgb.groups())).hex()
     return result
+
+
+def contrast(a, b):
+    """WCAG contrast of two #rrggbb colours: 4.5 for text, 3 for the edge of a control."""
+    def light(color):
+        parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in parts)
+        return .2126 * r + .7152 * g + .0722 * b
+    high, low = sorted((light(a), light(b)), reverse=True)
+    return (high + .05) / (low + .05)
+
+
+def mix(a, b, share):
+    return '#' + ''.join(f'{round(int(a[i:i + 2], 16) * (1 - share) + int(b[i:i + 2], 16) * share):02x}' for i in (1, 3, 5))
+
+
+def readable(color, behind, towards, least):
+    """`color`, moved towards `towards` only as far as it must to be seen on `behind`."""
+    for step in range(11):
+        tried = mix(color, towards, step / 10)
+        if contrast(tried, behind) >= least:
+            return tried
+    return towards
+
+
+def style_sheet(c):
+    c = dict(zip(KEYS, c))
+    strong = c['strong']
+    c.update(edge=readable(c['line'], c['header'], strong, 3), focus=readable(c['accent'], c['header'], strong, 3),
+             hover=mix(c['header'], c['accent'], .25), off=readable(c['text'], c['field'], strong, 4.5),
+             faded=mix(c['text'], c['header'], .45), warn=readable('#fbbf24', c['header'], strong, 4.5), danger=readable(c['danger'], c['header'], strong, 4.5))
+    return """
+QDialog, QDialog QScrollArea, QDialog QScrollArea > QWidget > QWidget, QDialog QStackedWidget { background:%(header)s; color:%(text)s; }
+QDialog { border:1px solid %(edge)s; }
+QDialog QLabel, QDialog QCheckBox, QDialog QRadioButton { color:%(text)s; background:transparent; }
+QDialog QGroupBox { color:%(strong)s; border:1px solid %(border)s; border-radius:8px; margin-top:22px; padding:8px; font-weight:600; }
+QDialog QGroupBox::title { subcontrol-origin:margin; subcontrol-position:top left; padding:0 2px 4px; }
+QDialog QPushButton, QDialog QToolButton, QDialog QComboBox { color:%(strong)s; background:%(field)s; border:1px solid %(edge)s; border-radius:6px; padding:6px 14px; }
+QDialog QPushButton:hover, QDialog QToolButton:hover, QDialog QComboBox:hover { background:%(hover)s; }
+QDialog QPushButton:default { color:%(on_accent)s; background:%(accent)s; border-color:%(accent)s; }
+QDialog QPushButton:focus, QDialog QToolButton:focus, QDialog QComboBox:focus, QDialog QCheckBox:focus, QDialog QRadioButton:focus { border:2px solid %(focus)s; }
+QDialog QPushButton:default:focus { border-color:%(strong)s; }
+QDialog QPushButton:disabled, QDialog QToolButton:disabled, QDialog QComboBox:disabled, QDialog QCheckBox:disabled { color:%(faded)s; background:%(header)s; border-color:%(border)s; }
+QDialog QLineEdit, QDialog QPlainTextEdit, QDialog QTextEdit, QDialog QSpinBox, QDialog QAbstractItemView {
+    color:%(strong)s; background:%(field)s; border:1px solid %(edge)s; border-radius:6px; padding:6px;
+    selection-background-color:%(accent)s; selection-color:%(on_accent)s; placeholder-text-color:%(off)s; }
+QDialog QLineEdit:focus, QDialog QPlainTextEdit:focus, QDialog QTextEdit:focus, QDialog QAbstractItemView:focus { border-color:%(focus)s; }
+QDialog QAbstractItemView::item { padding:6px; border-radius:4px; }
+QDialog QAbstractItemView::item:hover { background:%(hover)s; }
+QDialog QAbstractItemView::item:selected { background:%(accent)s; color:%(on_accent)s; }
+QDialog QHeaderView::section { color:%(text)s; background:%(header)s; border:0; border-bottom:1px solid %(border)s; padding:5px; }
+QDialog QProgressBar { color:%(strong)s; background:%(field)s; border:1px solid %(edge)s; border-radius:6px; text-align:center; }
+QDialog QProgressBar::chunk { background:%(accent)s; border-radius:5px; }
+QDialog QLabel#heading { color:%(strong)s; font-size:20px; font-weight:600; }
+QDialog QLabel#clock { color:%(warn)s; font-weight:600; }
+QDialog QPushButton#allow { color:%(on_accent)s; background:%(accent)s; border-color:%(accent)s; }
+QDialog QPushButton#deny { color:%(danger)s; border-color:%(danger)s; }
+QDialogButtonBox { dialogbuttonbox-buttons-have-icons:0; }
+QMenuBar, QMenuBar QToolButton, QWidget#windowButtons, QWidget#windowButtons QToolButton { background:%(header)s; color:%(text)s; border:0; }
+QMenuBar::item { padding:7px 10px; background:transparent; }
+QMenuBar::item:selected, QMenuBar QToolButton:hover, QWidget#windowButtons QToolButton:hover, QWidget#windowButtons QToolButton:focus { background:%(hover)s; color:%(strong)s; }
+QWidget#windowButtons QToolButton#closeWindow:hover { background:#bc3246; color:#ffffff; }
+QMenu { background:%(header)s; color:%(strong)s; border:1px solid %(edge)s; padding:5px; }
+QMenu::item { padding:7px 26px; border-radius:4px; background:transparent; }
+QMenu::item:selected { background:%(hover)s; color:%(strong)s; }
+QMenu::item:disabled { color:%(faded)s; }
+QMenu::separator { background:%(border)s; height:1px; margin:4px; }
+QToolTip { color:%(strong)s; background:%(field)s; border:1px solid %(edge)s; padding:4px; }
+QDialog QScrollBar { background:transparent; border:0; width:10px; height:10px; }
+QDialog QScrollBar::handle { background:%(edge)s; border-radius:4px; min-width:24px; min-height:24px; margin:1px; }
+QDialog QScrollBar::add-line, QDialog QScrollBar::sub-line, QDialog QScrollBar::add-page, QDialog QScrollBar::sub-page { background:none; border:0; width:0; height:0; }
+QWidget#dialogBar { background:%(header)s; border-bottom:1px solid %(border)s; }
+QWidget#dialogBar QLabel { color:%(strong)s; font-weight:600; }
+QWidget#dialogBar QToolButton { color:%(text)s; background:transparent; border:0; border-radius:0; padding:0; font-size:17px; }
+QWidget#dialogBar QToolButton:hover { background:#bc3246; color:#ffffff; }
+""" % c
+
+
+def qt_palette(base, c):
+    """For what a style sheet can't reach: widgets that paint themselves, links, selected text."""
+    c = dict(zip(KEYS, c))
+    palette, role = QtGui.QPalette(base), QtGui.QPalette.ColorRole
+    for key, name in ((role.Window, 'header'), (role.WindowText, 'text'), (role.Text, 'strong'), (role.Base, 'field'),
+                      (role.AlternateBase, 'header'), (role.Button, 'field'), (role.ButtonText, 'strong'),
+                      (role.Highlight, 'accent'), (role.HighlightedText, 'on_accent'), (role.ToolTipBase, 'field'),
+                      (role.ToolTipText, 'strong'), (role.PlaceholderText, 'text')):
+        palette.setColor(key, QtGui.QColor(c[name]))
+    palette.setColor(role.Link, QtGui.QColor(readable(c['accent'], c['header'], c['strong'], 4.5)))
+    for key in (role.ButtonText, role.Text, role.WindowText):
+        palette.setColor(QtGui.QPalette.ColorGroup.Disabled, key, QtGui.QColor(mix(c['text'], c['header'], .45)))
+    return palette
+
+
+class DialogBar(QtWidgets.QWidget):
+    """The title bar of a dialog on Linux, where the system's own would keep the system's colours."""
+    HEIGHT = 36
+
+    def __init__(self, dialog):
+        super().__init__(dialog)
+        self.setObjectName('dialogBar')
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(14, 0, 0, 0)
+        row.setSpacing(0)
+        title = QtWidgets.QLabel(dialog.windowTitle())
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        dialog.windowTitleChanged.connect(title.setText)
+        close = QtWidgets.QToolButton()
+        close.setText('×')
+        close.setToolTip('Close')
+        close.setAccessibleName('Close')
+        close.setFixedSize(44, self.HEIGHT - 1)
+        close.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Escape closes; Tab starts at the dialog's own controls
+        close.clicked.connect(dialog.close)
+        row.addWidget(title, 1)
+        row.addWidget(close)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.window().windowHandle().startSystemMove()
+
+
+class Look(QtCore.QObject):
+    """The app's colours. One per QApplication; `Look.of(app)` gets it."""
+
+    def __init__(self, app, saved=None):
+        super().__init__(app)
+        self.app, self.saved = app, saved or Path.home() / '.local/state/agentchattr/theme'
+        self.before = app.styleSheet()
+        self.current = None
+        # The system's file chooser and its colours can't be changed, so the app shows Qt's own.
+        if sys.platform.startswith('linux'):
+            app.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
+        try:
+            last = self.saved.read_text('ascii')[:200].strip()
+        except (OSError, UnicodeError):
+            last = ''
+        self.use(colors(last) or colors(DARK))
+
+    @staticmethod
+    def of(app):
+        look = getattr(app, '_wingsdesk_look', None)
+        if look is None:
+            look = app._wingsdesk_look = Look(app)
+        return look
+
+    def use(self, c):
+        if not c or c == self.current:
+            return
+        self.current = c
+        self.app.setStyleSheet(self.before + style_sheet(c))
+        for widget in self.app.topLevelWidgets():
+            if isinstance(widget, QtWidgets.QDialog):
+                widget.setPalette(qt_palette(widget.palette(), c))
+
+    def save(self):
+        """So the next start, and windows of other processes, have the colours before any page is open."""
+        try:
+            self.saved.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.saved.write_text('|'.join(self.current), 'ascii')
+        except OSError:
+            pass
+
+
+class Dressed:
+    """Mixed into a Qt dialog class: dressed just before it is first shown."""
+    title_bar = None
+
+    def event(self, event):
+        if event.type() == QtCore.QEvent.Type.Polish:
+            self.dress()
+        elif event.type() == QtCore.QEvent.Type.Resize and self.title_bar:
+            self.title_bar.setGeometry(1, 1, self.width() - 2, DialogBar.HEIGHT)
+        return super().event(event)
+
+    def dress(self):
+        self.setPalette(qt_palette(self.palette(), Look.of(QtWidgets.QApplication.instance()).current))
+        if not sys.platform.startswith('linux') or self.title_bar:
+            return
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        # Beside the layout, not in it: a message box builds its layout again and again.
+        self.title_bar = DialogBar(self)
+        self.setContentsMargins(1, DialogBar.HEIGHT + 1, 1, 1)
+        self.title_bar.show()
+
+
+class Dialog(Dressed, QtWidgets.QDialog):
+    def dress(self):
+        super().dress()
+        self.setSizeGripEnabled(True)
+
+
+class MessageBox(Dressed, QtWidgets.QMessageBox):
+    """Also has Qt's one-line calls: information, warning, critical, question."""
+
+    def dress(self):
+        super().dress()
+        # The system's icons have their own colours and style.
+        sign = {self.Icon.Question: '?', self.Icon.Information: 'i', self.Icon.Warning: '!', self.Icon.Critical: '!'}.get(self.icon())
+        if not sign:
+            return
+        c = dict(zip(KEYS, Look.of(QtWidgets.QApplication.instance()).current))
+        color = c['accent'] if sign in '?i' else '#b45309' if self.icon() == self.Icon.Warning else '#c62828'
+        scale = self.devicePixelRatioF()
+        picture = QtGui.QPixmap(round(40 * scale), round(40 * scale))
+        picture.setDevicePixelRatio(scale)
+        picture.fill(Qt.GlobalColor.transparent)
+        paint = QtGui.QPainter(picture)
+        paint.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        paint.setPen(Qt.PenStyle.NoPen)
+        paint.setBrush(QtGui.QColor(color))
+        paint.drawEllipse(2, 2, 36, 36)
+        font = QtGui.QFont(self.font())
+        font.setPixelSize(23)
+        font.setBold(True)
+        paint.setFont(font)
+        paint.setPen(QtGui.QColor(c['on_accent'] if sign in '?i' else '#ffffff'))
+        paint.drawText(QtCore.QRect(0, 0, 40, 40), Qt.AlignmentFlag.AlignCenter, sign)
+        paint.end()
+        self.setIconPixmap(picture)
+
+    @classmethod
+    def _ask(cls, icon, parent, title, text, buttons, default):
+        if default and not buttons & default:  # Qt's older way to ask, which the window library uses: two single buttons
+            buttons, default = buttons | default, buttons
+        box = cls(icon, title, text, buttons, parent)
+        if default:
+            box.setDefaultButton(default)
+        return QtWidgets.QMessageBox.StandardButton(box.exec())
+
+    @classmethod
+    def information(cls, parent, title, text, buttons=QtWidgets.QMessageBox.StandardButton.Ok, default=None):
+        return cls._ask(cls.Icon.Information, parent, title, text, buttons, default)
+
+    @classmethod
+    def warning(cls, parent, title, text, buttons=QtWidgets.QMessageBox.StandardButton.Ok, default=None):
+        return cls._ask(cls.Icon.Warning, parent, title, text, buttons, default)
+
+    @classmethod
+    def critical(cls, parent, title, text, buttons=QtWidgets.QMessageBox.StandardButton.Ok, default=None):
+        return cls._ask(cls.Icon.Critical, parent, title, text, buttons, default)
+
+    @classmethod
+    def question(cls, parent, title, text, buttons=QtWidgets.QMessageBox.StandardButton.Yes
+                 | QtWidgets.QMessageBox.StandardButton.No, default=None):
+        return cls._ask(cls.Icon.Question, parent, title, text, buttons, default)
+
+
+class FileDialog(Dressed, QtWidgets.QFileDialog):
+    @classmethod
+    def getExistingDirectory(cls, parent=None, title='', folder=''):
+        box = cls(parent, title, folder)
+        box.setFileMode(cls.FileMode.Directory)
+        box.setOption(cls.Option.ShowDirsOnly)
+        return box.selectedFiles()[0] if box.exec() else ''
+
+    @classmethod
+    def getSaveFileName(cls, parent=None, title='', path=''):
+        box = cls(parent, title, str(Path(path).parent) if path else '')
+        box.setAcceptMode(cls.AcceptMode.AcceptSave)
+        if path:
+            box.selectFile(Path(path).name)
+        return (box.selectedFiles()[0], '') if box.exec() else ('', '')
 
 
 class Theme(QtCore.QObject):
@@ -35,15 +320,20 @@ class Theme(QtCore.QObject):
         super().__init__(window)
         self.window, self.dialog = window, dialog
         self.bar = window.menuBar()
-        self.current = None
+        self.look = Look.of(QtWidgets.QApplication.instance())
         window.installEventFilter(self)
         self.page = window.webview.page()
         self.changed.connect(self.read)
         self.page.loadFinished.connect(self.read)
         if window.windowFlags() & Qt.WindowType.FramelessWindowHint:
             self.install_frame()
-        self.apply('#14141f|#0f0f17|#1a1a2e|#b8b8c8|#2a2a3e|#7c3aed')
+        # Only this window: an app-wide palette would change what "Follow system" means for the page.
+        window.setPalette(qt_palette(window.palette(), self.current))
         self.read()
+
+    @property
+    def current(self):
+        return self.look.current
 
     @QtCore.Slot()
     def read(self):
@@ -51,62 +341,28 @@ class Theme(QtCore.QObject):
 
     def apply(self, value):
         c = colors(value)
-        if not c or c == self.current:
-            return
-        self.current = c
-        header, bg, field, text, border, accent = c
-        hover = 'rgba(' + ','.join(str(v) for v in bytes.fromhex(accent[1:])) + ',50)'
-        self.bar.setStyleSheet(f"""
-            QMenuBar, QMenuBar QLabel, QMenuBar QToolButton {{ background:{header}; color:{text}; border:0; }}
-            QMenuBar::item {{ padding:7px 10px; background:transparent; }}
-            QMenuBar::item:selected, QMenu::item:selected, QMenuBar QToolButton:hover,
-            QMenuBar QToolButton:focus {{ background:{hover}; color:{text}; }}
-            QMenuBar QToolButton#closeWindow:hover {{ background:#bc3246; color:white; }}
-            QMenu {{ background:{header}; color:{text}; border:1px solid {border}; padding:5px; }}
-            QMenu::item {{ padding:7px 26px; }}
-            QMenu::item:disabled {{ color:palette(mid); }}
-            QMenu::separator {{ background:{border}; height:1px; margin:4px; }}
-        """)
-        self.dialog.setStyleSheet(f"""
-            QDialog, QListWidget {{ background:{bg}; color:{text}; border:0; }}
-            QLabel {{ color:{text}; }}
-            QLineEdit {{ color:{text}; background:{field}; padding:9px; border:1px solid {accent}; border-radius:6px; }}
-            QListWidget::item {{ padding:8px; border-radius:4px; }}
-            QListWidget::item:selected {{ background:{hover}; color:{text}; }}
-        """)
-        # Apply to this window's child dialogs without changing the system
-        # palette that drives the web view's Follow system preference.
-        palette = self.window.palette()
-        role = QtGui.QPalette.ColorRole
-        for key, color in ((role.Window, header), (role.WindowText, text), (role.Text, text),
-                           (role.Base, bg), (role.AlternateBase, header), (role.Button, field),
-                           (role.ButtonText, text), (role.Highlight, accent), (role.ToolTipBase, field),
-                           (role.ToolTipText, text), (role.PlaceholderText, text)):
-            palette.setColor(key, QtGui.QColor(color))
-        palette.setColor(role.HighlightedText, QtGui.QColor(
-            '#101018' if QtGui.QColor(accent).lightness() > 155 else '#ffffff'))
-        for key in (role.ButtonText, role.Text, role.WindowText):
-            faded = QtGui.QColor(text)
-            faded.setAlpha(130)
-            palette.setColor(QtGui.QPalette.ColorGroup.Disabled, key, faded)
-        self.window.setPalette(palette)
-        for popup in self.window.findChildren(QtWidgets.QDialog):
-            popup.setAttribute(Qt.WidgetAttribute.WA_WindowPropagation)
+        if c and c != self.current:
+            self.look.use(c)
+            self.look.save()
+            self.window.setPalette(qt_palette(self.window.palette(), c))
 
     def install_frame(self):
-        self.caption = QtWidgets.QLabel(self.window.windowTitle(), self.bar)
-        self.caption.setTextFormat(Qt.TextFormat.PlainText)
-        self.caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.window.windowTitleChanged.connect(self.caption.setText)
-        controls = QtWidgets.QWidget(self.bar)
+        """Menus and window buttons lie on the page's own top bar, so one bar holds both. They stay
+        native: they work before the page is there and when it fails. The page leaves room for them."""
+        self.bar.setParent(None)  # leaves the window's layout, which keeps no row for it
+        self.bar.setParent(self.window)
+        self.controls = controls = QtWidgets.QWidget(self.window)
+        controls.setObjectName('windowButtons')
+        controls.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QtWidgets.QHBoxLayout(controls)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         for title, symbol, action in [('Minimize', '−', self.window.showMinimized),
                                       ('Maximize', '□', self.toggle), ('Close', '×', self.window.close)]:
             button = QtWidgets.QToolButton(controls)
-            button.setFixedSize(40, 32)
+            button.setFixedWidth(40)
+            button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Expanding)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             button.setText(symbol)
             button.setAccessibleName(title)
             button.setToolTip(title)
@@ -116,10 +372,13 @@ class Theme(QtCore.QObject):
                 self.max_button = button
             if title == 'Close':
                 button.setObjectName('closeWindow')
-        self.bar.setMinimumHeight(34)
-        self.bar.setCornerWidget(controls)
+        self.bar.show()
         controls.show()
-        self.caption.show()
+        self.web = self.window.webview
+        self.script = None
+        self.window.windowTitleChanged.connect(self.tell_page)
+        self.page.zoomFactorChanged.connect(self.layout_frame) if hasattr(self.page, 'zoomFactorChanged') else None
+        self.page.loadFinished.connect(self.tell_page)
         self.grips = {}
         edge, cursor = Qt.Edge, Qt.CursorShape
         for side, shape in (
@@ -135,6 +394,8 @@ class Theme(QtCore.QObject):
             self.grips[grip] = side
             grip.installEventFilter(self)
         self.bar.installEventFilter(self)
+        self.web.installEventFilter(self)
+        self.watch_page()
         self.state()
         self.layout_frame()
 
@@ -143,6 +404,9 @@ class Theme(QtCore.QObject):
             self.window.showNormal()
         else:
             self.window.showMaximized()
+
+    def move(self):
+        return self.window.windowHandle().startSystemMove()
 
     def state(self):
         full = self.window.isMaximized() or self.window.isFullScreen()
@@ -155,9 +419,31 @@ class Theme(QtCore.QObject):
 
         self.layout_frame()
 
+    bar_size = None
+    BAR, LOGO = 44, 44  # CSS pixels: the height of the page's top bar, and where the logo ends
+
     def layout_frame(self):
-        space = max(self.bar.sizeHint().width() - 120, 125)
-        self.caption.setGeometry(self.bar.rect().adjusted(space, 0, -space, 0))
+        zoom = self.web.zoomFactor()
+        height, start = round(self.BAR * zoom), round(self.LOGO * zoom)
+        left, top = self.margin, self.margin
+        menus, buttons = self.bar.sizeHint().width(), self.controls.sizeHint().width()
+        # The page needs 300px for its own buttons. Without that much room the menus fold into one button.
+        if self.window.width() < start + menus + buttons + 300 * zoom:
+            menus = 34
+        more = self.bar.findChild(QtWidgets.QToolButton, 'qt_menubar_ext_button')
+        if more and more.text() != '☰':
+            more.setIcon(QtGui.QIcon())
+            more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            more.setText('☰')
+            more.setAccessibleName('Menu')
+        inner = self.bar.sizeHint().height()
+        self.bar_size = QtCore.QSize(menus, inner)
+        self.bar.setGeometry(left + start, top + (height - inner) // 2, menus, inner)
+        self.controls.setGeometry(self.window.width() - self.margin - buttons, top, buttons, height)
+        self.bar.raise_()
+        self.controls.raise_()
+        self.room = (round(menus / zoom), round(buttons / zoom))
+        self.tell_page()
         w, h = self.window.width(), self.window.height()
         e = Qt.Edge
         for grip, side in self.grips.items():
@@ -170,23 +456,79 @@ class Theme(QtCore.QObject):
             grip.setVisible(bool(self.margin))
             grip.raise_()
 
+    def tell_page(self, *_):
+        """The room to leave for the menus and buttons, now and on every later load."""
+        title = self.window.windowTitle()
+        name = '' if title == 'WingsDesk' else title
+        code = ("(() => { const e = document.documentElement; if (!e || !/^http/.test(location.protocol)) return;"
+                "e.classList.add('window-bar'); e.style.setProperty('--menus-width', '%dpx');"
+                "e.style.setProperty('--buttons-width', '%dpx'); e.style.setProperty('--window-name', %s); })()"
+                % (*self.room, json.dumps(json.dumps(name))))
+        if code == getattr(self, 'told', None) and self.script:
+            self.page.runJavaScript(code, 0)
+            return
+        self.told = code
+        scripts = self.page.scripts()
+        if self.script:
+            scripts.remove(self.script)
+        from qtpy.QtWebEngineCore import QWebEngineScript
+        self.script = QWebEngineScript()
+        self.script.setName('window-bar')
+        self.script.setSourceCode(code)
+        self.script.setInjectionPoint(self.script.InjectionPoint.DocumentCreation)
+        self.script.setWorldId(self.script.ScriptWorldId.ApplicationWorld)
+        self.script.setRunsOnSubFrames(False)
+        scripts.insert(self.script)
+        self.page.runJavaScript(code, 0)
+
+    def watch_page(self):
+        """Mouse presses go to a child that the web view makes, and may make again."""
+        target = self.web.focusProxy()
+        if target and target is not getattr(self, 'target', None):
+            self.target = target
+            target.installEventFilter(self)
+
+    def page_press(self, event, double):
+        """An empty part of the page's top bar moves the window, like a title bar. Only the page knows what is empty."""
+        zoom, spot = self.web.zoomFactor(), event.position()
+        if spot.y() >= self.BAR * zoom:
+            return
+        ask = ("(() => { const e = document.elementFromPoint(%f, %f); return !!e && !document.querySelector('dialog[open]')"
+               " && !!e.closest('#app > header') && !e.closest('button, a, input, [tabindex]'); })()"
+               % (spot.x() / zoom, spot.y() / zoom))
+
+        def answer(empty):
+            if empty is not True:
+                return
+            if double:
+                self.toggle()
+            elif QtWidgets.QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+                self.move()
+        self.page.runJavaScript(ask, 0, answer)
+
     def eventFilter(self, obj, event):
         kind = event.type()
         E = QtCore.QEvent.Type
-        if kind == E.ChildPolished and isinstance(event.child(), QtWidgets.QDialog):
-            event.child().setAttribute(Qt.WidgetAttribute.WA_WindowPropagation)
         if not hasattr(self, "grips"):
             return False
-        if kind == E.Resize and obj in (self.window, self.bar):
+        if obj is self.web and kind in (E.ChildAdded, E.ChildPolished):
+            QtCore.QTimer.singleShot(0, self.watch_page)
+        elif kind == E.Resize and obj is self.window:
             self.layout_frame()
+        elif kind == E.Resize and obj is self.bar and event.size() != self.bar_size:
+            # Qt stretches a menu bar over the whole window after a style change. It would cover the page's buttons.
+            QtCore.QTimer.singleShot(0, self.layout_frame)
         elif obj is self.window and kind == E.WindowStateChange:
             self.state()
         elif kind in (E.MouseButtonPress, E.MouseButtonDblClick) and event.button() == Qt.MouseButton.LeftButton:
+            if obj is getattr(self, 'target', None):
+                self.page_press(event, kind == E.MouseButtonDblClick)
+                return False
             if obj in self.grips:
                 return self.window.windowHandle().startSystemResize(self.grips[obj])
             if obj is self.bar and not self.bar.actionAt(event.position().toPoint()):
                 if kind == E.MouseButtonDblClick:
                     self.toggle()
                     return True
-                return self.window.windowHandle().startSystemMove()
+                return self.move()
         return False

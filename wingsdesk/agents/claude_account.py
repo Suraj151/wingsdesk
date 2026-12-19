@@ -130,7 +130,8 @@ def copy_once(target, initial, trusted):
 
 def confirm(parent, name, choice):
     from qtpy import QtCore, QtWidgets
-    box = QtWidgets.QMessageBox(parent)
+    from wingsdesk.desktop.theme import MessageBox
+    box = MessageBox(parent)
     box.setWindowTitle("Claude account changed")
     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     box.setText(f"Copy @{name}’s conversation to the signed-in account?")

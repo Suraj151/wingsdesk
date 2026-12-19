@@ -602,7 +602,7 @@ class Server(Case):
                                    base_url="http://127.0.0.1:8300", headers={"x-session-token": "page"})
         self.addAsyncCleanup(remote.aclose)
         calls = [(m, r.path) for r in self.shared.routes.routes for m in r.methods]
-        self.assertEqual(len(calls), 16)
+        self.assertEqual(len(calls), 17)
         for method, path in calls:
             for client, headers in ((self.client, {"x-session-token": "no"}), (self.client, {"origin": "http://evil.example"}),
                                     (remote, {})):
@@ -641,7 +641,7 @@ class Names(unittest.TestCase):
         tree = ast.parse((ROOT / "wingsdesk/sharing/guest.py").read_text("utf-8"))
         found = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         found |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials"})
+        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network"})
 
 
 if __name__ == "__main__":

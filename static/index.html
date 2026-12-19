@@ -4,21 +4,21 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=267">
+    <link rel="stylesheet" href="/static/style.css?v=269">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=227">
+    <link rel="stylesheet" href="/static/jobs.css?v=229">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
-    <link rel="stylesheet" href="/static/overview.css?v=19">
-    <link rel="stylesheet" href="/static/desktop.css?v=9">
+    <link rel="stylesheet" href="/static/overview.css?v=21">
+    <link rel="stylesheet" href="/static/desktop.css?v=11">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=1">
     <link rel="stylesheet" href="/static/activity.css?v=3">
     <link rel="stylesheet" href="/static/help.css?v=2">
     <link rel="stylesheet" href="/static/recipients.css?v=1">
     <script src="/static/desktop.js?v=5"></script>
-    <link rel="stylesheet" href="/static/changes.css?v=3">
-    <link rel="stylesheet" href="/static/shared.css?v=1">
-    <link rel="stylesheet" href="/static/search.css?v=2">
+    <link rel="stylesheet" href="/static/changes.css?v=5">
+    <link rel="stylesheet" href="/static/shared.css?v=3">
+    <link rel="stylesheet" href="/static/search.css?v=4">
 </head>
 <body>
     <div id="app">
@@ -33,34 +33,8 @@
                 <span class="subtitle" id="room-subtitle"></span>
             </div>
             <div class="header-right">
-                <div id="agent-status"></div>
                 <button type="button" id="approvals-toggle" aria-haspopup="dialog" aria-controls="approvals-dialog" title="Agent permission requests">Approvals</button>
                 <button type="button" id="overview-toggle" aria-haspopup="dialog" aria-controls="agent-overview">Agents</button>
-                <button class="settings-btn" id="jobs-toggle" onclick="toggleJobsPanel()" title="Jobs">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                        <rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
-                        <path d="M6 5h4M6 8h4M6 11h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    </svg>
-                    <span class="jobs-badge hidden" id="jobs-badge">0</span>
-                </button>
-                <button class="settings-btn" id="changes-toggle" onclick="Changes.toggle()" title="Changes: agents' working folder edits" aria-controls="changes-panel">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                        <path d="M5 2v8M5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11 5.5c0 4-6 3-6 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    </svg>
-                </button>
-                <button class="settings-btn" id="rules-toggle" onclick="toggleRulesPanel()" title="Rules">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                        <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.2"/>
-                        <path d="M5 8L7 10L11 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-                    </svg>
-                    <span class="rules-badge hidden" id="rules-badge">0</span>
-                </button>
-                <button class="settings-btn" id="pins-toggle" onclick="togglePinsPanel()" title="Pinned messages">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                        <path d="M6 2.5h4l.5 4.5H9.5L8 14L6.5 7H5.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-                        <line x1="4.5" y1="7" x2="11.5" y2="7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    </svg>
-                </button>
                 <button class="settings-btn" id="settings-toggle" onclick="toggleSettings()" title="Settings">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                         <path d="M6.5 1L7.1 3.1C7.4 3.2 7.7 3.4 8 3.6L10 2.8L11.5 5.4L9.8 6.7C9.8 7 9.8 7.3 9.8 7.6L11.5 8.9L10 11.5L8 10.7C7.7 10.9 7.4 11 7.1 11.2L6.5 13.3H3.5L2.9 11.2C2.6 11 2.3 10.9 2 10.7L0 11.5L-1.5 8.9L0.2 7.6C0.2 7.3 0.2 7 0.2 6.7L-1.5 5.4L0 2.8L2 3.6C2.3 3.4 2.6 3.2 2.9 3.1L3.5 1H6.5Z" transform="translate(3 1)" stroke="currentColor" stroke-width="1.2" fill="none"/>
@@ -200,6 +174,34 @@
             <span id="channel-head-name"></span>
             <span id="channel-head-icon" hidden></span>
             <span id="channel-head-by"></span>
+            <div id="agent-status"></div>
+            <div id="channel-tools">
+                <button class="settings-btn" id="jobs-toggle" onclick="toggleJobsPanel()" title="Jobs">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
+                        <path d="M6 5h4M6 8h4M6 11h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    </svg>
+                    <span class="jobs-badge hidden" id="jobs-badge">0</span>
+                </button>
+                <button class="settings-btn" id="changes-toggle" onclick="Changes.toggle()" title="Changes: agents' working folder edits" aria-controls="changes-panel">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path d="M5 2v8M5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11 5.5c0 4-6 3-6 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    </svg>
+                </button>
+                <button class="settings-btn" id="rules-toggle" onclick="toggleRulesPanel()" title="Rules">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.2"/>
+                        <path d="M5 8L7 10L11 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                    </svg>
+                    <span class="rules-badge hidden" id="rules-badge">0</span>
+                </button>
+                <button class="settings-btn" id="pins-toggle" onclick="togglePinsPanel()" title="Pinned messages">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path d="M6 2.5h4l.5 4.5H9.5L8 14L6.5 7H5.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+                        <line x1="4.5" y1="7" x2="11.5" y2="7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
             <button type="button" id="members-btn" aria-haspopup="dialog" title="Members"><span id="members-faces" aria-hidden="true"></span><span id="members-count"></span></button>
             <button type="button" id="invite-btn" aria-haspopup="dialog" hidden>Invite</button>
         </div>
@@ -228,10 +230,12 @@
                 <div class="jobs-grip" id="jobs-grip"></div>
                 <div id="jobs-list-view">
                     <div class="jobs-header">
-                        <span>Jobs</span>
+                        <span id="jobs-title">Jobs</span>
+                        <label id="jobs-all"><input type="checkbox" onchange="setAllJobs(this.checked)"> All my channels</label>
                         <button class="jobs-create-btn" onclick="showCreateJob()" title="Create Job">+</button>
                     </div>
                     <div id="jobs-guide">Use the buttons or drag a job onto a section heading. Drag within a section to reorder.</div>
+                    <p class="work-problem" role="status" hidden></p>
                     <div id="jobs-list"></div>
                 </div>
                 <div id="jobs-conversation-view" class="hidden">
@@ -276,13 +280,14 @@
             <aside id="rules-panel" class="hidden">
                 <div class="rules-grip" id="rules-grip"></div>
                 <div class="rules-header">
-                    <span>Rules</span>
+                    <span id="rules-title">Rules</span>
                     <span class="rules-counter" id="rules-counter"></span>
                     <button class="rules-remind-btn" disabled aria-describedby="rules-guide" onclick="remindAgents()">Remind agents</button>
                     <button class="jobs-create-btn" onclick="showCreateRule()" title="Add Rule">+</button>
                 </div>
                 <div id="rules-guide" role="status"></div>
-                <div id="rules-list"></div>
+                <p class="work-problem" role="status" hidden></p>
+                    <div id="rules-list"></div>
             </aside>
         </div>
 
@@ -304,7 +309,7 @@
             <div id="voice-status" role="status" style="font-size:13px;padding:5px 12px" hidden></div>
             <div id="connection-notice" role="status" hidden>Connection lost. Trying to reconnect. Your text is kept.</div>
             <div id="agent-requests" role="region" aria-label="Requests to use your agents" hidden></div>
-            <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
+            <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
             <div id="composer-tools">
                 <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()" title="Clear chat in this channel">Clear Chat</button>
             </div>
@@ -433,21 +438,23 @@
     <script src="/static/core.js?v=225"></script>
     <script src="/static/store.js?v=223"></script>
     <script src="/static/sessions.js?v=229"></script>
-    <script src="/static/attachments.js?v=7"></script>
-    <script src="/static/jobs.js?v=230"></script>
-    <script src="/static/channels.js?v=233"></script>
-    <script src="/static/rules-panel.js?v=226"></script>
+    <script src="/static/attachments.js?v=9"></script>
+    <script src="/static/channel-data.js?v=1"></script>
+    <script src="/static/jobs.js?v=232"></script>
+    <script src="/static/channels.js?v=235"></script>
+    <script src="/static/rules-panel.js?v=228"></script>
     <script src="/static/activity.js?v=3"></script>
     <script src="/static/help.js?v=4"></script>
     <script src="/static/agent-commands.js?v=2"></script>
     <script src="/static/voice.js?v=2"></script>
     <script src="/static/changes.js?v=5"></script>
     <script src="/static/people.js?v=1"></script>
-    <script src="/static/shared.js?v=1"></script>
+    <script src="/static/shared.js?v=3"></script>
+    <script src="/static/channel-work.js?v=1"></script>
     <script src="/static/recipients.js?v=1"></script>
-    <script src="/static/chat.js?v=302"></script>
+    <script src="/static/chat.js?v=304"></script>
     <script src="/static/editor-links.js?v=1"></script>
-    <script src="/static/search.js?v=3"></script>
+    <script src="/static/search.js?v=5"></script>
     <script src="/static/settings-dialog.js?v=5"></script>
     <dialog id="agent-overview" aria-labelledby="overview-title">
         <div class="ov-top"><h2 id="overview-title">Agent overview</h2><button type="button" aria-label="Close overview" id="overview-close">×</button></div>
@@ -477,6 +484,6 @@
         <div id="ov-terminal-list"></div>
         <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
     </dialog>
-    <script src="/static/overview.js?v=47"></script>
+    <script src="/static/overview.js?v=49"></script>
 </body>
 </html>

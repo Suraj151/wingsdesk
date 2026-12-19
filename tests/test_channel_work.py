@@ -1,0 +1,163 @@
+import asyncio
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from fastapi import FastAPI, HTTPException
+import httpx
+
+from wingsdesk.server import state
+from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.rules import RuleStore
+from wingsdesk.server.store import MessageStore
+from wingsdesk.server.routes import channel_work, sharing, shared, rules
+from wingsdesk.sharing.guest import Guest
+from wingsdesk.sharing.host import InviteOptions
+from wingsdesk.sharing.member_agents import MemberAgents
+
+
+class Work(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = root
+        self.instances = {
+            "codex": dict(identity_id="codex", epoch=1, state="active", label="Codex", name="codex")
+        }
+        self.agents = Mock(trigger=AsyncMock(), is_available=lambda name: True)
+        self.enterContext(
+            patch.multiple(
+                state,
+                sharing=None,
+                store=MessageStore(str(root / "log")),
+                room_settings=dict(username="Alice", channels=["alpha", "beta", "general"]),
+                registry=Mock(get_all=lambda: self.instances, get_all_names=lambda: list(self.instances)),
+                agents=self.agents,
+                jobs=JobStore(str(root / "jobs.json")),
+                rules=RuleStore(str(root / "rules.json")),
+                desktop_key="window",
+                session_token="token",
+                config={"server": {"data_dir": str(root)}},
+            )
+        )
+        app = FastAPI()
+        app.include_router(channel_work.routes)
+        app.include_router(rules.routes)
+        self.client = await self.enterAsyncContext(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://localhost/api/channel-work/",
+                headers={"x-session-token": "token", "x-agentchattr-desktop": "window"},
+            )
+        )
+        self.host = sharing.current(create=True)
+        self.addAsyncCleanup(sharing.shutdown)
+        await self.host.start()
+        self.events = AsyncMock()
+        g = Guest(root / "member", self.events, vault=Mock())
+        self.enterContext(patch.object(shared, "guest", g))
+        self.addAsyncCleanup(g.close)
+        g.local = MemberAgents(g, lambda: self.instances, AsyncMock())
+        await g.open()
+        self.guest = g
+        for name in ["alpha", "beta"]:
+            url = self.host.invite(name, InviteOptions(agents=["codex"]))["invite"]
+            key = (await g.join(url, "Asha", ["codex"]))["channel"]["key"]
+            m = g.get(key)
+            await asyncio.wait_for(m.ready.wait(), 5)
+            if name == "alpha":
+                self.key, self.m = key, m
+        self.events.reset_mock()
+
+    async def call(self, channel, method="GET", path="", code=200, **data):
+        response = await self.client.request(method, channel + path, json=data)
+        self.assertEqual(response.status_code, code, response.text[:300])
+        return response.json()
+
+    async def test_separate(self):
+        state.jobs.create("private", "job", "alpha", "owner")
+        state.rules.propose("private", "owner")
+        self.assertEqual((await self.call("alpha"))["jobs"], [])
+        job = await self.call(self.key, "POST", "/jobs", title="shared", status="open", created_by="Fake")
+        self.assertEqual(job["created_by"], "Asha")
+        self.assertEqual(job["creator_id"], self.m.member_id)
+        self.assertEqual((await self.call("alpha"))["jobs"][0]["title"], "shared")
+        self.assertEqual((await self.call("beta"))["jobs"], [])
+        self.assertEqual(len(state.jobs.list_all()), 1)
+        await self.call("beta", "GET", "/jobs/1", 404)
+        self.host.settings["channels"].append("renamed")
+        self.host.rename("alpha", "renamed")
+        self.assertEqual((await self.call("renamed"))["jobs"][0]["title"], "shared")
+        self.host.workspaces.clear()
+        self.assertEqual((await self.call("renamed"))["jobs"][0]["title"], "shared")
+
+    async def test_rules(self):
+        r = await self.call(self.key, "POST", "/rules", action="propose", text="Check tests", reason="QA")
+        self.assertEqual(r["status"], "pending")
+        await self.call(self.key, "POST", "/rules", 403, action="activate", id=r["id"])
+        await self.call("alpha", "POST", "/rules", action="activate", id=r["id"])
+        result = await self.call(self.key)
+        self.assertEqual(result["rules"][0]["status"], "active")
+        self.assertFalse(result["can_approve"])
+        await self.call(self.key, "POST", "/rules", 403, action="delete", id=r["id"])
+        self.assertEqual((await self.call("beta"))["rules"], [])
+        self.assertFalse(state.rules.list_all())
+
+    async def test_thread(self):
+        await self.call("alpha", "POST", "/jobs", title="job", assignee="Alice/codex")
+        self.agents.trigger.assert_not_called()
+        await self.call(self.key, "POST", "/jobs/1/messages", text="@Alice/codex hello")
+        self.agents.trigger.assert_not_called()
+        await self.call("alpha", "POST", "/jobs/1/messages", text="@codex hello")
+        self.agents.trigger.assert_awaited_once()
+        self.assertEqual(self.agents.trigger.call_args.kwargs["job_id"], 1)
+        await self.call(self.key, "DELETE", "/jobs/1/messages/1", 403)
+        await self.call(self.key, "DELETE", "/jobs/1?permanent=true", 403)
+        await self.call(self.key, "DELETE", "/jobs/1/messages/0")
+        await self.call("alpha", "DELETE", "/jobs/1?permanent=true")
+        self.assertEqual((await self.call(self.key))["jobs"], [])
+
+    async def test_member_job_mention(self):
+        await self.call("alpha", "POST", "/jobs", title="Job")
+        await self.call(self.key, "POST", "/jobs/1/messages", text="@Asha/codex go")
+        async with asyncio.timeout(4):
+            while not self.guest.local.trigger.await_count:
+                await asyncio.sleep(0.02)
+        self.assertEqual(self.guest.local.trigger.call_args.kwargs["job_id"], 1)
+        self.assertEqual(self.guest.local.trigger.call_args.kwargs["channel"], self.key)
+
+    async def test_agent_reply_bound_to_channel(self):
+        from wingsdesk.server import mcp_bridge as bridge
+        inst = self.instances["codex"]
+        state.registry.resolve_token.return_value = inst
+        self.enterContext(patch.object(state, "_event_loop", asyncio.get_running_loop()))
+        self.enterContext(patch.object(bridge, "_authenticated_instance", return_value=inst))
+        for name in ("_work_context", "_last_read_channel", "_last_read_job_id"):
+            self.enterContext(patch.object(bridge, name, {}))
+        state.jobs.create("private", "job", "general", "owner")
+        for channel in ("alpha", "beta"):
+            await self.call(channel, "POST", "/jobs", title=channel)
+        result = await self.client.get("http://localhost/api/rules/active",
+            params=dict(channel=self.key, job_id=1), headers={"authorization": "Bearer fake"})
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("room", result.json())
+        run = asyncio.to_thread
+        self.assertIn("alpha", await run(bridge.chat_read, sender="codex", job_id=1))
+        self.assertIn("Error", await run(bridge.chat_send, "codex", "wrong", channel="beta"))
+        self.assertIn("Sent", await run(bridge.chat_send, "codex", "correct"))
+        self.assertIn("Proposed", await run(bridge.chat_rules, "propose", "codex", "Check tests"))
+        self.assertEqual((await self.call("alpha"))["jobs"][0]["messages"][0]["text"], "correct")
+        self.assertFalse((await self.call("beta"))["jobs"][0]["messages"])
+        self.assertFalse(state.jobs.list_all()[0]["messages"])
+        self.assertFalse(state.rules.list_all())
+
+    async def test_attachment_bound_to_author_and_job(self):
+        import io
+        from starlette.datastructures import UploadFile
+        await self.call("alpha", "POST", "/jobs", title="files")
+        upload = UploadFile(io.BytesIO(b"hi"), filename="test.txt", size=2)
+        result = await self.host.files.upload(self.host.rooms["alpha"], self.m.member_id,
+                                              upload, "", lambda: None)
+        ids = [result["file"]["file_id"]]
+        for who, status in (("alpha", 404), (self.key, 200), (self.key, 404)):
+            await self.call(who, "POST", "/jobs/1/messages", status, text="file", file_ids=ids)

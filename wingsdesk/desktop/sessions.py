@@ -42,13 +42,14 @@ def resume_args(provider, folder, sid):
 def pick(parent, provider, folder, *, switching=False):
     """Return None on Cancel, an empty string for New, or a selected UUID."""
     from qtpy import QtCore, QtWidgets
+    from wingsdesk.desktop.theme import Dialog
     from datetime import datetime
     import unicodedata
 
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=1)
     future = pool.submit(history, provider, folder)
-    dialog = QtWidgets.QDialog(parent)
+    dialog = Dialog(parent)
     dialog.setWindowTitle(("Switch " if switching else "Choose ") + provider.capitalize() + " session")
     dialog.resize(700, 420)
     dialog.setMinimumWidth(420)
@@ -225,6 +226,7 @@ class Switch:
 def request_switch(directory, name, provider, expected, parent):
     from wingsdesk.desktop.agents import control_path, live_instances
     from qtpy import QtWidgets, QtCore
+    from wingsdesk.desktop.theme import MessageBox
     def check():
         row = live_instances(directory).get(name, {})
         if row.get("base") != provider or row.get("token") != expected:
@@ -247,7 +249,7 @@ def request_switch(directory, name, provider, expected, parent):
     sid = pick(native, provider, folder, switching=True)
     if sid is None:
         return
-    box = QtWidgets.QMessageBox(native)
+    box = MessageBox(native)
     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     box.setWindowTitle("Switch session")
     target = "a new session" if not sid else "session " + sid

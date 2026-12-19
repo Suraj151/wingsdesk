@@ -130,7 +130,7 @@ async function uploadAttachment(file, channel) {
 }
 
 async function uploadFiles(files, job = false) {
-    const destination = job ? activeJobId : activeChannel;
+    const destination = job ? board.openId : activeChannel;
     const errors = [];
     for (const file of files) {
         const error = job ? await uploadJobImage(file, destination) : await uploadImage(file, destination);

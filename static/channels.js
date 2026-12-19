@@ -30,6 +30,28 @@ function _getTopVisibleMsgId() {
 // Render
 // ---------------------------------------------------------------------------
 
+/** The unread count of one tab or sidebar row, in front of its Rename and Delete buttons. */
+function _showUnread(row, cls) {
+    const name = row.dataset.channel;
+    const unread = name === window.activeChannel ? 0 : window.channelUnread[name] || 0;
+    let dot = row.querySelector('.' + cls);
+    if (!unread) { dot?.remove(); return; }
+    if (!dot) {
+        dot = document.createElement('span');
+        dot.className = cls;
+        row.insertBefore(dot, row.querySelector('.channel-tab-actions, .channel-sidebar-row-actions'));
+    }
+    dot.textContent = unread > 99 ? '99+' : unread;
+}
+
+/** A message arrived in another channel: only its count changes. Building every tab again cost more than the message. */
+function updateUnread(name) {
+    for (const [list, cls] of [['channel-tabs', 'channel-unread-dot'], ['channel-sidebar-list', 'channel-sidebar-row-unread']]) {
+        const row = [...document.getElementById(list)?.children || []].find(e => e.dataset.channel === name);
+        if (row) _showUnread(row, cls);
+    }
+}
+
 function renderChannelTabs() {
     const container = document.getElementById('channel-tabs');
     if (!container) return;
@@ -51,13 +73,7 @@ function renderChannelTabs() {
         tab.appendChild(label);
         window.Shared?.mark(tab, name);
 
-        const unread = window.channelUnread[name] || 0;
-        if (unread > 0 && name !== window.activeChannel) {
-            const dot = document.createElement('span');
-            dot.className = 'channel-unread-dot';
-            dot.textContent = unread > 99 ? '99+' : unread;
-            tab.appendChild(dot);
-        }
+        _showUnread(tab, 'channel-unread-dot');
 
         // Edit + delete icons for non-general tabs (visible on hover via CSS)
         if (name !== 'general' && !window.Shared?.is(name)) {
@@ -143,13 +159,7 @@ function renderChannelSidebar() {
         row.appendChild(label);
         window.Shared?.mark(row, name);
 
-        const unread = window.channelUnread[name] || 0;
-        if (unread > 0 && name !== window.activeChannel) {
-            const dot = document.createElement('span');
-            dot.className = 'channel-sidebar-row-unread';
-            dot.textContent = unread > 99 ? '99+' : unread;
-            row.appendChild(dot);
-        }
+        _showUnread(row, 'channel-sidebar-row-unread');
 
         if (name !== 'general' && !window.Shared?.is(name)) {
             const actions = document.createElement('span');

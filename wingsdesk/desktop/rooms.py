@@ -20,11 +20,12 @@ class Conflict(StartupError):
 
 def choose(conflict):
     from qtpy import QtWidgets, QtWebEngineWidgets  # initialize WebEngine before QApplication
+    from wingsdesk.desktop.theme import MessageBox
     global _app
     _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     from wingsdesk.desktop.ui import widen_dialogs
     widen_dialogs(_app)
-    box = QtWidgets.QMessageBox()
+    box = MessageBox()
     box.setWindowTitle("WingsDesk")
     box.setText("Choose a room")
     box.setInformativeText(str(conflict))
@@ -123,6 +124,7 @@ def control(server, restart):
 
 def add_controls(menu, ui):
     from qtpy import QtCore, QtWidgets
+    from wingsdesk.desktop.theme import MessageBox
     server = getattr(ui, "room_server", None)
     if server is None:
         return
@@ -144,7 +146,7 @@ def add_controls(menu, ui):
             ui.server_busy = False
             sub.setEnabled(True)
             if error:
-                QtWidgets.QMessageBox.warning(parent, "WingsDesk server", error)
+                MessageBox.warning(parent, "WingsDesk server", error)
             elif restart:
                 parent.webview.reload()
             else:
@@ -156,7 +158,7 @@ def add_controls(menu, ui):
     def request(restart):
         if getattr(ui, "server_busy", False):
             return
-        box = QtWidgets.QMessageBox
+        box = MessageBox
         title = "Restart Server" if restart else "Stop Server and Quit"
         detail = ("Chat will reconnect. Pair again for approvals." if restart else
                   "The desktop will close. Other clients will lose chat until the server starts again.")

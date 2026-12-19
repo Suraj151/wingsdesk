@@ -135,8 +135,9 @@ def apply_mode(identity, mode, confirmed=False):
 def choose(parent, name):
     """Native chooser. Returns a mode ID or None on Cancel."""
     from qtpy import QtWidgets
+    from wingsdesk.desktop.theme import Dialog
 
-    dialog = QtWidgets.QDialog(parent)
+    dialog = Dialog(parent)
     dialog.setWindowTitle(f"Permissions for @{name} (this session)")
     layout = QtWidgets.QVBoxLayout(dialog)
     intro = QtWidgets.QLabel(
@@ -163,7 +164,7 @@ def choose(parent, name):
     box.accepted.connect(dialog.accept)
     box.rejected.connect(dialog.reject)
     layout.addWidget(box)
-    if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+    if dialog.exec() != Dialog.DialogCode.Accepted:
         return None
     checked = group.checkedButton()
     return buttons.get(checked) if checked else None

@@ -2,19 +2,14 @@
 
 import json
 import time
-import threading
+from wingsdesk.server.work_store import Store
 import uuid
-from pathlib import Path
 
 
-class JobStore:
+class JobStore(Store):
     def __init__(self, path: str):
-        self._path = Path(path)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        super().__init__(path)
         self._jobs: list[dict] = []
-        self._next_id = 1
-        self._lock = threading.Lock()
-        self._callbacks: list = []  # (action, job) on any change
         self._load()
 
     def _load(self):
@@ -32,10 +27,7 @@ class JobStore:
             self._jobs = []
 
     def _save(self):
-        self._path.write_text(
-            json.dumps(self._jobs, indent=2, ensure_ascii=False) + "\n",
-            "utf-8",
-        )
+        self._write(self._jobs)
 
     def _next_sort_order_locked(self, status: str) -> int:
         max_order = 0
@@ -73,18 +65,6 @@ class JobStore:
                 changed = True
         return changed
 
-    def on_change(self, callback):
-        """Register a callback(action, job) on any change.
-        action: 'create', 'update', 'message', 'message_delete'."""
-        self._callbacks.append(callback)
-
-    def _fire(self, action: str, job: dict):
-        for cb in self._callbacks:
-            try:
-                cb(action, job)
-            except Exception:
-                pass
-
     def list_all(self, channel: str | None = None,
                  status: str | None = None) -> list[dict]:
         """List jobs, optionally filtered by channel and/or status."""
@@ -113,7 +93,7 @@ class JobStore:
                uid: str | None = None,
                status: str | None = None,
                created_at: float | None = None,
-               updated_at: float | None = None) -> dict:
+               updated_at: float | None = None, creator_id: str | None = None) -> dict:
         """Create a new job. Returns the job dict."""
         with self._lock:
             st = status or "done"
@@ -134,6 +114,8 @@ class JobStore:
                 "updated_at": updated_at or now,
                 "sort_order": self._next_sort_order_locked(st),
             }
+            if creator_id is not None:
+                a["creator_id"] = creator_id
             self._next_id += 1
             self._jobs.append(a)
             self._save()
@@ -198,7 +180,7 @@ class JobStore:
                     msg_type: str = "chat",
                     uid: str | None = None,
                     timestamp: float | None = None,
-                    time_str: str | None = None) -> dict | None:
+                    time_str: str | None = None, *, member_id=None, agent=None) -> dict | None:
         """Add a message to a job's conversation. Returns the message."""
         with self._lock:
             for a in self._jobs:
@@ -214,6 +196,10 @@ class JobStore:
                         "timestamp": ts,
                         "attachments": attachments or [],
                     }
+                    if member_id is not None:
+                        msg.update(member_id=member_id,kind="person")
+                    if agent:
+                        msg.update(kind="agent",owner_member_id=member_id,owner=agent)
                     if msg_type != "chat":
                         msg["type"] = msg_type
                     a["messages"].append(msg)
@@ -234,6 +220,18 @@ class JobStore:
                 if a["id"] == job_id:
                     return list(a["messages"])
             return None
+
+    def resolve_message(self, job_id, index, resolution):
+        with self._lock:
+            job = next((j for j in self._jobs if j["id"] == job_id), None)
+            if not job or not 0 <= index < len(job["messages"]):
+                return None
+            msg = job["messages"][index]
+            if msg.get("deleted") or msg.get("resolved"):
+                return None
+            msg["resolved"] = resolution
+            self._save()
+            return dict(msg)
 
     def delete_message(self, job_id: int, msg_id: int) -> dict | None:
         """Soft-delete a message from a job conversation by message id."""

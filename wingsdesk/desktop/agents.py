@@ -90,8 +90,9 @@ def folder_args(project, additional):
 
 def edit_folders(parent, current, project, room):
     from qtpy import QtCore, QtWidgets
+    from wingsdesk.desktop.theme import Dialog, FileDialog, MessageBox
 
-    dialog = QtWidgets.QDialog(parent)
+    dialog = Dialog(parent)
     dialog.setWindowTitle("Additional folders for Codex")
     dialog.resize(610, 360)
     layout = QtWidgets.QVBoxLayout(dialog)
@@ -129,7 +130,7 @@ def edit_folders(parent, current, project, room):
         append(path, writable)
 
     def add():
-        selected = QtWidgets.QFileDialog.getExistingDirectory(dialog, "Choose an additional folder")
+        selected = FileDialog.getExistingDirectory(dialog, "Choose an additional folder")
         if selected:
             try:
                 path = checked_folder(Path(selected).resolve())
@@ -137,7 +138,7 @@ def edit_folders(parent, current, project, room):
                     raise ValueError("This folder is already writable.")
                 append(path)
             except (OSError, ValueError) as exc:
-                QtWidgets.QMessageBox.warning(dialog, "Folder unavailable", str(exc))
+                MessageBox.warning(dialog, "Folder unavailable", str(exc))
 
     def selection():
         return [(Path(table.item(i, 0).text()), table.item(i, 1).checkState() == checked)
@@ -147,7 +148,7 @@ def edit_folders(parent, current, project, room):
         try:
             folder_args(project, selection())
         except (OSError, ValueError) as exc:
-            QtWidgets.QMessageBox.warning(dialog, "Review folders", str(exc))
+            MessageBox.warning(dialog, "Review folders", str(exc))
             return
         dialog.accept()
 
@@ -324,6 +325,7 @@ def request_stop(directory, name, expected, confirm):
 
 def add_stop_menu(menu, ui):
     from qtpy import QtCore, QtWidgets
+    from wingsdesk.desktop.theme import MessageBox
 
     class StopBridge(QtCore.QObject):
         requested = QtCore.Signal(str, str)
@@ -375,7 +377,7 @@ def add_stop_menu(menu, ui):
                 return
             self.busy = True
             try:
-                box = QtWidgets.QMessageBox(ui.window.native)
+                box = MessageBox(ui.window.native)
                 box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
                 box.setWindowTitle("Compact conversation")
                 box.setText(f"Send /compact to @{name}?")
@@ -402,9 +404,9 @@ def add_stop_menu(menu, ui):
                     raise ValueError("This agent is unavailable.")
                 request_switch(ui.data_dir, name, row["base"], expected, ui)
             except RestartAgentRequired as exc:
-                QtWidgets.QMessageBox.information(ui.window.native, "Switch session", str(exc))
+                MessageBox.information(ui.window.native, "Switch session", str(exc))
             except (OSError, ValueError, KeyError) as exc:
-                QtWidgets.QMessageBox.warning(ui.window.native, "Switch session", str(exc))
+                MessageBox.warning(ui.window.native, "Switch session", str(exc))
             finally:
                 self.busy = False
 
@@ -415,7 +417,7 @@ def add_stop_menu(menu, ui):
             self.busy = True
             try:
                 def confirm():
-                    box = QtWidgets.QMessageBox(ui.window.native)
+                    box = MessageBox(ui.window.native)
                     box.setWindowTitle("Stop agent")
                     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
                     legacy = not control_path(ui.data_dir, expected).is_file()
@@ -430,7 +432,7 @@ def add_stop_menu(menu, ui):
                     return box.clickedButton() is stop
                 error = request_stop(ui.data_dir, name, expected, confirm)
                 if error:
-                    QtWidgets.QMessageBox.information(ui.window.native, "Stop agent", error)
+                    MessageBox.information(ui.window.native, "Stop agent", error)
             finally:
                 self.busy = False
 
@@ -455,13 +457,14 @@ def add_stop_menu(menu, ui):
 
 def add_agents(menu, ui):
     from qtpy import QtCore, QtWidgets
+    from wingsdesk.desktop.theme import FileDialog, MessageBox
 
     def ask_chat_access(parent):
         """Once, for approvals set up before the setup window asked: may agents use the chat without a prompt?"""
         from wingsdesk.approvals import setup as desktop_setup
         if Path(ui.data_dir).resolve() != desktop_setup.MARKER.parent.resolve() or not desktop_setup.chat_access_unasked():
             return
-        box = QtWidgets.QMessageBox(parent)
+        box = MessageBox(parent)
         box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         box.setWindowTitle("Chat access")
         box.setText("Let agents read and post in this chat without asking each time?")
@@ -469,8 +472,8 @@ def add_agents(menu, ui):
             "Without this, every chat reply from an agent is an approval request. It covers only "
             "WingsDesk's own six chat tools in the dedicated room. Other permissions follow your agent settings. "
             "Change it later with desktop_setup.py --chat-access on|off.")
-        allow = box.addButton("Allow chat tools", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Keep asking", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        allow = box.addButton("Allow chat tools", MessageBox.ButtonRole.AcceptRole)
+        box.addButton("Keep asking", MessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(allow)
         box.exec()
         desktop_setup.set_chat_access(box.clickedButton() is allow)
@@ -488,7 +491,7 @@ def add_agents(menu, ui):
             choose = None
             project = None
             additional = []
-            box = QtWidgets.QMessageBox(parent)
+            box = MessageBox(parent)
             box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
             box.setWindowTitle("Start an agent")
             box.setText(f"Start {provider.capitalize()} in a new terminal?")
@@ -501,7 +504,7 @@ def add_agents(menu, ui):
                 if preset == "auto_edit":
                     details += " Gemini can edit files without an individual confirmation."
             if provider in ("claude", "codex"):
-                choose = box.addButton("Choose session…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+                choose = box.addButton("Choose session…", MessageBox.ButtonRole.ActionRole)
             if duplicate:
                 details += "\n\nThis agent is already connected. This starts another instance. Existing sessions stay connected."
             if writable:
@@ -511,11 +514,11 @@ def add_agents(menu, ui):
                     details += " Codex may approve or deny requests automatically in the initial conversation."
                 else:
                     details += " You review requests for additional access."
-                add = box.addButton("Add project folder…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-                extra = box.addButton("Additional folders…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+                add = box.addButton("Add project folder…", MessageBox.ButtonRole.ActionRole)
+                extra = box.addButton("Additional folders…", MessageBox.ButtonRole.ActionRole)
             box.setInformativeText(details + ("\n\nSession    New session" if choose else ""))
-            start = box.addButton("Start another" if duplicate else "Start agent", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+            start = box.addButton("Start another" if duplicate else "Start agent", MessageBox.ButtonRole.AcceptRole)
+            cancel = box.addButton(MessageBox.StandardButton.Cancel)
             box.setDefaultButton(cancel)
             box.exec()
             while box.clickedButton() and ((choose and box.clickedButton() is choose)
@@ -527,7 +530,7 @@ def add_agents(menu, ui):
                         session = selection or None
                         start.setText("Resume session" if session else ("Start another" if duplicate else "Start agent"))
                 elif box.clickedButton() is add:
-                    selected = QtWidgets.QFileDialog.getExistingDirectory(parent, "Choose a writable project folder")
+                    selected = FileDialog.getExistingDirectory(parent, "Choose a writable project folder")
                     if selected:
                         project = checked_folder(Path(selected).resolve())
                         add.setText("Change project folder…")
@@ -551,7 +554,7 @@ def add_agents(menu, ui):
                 cmd, flags = terminal(provider, project, additional) if additional else terminal(provider, project)
             subprocess.Popen(cmd, cwd=ROOT, creationflags=flags)
         except (ValueError, OSError, KeyError) as exc:
-            QtWidgets.QMessageBox.warning(parent, "Agent unavailable", str(exc))
+            MessageBox.warning(parent, "Agent unavailable", str(exc))
 
     for name in PROVIDERS:
         action = menu.addAction(f"Start {name.capitalize()}…")

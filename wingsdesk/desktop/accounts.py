@@ -209,6 +209,7 @@ def change_message(provider, kind):
 def show_accounts(parent):
     """Modal window. Reads status on open, on Refresh and on return from a sign-in; no polling."""
     from qtpy import QtCore, QtGui, QtWidgets
+    from wingsdesk.desktop.theme import Dialog, MessageBox
     plain = QtCore.Qt.TextFormat.PlainText
 
     class StatusLabel(QtWidgets.QLabel):
@@ -230,7 +231,7 @@ def show_accounts(parent):
             painter.drawText(self.rect(), self.flags, self.text())
             painter.end()
 
-    class Accounts(QtWidgets.QDialog):
+    class Accounts(Dialog):
         def __init__(self):
             super().__init__(parent)
             self.setWindowTitle("Accounts")
@@ -372,7 +373,7 @@ def show_accounts(parent):
             self.fit_content(grow=True)
 
         def confirm(self, title, question, detail, action):
-            box = QtWidgets.QMessageBox(self)
+            box = MessageBox(self)
             box.setTextFormat(plain)
             box.setIcon(box.Icon.Warning)
             box.setWindowTitle(title)
@@ -393,7 +394,7 @@ def show_accounts(parent):
             try:
                 sign_in(provider)
             except (ValueError, OSError) as exc:
-                QtWidgets.QMessageBox.warning(self, "Sign in", str(exc) if isinstance(exc, ValueError)
+                MessageBox.warning(self, "Sign in", str(exc) if isinstance(exc, ValueError)
                                               else "Could not open a terminal.")
                 return
             self.signing_in.add(provider)

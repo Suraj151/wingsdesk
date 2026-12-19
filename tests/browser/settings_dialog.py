@@ -129,30 +129,37 @@ def exercise(ws, url):
         js("SettingsDialog.close()")
         # Rule activation must work without dragging, including on a narrow screen.
         js("deliver({type:'rules',data:[{id:42,text:'Review changes',status:'draft'}]})")
+        js("""window.ruleRequests = [];
+            const pageFetch = window.fetch;
+            window.fetch = async (url, opts) => {
+                if (url !== '/api/rules' || opts?.method !== 'POST') return pageFetch(url, opts);
+                ruleRequests.push(JSON.parse(opts.body));
+                return Response.json({});
+            }""")
         js("document.querySelector('#rules-toggle').click()")
         wait("document.querySelector('.rule-controls button')?.getClientRects().length > 0")
         assert js("document.querySelector('.rules-remind-btn').disabled")
         assert js("document.querySelector('.rule-controls button').textContent") == 'Activate'
         js("document.querySelector('.rule-controls button').click()")
-        assert js("sent.at(-1)") == dict(type='rule_activate', id=42)
+        assert js("ruleRequests.at(-1)") == dict(action='activate', id=42)
         assert not js("!!document.querySelector('.rule-edit-area')")
         js("document.querySelector('.rule-controls button:nth-child(2)').click()")
-        assert js("sent.at(-1)") == dict(type='rule_deactivate', id=42)
+        assert js("ruleRequests.at(-1)") == dict(action='deactivate', id=42)
         js("deliver({type:'rule',action:'activate',data:{id:42,text:'Review changes',status:'active'}})")
         assert not js("document.querySelector('.rules-remind-btn').disabled")
         assert js("document.querySelector('#rules-counter').textContent") == '1 active'
         js("document.querySelector('.rule-controls button').click()")
-        assert js("sent.at(-1)") == dict(type='rule_make_draft', id=42)
+        assert js("ruleRequests.at(-1)") == dict(action='draft', id=42)
         js("document.querySelector('.rule-controls button:nth-child(2)').click()")
-        assert js("sent.at(-1)") == dict(type='rule_deactivate', id=42)
+        assert js("ruleRequests.at(-1)") == dict(action='deactivate', id=42)
         js("deliver({type:'rule',action:'deactivate',data:{id:42,text:'Review changes',status:'archived'}})")
         js("document.querySelector('.rules-group-header.archived').click()")
         wait("document.querySelector('.rule-controls button').getBoundingClientRect().height > 0")
         assert js("document.querySelector('.rule-controls button').textContent") == 'Reactivate'
         js("document.querySelector('.rule-controls button').click()")
-        assert js("sent.at(-1)") == dict(type='rule_activate', id=42)
+        assert js("ruleRequests.at(-1)") == dict(action='activate', id=42)
         js("document.querySelector('.rule-controls button:nth-child(2)').click()")
-        assert js("sent.at(-1)") == dict(type='rule_make_draft', id=42)
+        assert js("ruleRequests.at(-1)") == dict(action='draft', id=42)
         js("deliver({type:'rule',action:'edit',data:{id:42,text:'Review changes',status:'draft'}})")
         assert js("document.querySelector('.rule-controls button').textContent") == 'Activate'
         assert js("Array.from(document.querySelectorAll('.rule-controls')).every(r=>r.scrollWidth<=r.clientWidth)")

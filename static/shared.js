@@ -424,6 +424,8 @@
         $('members-dialog')?.redraw?.();
     }
 
+    const AWAY_LONG = 60000, awaySince = new Map();
+
     /** At every connection: what was missed while disconnected is read again. */
     async function refresh() {
         refreshHosted();
@@ -433,6 +435,7 @@
             const before = [...views].filter(([, v]) => v.loaded).map(([key]) => key);
             if (seen === news) setJoined(channels);
             for (const key of before) load(key);
+            window.ChannelWork?.reload();
         } catch (error) {
             if (missing(error)) { canJoin = false; setJoined([]); }
         }
@@ -499,6 +502,7 @@
         const input = $('input'), head = $('channel-head');
         const c = joined.get(activeChannel), inJoined = is(activeChannel), removed = c?.status === 'removed';
         const own = hosted.has(activeChannel);
+        if (known) window.ChannelWork?.follow();
         $('channel-head-name').textContent = '# ' + label(activeChannel);
         head.title = tooltip(activeChannel);
         $('channel-head-icon').hidden = !c && !own;
@@ -517,10 +521,17 @@
         if (render.access !== access) { render.access = access; window.Recipients?.agentsChanged(); }
         requests();
         if (!inJoined) _syncClearChatWidth();  // Send is narrower in a joined channel
-        const note = $('shared-note'), away = c?.status === 'offline';
+        const note = $('shared-note'), away = c?.status === 'offline', stranger = away && c.problem === 'identity';
+        // A short break heals by itself; only a longer one may need a new code.
+        if (!away) awaySince.delete(activeChannel);
+        else if (!awaySince.has(activeChannel)) { awaySince.set(activeChannel, Date.now()); setTimeout(render, AWAY_LONG); }
+        const long = away && Date.now() - awaySince.get(activeChannel) >= AWAY_LONG;
+        $('shared-reconnect').hidden = !(stranger || long);
         note.hidden = !c;
         $('shared-forget').hidden = !removed;
-        const text = !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it. To come back, ask ${c.owner} for a new invite link.`
+        const text = !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it. To come back, ask ${c.owner} for a new invite code.`
+            : stranger ? `Another computer answered instead of ${possessive(c.owner)}. Nothing was sent to it. If ${c.owner} has a new computer or installed WingsDesk again, ask for a new invite code and use Join channel.`
+            : long ? `${possessive(c.owner)} computer can’t be reached. Both computers must be on the same network, with WingsDesk open. Still trying… If it doesn’t come back, ask ${c.owner} for a new invite code.`
             : away ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… You can send again when it is back.`
                 : 'Commands, sessions, jobs and scheduled messages work only in your own channels.';
         if ($('shared-note-text').textContent !== text) $('shared-note-text').textContent = text;
@@ -716,7 +727,7 @@
         };
         const outside = e => { if (!menu.contains(e.target)) close(false); };
         const choices = [['New channel', 'For you and your agents', showChannelCreateDialog],
-            canJoin && ['Join channel', 'With an invite link you received', join],
+            canJoin && ['Join channel', 'With an invite code you received', join],
             canHost && ['New shared channel', 'Invite other people to it', newShared]];
         for (const [text, hint, run] of choices.filter(Boolean)) {
             const item = button('', () => { close(false); run(); }, 'help-item add-item');
@@ -795,13 +806,13 @@
         try { saved = localStorage.getItem(NAME_KEY) || ''; } catch (_) { /* storage blocked */ }
         const invite = el('input'), name = nameField(saved || username);
         const card = el('div', 'shared-card'), inviteError = problem(), nameError = problem(), later = el('div');
-        invite.placeholder = 'Paste the link here';
+        invite.placeholder = 'Paste the code here';
         later.hidden = true;
         let shown = '', turn = 0, checking = 0, timer, nameTimer;
 
         async function preview() {
             clearTimeout(timer);
-            const text = invite.value.trim();
+            const text = codeIn(invite);
             if (text === shown) return;
             shown = text;
             const mine = ++turn;
@@ -809,7 +820,7 @@
             inviteError.textContent = nameError.textContent = '';
             if (!text) return;
             inviteError.className = 'help-muted';
-            inviteError.textContent = 'Checking the link…';
+            inviteError.textContent = 'Checking the code…';
             try {
                 const found = await ask('POST', '/api/shared/preview', { invite: text });
                 if (mine !== turn || !d.isConnected) return;
@@ -843,6 +854,7 @@
         }
         const go = button('Join', () => during(go, async () => {
             const mine = name.value.trim();
+            if (!shown || codeIn(invite) !== shown) return void preview();
             if (!USERNAME.test(mine)) { name.focus(); throw new Error(USERNAME_RULE); }
             clearTimeout(nameTimer);  // a check after joining would ask with an invite that is used up
             checking++;
@@ -851,6 +863,13 @@
                 const agents = pick ? { agents: pick.chosen() } : {};
                 ({ channel } = await ask('POST', '/api/shared/join', { invite: shown, name: mine, ...agents }));
             } catch (e) {
+                if (e.data?.reason === 'identity') {
+                    later.hidden = true;
+                    shown = '';
+                    inviteError.className = 'shared-error';
+                    inviteError.textContent = e.message;
+                    return void invite.focus();
+                }
                 if (e.data?.reason !== 'member' && [409, 422].includes(e.status)) name.select();
                 throw e;
             }
@@ -862,7 +881,18 @@
             switchChannel(channel.key);
             $('input').focus();
         }, nameError), 'primary');
-        invite.oninput = () => { clearTimeout(timer); timer = setTimeout(preview, 250); };
+        invite.oninput = () => {
+            if (codeIn(invite) === shown) return;
+            // Another code may be another host: what was found, and the agents ticked for it, must not carry over.
+            turn++; checking++;
+            clearTimeout(nameTimer);
+            shown = '';
+            later.hidden = true;
+            inviteError.textContent = nameError.textContent = '';
+            pick?.box.querySelectorAll('input').forEach(i => { i.checked = false; });
+            clearTimeout(timer);
+            timer = setTimeout(preview, 250);
+        };
         onEnter(invite, preview);
         name.oninput = () => { checking++; nameError.textContent = ''; clearTimeout(nameTimer); nameTimer = setTimeout(checkName, 300); };
         onEnter(name, () => go.click());
@@ -874,7 +904,7 @@
             last.before(pick.box);
         }, () => {});
         later.append(card, field('Username', name), nameError, el('p', 'help-muted', 'This is how people tag you in this channel, with an @ in front.'), last);
-        body.append(field('Invite link', invite), inviteError, later);
+        body.append(field('Invite code', invite), inviteError, later);
         invite.focus();
     }
 
@@ -1086,6 +1116,39 @@
         name.focus();
     }
 
+    /** Shown only to the host, who alone can open the firewall of this computer. */
+    function firewallHelp(box, port, network) {
+        const ufw = `sudo ufw allow proto tcp from ${network} to any port ${port}`, linux = network && /Linux/.test(navigator.platform);
+        box.replaceChildren(el('p', '', 'Check that you are both on the same Wi-Fi or cable network. Guest Wi-Fi and some VPNs keep computers apart.'),
+            el('p', '', linux ? 'If a firewall is on, run this once in a terminal on this computer. It lets in only your own network:'
+                : `If your system asks whether WingsDesk may accept connections, allow it for private networks. The port is ${port}.`));
+        if (!linux) return;
+        const copy = button('Copy command', async () => { await copyChatContent(ufw); copy.textContent = 'Copied'; });
+        box.append(el('code', '', ufw), actions(copy));
+    }
+
+    /** A code copied out of a mail or chat may be wrapped over several lines. */
+    const codeIn = input => input.value.replace(/\s+/g, '');
+
+    /** The host is at a new address that could not be found by itself. Membership, name and agents stay. */
+    function reconnect() {
+        const c = joined.get(activeChannel);
+        if (!c) return;
+        const { d, body } = dialog('reconnect-dialog', `Reconnect to #${c.channel}`), code = el('input'), error = problem();
+        code.placeholder = 'Paste the code here';
+        const go = button('Reconnect', () => during(go, async () => {
+            if (!codeIn(code)) { code.focus(); throw new Error('Paste the invite code first.'); }
+            try { await ask('POST', `/api/shared/${c.key}/reconnect`, { invite: codeIn(code) }); } catch (e) {
+                throw e.data?.reason === 'identity' ? new Error(`This code is for another computer or channel, so nothing was changed. To join that one, choose + → Join channel.`) : e;
+            }
+            d.close();
+        }, error), 'primary');
+        onEnter(code, () => go.click());
+        body.append(el('p', 'help-lead', `Ask ${c.owner} for a new invite code for #${c.channel}. You stay ${c.me.name} and keep your agents.`),
+            field('Invite code', code), error, actions(go));
+        code.focus();
+    }
+
     /** `agents`: those chosen while the channel was made. Asked here for a channel that is not shared yet. */
     function invitePeople(agents = null) {
         const name = activeChannel, path = base(name) + '/invites';
@@ -1093,7 +1156,7 @@
         const error = problem(), uses = el('select'), time = el('select');
         for (const [value, text] of [[1, 'One person'], [5, '5 people'], [10, '10 people'], [50, '50 people']]) uses.append(new Option(text, value));
         for (const [value, text] of [[900, '15 minutes'], [3600, '1 hour'], [86400, '24 hours']]) time.append(new Option(text, value));
-        const link = el('input'), made = field('Invite link', link), open = el('div');
+        const link = el('input'), made = field('Invite code', link), open = el('div');
         link.readOnly = true;
         link.onfocus = () => link.select();
         const limits = el('p', 'invite-limits'), words = el('span'), options = el('div', 'invite-options');
@@ -1125,29 +1188,36 @@
                 refreshHosted();
                 showOpen();
             }
-            try { await copyChatContent(link.value); } catch (_) { link.focus(); throw new Error('Copying failed. Press Ctrl+C to copy the selected link.'); }
-            copy.textContent = 'Link copied. Copy it again';
+            try { await copyChatContent(link.value); } catch (_) { link.focus(); throw new Error('Copying failed. Press Ctrl+C to copy the selected code.'); }
+            copy.textContent = 'Code copied. Copy it again';
             another.hidden = false;
         }, error), 'primary');
-        const another = button('Make another link', () => { fresh(); copy.focus(); });
-        const fresh = () => {  // no link on show: the next copy makes one with the limits chosen
+        const another = button('Make another code', () => { fresh(); copy.focus(); });
+        const fresh = () => {  // no code on show: the next copy makes one with the limits chosen
             words.textContent = `${uses.value === '1' ? 'Works once' : `Works for ${uses.value} people`}, for ${time.selectedOptions[0].text}.`;
             made.hidden = another.hidden = true;
-            copy.textContent = 'Copy invite link';
+            copy.textContent = 'Copy invite code';
         };
         uses.onchange = time.onchange = fresh;
         fresh();
         limits.append(words, ' ', change);
         if (!hosted.has(name)) {
-            body.append(el('p', 'help-lead', `People you invite will see messages in #${name} from the first invite link on, also if they join later. They won’t see older messages or your other channels.`));
+            body.append(el('p', 'help-lead', `People you invite will see messages in #${name} from the first invite code on, also if they join later. They won’t see older messages or your other channels.`));
         }
         if (pick) body.append(pick.box);
         if (me) body.append(field('Your username', me), el('p', 'help-muted', 'People tag you with it. It is your name everywhere in WingsDesk; you can change it in Settings.'));
-        body.append(made, actions(copy, another), limits, options, error, open);
+        const help = el('details', 'invite-help'), steps = el('div');
+        help.append(el('summary', '', 'Someone can’t connect?'), steps);
+        help.hidden = true;
+        body.append(made, el('p', 'help-muted', 'Send it only to the people you invite, like a password. They must be on the same network as you, and your WingsDesk must stay open.'),
+            actions(copy, another), limits, options, error, open, help);
 
         async function showOpen() {
             let invites;
-            try { ({ invites } = await ask('GET', path)); } catch (_) { return; }  // the list is extra
+            let port, network;
+            try { ({ invites, port, network } = await ask('GET', path)); } catch (_) { return; }  // the list is extra
+            help.hidden = !port;
+            if (port) firewallHelp(steps, port, network);
             if (!invites?.length) return void open.replaceChildren();
             open.replaceChildren(el('h3', '', 'Open invites'), ...invites.map(i => {
                 const ends = new Date(i.expires_at * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
@@ -1173,6 +1243,7 @@
         $('channel-head-icon').append(html(ICON));
         $('members-btn').onclick = openMembers;
         $('invite-btn').onclick = () => invitePeople();
+        $('shared-reconnect').onclick = reconnect;
         $('shared-forget').onclick = async () => {
             const key = activeChannel;
             try { await ask('POST', `/api/shared/${key}/leave`, { forget: true }); } catch (e) { return showToast(e.message, 'error'); }

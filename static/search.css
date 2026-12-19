@@ -1,14 +1,13 @@
 /* Opens the search dialog; looks like a search field in every theme. */
 #local-search-toggle {
-    display: inline-flex; align-items: center; gap: 8px; width: 210px; min-height: 34px; padding: 0 12px;
+    display: inline-flex; align-items: center; gap: 8px; flex: 0 1 340px; min-width: 120px; min-height: 30px; padding: 0 12px;
     background: var(--bg-input); color: var(--text); border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
     border-radius: 8px; font-size: 14px; text-align: left; white-space: nowrap; cursor: text; opacity: 1;
 }
 #local-search-toggle i { font-style: normal; }
 #local-search-toggle svg { flex: none; }
 #local-search-toggle:hover, #local-search-toggle:focus-visible { border-color: var(--accent); color: var(--text-strong, var(--text)); }
-@media (max-width: 1300px) { #local-search-toggle { width: 150px; } #local-search-toggle i { display: none; } }
-@media (max-width: 620px) { #local-search-toggle { width: auto; } }
+@media (max-width: 900px) { #local-search-toggle { flex: none; width: 34px; min-width: 0; padding: 0; justify-content: center; } #local-search-toggle span { display: none; } }
 #local-search {
     margin: auto; width: min(92vw, 650px); max-height: 88vh; padding: 18px;
     background: var(--bg-header); color: var(--text); border: 1px solid var(--border-strong);

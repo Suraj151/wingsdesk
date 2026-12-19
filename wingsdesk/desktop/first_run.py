@@ -59,8 +59,9 @@ def main():
     if "--no-launch" in sys.argv:
         return 0 if prepare(print, lambda names: False) else 1
     from PySide6.QtCore import QThread, Signal, Qt
-    from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QLabel,
+    from PySide6.QtWidgets import (QApplication, QVBoxLayout, QLabel,
                                    QProgressBar, QPushButton, QCheckBox, QScrollArea, QWidget)
+    from wingsdesk.desktop.theme import Dialog
 
     class Worker(QThread):
         message = Signal(str)
@@ -83,7 +84,7 @@ def main():
     worker = Worker()
     worker.approved = False
 
-    class Setup(QDialog):
+    class Setup(Dialog):
         def reject(self):
             if worker.isRunning() or enabler.isRunning():
                 return

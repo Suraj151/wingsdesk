@@ -18,10 +18,29 @@ async def get_rules():
 
 
 @routes.get("/api/rules/active")
-async def get_active_rules():
+async def get_active_rules(request: Request):
     """Get compact active rules for agent injection."""
     data = state.rules.active_list()
     data["refresh_interval"] = state.room_settings.get("rules_refresh_interval", 1)
+    channel=request.query_params.get("channel","")
+    if channel:
+        from wingsdesk.server.security import _resolve_authenticated_agent
+        from wingsdesk.server import mcp_bridge
+        from wingsdesk.server.routes.channel_work import execute
+        from fastapi import HTTPException
+        inst=_resolve_authenticated_agent(request)
+        if inst:
+            raw=request.query_params.get("job_id","0")
+            job=int(raw) if raw.isascii() and raw.isdecimal() and len(raw)<17 else 0
+            if mcp_bridge.shared_destination(channel):
+                active=await execute(channel,"GET","active",inst=inst)
+                if not isinstance(active,dict) or not isinstance(active.get("rules"),list):
+                    raise HTTPException(502,"Invalid channel rules")
+                room=active.get("room")
+                if not isinstance(room,str) or not room:
+                    raise HTTPException(502,"Invalid channel identity")
+                data.update(room=room,shared_rules=[x for x in active["rules"] if isinstance(x,str) and len(x)<=160])
+            mcp_bridge.bind_work(inst,channel,job,data.get("room"))
     return JSONResponse(data)
 
 
@@ -56,3 +75,26 @@ async def report_rule_sync(agent_name: str, request: Request):
 async def get_rules_freshness():
     """Get per-agent sync status."""
     return JSONResponse(state.rules.agent_freshness())
+
+
+@routes.post("/api/rules")
+async def apply_local_rule(request: Request):
+    from wingsdesk.server.routes.sharing import guard
+    from wingsdesk.sharing.work import Actor, LocalChannel
+    from fastapi import HTTPException
+    guard(request, JSONResponse({}))
+    try:
+        body = await request.json()
+    except (ValueError, RecursionError):
+        raise HTTPException(400,"Invalid request") from None
+    if not isinstance(body,dict):
+        raise HTTPException(422,"Invalid request")
+    actor = Actor("owner",state.room_settings.get("username","user"))
+    local = LocalChannel(state.jobs,state.rules)
+    result = local.apply_rule(actor,body)
+    if body.get("action")=="propose":
+        return state.rules.make_draft(result["id"])
+    if body.get("action")=="remind":
+        from wingsdesk.server.broadcast import _broadcast
+        await _broadcast(json.dumps({"type":"rules_remind","data":{}}))
+    return result

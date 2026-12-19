@@ -28,6 +28,40 @@
    "status_code": null
   },
   {
+   "path": "/api/channel-work/{channel}",
+   "kind": "APIRoute",
+   "name": "snapshot",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/channel-work/{channel}/{path:path}",
+   "kind": "APIRoute",
+   "name": "handle",
+   "methods": [
+    "DELETE",
+    "GET",
+    "PATCH",
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "path": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/deregister/{name}",
    "kind": "APIRoute",
    "name": "deregister_agent",
@@ -425,6 +459,17 @@
    "name": "get_rules",
    "methods": [
     "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules",
+   "kind": "APIRoute",
+   "name": "apply_local_rule",
+   "methods": [
+    "POST"
    ],
    "guards": [],
    "params": {},
@@ -841,6 +886,19 @@
    "path": "/api/shared/{key}/messages",
    "kind": "APIRoute",
    "name": "send_shared_message",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/reconnect",
+   "kind": "APIRoute",
+   "name": "reconnect_shared_channel",
    "methods": [
     "POST"
    ],

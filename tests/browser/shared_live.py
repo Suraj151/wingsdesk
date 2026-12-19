@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -19,7 +20,7 @@ from urllib.request import Request, urlopen
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-from live_harness import ROOT, LiveRoom
+from live_harness import ROOT, LiveRoom, free_port
 
 ROWS = "[...document.querySelectorAll('#messages > .message')].filter(e => e.dataset.channel === activeChannel)"
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
@@ -118,7 +119,8 @@ def join(link, name, taken):
 
 
 def restart(room):
-    """Stop this test's own server and start it again with the same ports and folders."""
+    """Stop this test's own server and start it again, with the shared channels at another port: as after a new address,
+    the guest's saved route is wrong and the host has to be found on the network."""
     args = room.server.args
     room.server.terminate()
     room.server.wait(timeout=15)
@@ -126,6 +128,8 @@ def restart(room):
     send(ben, "Written while away")
     ben.wait("/^Not sent/.test(document.querySelector('#attachment-status').textContent) && document.querySelector('#input').value === 'Written while away'", "kept in the box", 600)
     print("ok: host away is said and the text is kept")
+    with sqlite3.connect(room.tmp / "data/channel-sharing.sqlite3") as db:
+        check("the network port is moved", db.execute("UPDATE lan_listener SET port=?", (free_port(),)).rowcount == 1)
     env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(room.home))
     room.server = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(room.tmp / "server2.err", "w"))
     key_file = next((room.home / ".local/state/agentchattr").glob("desktop-*.key"))
@@ -399,9 +403,21 @@ with LiveRoom() as maya, LiveRoom() as ben:
     # --- joining again, restart of the host, leaving ---
     key = join(invite(), "ben2", "maya")
     sees(ben, MARKER)
+    me = ben.js("document.querySelector('#sender-label').textContent")
     restart(maya)
     maya.js("switchChannel('launch')")
-    ben.wait("!/can’t be reached/.test(document.querySelector('#shared-note').innerText)", "host is back", 1200)
+    started = time.monotonic()
+    ben.wait("!/can’t be reached/.test(document.querySelector('#shared-note').innerText)", "the moved host is found on the network", 1200)
+    print(f"ok: the host was found at its new place after {time.monotonic() - started:.1f} s")
+    # The same by hand, as when the network does not let computers find each other.
+    code = invite()
+    check("the code shows nothing about the computer", code.startswith("WD1_") and "." not in code and ":" not in code, code)
+    ben.js("document.querySelector('#shared-reconnect').click()")
+    put(ben, "#reconnect-dialog input", code)
+    ben.js("document.querySelector('#reconnect-dialog .primary').click()")
+    ben.wait("!document.querySelector('#reconnect-dialog')", "reconnected with a new code", 400)
+    ben.wait("!document.querySelector('#shared-note').classList.contains('problem')", "live again", 400)
+    check("the same member as before", ben.js("document.querySelector('#sender-label').textContent") == me == "ben2", me)
     ben.js("void sendMessage()")
     sees(ben, "Written while away")
     sees(maya, "Written while away")

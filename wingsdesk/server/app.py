@@ -17,6 +17,7 @@ from wingsdesk.server.jobs import JobStore
 from wingsdesk.server.registry import RuntimeRegistry
 from wingsdesk.server.router import Router
 from wingsdesk.server.routes import (
+    channel_work,
     agents, ask, cards, desktop, history, jobs, messages, overview, profile, room, rules, schedules, sessions, shared,
     sharing, uploads, ws)
 from wingsdesk.server.rules import RuleStore
@@ -34,6 +35,7 @@ app = FastAPI(title="WingsDesk")
 # --- Features: one line each ---
 app.include_router(ws.routes)
 app.include_router(sharing.routes)
+app.include_router(channel_work.routes)
 app.router.on_startup.append(sharing.startup)
 app.router.on_shutdown.append(sharing.shutdown)
 app.include_router(uploads.routes)
