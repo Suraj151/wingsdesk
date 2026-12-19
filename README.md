@@ -62,7 +62,7 @@ Press `Ctrl+Shift+F` to search your messages and jobs.
 | Jump to any tool | `Ctrl+K` |
 | Open a file an agent mentions in VS Code | click the file name in the chat |
 | Run your project's tests on this computer (Linux, macOS) | **Workspace → Tests and runs** |
-| See an agent's terminal, or open it to type and answer questions | **Workspace → Terminal preview** |
+| See an agent's terminal, type in it and answer its questions | **Workspace → Terminals**, or the **Needs your answer** badge |
 | Keep projects apart | **Workspace → Workspaces** |
 | Check or switch your Claude and Codex accounts | **Workspace → Accounts** |
 | Silence alerts | **Workspace → Do Not Disturb** |

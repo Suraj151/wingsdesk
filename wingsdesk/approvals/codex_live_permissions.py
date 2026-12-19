@@ -11,12 +11,13 @@ MODES = {
 }
 
 
-def choose(parent, name):
-    from qtpy import QtWidgets
-    from wingsdesk.desktop.theme import Dialog
+def choose(parent, name, current=None):
+    from qtpy import QtCore, QtWidgets
+    from wingsdesk.desktop.theme import Choice, Dialog
     dialog = Dialog(parent)
     dialog.setWindowTitle(f"Current session permissions · @{name}")
     layout = QtWidgets.QVBoxLayout(dialog)
+    dialog.setMinimumWidth(540)
     layout.addWidget(QtWidgets.QLabel("Only this running Codex session changes. Next launch stays unchanged."))
     group = QtWidgets.QButtonGroup(dialog)
     buttons = {}
@@ -27,21 +28,21 @@ def choose(parent, name):
         "Only use with trusted inputs.",
         "Ask before editing files or accessing the network.",
     )):
-        button = QtWidgets.QRadioButton(MODES[mode])
+        button = Choice(MODES[mode], detail, current == mode)
         buttons[button] = mode
         group.addButton(button)
         layout.addWidget(button)
-        label = QtWidgets.QLabel(detail)
-        label.setIndent(24)
-        layout.addWidget(label)
+        if mode == "full":
+            risky = button
     warning = QtWidgets.QLabel(
         f"Allow @{name} to edit any accessible file and run commands with network access "
         "without asking? This includes tasks triggered by chat messages. Data may be lost or disclosed.")
     warning.setWordWrap(True)
+    warning.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     acknowledge = QtWidgets.QCheckBox(f"I accept these risks for @{name} in this session only")
     for widget in (warning, acknowledge):
         widget.hide()
-        layout.addWidget(widget)
+        risky.body.addWidget(widget)
     actions = QtWidgets.QDialogButtonBox()
     apply = actions.addButton("Request change", actions.ButtonRole.AcceptRole)
     apply.setEnabled(False)
@@ -50,12 +51,12 @@ def choose(parent, name):
     apply.setAutoDefault(False)
 
     def changed(button):
-        full = buttons.get(button) == "full"
+        full = buttons.get(button) == "full" and current != "full"
         acknowledge.setChecked(False)
         warning.setVisible(full)
         acknowledge.setVisible(full)
         apply.setText("Enable Full Access" if full else "Request change")
-        apply.setEnabled(not full)
+        apply.setEnabled(not full and buttons.get(button) != current)
         cancel.setDefault(True)
         dialog.adjustSize()
 
@@ -64,6 +65,8 @@ def choose(parent, name):
     actions.accepted.connect(dialog.accept)
     actions.rejected.connect(dialog.reject)
     layout.addWidget(actions)
+    if group.checkedButton():
+        group.checkedButton().setFocus()
     if not dialog.exec():
         return None
     mode = buttons.get(group.checkedButton())

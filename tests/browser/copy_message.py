@@ -65,5 +65,6 @@ js("""document.documentElement.classList.remove("desktop");
     }})""")
 click()
 wait(lambda: js("window.plain === '**hello** Ω'"))
-print("Plain text fallback passed")
+print("Plain text fallback passed", flush=True)
 view.close()
+os._exit(0)  # Without a screen, Chromium sometimes crashes while it closes

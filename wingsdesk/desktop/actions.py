@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -267,10 +268,11 @@ def install(ui):
                 from wingsdesk.desktop.accounts import show_accounts
                 show_accounts(parent)
             menu.addAction("Accounts…", accounts)
-            def peek():
-                from wingsdesk.desktop.peek import show_peek
-                show_peek(ui, parent)
-            menu.addAction("Terminal preview…", peek)
+            def terminals():
+                ui.stop_bridge.terminal.emit("")
+            if os.name != "nt":
+                menu.addAction("Terminals…", terminals)
+                native_actions["Terminals"] = terminals
             def workspaces():
                 from wingsdesk.desktop.workspaces import show_workspaces
                 show_workspaces(ui, parent)
@@ -279,7 +281,7 @@ def install(ui):
                 show_tests(ui, parent)
             menu.addAction("New window…", workspaces)
             menu.addAction("Tests and runs…", tests)
-            native_actions.update({"Accounts": accounts, "Terminal preview": peek,
+            native_actions.update({"Accounts": accounts,
                                    "New window": workspaces, "Workspaces": workspaces, "Tests and runs": tests})
         def open_search():
             page.runJavaScript("if(location.origin===" + json.dumps(ui.server_url.split('/?', 1)[0].rstrip('/')) +

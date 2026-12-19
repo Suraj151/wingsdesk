@@ -9,12 +9,14 @@
     const FILE_CHUNK = 200, LINE_CHUNK = 800, FOCUS_REFRESH_MS = 5000;
     const ERRORS = {
         403: 'Only the room owner can view changes.',
-        404: 'That agent or file is not available.',
-        409: 'This agent\'s folder does not use Git, so there are no changes to show.',
+        404: 'That agent, folder or file is not available.',
+        409: 'This folder does not use Git, so there are no changes to show.',
         503: 'Git is not installed on the room’s computer.',
     };
     const STATUS = { added: 'A', modified: 'M', deleted: 'D', untracked: 'U', conflicted: '!' };
     const state = { agent: null, list: null, file: null, listCtl: null, diffCtl: null, loadedAt: 0, open: false };
+    const CHOSEN = '.';  // in place of an agent's name: the folder the owner chose
+    const folder = () => localStorage.getItem('changes-folder') || '';
     const $ = id => document.getElementById(id);
 
     function el(tag, cls, text) {
@@ -51,8 +53,8 @@
         const names = agents();
         row.replaceChildren();
         if (!names.length) row.append(el('span', 'changes-muted', 'No agents online.'));
-        for (const name of names) {
-            const b = el('button', 'changes-agent' + (name === state.agent ? ' active' : ''), '@' + name);
+        for (const name of folder() ? [CHOSEN, ...names] : names) {
+            const b = el('button', 'changes-agent' + (name === state.agent ? ' active' : ''), name === CHOSEN ? folder() : '@' + name);
             b.type = 'button';
             b.setAttribute('aria-pressed', String(name === state.agent));
             b.onclick = () => {
@@ -66,6 +68,29 @@
             };
             row.append(b);
         }
+        const choose = chooseButton();
+        if (choose) row.append(choose);
+    }
+
+    /** Opens the app's own folder dialog. Only in the desktop app. */
+    function chooseButton() {
+        const ask = window.pywebview?.api?.choose_changes_folder;
+        if (!ask) return null;
+        const b = el('button', 'changes-agent', 'Choose folder…');
+        b.type = 'button';
+        b.onclick = async () => {
+            const name = await ask();
+            if (!name) return;
+            localStorage.setItem('changes-folder', name);
+            state.list = null;
+            state.agent = CHOSEN;
+            state.file = null;
+            state.diffCtl?.abort();
+            renderPicker();
+            renderDiff();
+            load();
+        };
+        return b;
     }
 
     function gitPanel(agent, untracked) {
@@ -119,7 +144,11 @@
         if (!state.agent) { box.append(el('p', 'changes-muted', 'Choose an agent to see its working folder changes.')); return; }
         const L = state.list;
         if (!L) { box.append(el('p', 'changes-muted', 'Loading…')); return; }
-        if (L.error) { box.append(el('p', 'changes-error', L.error)); return; }
+        if (L.error) {
+            box.append(el('p', 'changes-error', L.error));
+            if (window.pywebview?.api?.choose_changes_folder) box.append(el('p', 'changes-muted', 'To see a project’s changes, use Choose folder… above.'));
+            return;
+        }
         const head = el('div', 'changes-head');
         head.append(el('strong', null, L.folder || ''),
             el('span', 'changes-muted', ' · ' + (L.branch || 'detached') + ' · vs ' + (L.head || 'HEAD')));
@@ -193,7 +222,7 @@
         const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.open_in_editor;
         const openBtn = el('button', 'changes-open', 'Open in editor');
         openBtn.type = 'button';
-        openBtn.hidden = !bridge;
+        openBtn.hidden = !bridge || state.agent === CHOSEN;
         openBtn.onclick = () => bridge && bridge(state.agent, f.path, f.firstLine || 1);
         const close = el('button', 'changes-close', '×');
         close.type = 'button';
@@ -291,7 +320,7 @@
         if (show === state.open) { if (show) load(); return; }
         state.open = show;
         if (show) {
-            if (!state.agent) state.agent = agents()[0] || null;
+            if (!state.agent) state.agent = folder() ? CHOSEN : agents()[0] || null;
             renderPicker();
             load();
             window.addEventListener('focus', onFocus);

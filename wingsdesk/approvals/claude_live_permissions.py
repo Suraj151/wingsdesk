@@ -20,9 +20,9 @@ import time
 
 MODES = (
     ("manual", "Ask before edits", "Claude asks before editing files and running commands."),
-    ("acceptEdits", "Accept edits", "File edits in the workspace are accepted; commands still ask."),
-    ("plan", "Plan mode", "Claude plans and reads only; it does not edit or run commands."),
-    ("auto", "Auto", "Claude's automatic review decides routine actions; risky ones still ask."),
+    ("acceptEdits", "Accept edits", "Claude can edit workspace files and asks before running commands."),
+    ("plan", "Plan mode", "Claude can plan and read files without making edits."),
+    ("auto", "Auto", "Claude reviews routine actions automatically and asks about risky ones."),
     ("bypassPermissions", "Full access",
      "No permission checks. Only if this session was started with Full access allowed."),
 )
@@ -132,14 +132,15 @@ def apply_mode(identity, mode, confirmed=False):
         return "unconfirmed"
 
 
-def choose(parent, name):
+def choose(parent, name, current=None):
     """Native chooser. Returns a mode ID or None on Cancel."""
     from qtpy import QtWidgets
-    from wingsdesk.desktop.theme import Dialog
+    from wingsdesk.desktop.theme import Choice, Dialog
 
     dialog = Dialog(parent)
     dialog.setWindowTitle(f"Permissions for @{name} (this session)")
     layout = QtWidgets.QVBoxLayout(dialog)
+    dialog.setMinimumWidth(540)
     intro = QtWidgets.QLabel(
         "Changes the running session only. Next launch settings stay as they are. "
         "Full access is unavailable for live changes in this app.")
@@ -148,10 +149,12 @@ def choose(parent, name):
     group = QtWidgets.QButtonGroup(dialog)
     buttons = {}
     for mode, title, detail in MODES:
-        button = QtWidgets.QRadioButton(f"{title}: {detail}")
+        if mode == "bypassPermissions":
+            detail = "Unavailable for live changes. Choose this at launch if permitted."
+        button = Choice(title, detail, current == mode)
         if mode == "bypassPermissions":
             button.setEnabled(False)
-            button.setText("Full access · unavailable for live changes")
+            button.unsetCursor()
         group.addButton(button)
         buttons[button] = mode
         layout.addWidget(button)
@@ -160,10 +163,12 @@ def choose(parent, name):
     ok = box.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
     ok.setText("Apply")
     ok.setEnabled(False)
-    group.buttonClicked.connect(lambda _b: ok.setEnabled(True))
+    group.buttonClicked.connect(lambda b: ok.setEnabled(buttons[b] != current))
     box.accepted.connect(dialog.accept)
     box.rejected.connect(dialog.reject)
     layout.addWidget(box)
+    if group.checkedButton():
+        group.checkedButton().setFocus()
     if dialog.exec() != Dialog.DialogCode.Accepted:
         return None
     checked = group.checkedButton()

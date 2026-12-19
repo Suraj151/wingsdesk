@@ -242,7 +242,7 @@
 
     function option(value, text, checked, hint) {
         const row = document.createElement('label');
-        row.className = 'recipient-option';
+        row.className = 'recipient-option choice';
         const box = document.createElement('input');
         box.type = 'checkbox';
         box.value = value;

@@ -15,6 +15,7 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+REAL_HOME = os.environ["HOME"]  # the tools in .tools look there
 os.environ.update(HOME=tempfile.mkdtemp(), AGENTCHATTR_SKIP_TOOL_CHECK="1", QT_QPA_PLATFORM="xcb")
 from wingsdesk.desktop import main as desktop, ui as desktop_ui  # noqa: E402
 
@@ -39,6 +40,38 @@ def on_gui(fn):
     if "error" in box:
         raise box["error"]
     return box.get("value")
+
+
+def terminals(ui, js, on_gui, shot):
+    """The page asks for a terminal, the app's window opens it, and the keys of this screen reach it."""
+    import subprocess
+    from qtpy import QtCore, QtTest
+    from wingsdesk.desktop import terminal, terminal_window
+    tmux = ["env", "HOME=" + REAL_HOME, "tmux", "-S", str(OUT / "tmux")]
+    run = lambda *args: subprocess.run([*tmux, *args], capture_output=True, text=True).stdout
+    run("new-session", "-d", "-x", "100", "-y", "30", "-s", "claude", "env PS1='$ ' sh")
+    item = terminal.Target("claude", "claude", "a" * 32, b"n", b"1 $1 %1 1")
+    terminal_window.targets = lambda folder: [item]
+    terminal_window.attach_command = lambda folder, target: [*tmux, "attach-session", "-t", "claude"]
+    try:
+        assert js("window.AgentsPanel.answer('claude'); 1") == 1
+        for _ in range(80):
+            time.sleep(.1)
+            if run("list-clients"):
+                break
+        assert run("list-clients"), "no terminal was opened"
+        window = ui._terminals
+        time.sleep(1)
+        keys = on_gui(lambda: window.views[item].focusProxy())
+        on_gui(lambda: (QtTest.QTest.keyClicks(keys, "echo answer-$((40+2))"), QtTest.QTest.keyClick(keys, QtCore.Qt.Key.Key_Return)))
+        time.sleep(1)
+        assert "answer-42" in run("capture-pane", "-p", "-t", "claude")
+        shot("terminals")
+        on_gui(window.close)
+        time.sleep(.7)
+        assert not run("list-clients") and run("list-sessions"), "closing leaves the agent running"
+    finally:
+        run("kill-server")
 
 
 def exercise(ui):
@@ -106,6 +139,7 @@ def exercise(ui):
             shot(f"accounts-{name}")
             on_gui(lambda: [w.close() for w in QtWidgets.QApplication.topLevelWidgets() if isinstance(w, QtWidgets.QDialog) and w.isVisible()])
         js("document.documentElement.dataset.theme = 'default'; window.pywebview.api.appearance_changed(); 0")
+        terminals(ui, js, on_gui, shot)
         on_gui(lambda: QtCore.QTimer.singleShot(0, ui.confirm_quit))
         time.sleep(1)
         shot("question")

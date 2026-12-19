@@ -94,6 +94,11 @@
 /* Waiting on the user; must be readable as text on every theme. */
 body { --wait: #ffcc61; }
 html[data-theme="light"] body { --wait: var(--warning); }
+#agent-status .ov-answer {
+    background: var(--wait); color: var(--bg-header);
+    padding: 2px 6px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    white-space: nowrap; cursor: pointer;
+}
 #agent-status .status-pill.ov-terminal {border-color:var(--wait);background:color-mix(in srgb, var(--wait) 16%, var(--bg-header))}
 #agent-status .ov-terminal .status-dot {background:var(--wait);animation:none}
 #agent-status .ov-terminal .status-label, .ov-agent .ov-terminal,

@@ -27,12 +27,12 @@ class Start(unittest.TestCase):
 class SharedChannels(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         people = [dict(member_id="owner", name="host", agents=[])] + [dict(member_id=str(i), name=f"p{i}", agents=[]) for i in range(300)]
-        self.host = SimpleNamespace(rooms={"one": "room"}, relay=SimpleNamespace(signals={}), notify=Mock(),
+        self.host = SimpleNamespace(rooms={"one": "room"}, presence_versions={}, relay=SimpleNamespace(signals={}), notify=Mock(),
                                     info=Mock(return_value={"members": people}), policy=SimpleNamespace(added=lambda room: {}))
         self.feed = live.Live.__new__(live.Live)  # without its task: each test ticks by itself
         self.feed.guest, self.feed.host = SimpleNamespace(all={}, send=AsyncMock()), lambda: self.host
         self.feed.progress = SimpleNamespace(rows={})
-        self.feed.typing, self.feed.sent, self.feed.shown, self.feed.pending = {}, {}, {}, {}
+        self.feed.typing, self.feed.sent, self.feed.shown, self.feed.pending, self.feed.windows = {}, {}, {}, {}, {}
 
     async def test_a_quiet_channel_costs_nothing(self):
         for _ in range(60):

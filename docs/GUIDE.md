@@ -101,7 +101,7 @@ If you already stopped the server and reopened the app after updating, skip thes
 | **Workspace** | Quick actions… (`Ctrl+K`) | Find tools, panel shortcuts, drafts and commands for connected agents |
 | | New window… | Open a separate project window with its own chat, uploads, agent working folder and ports |
 | | Accounts… | Check provider sign-in, sign in or confirm sign-out |
-| | Terminal preview… | See a picture of an agent's terminal, for example to find out why it stopped. Choose **Open terminal** to type or answer a question there; closing that window leaves the agent running (Linux and macOS). Some sensitive lines are hidden in the picture. Avoid screen sharing while reviewing it |
+| | Terminals… | The agents' real terminals in a window of the app, one tab each (Linux and macOS). Type there to answer a question. Copy with Ctrl+Shift+C and paste with Ctrl+Shift+V, or right-click. Closing the window leaves the agents running. **Own window** opens the same terminal in the system's terminal program. When an agent asks something, its button shows **Needs your answer** and you get one notification: click either to open its terminal. WingsDesk never answers for you. |
 | | Tests and runs… | Review, queue, cancel and rerun local tests. See the most recent 64 KiB of output per run |
 | | Do Not Disturb | Silence desktop alerts and mute this window until you turn it off or quit |
 | | Start agent → Claude, Codex or Gemini | Start that agent in a terminal for the room's project folder (asks first) |
@@ -120,7 +120,8 @@ If you already stopped the server and reopened the app after updating, skip thes
 
 #### Working with project files and tests
 
-- Use **Changes** to inspect the current working folder for an agent. Other
+- Use **Changes** to inspect the current working folder for an agent, or choose
+  any project with **Choose folder…**; the app remembers it. Other
   developers and agents may have edited the same files. Expand **Git status
   and commit draft** for counts, the last known tracking status and an editable
   draft based on staged file names. Copy the draft to your Git tool. No automatic
@@ -150,6 +151,14 @@ chat content. Agents and their tools connect as before.
 Click **WingsDesk**. The app starts the chat server if it isn't
 already running and opens the chat window. Clicking the shortcut again just
 brings the existing window to the front; it never starts a second copy.
+
+#### Your status in shared channels
+
+Open **Settings → General → Your status**. With **Automatic**, a green dot means Active. After five minutes without interaction in WingsDesk, the dot turns amber for Away. Interaction in the app brings it back to Active. Hover over a person's picture to read their status.
+
+You can also choose Active, Away, Busy (red), or Appear offline (grey). The choice stays on this computer until you change it. Busy leaves notifications on. Appearing offline changes the dot only. Other members can still see typing and messages. If a computer loses its connection, the other members may see its last status for about 40 seconds.
+
+Only the status is sent to the channels you share. The app does not send which keys you pressed, what you clicked, or an activity log.
 
 ### 3. Connect your agents
 

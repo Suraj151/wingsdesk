@@ -4,6 +4,8 @@ import asyncio
 import logging
 import time
 
+from typing import Literal, get_args
+
 from pydantic import Field, StrictBool
 from wingsdesk.team.service import Body
 
@@ -20,7 +22,18 @@ CATEGORIES = {
 }
 
 
+Presence = Literal["active", "away", "busy", "offline"]
+STATES = get_args(Presence)
+
+
+def member_states(relay, room):
+    # The existing long poll already records liveness. No new network heartbeat.
+    return {mid: data["presence"] for mid, (_, data) in relay.signals.get(room, {}).items()
+            if data.get("presence") in STATES and (mid == "owner" or relay.online(mid))}
+
+
 class Signal(Body):
+    presence: Presence | None = None
     typing: StrictBool
     agents: list[dict] = Field(max_length=64)
 
@@ -67,7 +80,20 @@ class Live:
     def __init__(self, guest, host, progress):
         self.guest, self.host, self.progress = guest, host, progress
         self.typing, self.sent, self.shown, self.pending = {}, {}, {}, {}
+        self.windows = {}
         self.task = asyncio.create_task(self.run())
+
+    def presence(self, ws, value):
+        if value not in STATES:
+            return
+        if ws not in self.windows:
+            self.shown.clear()  # A new page needs a snapshot even if nobody changed.
+        self.windows[ws] = value
+
+    def status(self):
+        # All windows share the manual setting. Activity in any window counts.
+        return next((value for value in ("busy", "active", "away")
+                     if value in self.windows.values()), "offline")
 
     def type(self, ws, channel, active):
         if isinstance(channel, str) and len(channel) <= 128 and isinstance(active, bool):
@@ -108,27 +134,32 @@ class Live:
             for channel, room in list(host.rooms.items()):
                 signals = host.relay.signals.setdefault(room, {})
                 names = [a["name"] for a in host.policy.added(room).values()]
-                signals["owner"] = (now, self.local(channel, names))
+                signals["owner"] = (now, dict(self.local(channel, names), presence=self.status()))
                 # Reading the members of a large channel every second costs: only while somebody is active.
                 people = []
                 if any(now - when < 7 and (d["typing"] or d["agents"]) for when, d in signals.values()):
                     people = host.info(channel)["members"]
                     people[0]["agents"] = names
-                full = snapshot(people, signals, None)
+                full = dict(snapshot(people, signals, None), presence=member_states(host.relay, room))
                 when, last = self.sent.get(room, (0, None))
                 # Each notice makes every guest read the channel again. They show typing for 6 seconds.
                 if full != last or (full["typing"] and now - when >= 3):
+                    if last is None or full["presence"] != last["presence"]:
+                        host.presence_versions[room] = host.presence_versions.get(room, 0) + 1
                     self.sent[room] = (now, full)
                     host.notify(room)
-                await self.show(channel, snapshot(people, signals, "owner"))
+                await self.show(channel, dict(snapshot(people, signals, "owner"), presence=full["presence"]))
         for key, m in list(self.guest.all.items()):
             if m.status != "live" or not m.live_supported:
-                await self.show(key, dict(typing=[], agents=[]))
+                self.sent.pop(key, None)
+                await self.show(key, dict(typing=[], agents=[], presence={}))
                 continue
             live = self.guest.local.running()
             data = self.local(key, {r["name"] for r in self.guest.local.rows(key)
                                     if r["offer"] and r["registration"] in live
                                     and live[r["registration"]]["name"] == r["name"]})
+            if getattr(m, "presence_supported", False):
+                data["presence"] = self.status()
             when, last = self.sent.get(key, (0, dict(typing=False, agents=[])))
             if data != last or ((data["typing"] or data["agents"]) and now - when >= 3):
                 if key not in self.pending or self.pending[key].done():
@@ -137,7 +168,12 @@ class Live:
             people = m.members
             if isinstance(m.live_names, list):
                 people = [dict(p, agents=m.live_names[:64]) if p["member_id"] == "owner" else p for p in people]
-            await self.show(key, snapshot(people, getattr(m, "signals", {}), m.member_id))
+            states = {p["member_id"]: value for p in people
+                      if (value := getattr(m, "presence", {}).get(p["member_id"])) in STATES}
+            if m.member_id not in states and "presence" in data and now - when > 5:
+                self.sent.pop(key, None)  # Recover if the host restarted between polls.
+            await self.show(key, dict(snapshot(people, getattr(m, "signals", {}), m.member_id),
+                                      presence=states))
 
     async def run(self):
         while True:

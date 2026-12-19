@@ -32,6 +32,22 @@
 
 .person-avatar { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; color: #fff; font-weight: 700; line-height: 1; user-select: none; }
 .person-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+/* The dot belongs to the person. Keep the remote mark for agents only. */
+.person-avatar { position:relative; border-radius:50%; }
+.person-avatar::after {
+    content:""; position:absolute; z-index:1; right:-2px; bottom:-2px;
+    width:9px; height:9px; border-radius:50%; box-sizing:content-box;
+    border:2px solid var(--bg-header); background:var(--text-dim); pointer-events:none;
+}
+.person-avatar[data-presence="active"]::after { background:var(--online); }
+.person-avatar[data-presence="busy"]::after { background:var(--danger); }
+.person-avatar[data-presence="away"]::after { background:var(--warning); }
+.avatar-wrap:has(.person-avatar) .away-badge { display:none; }
+#members-faces .person-avatar::after, .mention-item .person-avatar::after {
+    width:7px; height:7px; border-width:1px; right:0; bottom:0;
+}
+#members-faces .avatar-wrap:has(.person-avatar) + .avatar-wrap { margin-left:2px; }
+.member-row .avatar:has(.person-avatar), #picture-preview { overflow:visible; }
 /* Someone on another computer. */
 .away-badge {
     position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%;
@@ -93,7 +109,7 @@
 .shared-dialog :is(h2, h3, strong) { color: var(--text-strong); }
 .shared-field { display: flex; flex-direction: column; gap: 5px; margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
 .shared-field[hidden] { display: none; }
-.shared-dialog :is(input, select) {
+.shared-dialog :is(input:not([type=checkbox]), select) {
     box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px; font: inherit; font-weight: 400; font-size: 14px;
     background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong); border-radius: 8px;
 }
@@ -144,9 +160,7 @@
 .agent-users { margin: 0 0 8px 44px; padding-left: 12px; border-left: 2px solid var(--border-strong); }
 .choose-agents { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; }
 .choose-agents legend { padding: 0 4px; font-weight: 600; }
-.choose-agents label { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
 .choose-agents .avatar { margin: 0; }
-.shared-dialog .choose-agents input { flex: none; width: 18px; height: 18px; margin: 0; }
 
 /* Jobs and rules: whose they are, and what can't be shown. */
 #jobs-title, #rules-title { min-width: 0; overflow-wrap: anywhere; }

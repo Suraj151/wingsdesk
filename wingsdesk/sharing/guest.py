@@ -325,6 +325,8 @@ class Membership:
     # --- reading from the host ---
     async def fetch(self, since, wait=0):
         params = {"since": since, "wait": wait}
+        if getattr(self, "presence_version", None) is not None:
+            params["presence_since"] = self.presence_version
         if self.work_version is not None:
             params["work_since"]=self.work_version
         if self.revision is not None:
@@ -368,7 +370,7 @@ class Membership:
                 found[r["id"]]["no_trigger"] = True
         for number in (*self.gone, *removed):
             found.pop(number, None)
-        return {"work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
+        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
                 "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access"),MEMBERS*AGENTS if raw.get("live") is True else AGENTS),
                 "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
@@ -464,6 +466,9 @@ class Membership:
         self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
         self.allow_agents, self.agent_access, self.status = reply["allow_agents"], reply["agent_access"], "live"
         self.agent_tags = reply["agent_tags"]
+        self.presence_version = reply.get("presence_version")
+        self.presence_supported = isinstance(reply.get("presence"), dict)
+        self.presence = reply["presence"] if self.presence_supported else {}
         self.live_supported = reply.get("live",False)
         self.live_names = reply.get("live_names")
         signals = reply.get("signals")

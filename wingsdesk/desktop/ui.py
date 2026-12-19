@@ -94,6 +94,7 @@ class Agent:
     model: str = ""
     model_choice: bool = False
     account_choice: bool = False
+    permission_mode: str | None = None
 
     def line(self) -> str:
         model = f" ({self.model})" if self.model else ""
@@ -115,8 +116,22 @@ class Snapshot:
         return [a for a in self.agents if a.state not in ("offline", "idle", "unknown", *_ALERTS)]
 
 
+def permission_mode(row):
+    """Only mark an exact match from reported session data. A launch preset is not a live reading."""
+    value = row.get("permissions")
+    if not isinstance(value, str):
+        return None
+    if row.get("provider") == "codex":
+        return {"workspace-write · on-request": "ask",
+                "danger-full-access · never": "full", "read-only · on-request": "read"}.get(value)
+    if row.get("provider") == "claude":
+        return {"default": "manual", "manual": "manual", "acceptEdits": "acceptEdits",
+                "plan": "plan", "auto": "auto", "bypassPermissions": "bypassPermissions"}.get(value)
+    return None
+
+
 def parse_overview(payload) -> Snapshot:
-    """Keep only names, labels, states and model ids. Everything else is dropped."""
+    """Keep only display data and a recognized permission mode."""
     rows = payload.get("agents") if isinstance(payload, dict) else payload
     agents = []
     for row in rows if isinstance(rows, list) else []:
@@ -131,7 +146,7 @@ def parse_overview(payload) -> Snapshot:
         model = str(row.get("model") or "")
         model = model if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]{1,80}", model) else ""
         agents.append(Agent(name, label, state, model, row.get("model_choice") is True,
-                            row.get("account_choice") is True))
+                            row.get("account_choice") is True, permission_mode(row)))
     return Snapshot(agents, ok=True)
 
 
@@ -194,6 +209,7 @@ class Notifier:
         self.enabled = True
         self.quiet = False
         self.target = None
+        self.terminal_target = None
         self._seen: set[tuple[str, str]] = set()
 
     def changes(self, snap: Snapshot) -> list[str]:
@@ -206,6 +222,8 @@ class Notifier:
         if not self.enabled or self.quiet:
             return []
         by = {a.name: a for a in snap.agents}
+        if fresh:
+            self.terminal_target = None
         # Qt provides one click target for the whole tray, so simultaneous
         # banners could open the wrong agent. Show a single overview instead.
         if len(fresh) > 1:
@@ -215,7 +233,10 @@ class Notifier:
         for name, kind in sorted(fresh):
             self.target = name
             label = by[name].label
-            if kind in _ALERTS:
+            if kind == "question":
+                self.terminal_target = name
+                messages.append(f"{label} needs your answer. Open the terminal.")
+            elif kind in _ALERTS:
                 messages.append(f"{label} · {_ALERTS[kind]}. Check the terminal.")
             elif kind == "account":
                 messages.append(f"{label} needs an account choice. Open Agents to review.")
@@ -320,6 +341,29 @@ class DesktopApi:
             return "unavailable"
         from wingsdesk.desktop.editor import open_in_editor
         return open_in_editor(self._ui, name, path, line)
+
+    def open_terminal(self, name):
+        """Shows the agent's terminal. The page can't type in it: only the owner's keyboard reaches it."""
+        bridge = getattr(self._ui, "stop_bridge", None)
+        if (not self._trusted() or not isinstance(name, str) or not _NAME.fullmatch(name) or os.name == "nt"
+                or bridge is None or getattr(getattr(self._ui, "room_server", None), "guest", False)):
+            return False
+        bridge.terminal.emit(name)
+        return True
+
+    def choose_changes_folder(self):
+        """Asks the owner for the folder that Changes shows. Returns its name; the page never gives or gets a path."""
+        from concurrent.futures import Future, TimeoutError
+        bridge = getattr(self._ui, "stop_bridge", None)
+        if (not self._trusted() or bridge is None
+                or getattr(getattr(self._ui, "room_server", None), "guest", False)):
+            return None
+        future = Future()
+        bridge.changes_folder.emit(future)
+        try:
+            return future.result(timeout=600)
+        except (OSError, TimeoutError):
+            return None
 
     def review_account(self, name):
         if not isinstance(name, str) or not _NAME.fullmatch(name):
@@ -469,6 +513,7 @@ class _Tray:
         self._tray.activated.connect(self._activated)
         self._account_notice = False
         self._notice_target = None
+        self._terminal_target = None
         self._tray.messageClicked.connect(self._clicked)
         self._tray.setToolTip(app_title())
         self._tray.show()
@@ -481,10 +526,19 @@ class _Tray:
             show_accounts(self._ui.window.native)
         elif self._notice_target:
             name, self._notice_target = self._notice_target, None
+            terminal, self._terminal_target = self._terminal_target, None
+            if terminal == name and not any(a.name == name and a.state == "question"
+                                            for a in self._ui.snapshot.agents):
+                return
             if not any(a.name == name for a in self._ui.snapshot.agents):
                 return
             url = urllib.parse.urlsplit(self._ui.server_url)
             server = json.dumps(f"{url.scheme}://{url.netloc}")
+            if terminal == name:
+                self._ui.window.native.webview.page().runJavaScript(
+                    f"if (location.origin === {server} && location.pathname === '/') "
+                    f"window.AgentsPanel?.answer({json.dumps(name)})")
+                return
             self._ui.window.native.webview.page().runJavaScript(
                 f"if (location.origin === {server} && location.pathname === '/' && "
                 f"!document.querySelector('dialog[open]')) window.AgentsPanel?.focus({json.dumps(name)})")
@@ -515,6 +569,7 @@ class _Tray:
 
     def update(self, snap: Snapshot, messages: list[str]):
         target = self._ui.notifier.target
+        terminal = self._ui.notifier.terminal_target
         def apply():
             if not self._tray:
                 return
@@ -539,6 +594,7 @@ class _Tray:
                 return
             for text in messages:
                 self._notice_target = target
+                self._terminal_target = terminal
                 self._account_notice = False
                 self._tray.showMessage(TITLE, text, self.QtWidgets.QSystemTrayIcon.Information, 8000)
         self._run(apply)

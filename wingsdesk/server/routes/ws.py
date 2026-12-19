@@ -203,6 +203,11 @@ async def _serve_page(websocket: WebSocket):
             if not isinstance(event, dict):
                 continue
 
+            if event.get("type") == "member_presence":
+                from wingsdesk.server.routes import shared
+                if shared.live:
+                    shared.live.presence(websocket, event.get("status"))
+                continue
             if event.get("type")=="typing":
                 from wingsdesk.server.routes import shared
                 if shared.live:
@@ -573,4 +578,5 @@ async def _serve_page(websocket: WebSocket):
     finally:
         from wingsdesk.server.routes import shared
         if shared.live:
+            shared.live.windows.pop(websocket, None)
             shared.live.typing.pop(websocket,None)

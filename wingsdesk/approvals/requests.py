@@ -94,6 +94,50 @@ def parse_prompt(provider, pane):
         return "Review the proposed command or edits in Codex."
 
 
+# A generic question is for display only. It must never become an approval
+# or a command that the permission or session controls can answer.
+QUESTION = "Needs your answer"
+
+
+_ANSWER = r"(?:press )?enter (?:to )?(?:confirm|select|submit|continue|accept)"
+_HINT = (_ANSWER + r"|(?:press )?(?:esc|tab|space|ctrl\+\w|\w|[↑↓←→/]+|(?:tab/)?arrow keys)"
+         r" (?:to )?(?:cancel|exit|go back|dismiss|navigate|move|select|toggle|switch|amend|add notes|edit(?: in \w+)?)")
+
+
+def terminal_question(pane):
+    """Recognize active controls at the bottom of the visible terminal only."""
+    lines = [s.strip() for s in pane[-4096:].splitlines() if s.strip()][-20:]
+    if not lines:
+        return False
+    last = lines[-1]
+    # Explicit input cues. Ordinary prose ending with a question mark is common.
+    if re.search(r"(?i)(?:\[y/n\]|\(y/n\)|\[yes/no\]|\(yes/no\))\s*[:?]?\s*$", last):
+        return True
+    if re.fullmatch(r"(?i)(?:your (?:answer|choice)|enter (?:your )?(?:answer|choice|selection))\s*:", last):
+        return True
+    # Match keyboard hints even when split on a narrow terminal. Nothing
+    # following a footer may be treated as part of the same menu.
+    for count in (1, 2, 3):
+        hints = re.split(r"\s*[·•|,]\s*|\s+or\s+", " ".join(lines[-count:]).lower())
+        if all(re.fullmatch(_HINT, h) for h in hints) and any(re.fullmatch(_ANSWER, h) for h in hints):
+            return True
+    # Some CLIs omit the footer. Require a selected option in a final
+    # numbered list directly below a question, never a bare numbered list.
+    i = len(lines)
+    selected = False
+    while i and re.match(r"^[❯›▶>]?\s*\d+[.)]\s+\S", lines[i-1]):
+        selected |= lines[i-1][0] in "❯›▶"
+        i -= 1
+    return bool(selected and len(lines) - i >= 2 and i and lines[i-1].endswith("?"))
+
+
+def visible_request(provider, pane):
+    known = parse_prompt(provider, pane)
+    if known is not None:
+        return known
+    return QUESTION if terminal_question(pane) else None
+
+
 def pending(directory, name, provider, *, single=False):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
         return None
@@ -102,7 +146,7 @@ def pending(directory, name, provider, *, single=False):
         from wingsdesk.agents.claude_account import active_prompt
         screen = active_prompt(root, name)
         if screen is not None:
-            return parse_prompt(provider, screen)
+            return visible_request(provider, screen)
     private = root / ("tmux-" + provider)
     env = os.environ.copy()
     if private.is_dir():
@@ -127,4 +171,4 @@ def pending(directory, name, provider, *, single=False):
         pane = tmux("capture-pane", "-p", "-J", "-t", "=" + target + ":")
     except (OSError, subprocess.SubprocessError):
         return None
-    return parse_prompt(provider, pane)
+    return visible_request(provider, pane)

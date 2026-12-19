@@ -47,7 +47,7 @@ def collect(cfg, instances, status):
                     row.update(adapter.snapshot(cwd))
                 except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
                     row["state"] = "unknown"
-            if online and cli in ("claude", "codex"):
+            if online and cli in ("claude", "codex", "gemini"):
                 single = providers[cli] == 1
                 reason = approvals.pending(directory, name, cli, single=single)
                 if reason == approvals.LIMIT_NOTICE:
@@ -62,6 +62,9 @@ def collect(cfg, instances, status):
                     row["state"] = "question"
                 if row.get("waiting") == "permission":
                     reason = reason or "Claude Code is waiting for permission."
+                if reason == approvals.QUESTION:
+                    row["state"] = "question"
+                    reason = None
                 if cli == "claude" and reason:
                     from wingsdesk.agents.claude_account import NOTICE
                     if reason == NOTICE:

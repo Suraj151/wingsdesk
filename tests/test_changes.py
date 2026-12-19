@@ -28,6 +28,25 @@ class ChangesTests(unittest.TestCase):
     def read(self, path=None):
         return changes.collect(self.config, self.instances, "a", path)
 
+    def test_chosen_folder(self):
+        with tempfile.TemporaryDirectory() as data:
+            self.config["server"] = {"data_dir": data}
+            view = lambda: changes.collect(self.config, self.instances, changes.CHOSEN)
+            with self.assertRaises(changes.ChangesError) as none:
+                view()
+            self.assertEqual(none.exception.status, 404)
+            other = self.repo / "other"
+            other.mkdir()
+            (other / "new").write_text("new")
+            changes.choose(data, other)
+            self.assertEqual(view()["folder"], "other")
+            self.assertEqual([f["path"] for f in view()["files"]], ["new"])
+            with tempfile.TemporaryDirectory() as plain:
+                changes.choose(data, plain)
+                with self.assertRaises(changes.ChangesError) as plain_folder:
+                    view()
+                self.assertEqual(plain_folder.exception.status, 409)
+
     def test_separate_scopes(self):
         def view(scope, path=None):
             return changes.collect(self.config, self.instances, "a", path, scope=scope)

@@ -159,6 +159,29 @@ def _preview(root, agent, path, opts, revisions):
                 diff="" if binary else patch.decode("utf-8", errors="replace"))
 
 
+CHOSEN = "."  # in place of an agent's name: the folder the owner chose for the Changes panel
+
+
+def chosen_file(directory):
+    return Path(directory) / "changes-folder"
+
+
+def choose(directory, folder):
+    """Only the app's own folder dialog calls this. The page can't name a folder."""
+    file = chosen_file(directory)
+    temp = file.with_name(file.name + ".new")
+    temp.write_text(str(Path(folder).resolve(strict=True)), "utf-8")
+    temp.replace(file)
+
+
+def _chosen(config):
+    home = Path(__file__).resolve().parents[2]
+    try:
+        return Path(chosen_file(home / config.get("server", {}).get("data_dir", "./data")).read_text("utf-8"))
+    except (OSError, UnicodeError) as exc:
+        raise ChangesError(404, "No folder chosen") from exc
+
+
 def collect(config, instances, agent, path=None, *, status=False, scope="all"):
     if scope not in ("all", "staged", "unstaged"):
         raise ChangesError(400, "Invalid change scope")
@@ -168,6 +191,8 @@ def collect(config, instances, agent, path=None, *, status=False, scope="all"):
         configs = config.get("agents", {})
         roots = {name: (Path(__file__).resolve().parents[2] / configs[item["base"]].get("cwd", ".")).resolve()
                  for name, item in instances.items() if item["base"] in configs}
+        if agent == CHOSEN:
+            roots[agent] = _chosen(config)
         if agent not in roots:
             raise ChangesError(404, "Unknown agent")
         root = roots[agent]

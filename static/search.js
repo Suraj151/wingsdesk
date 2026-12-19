@@ -33,8 +33,8 @@
               <label>Channel<input name="channel" placeholder="#channel" maxlength="100"></label>
               <label>From<input name="start" type="date"></label>
               <label>Through<input name="end" type="date"></label>
-              <label><input type="checkbox" name="file" value="true"> Has attachment</label>
-              <label><input type="checkbox" name="code" value="true"> Has code</label>
+              <label class="choice"><input type="checkbox" name="file" value="true"> Has a file</label>
+              <label class="choice"><input type="checkbox" name="code" value="true"> Has code</label>
             </div>
           </details>
         </form>

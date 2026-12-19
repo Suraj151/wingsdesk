@@ -3536,46 +3536,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 .sched-num-btns button:last-child { border-bottom: none; }
 .sched-num-btns button:hover { background: var(--accent-hover); color: var(--accent-text); }
 
-.sched-pop-check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: var(--text);
-    cursor: pointer;
-    user-select: none;
-}
-
-/* Custom checkbox */
-.sched-pop-check input {
-    appearance: none;
-    -webkit-appearance: none;
-    width: 16px;
-    height: 16px;
-    border: 1.5px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-input);
-    cursor: pointer;
-    position: relative;
-    flex-shrink: 0;
-    transition: background 0.15s, border-color 0.15s;
-}
-.sched-pop-check input:checked {
-    background: var(--accent);
-    border-color: var(--accent);
-}
-.sched-pop-check input:checked::after {
-    content: '';
-    position: absolute;
-    left: 4px;
-    top: 1px;
-    width: 5px;
-    height: 9px;
-    border: solid white;
-    border-width: 0 2px 2px 0;
-    transform: rotate(45deg);
-}
-.sched-pop-check input:hover { border-color: var(--accent); }
+.sched-pop-check { flex: 1; min-height: 34px; margin: 0; font-size: 13px; user-select: none; }
 
 /* Dim "When" row when recurring is active */
 .sched-dimmed {
@@ -4582,3 +4543,27 @@ a.file-attachment:hover { border-color: var(--accent); }
     #content-area:has(> :is(#jobs-panel, #rules-panel):not(.hidden)) ~ :is(footer, .ov-strip) { display: none; }
     #channel-sidebar { max-width: 40vw; }
 }
+
+/* --- Choices: one look for every box and circle, and for the row around it ---
+   The box shows also when it is empty, the whole row can be clicked, and a chosen row stands out. */
+input:is([type="checkbox"], [type="radio"]) {
+    appearance: none; flex: none; display: inline-grid; place-content: center; box-sizing: border-box;
+    width: 18px; height: 18px; margin: 0; vertical-align: middle; cursor: pointer;
+    border: 2px solid var(--text-dim); border-radius: 5px; background: var(--bg-input);
+}
+input[type="radio"] { border-radius: 50%; }
+input:is([type="checkbox"], [type="radio"]):checked { border-color: var(--accent); background: var(--accent); }
+input:is([type="checkbox"], [type="radio"]):checked::before { content: ""; width: 10px; height: 10px; background: var(--text-on-accent); }
+input[type="checkbox"]::before { clip-path: polygon(14% 44%, 0 65%, 45% 100%, 100% 16%, 80% 0, 43% 62%); }
+input[type="radio"]:checked::before { width: 8px; height: 8px; border-radius: 50%; }
+input:is([type="checkbox"], [type="radio"]):hover:not(:disabled) { border-color: var(--accent-text); }
+input:is([type="checkbox"], [type="radio"]):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity: .7; }
+.choice {
+    display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 40px; margin: 4px 0; padding: 6px 10px;
+    border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text); cursor: pointer;
+}
+.choice:hover { border-color: var(--accent-text); background: var(--accent-hover); }
+.choice:has(input:checked) { border-color: var(--accent-text); background: var(--accent-soft); color: var(--text-strong); }
+.choice:has(input:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.choice input:focus-visible { outline: none; }

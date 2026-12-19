@@ -77,29 +77,41 @@ def style_sheet(c):
     strong = c['strong']
     c.update(edge=readable(c['line'], c['header'], strong, 3), focus=readable(c['accent'], c['header'], strong, 3),
              hover=mix(c['header'], c['accent'], .25), off=readable(c['text'], c['field'], strong, 4.5),
+             tick=(Path(__file__).parent / f"tick-{'light' if contrast('#ffffff', c['accent']) >= 3 else 'dark'}.svg").as_posix(),
              faded=mix(c['text'], c['header'], .45), warn=readable('#fbbf24', c['header'], strong, 4.5), danger=readable(c['danger'], c['header'], strong, 4.5))
     return """
 QDialog, QDialog QScrollArea, QDialog QScrollArea > QWidget > QWidget, QDialog QStackedWidget { background:%(header)s; color:%(text)s; }
 QDialog { border:1px solid %(edge)s; }
 QDialog QLabel, QDialog QCheckBox, QDialog QRadioButton { color:%(text)s; background:transparent; }
+QDialog QLabel:disabled { color:%(faded)s; }
 QDialog QGroupBox { color:%(strong)s; border:1px solid %(border)s; border-radius:8px; margin-top:22px; padding:8px; font-weight:600; }
 QDialog QGroupBox::title { subcontrol-origin:margin; subcontrol-position:top left; padding:0 2px 4px; }
 QDialog QPushButton, QDialog QToolButton, QDialog QComboBox { color:%(strong)s; background:%(field)s; border:1px solid %(edge)s; border-radius:6px; padding:6px 14px; }
 QDialog QPushButton:hover, QDialog QToolButton:hover, QDialog QComboBox:hover { background:%(hover)s; }
-QDialog QPushButton:default { color:%(on_accent)s; background:%(accent)s; border-color:%(accent)s; }
+QDialog QPushButton[primary="true"]:enabled { color:%(on_accent)s; background:%(accent)s; border-color:%(accent)s; }
 QDialog QPushButton:focus, QDialog QToolButton:focus, QDialog QComboBox:focus, QDialog QCheckBox:focus, QDialog QRadioButton:focus { border:2px solid %(focus)s; }
-QDialog QPushButton:default:focus { border-color:%(strong)s; }
+QDialog QPushButton[primary="true"]:enabled:focus { border-color:%(strong)s; }
 QDialog QPushButton:disabled, QDialog QToolButton:disabled, QDialog QComboBox:disabled, QDialog QCheckBox:disabled { color:%(faded)s; background:%(header)s; border-color:%(border)s; }
 QDialog QLineEdit, QDialog QPlainTextEdit, QDialog QTextEdit, QDialog QSpinBox, QDialog QAbstractItemView {
     color:%(strong)s; background:%(field)s; border:1px solid %(edge)s; border-radius:6px; padding:6px;
     selection-background-color:%(accent)s; selection-color:%(on_accent)s; placeholder-text-color:%(off)s; }
 QDialog QLineEdit:focus, QDialog QPlainTextEdit:focus, QDialog QTextEdit:focus, QDialog QAbstractItemView:focus { border-color:%(focus)s; }
+QDialog QCheckBox { spacing:8px; padding:4px; border:2px solid transparent; border-radius:5px; }
+QDialog QCheckBox:hover { background:%(hover)s; }
+QDialog QCheckBox::indicator, QDialog QAbstractItemView::indicator {
+    width:14px; height:14px; border:2px solid %(edge)s; border-radius:4px; background:%(field)s; }
+QDialog QCheckBox::indicator:checked, QDialog QAbstractItemView::indicator:checked {
+    border-color:%(focus)s; background:%(accent)s; image:url("%(tick)s"); }
+QDialog QCheckBox::indicator:disabled { border-color:%(faded)s; }
 QDialog QAbstractItemView::item { padding:6px; border-radius:4px; }
 QDialog QAbstractItemView::item:hover { background:%(hover)s; }
 QDialog QAbstractItemView::item:selected { background:%(accent)s; color:%(on_accent)s; }
 QDialog QHeaderView::section { color:%(text)s; background:%(header)s; border:0; border-bottom:1px solid %(border)s; padding:5px; }
 QDialog QProgressBar { color:%(strong)s; background:%(field)s; border:1px solid %(edge)s; border-radius:6px; text-align:center; }
 QDialog QProgressBar::chunk { background:%(accent)s; border-radius:5px; }
+QDialog QTabBar::tab { color:%(text)s; background:transparent; border:0; border-bottom:2px solid transparent; padding:7px 12px; }
+QDialog QTabBar::tab:hover { color:%(strong)s; background:%(hover)s; }
+QDialog QTabBar::tab:selected { color:%(strong)s; border-bottom-color:%(focus)s; }
 QDialog QLabel#heading { color:%(strong)s; font-size:20px; font-weight:600; }
 QDialog QLabel#clock { color:%(warn)s; font-weight:600; }
 QDialog QPushButton#allow { color:%(on_accent)s; background:%(accent)s; border-color:%(accent)s; }
@@ -212,6 +224,84 @@ class Look(QtCore.QObject):
             pass
 
 
+class Choice(QtWidgets.QRadioButton):
+    """One accessible radio control. The title, detail and empty space all select it."""
+
+    def __init__(self, title, detail, current=False):
+        super().__init__(title)
+        self.setAccessibleName(title + (" (current)" if current else ""))
+        self.setAccessibleDescription(detail)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Minimum)
+        self.body = QtWidgets.QVBoxLayout(self)
+        self.body.setContentsMargins(40, 9, 12, 9)
+        self.body.setSpacing(3)
+        row = QtWidgets.QHBoxLayout()
+        label = QtWidgets.QLabel(title)
+        font = label.font()
+        font.setBold(True)
+        label.setFont(font)
+        row.addWidget(label)
+        row.addStretch()
+        if current:
+            row.addWidget(QtWidgets.QLabel("Current"))
+        self.body.addLayout(row)
+        description = QtWidgets.QLabel(detail)
+        description.setWordWrap(True)
+        self.body.addWidget(description)
+        for child in self.findChildren(QtWidgets.QLabel):
+            child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setChecked(current)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def sizeHint(self):
+        return QtCore.QSize(510, self.body.totalHeightForWidth(510))
+
+    def minimumSizeHint(self):
+        return self.body.minimumSize()
+
+    def paintEvent(self, event):
+        c = dict(zip(KEYS, Look.of(QtWidgets.QApplication.instance()).current))
+        selected = self.isChecked()
+        hover = self.underMouse() and self.isEnabled()
+        bg = mix(c["field"], c["accent"], .17 if selected else .08 if hover else 0)
+        edge = (readable(c["accent"] if selected or hover else c["line"], bg, c["strong"], 3) if self.isEnabled()
+                else c["border"])
+        paint = QtGui.QPainter(self)
+        paint.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        paint.setBrush(QtGui.QColor(bg))
+        paint.setPen(QtGui.QPen(QtGui.QColor(edge), 2 if selected else 1))
+        paint.drawRoundedRect(self.rect().adjusted(2, 2, -2, -2), 8, 8)
+        if self.hasFocus():
+            paint.setPen(QtGui.QPen(QtGui.QColor(c["strong"]), 1, Qt.PenStyle.DashLine))
+            paint.setBrush(Qt.BrushStyle.NoBrush)
+            paint.drawRoundedRect(self.rect().adjusted(5, 5, -5, -5), 6, 6)
+        center = QtCore.QPoint(21, 10 + self.fontMetrics().height() // 2)
+        paint.setPen(QtGui.QPen(QtGui.QColor(edge), 2))
+        paint.setBrush(QtGui.QColor(bg))
+        paint.drawEllipse(center, 8, 8)
+        if selected:
+            paint.setBrush(QtGui.QColor(readable(c["accent"], bg, c["strong"], 4.5)))
+            paint.setPen(Qt.PenStyle.NoPen)
+            paint.drawEllipse(center, 5, 5)
+        paint.end()
+
+
+def mark_actions(dialog):
+    """The keyboard default may deliberately be Cancel. Emphasize by role."""
+    for box in dialog.findChildren(QtWidgets.QDialogButtonBox):
+        for button in box.buttons():
+            primary = box.buttonRole(button) in (box.ButtonRole.AcceptRole, box.ButtonRole.ApplyRole,
+                                                  box.ButtonRole.YesRole)
+            if button.property("primary") != primary:
+                button.setProperty("primary", primary)
+                button.style().unpolish(button)
+                button.style().polish(button)
+
+
 class Dressed:
     """Mixed into a Qt dialog class: dressed just before it is first shown."""
     title_bar = None
@@ -219,6 +309,8 @@ class Dressed:
     def event(self, event):
         if event.type() == QtCore.QEvent.Type.Polish:
             self.dress()
+        elif event.type() == QtCore.QEvent.Type.Show:
+            mark_actions(self)
         elif event.type() == QtCore.QEvent.Type.Resize and self.title_bar:
             self.title_bar.setGeometry(1, 1, self.width() - 2, DialogBar.HEIGHT)
         return super().event(event)

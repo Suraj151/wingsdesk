@@ -54,11 +54,11 @@ class GeminiDesktop(unittest.TestCase):
     def test_no_codex_access(self):
         (self.data / "desktop-pairing.json").write_text('{"chat_access":true}')
         self.assertEqual(settings.room_chat_args(self.data,self.data/"desktop-room","gemini"), [])
-        with patch("wingsdesk.agents.codex_overview.snapshot") as snap, patch("wingsdesk.approvals.requests.pending") as pending:
+        with patch("wingsdesk.agents.codex_overview.snapshot") as snap, patch("wingsdesk.approvals.requests.pending", return_value=None) as pending:
             row = overview.collect(self.cfg, self.instances, {"gemini-2":{"available":True,"busy":True}})["agents"][0]
             self.assertEqual((row["provider"], row["state"]), ("gemini","active"))
             snap.assert_not_called()
-            pending.assert_not_called()
+            pending.assert_called_once()  # only to see a question waiting in its terminal
 
     def test_owner_review(self):
         req = dict(name="gemini-2",model="pro",preset="auto_edit")

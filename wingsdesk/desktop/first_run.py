@@ -121,6 +121,7 @@ def main():
     bar = QProgressBar()
     bar.setRange(0, 0)
     button = QPushButton("Install everything")
+    button.setProperty("primary", True)
     button.setMinimumHeight(36)
     for widget in (title, info, bar, button):
         layout.addWidget(widget)

@@ -132,7 +132,7 @@ def exercise(ui):
         gui_call(zoom)
         def quiet_mode():
             actions = {a.text(): a for a in ui.workspace_menu.actions()}
-            for title in ("Workspaces…", "Accounts…", "Terminal preview…", "Tests and runs…"):
+            for title in ("Workspaces…", "Accounts…", "Terminals…", "Tests and runs…"):
                 assert title in actions, title
             quiet = actions["Do Not Disturb"]
             quiet.trigger()

@@ -20,7 +20,7 @@
 #local-search details { grid-column: 1 / -1; }
 #local-search summary { cursor: pointer; }
 #local-search details div { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 10px; }
-#local-search :is(button,input,select) {
+#local-search :is(button,input:not([type=checkbox]),select) {
     border-radius: 6px; color: inherit; font: inherit; background: var(--bg-input);
     border: 1px solid var(--border-strong); padding: 7px; min-width: 0;
 }
@@ -31,3 +31,5 @@
 #local-search section button { display: grid; width: 100%; text-align: left; gap: 5px; overflow-wrap: anywhere; margin: 0 0 6px; }
 #local-search button:hover { background: var(--accent-hover); }
 #local-search :focus-visible, .job-msg.search-target { outline: 2px solid var(--accent); outline-offset: -2px; }
+#local-search label.choice { align-self: end; min-height: 34px; margin: 0; }
+#local-search form button[type=button] { justify-self: end; width: 36px; }

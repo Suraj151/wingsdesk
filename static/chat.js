@@ -789,6 +789,7 @@ function handleServerEvent(event) {
     } else if (event.type === 'status') {
         updateStatus(event.data);
     } else if (event.type === 'channel_live') {
+        window.People?.presence(event);
         window.Activity?.applyLive(event);
     } else if (event.type === 'activity') {
         window.Activity?.apply(event.data, event.snapshot === true);
@@ -937,6 +938,7 @@ function connectWebSocket() {
 
     ws.onopen = () => {
         console.log('WebSocket connected');
+        window.People?.reconnect();
         if (reconnectTimer) {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;
@@ -948,6 +950,7 @@ function connectWebSocket() {
     ws.onmessage = (e) => handleServerEvent(JSON.parse(e.data));
 
     ws.onclose = (e) => {
+        window.People?.disconnected();
         // Server sends 4003 when session token is invalid (server restarted).
         // Auto-reload to pick up the fresh token from the new HTML page.
         if (e.code === 4003) {

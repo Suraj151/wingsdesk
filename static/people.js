@@ -16,6 +16,85 @@
         return COLORS[sum % COLORS.length];
     }
 
+    const labels = new Map([['active','Active'], ['away','Away'], ['busy','Busy'], ['offline','Offline']]);
+    const preference = 'wingsdesk.member-status';
+    const idleDelay = 5 * 60 * 1000;
+    const states = new Map();
+    let lastInput = Date.now(), announced = null, timer;
+    function selected() {
+        const value = $('member-status')?.value;
+        return labels.has(value) ? value : Date.now() - lastInput >= idleDelay ? 'away' : 'active';
+    }
+    function decorate(box) {
+        const state = box.dataset.picture === OWN ? selected() : states.get(box.dataset.picture) || 'offline';
+        const title = box.dataset.person + ' · ' + labels.get(state);
+        box.dataset.presence = state;
+        box.title = title;
+        box.setAttribute('aria-label', title);
+        box.setAttribute('role', 'img');
+    }
+    function announce(force = false) {
+        const status = selected();
+        if (status === announced && !force) return;
+        announced = status;
+        document.querySelectorAll('.person-avatar[data-picture="' + OWN + '"]').forEach(decorate);
+        if (typeof ws !== 'undefined' && ws?.readyState === WebSocket.OPEN)
+            ws.send(JSON.stringify({type: 'member_presence', status}));
+    }
+    function input() {
+        lastInput = Date.now();
+        if (announced === 'away') announce();
+        if (!timer) timer = setTimeout(checkIdle, idleDelay);
+    }
+    function checkIdle() {
+        const left = idleDelay - (Date.now() - lastInput);
+        timer = left > 0 ? setTimeout(checkIdle, left) : null;
+        if (!timer) announce();
+    }
+    function setupPresence() {
+        const picker = $('member-status');
+        if (!picker) return;
+        function restore() {
+            let saved;
+            try { saved = localStorage.getItem(preference); } catch {}
+            picker.value = labels.has(saved) ? saved : 'auto';
+            announce(true);
+        }
+        picker.onchange = () => {
+            try { localStorage.setItem(preference, picker.value); } catch {}
+            announce();
+        };
+        window.addEventListener('storage', e => { if (e.key === preference) restore(); });
+        for (const event of ['pointerdown','keydown','wheel','pointermove','focus'])
+            window.addEventListener(event, input, {passive:true});
+        input();
+        restore();
+    }
+    function presence({channel, presence}) {
+        if (!channel || !presence || typeof presence !== 'object') return;
+        const kind = channel.startsWith('shared-') ? 'shared' : 'sharing';
+        const prefix = '/api/' + kind + '/' + encodeURIComponent(channel) + '/avatars/';
+        const changed = new Set();
+        for (const address of states.keys()) if (address.startsWith(prefix)) changed.add(address);
+        for (const [id, state] of Object.entries(presence)) {
+            if (!labels.has(state) || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) continue;
+            const address = prefix + id;
+            if (states.get(address) === state) changed.delete(address);
+            else changed.add(address);
+            states.set(address, state);
+        }
+        for (const address of changed) {
+            if (!labels.has(presence[address.slice(prefix.length)])) states.delete(address);
+        }
+        if (changed.size) for (const box of document.querySelectorAll('.person-avatar')) {
+            if (changed.has(box.dataset.picture)) decorate(box);
+        }
+    }
+    function disconnected() {
+        states.clear();
+        document.querySelectorAll('.person-avatar').forEach(decorate);
+    }
+
     function fill(box) {
         const src = pictures.get(box.dataset.picture)?.src;
         if (!src) { box.textContent = box.dataset.letter; return; }
@@ -31,6 +110,8 @@
         box.className = 'person-avatar';
         box.dataset.letter = ([...String(name).trim()][0] || '?').toUpperCase();
         box.dataset.picture = picture || '';
+        box.dataset.person = name;
+        decorate(box);
         fill(box);
         return box.outerHTML;
     }
@@ -99,6 +180,7 @@
     }
 
     function init() {
+        setupPresence();
         const pick = $('picture-file');
         $('picture-choose').onclick = () => pick.click();
         pick.onchange = async () => { const file = pick.files[0]; pick.value = ''; if (file) await choose(file); };
@@ -111,5 +193,5 @@
         setPicture(OWN, 'start');
     }
 
-    window.People = { color, avatar, setPicture, choose, init, OWN };
+    window.People = { presence, disconnected, reconnect: () => announce(true), color, avatar, setPicture, choose, init, OWN };
 })();

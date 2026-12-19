@@ -185,6 +185,22 @@ with LiveRoom() as maya, LiveRoom() as ben:
     listed = ben.js("[document.querySelector('#members-btn').click(), document.querySelector('#members-dialog').innerText][1]")
     check("the guest sees two people and the host's agent with the host's name", "maya" in listed and "ben" in listed
           and "maya/claude" in listed and "ben/codex" in listed and "Not in this channel" in listed, listed)
+    def set_status(page, value):
+        page.js(f"""(() => {{
+            const select = document.getElementById('member-status');
+            select.value = '{value}';
+            select.dispatchEvent(new Event('change'));
+        }})()""")
+
+    for value, expected in (("busy", "busy"), ("away", "away"), ("offline", "offline"), ("auto", "active")):
+        set_status(maya, value)
+        ben.wait(f"""!!document.querySelector('#members-dialog .person-avatar[data-person="maya"][data-presence="{expected}"]')""",
+                 f"host visible as {expected}")
+    set_status(ben, "busy")
+    maya.wait("""!!document.querySelector('#members-faces .person-avatar[data-person="ben"][data-presence="busy"]')""",
+              "member status reaches host")
+    set_status(ben, "auto")
+    print("ok: member status updates in both directions", flush=True)
     check("no warning after joining", ben.js("!document.querySelector('#shared-note').classList.contains('problem')"))
     ben.js("document.querySelector('#members-dialog').close()")
 

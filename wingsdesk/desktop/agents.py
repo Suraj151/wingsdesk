@@ -338,6 +338,27 @@ def add_stop_menu(menu, ui):
         compact = QtCore.Signal(str, str, object)
         permissions = QtCore.Signal(str, str, object)
         account = QtCore.Signal(str, object, object)
+        terminal = QtCore.Signal(str)
+        changes_folder = QtCore.Signal(object)
+
+        @QtCore.Slot(object)
+        def choose_changes_folder(self, future):
+            from wingsdesk.desktop.theme import FileDialog
+            from wingsdesk.server.changes import choose
+            try:
+                folder = "" if ui.quitting else FileDialog.getExistingDirectory(ui.window.native, "Show the changes of a project")
+                if folder:
+                    choose(ui.data_dir, folder)
+                future.set_result(Path(folder).name if folder else None)
+            except OSError as exc:
+                future.set_exception(exc)
+
+        @QtCore.Slot(str)
+        def show_terminal(self, name):
+            if ui.quitting:
+                return
+            from wingsdesk.desktop.terminal_window import show_terminals
+            show_terminals(ui, ui.window.native, name)
 
         @QtCore.Slot(str, object, object)
         def review_account(self, name, choice, future):
@@ -368,7 +389,9 @@ def add_stop_menu(menu, ui):
                     from wingsdesk.approvals.claude_live_permissions import choose
                 else:
                     return
-                future.set_result(choose(ui.window.native, name))
+                current = next((a.permission_mode for a in ui.snapshot.agents
+                                if a.name == name and a.state != "offline"), None)
+                future.set_result(choose(ui.window.native, name, current))
             finally:
                 if not future.done():
                     future.set_result(None)
@@ -447,6 +470,8 @@ def add_stop_menu(menu, ui):
     bridge.compact.connect(bridge.confirm_compact)
     bridge.permissions.connect(bridge.choose_permissions)
     bridge.account.connect(bridge.review_account)
+    bridge.terminal.connect(bridge.show_terminal)
+    bridge.changes_folder.connect(bridge.choose_changes_folder)
     ui.stop_bridge = bridge
     submenu = menu.addMenu("Stop agent")
     def refresh():

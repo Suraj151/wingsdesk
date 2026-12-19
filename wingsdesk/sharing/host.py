@@ -29,7 +29,7 @@ from wingsdesk.sharing.channel_agents import ChannelAgents
 from wingsdesk.sharing.avatars import clean_png, picture, revision
 
 
-from wingsdesk.sharing.live import Signal,clean
+from wingsdesk.sharing.live import Signal, clean, member_states
 from wingsdesk.sharing.relay import Relay, Publish, Answer, targeted
 
 class Message(Body):
@@ -81,6 +81,7 @@ class Host:
         self.server = self.task = None
         self.ready = asyncio.Lock()
         self.events = {}
+        self.presence_versions = {}
         self.messages = {}
         path = Path(directory) / "channel-sharing.sqlite3"
         self.db = sqlite3.connect(path)
@@ -360,6 +361,7 @@ class Host:
                 # Otherwise a removed person could rejoin with an invite that is still open.
                 self.db.execute("DELETE FROM invites WHERE room=?", (room,))
             self.bump(room)
+        self.relay.signals.get(room, {}).pop(member, None)
         self.files.purge("room=? AND author=? AND uid IS NULL", (room, member))
         for key in list(self.rates):
             if key[0] == member:
@@ -484,7 +486,11 @@ class Host:
         member = self.auth(request)
         self.rate(member, "sync", 600)
         room = member["room"]
-        if wait and revision == member["revision"] and not self.one(
+        # A change can occur in the gap between long polls. Only new clients
+        # send the cursor. Older clients keep the original waiting behaviour.
+        version = self.presence_versions.get(room, 0)
+        current = request.query_params.get("presence_since", str(version)) == str(version)
+        if wait and current and revision == member["revision"] and not self.one(
                 "SELECT 1 FROM feed WHERE room=? AND id>? AND removed IS NULL LIMIT 1", room, since):
             event = self.events.setdefault(room, asyncio.Event())
             try:
@@ -503,6 +509,8 @@ class Host:
         # Activity uses registration names. The members panel may use display labels.
         info["live_names"] = [a["name"] for a in self.policy.added(room).values()]
         signals=self.relay.signals.get(room,{})
+        info["presence_version"] = self.presence_versions.get(room, 0)
+        info["presence"] = member_states(self.relay, room)
         info["signals"] = {mid:data for mid,(when,data) in signals.items()
                            if mid!=member["id"] and time.monotonic()-when<6}
         if request.url.scheme == "https" and self.lan.route:
@@ -659,7 +667,7 @@ def guest_app(host, route=None):
     async def live(request: Request,data: Signal):
         m=host.auth(request)
         host.rate(m,"live",120)
-        host.relay.signals.setdefault(m["room"],{})[m["id"]]=(time.monotonic(),dict(typing=data.typing,agents=clean(data.agents)))
+        host.relay.signals.setdefault(m["room"],{})[m["id"]]=(time.monotonic(),dict(typing=data.typing, agents=clean(data.agents), presence=data.presence))
         return {"ok":True}
 
     @app.post("/offers")

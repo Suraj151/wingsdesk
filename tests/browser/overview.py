@@ -462,6 +462,21 @@ def exercise(ws, url):
             evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             wait_for(f"document.querySelector('.ov-row[data-agent=codex]').textContent.includes('{label}')")
             assert evaluate("document.querySelector('#status-codex').classList.contains('ov-problem')")
+        evaluate("window.pywebview={api:{open_terminal:async name=>{window.answerTarget=name;return true}}}")
+        Fixture.activity = 'question'
+        evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        wait_for("document.querySelector('#status-codex .ov-answer')?.textContent === 'Needs your answer'")
+        if width < 500:
+            evaluate("window.AgentsPanel.focus('codex')")
+            wait_for("!!document.querySelector('#overview-list .ov-alert button')")
+            evaluate("document.querySelector('#overview-list .ov-alert button').click()")
+            evaluate("document.querySelector('#agent-overview').close()")
+        else:
+            click('#status-codex .ov-answer')
+        wait_for("window.answerTarget === 'codex'")
+        evaluate("delete window.pywebview")
+        check_activity('idle', 'Ready')
+        assert evaluate("!document.querySelector('#status-codex .ov-answer')")
         Fixture.activity = "model_choice"
         evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         wait_for("document.querySelector('.ov-row[data-agent=codex]').textContent.includes('Choose model in terminal')")

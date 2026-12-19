@@ -1046,7 +1046,7 @@
         const box = el('fieldset', 'choose-agents');
         box.append(el('legend', '', 'Which of your agents may work in this channel?'));
         for (const name of names) {
-            const row = el('label'), tick = el('input');
+            const row = el('label', 'choice'), tick = el('input');
             tick.type = 'checkbox';
             tick.value = name;
             const called = el('span'), show = () => {

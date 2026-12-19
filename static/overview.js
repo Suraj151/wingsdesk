@@ -157,21 +157,47 @@
         reveal();
         refresh();
     }
-    window.AgentsPanel = { focus: focusAgent, refresh };
+    async function answer(name) {
+        if (!window.pywebview?.api?.open_terminal) {
+            focusAgent(name);
+            return;
+        }
+        try {
+            const result = await window.pywebview.api.open_terminal(name);
+            if (result === false) throw Error();
+        } catch {
+            showToast('Open the agent’s original terminal to answer.', 'error');
+        }
+    }
+    window.AgentsPanel = { focus: focusAgent, refresh, answer };
     const statusPills = document.getElementById('agent-status');
     let activity = new Map();
+    // Preserve the normal pill menu on the agent name. Only the answer
+    // badge and keyboard activation while waiting open the terminal.
+    statusPills?.addEventListener('click', event => {
+        const pill = event.target.closest('.status-pill');
+        if (!pill || (!event.target.closest('.ov-answer') && event.detail !== 0)) return;
+        const name = pill.id.slice('status-'.length);
+        if (activity.get(name)?.state !== 'question') return;
+        event.stopPropagation();
+        answer(name);
+    }, true);
     function syncStatusPills() {
         for (const pill of statusPills?.querySelectorAll('.status-pill') || []) {
             if (pill.classList.contains('pending')) continue;
             const agent = activity.get(pill.id.slice('status-'.length));
             const state = agent?.state;
-            const waiting = !!agent?.approval || state === 'approval';
+            const question = state === 'question';
+            const badge = pill.querySelector('.ov-answer');
+            if (question && !badge) pill.append(el('span', 'Needs your answer', 'ov-answer'));
+            if (!question && badge) badge.remove();
+            const waiting = question || !!agent?.approval || state === 'approval';
             pill.classList.toggle('ov-terminal', waiting);
             pill.classList.toggle('ov-problem', !!alerts[state]);
             if (agent) {
                 pill.dataset.activity = waiting ? 'available' : busy(state) ? 'working' :
                     state === 'offline' ? 'offline' : 'available';
-                pill.dataset.activityLabel = agent.model_choice ? 'Model choice needed' : waiting ? 'Approval needed' :
+                pill.dataset.activityLabel = question ? 'Needs your answer' : agent.model_choice ? 'Model choice needed' : waiting ? 'Approval needed' :
                     state === 'unknown' ? 'No signal' : states[state] || 'Unknown';
             } else {
                 delete pill.dataset.activity;
@@ -346,9 +372,16 @@
         const head = el('div', null, 'ov-line');
         head.append(el('h3', a.label || a.name), el('b', stateText(a), a.approval ? 'ov-terminal' : busy(a.state) ? 'ov-live' : ''));
         box.append(head, el('small', ['@' + a.name, a.model, age(a.updated)].filter(Boolean).join(' · ')));
+        if (window.pywebview?.api?.open_terminal && ['claude', 'codex'].includes(a.provider) && !/Win/.test(navigator.platform)) {
+            const open = el('button', 'Open terminal');
+            open.type = 'button';
+            open.setAttribute('aria-label', `Open the terminal of ${a.label || a.name}`);
+            open.onclick = () => answer(a.name);
+            box.append(open);
+        }
         if (alerts[a.state]) {
             const warning = el('div', stateText(a), 'ov-alert');
-            warning.append(el('p', a.state === 'question' ? 'One of this agent’s tools is waiting for your answer in the terminal.'
+            warning.append(el('p', a.state === 'question' ? 'Open this agent’s terminal to answer the question.'
                 : 'Check the terminal for details before retrying.'));
             box.append(warning);
         }
@@ -573,7 +606,8 @@
     }
     function announce(agents) {
         for (const a of agents) {
-            if (alerts[a.state] && activity.get(a.name)?.state !== a.state && typeof showToast === 'function')
+            if (!(a.state === 'question' && window.pywebview?.api?.open_terminal)
+                    && alerts[a.state] && activity.get(a.name)?.state !== a.state && typeof showToast === 'function')
                 showToast((a.label || a.name) + ' · ' + stateText(a) + '. Check the terminal.', 'error');
             if (a.account_choice && !activity.get(a.name)?.account_choice && typeof showToast === 'function')
                 showToast((a.label || a.name) + ' needs an account choice. Open Agents to review.');

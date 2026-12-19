@@ -380,6 +380,8 @@ class ApiTests(unittest.TestCase):
         for bad in ("http://127.0.0.1:9999/", "https://evil.example/", "about:blank", None):
             ui.window.current = bad
             self.assertFalse(ui.api.request_stop("codex"))
+            self.assertFalse(ui.api.open_terminal("codex"))
+            self.assertIsNone(ui.api.choose_changes_folder())
             self.assertFalse(ui.api.request_switch("codex"))
             self.assertEqual(ui.api.request_compact("codex"), "unavailable")
             self.assertEqual(ui.api.request_permissions("codex"), "unavailable")
@@ -396,7 +398,7 @@ class ApiTests(unittest.TestCase):
 
     def test_api_surface_is_minimal(self):
         public = sorted(n for n in dir(du.DesktopApi) if not n.startswith("_"))
-        self.assertEqual(public, ["appearance_changed", "notifications", "open_in_editor", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "status"])
+        self.assertEqual(public, ["appearance_changed", "choose_changes_folder", "notifications", "open_in_editor", "open_terminal", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "status"])
 
 
 if __name__ == "__main__":
