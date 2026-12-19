@@ -164,6 +164,52 @@ class CodexOverviewTests(unittest.TestCase):
         self.assertLessEqual(set(out), {"state", "updated", "model", "permissions", "permission_turn", "capacity",
                                         "tokens", "weekly_left", "reset", "children"})
 
+    def test_newest_permission_is_found_behind_megabytes_of_one_long_turn(self):
+        _, path = self.session()
+        since = self.now.timestamp() - 1
+        def turn(mode):
+            self.append(path, "turn_context", turn_id=mode, approval_policy="never", sandbox_policy={"type": mode})
+        def talk(megabytes):
+            for _ in range(megabytes * 8):
+                self.append(path, "response_item", type="message", content='"turn_context" ' + "x" * (128 << 10))
+        def shown():
+            return self.overview.snapshot(self.cwd, since=since).get("permissions")
+        turn("danger-full-access")
+        turn("workspace-write")
+        talk(6)
+        self.assertEqual(shown(), "workspace-write · never")
+        talk(2)
+        self.assertEqual(shown(), "workspace-write · never")
+        turn("read-only")
+        talk(2)
+        self.assertEqual(shown(), "read-only · never")
+        self.assertIsNone(self.overview.snapshot(self.cwd, since=since + 60).get("permissions"))
+
+    def test_restart_uses_launch_mode_until_a_new_permission_record(self):
+        from wingsdesk.agents import launch_settings, overview
+        _, path = self.session()
+        self.append(path, "turn_context", turn_id="previous", sandbox_policy={"type": "danger-full-access"},
+                    approval_policy="never")
+        self.assertIn("danger-full-access", self.snapshot()["permissions"])
+        instance = dict(base="codex", registered_at=self.now.timestamp() + 1, identity_id="a"*32)
+        cfg = {"server": {"data_dir": str(self.home)}, "agents": {"codex": {"command": "codex", "cwd": str(self.cwd)}}}
+        def current():
+            return overview.collect(cfg, {"codex": instance}, {"codex": {"available": True}})["agents"][0]
+        launch_settings.save(self.home, "codex", "auto-review")
+        self.assertEqual(launch_settings.launch_args(self.home, "codex", [], registration=instance), ["--approve-for-me"])
+        launch_settings.save(self.home, "codex", "locked")
+        self.now = datetime.fromtimestamp(instance["registered_at"] + 1, timezone.utc)
+        self.append(path, "event_msg", type="task_complete")
+        row = current()
+        self.assertNotIn("permissions", row)
+        self.assertNotIn("permission_turn", row)
+        self.assertEqual((row["launch_permission"], row["preset"]), ("auto-review", "locked"))
+        self.append(path, "turn_context", turn_id="next", sandbox_policy={"type": "workspace-write"},
+                    approval_policy="on-request", approvals_reviewer="auto_review")
+        self.assertEqual(current()["permissions"], "workspace-write · on-request · Automatic review")
+        self.append(path, "turn_context", sandbox_policy={"type": "read-only"}, approval_policy="on-request")
+        self.assertEqual(current()["permissions"], "read-only · on-request")
+
     def test_permission_turn_changes_without_exposing_the_turn_id(self):
         _, path = self.session()
         self.append(path, "turn_context", turn_id="private-one")

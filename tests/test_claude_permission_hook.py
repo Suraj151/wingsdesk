@@ -1,8 +1,12 @@
 import io
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -143,6 +147,21 @@ class PermissionHookTests(unittest.TestCase):
             r = client.post("/request", content=req.data, headers={"Content-Type": "application/json"})
             return FakeResp(r.status_code, r.content)
         self.assertEqual(run(REQ, opener), "")
+
+    def test_private_review_starts_with_the_real_command(self):
+        """The window is a program of its own, started without the app's folder on its path."""
+        binary = ROOT / ".tools/desktop-qt" / ("Scripts/pythonw.exe" if os.name == "nt" else "bin/python")
+        if not binary.is_file():
+            self.skipTest("needs the desktop environment")
+        with patch.dict(os.environ, {"DISPLAY": os.environ.get("DISPLAY") or ":0"}):
+            program = h.review_program()
+        self.assertIn("-I", program)
+        # The deadline is over: it answers without showing a window, but only after everything is loaded.
+        payload = json.dumps(dict(provider="codex", tool="Bash", detail="{}", deadline=0))
+        with tempfile.TemporaryDirectory() as elsewhere:
+            done = subprocess.run(program, input=payload.encode(), capture_output=True, timeout=60, cwd=elsewhere,
+                                  env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, b"deny"), done.stderr.decode()[-600:])
 
 
 if __name__ == "__main__":

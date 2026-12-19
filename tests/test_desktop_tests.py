@@ -94,6 +94,7 @@ time.sleep(20)
         self.wait(lambda: job.state.startswith("Failed"))
         self.assertIn(b"AssertionError", job.log)
 
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_dialog_confirmation(self):
         try:
             import qtpy

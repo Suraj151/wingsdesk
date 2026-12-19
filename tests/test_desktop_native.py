@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-@unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+@unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
 class Native(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -4,7 +4,7 @@ import json
 import os
 import re
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -16,7 +16,9 @@ def _rows(data):
         except (ValueError, RecursionError):
             continue
         if isinstance(row, dict) and isinstance(row.get("payload"), dict):
-            yield row["type"] if "type" in row else "", row["payload"]
+            if row.get("type") == "turn_context":
+                row["payload"]["_recorded_at"] = row.get("timestamp")
+            yield row.get("type", ""), row["payload"]
 
 
 @lru_cache(maxsize=256)
@@ -60,6 +62,56 @@ def _limits(result, limits):
         result[reset_key] = reset
 
 
+def _permissions(p):
+    """What one turn_context entry says about the permissions of its turn."""
+    result = {"permissions": " · ".join(filter(None, (
+        _label((p.get("sandbox_policy") or {}).get("type")),
+        _label(p.get("approval_policy")),
+        "Automatic review" if p.get("approvals_reviewer") == "auto_review" else "")))}
+    # Distinguish a new turn even when the user kept the same permissions.
+    if isinstance(p.get("turn_id"), str):
+        result["permission_turn"] = hashlib.sha256(p["turn_id"].encode()).hexdigest()[:16]
+    return result
+
+
+_contexts = {}  # path -> (how far it was read, the newest turn_context entry)
+
+
+def _last_context(path, size, block=4 << 20, reach=48 << 20):
+    """The newest turn_context entry, also when a long turn wrote megabytes after it.
+
+    Looked for backwards once. After that only the new part of the file is read."""
+    end, found = _contexts.get(path, (0, None))
+    known = 0 < end <= size
+    if not known:
+        end, found = size, None
+    with path.open("rb") as stream:
+        def newest(start, stop):
+            stream.seek(start)
+            data = stream.read(stop - start)
+            at = len(data)
+            while (at := data.rfind(b'"turn_context"', 0, at)) >= 0:
+                first, last = data.rfind(b"\n", 0, at) + 1, data.find(b"\n", at)
+                if last >= 0 and (first or not start) and at - first < 200:
+                    for kind, p in _rows(data[first:last]):
+                        if kind == "turn_context":
+                            return p
+            return None
+        overlap = 64 * 1024  # an entry may be cut at the edge of a block
+        if known:
+            found = newest(max(0, end - overlap), size) or found
+        else:
+            stop = size
+            while not found and stop > 0 and size - stop < reach:
+                start = max(0, stop - block)
+                found = newest(start, min(size, stop + overlap))
+                stop = start
+    if len(_contexts) > 64:
+        _contexts.clear()
+    _contexts[path] = (size, found)
+    return found
+
+
 @lru_cache(maxsize=128)
 def _summary(path, stamp, size):
     result = {"state": "unknown", "updated": stamp / 1e9}
@@ -68,13 +120,10 @@ def _summary(path, stamp, size):
         for kind, p in _rows(stream.read(512 * 1024)):
             event = p.get("type")
             if kind == "turn_context":
-                # Distinguish a new turn even when the user kept the same permissions.
-                if isinstance(p.get("turn_id"), str):
-                    result["permission_turn"] = hashlib.sha256(p["turn_id"].encode()).hexdigest()[:16]
+                result["_permission_time"] = p.get("_recorded_at")
+                result.pop("permission_turn", None)
                 result["model"] = _label(p.get("model"))
-                result["permissions"] = " · ".join(filter(None, (
-                    _label((p.get("sandbox_policy") or {}).get("type")),
-                    _label(p.get("approval_policy")))))
+                result.update(_permissions(p))
             elif kind == "event_msg" and event == "error":
                 code = p.get("codex_error_info")
                 if isinstance(code, dict):
@@ -116,9 +165,24 @@ def _summary(path, stamp, size):
     return result
 
 
-def _read(path):
+def _read(path, since=None):
     stat = path.stat()
     report = _summary(path, stat.st_mtime_ns, stat.st_size).copy()
+    stamp = report.pop("_permission_time", None)
+    if since is not None and not report.get("permissions"):
+        context = _last_context(path, stat.st_size)
+        if context:
+            stamp = context.get("_recorded_at")
+            report.setdefault("model", _label(context.get("model")))
+            report.update(_permissions(context))
+    if since is not None:
+        try:
+            fresh = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() >= since
+        except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+            fresh = False
+        if not fresh:
+            report.pop("permissions", None)
+            report.pop("permission_turn", None)
     if time.time() - report["updated"] > 300 and report["state"] in ("working", "tool"):
         report["state"] = "unknown"
     for key, reset in (("weekly_left", "reset"), ("session_left", "session_reset")):
@@ -130,7 +194,7 @@ def _read(path):
     return report
 
 
-def snapshot(cwd: Path) -> dict:
+def snapshot(cwd: Path, *, since=None) -> dict:
     root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
     files = []
     for days in range(3):
@@ -150,9 +214,9 @@ def snapshot(cwd: Path) -> dict:
     if not roots:
         return {}
     path, session, _, _ = max(roots, key=lambda item: item[0].stat().st_mtime_ns)
-    report = _read(path)
+    report = _read(path, since)
     # Long turns can move the last permission record out of the tail.
-    if not report.get("permissions"):
+    if since is None and not report.get("permissions"):
         with path.open("rb") as source:
             for kind, p in _rows(source.read(512 * 1024)):
                 if kind == "turn_context":

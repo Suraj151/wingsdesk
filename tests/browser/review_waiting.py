@@ -23,6 +23,9 @@ def main():
         desk.wait("Object.keys(agentConfig).length >= 2", "two agents")
         works = lambda agent, on: room.post(f"/api/heartbeat/{agent.name}", {"active": on}, agent.token)
         ask = lambda text: desk.js(f"ws.send(JSON.stringify({{type: 'message', text: {json.dumps(text)}, sender: username, channel: activeChannel}}))")
+        told = "I asked in the review window, went to the next change and came back. The show changes button is slow too."
+        check("talking about a review asks for nothing", desk.js(f"Reviews.wanted({{text: {json.dumps(told)}}})") == "")
+        check("a request is one", desk.js("[Reviews.wanted({text: '@claude can you show me the changes in #shop'}), Reviews.wanted({text: 'Looks good. Please explain the file cart.py'})]") == ["changes", "file"])
         says = lambda words, tries=200: desk.wait(f"!document.querySelector('{CARD}').hidden && document.querySelector('{CARD}').innerText.includes({json.dumps(words)})", words, tries)
         gone = lambda what, tries=200: desk.wait(f"document.querySelector('{CARD}').hidden", what, tries)
 

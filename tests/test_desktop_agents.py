@@ -6,7 +6,7 @@ from wingsdesk.desktop import agents as da
 
 
 class NativeLaunchTests(unittest.TestCase):
-    @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_start_submenu_dispatches_each_provider(self):
         from types import SimpleNamespace
         from qtpy import QtWidgets

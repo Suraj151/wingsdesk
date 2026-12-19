@@ -8,7 +8,9 @@
     'use strict';
     const LINES = 800, SEEN = 'wingsdesk.reviews-closed';
     const $ = id => document.getElementById(id);
-    let open = null;  // the review on screen: {data, dialog, parts, path, places, at, asked}
+    let open = null;  // the review on screen: {data, dialog, parts, path, places, at, talk}
+    // Questions, answers and unsent words stay with their change while this page is open. review id -> {asked, drafts}
+    const talks = new Map();
     let list = [], ticket = 0;
 
     function el(tag, cls, text) {
@@ -82,12 +84,19 @@
     const LONGEST = 30 * 60;  // seconds; nothing is announced for ever
     let status = null, clock = 0;
 
-    /** What a person asks for: 'file', 'changes' or nothing. Only words that an agent answers with a review. */
+    // A request starts with its verb: "show me the changes", "@codex can you please explain this file".
+    const REQUEST = /^(?:(?:@[\w/-]+|and|now|then|ok|okay|hi|hello|hey|please|pls|kindly|can|could|would|will|you|both|i|want|need|like|to|also|just|let|us)[\s,:]+)*(show|review|explain)\b(?!\s+(?:window|button|card|option|view)\b)(.*)$/i;
+    /** What a person asks for: 'file', 'changes' or nothing. Talking about a review is not asking for one. */
     function wanted(m) {
-        const text = m.text || '', place = (m.metadata?.refs || []).some(r => ['workspace', 'file', 'folder'].includes(r.type));
-        if (/\b(show|review)\b[^\n]*\b(changes?|diff)\b/i.test(text) || /\bexplain\b[^\n]*\b(changes?|diff)\b/i.test(text)) return 'changes';
-        if (/\bexplain\b[^\n]*\bfiles?\b/i.test(text) || place && /\bexplain\b/i.test(text)) return 'file';
-        return place && /\breview\b/i.test(text) ? 'changes' : '';
+        const place = (m.metadata?.refs || []).some(r => ['workspace', 'file', 'folder'].includes(r.type));
+        for (const part of (m.text || '').split(/[\n!?;]+|[.,]\s+/)) {
+            const [, verb, rest] = part.trim().match(REQUEST) || [];
+            if (!verb) continue;
+            if (/^.{0,60}\b(changes?|diff)\b(?!\s+(?:window|button|card|option|view)\b)/i.test(rest)) return 'changes';
+            if (/explain/i.test(verb) && (place || /^.{0,60}\bfiles?\b/i.test(rest))) return 'file';
+            if (/review/i.test(verb) && place) return 'changes';
+        }
+        return '';
     }
     /** The local agents that a message goes to. Without a name it goes to everyone. */
     function asked(m) {
@@ -190,7 +199,8 @@
         const body = el('div', 'review-body');
         body.append(parts.side, parts.main);
         d.append(parts.head, parts.details, body);
-        const mine = open = { data, from, dialog: d, parts, path: null, at: -1, asked: [] };
+        const mine = open = { data, from, dialog: d, parts, path: null, at: -1, talk: talks.get(data.id) || { asked: [], drafts: new Map() } };
+        if (data.id) talks.set(data.id, mine.talk);
         // Escape or × with unsaved words asks once.
         mine.leave = () => !mine.unsaved?.() || window.confirm('Close without saving your edit?');
         d.addEventListener('cancel', e => { if (!mine.leave()) e.preventDefault(); });
@@ -255,23 +265,25 @@
     const unchecked = f => f.truncated && !f.edits.length && !f.binary;
     function side() {
         const { data, parts, path, step } = open;
-        const item = (on, act, mark, title, detail) => {
+        const item = (on, act, mark, title, detail, news) => {
             const b = button('', act, 'review-item' + (on ? ' active' : '')), words = el('span', 'review-item-words');
             b.setAttribute('aria-current', String(on));
             words.append(el('span', 'review-item-title', title), ...(detail ? [el('span', 'review-dim', detail)] : []));
+            if (news) words.append(el('span', 'review-new', 'New answer'));
             b.append(mark, words);
             return b;
         };
+        const news = (path, title) => open.talk.asked.some(q => q.news && q.path === path && q.title === title);
         parts.side.replaceChildren();
         const steps = data.steps.filter(s => s.state === 'matched');
         if (steps.length) parts.side.append(el('h3', '', data.kind === 'file' ? 'Step by step' : 'What was changed'), ...steps.map((s, i) =>
-            item(s === step, () => view(s.path, s), el('span', 'review-num', String(i + 1)), s.title, `${s.path.split('/').pop()} · @${s.agent}`)));
+            item(s === step, () => view(s.path, s), el('span', 'review-num', String(i + 1)), s.title, `${s.path.split('/').pop()} · @${s.agent}`, news(s.path, s.title))));
         const base = f => f.path.split('/').pop();
         const twice = f => data.files.some(o => o !== f && base(o) === base(f));
         const kind = f => f.status === 'conflicted' ? 'Conflicting' : f.status === 'deleted' ? 'Deleted' : f.status === 'added' || f.status === 'untracked' ? 'New' : 'Changed';
         if (data.kind === 'file') {
             parts.side.append(el('h3', '', data.files.length === 1 ? 'File' : `Files (${data.files.length})`), ...data.files.map(f =>
-                item(!step && path === f.path, () => view(f.path), el('span', 'review-num', '#'), base(f), twice(f) ? f.path : '')));
+                item(!step && path === f.path, () => view(f.path), el('span', 'review-num', '#'), base(f), twice(f) ? f.path : '', news(f.path))));
         } else for (const name of ['Conflicting', 'Changed', 'New', 'Deleted']) {
             const files = data.files.filter(f => kind(f) === name);
             if (!files.length) continue;
@@ -281,7 +293,7 @@
                 const mark = el('span', `changes-status s-${f.status}`, ({ Conflicting: '!', New: 'A', Deleted: 'D' })[name] || 'M');
                 mark.title = name === 'Changed' ? 'Modified' : name;
                 const b = item(!step && path === f.path, () => view(f.path), mark,
-                    f.path.slice(cut), [twice(f) ? f.path.slice(0, Math.max(0, cut - 1)) : '', unchecked(f) ? 'not checked' : missing ? `${missing} not explained` : ''].filter(Boolean).join(' · '));
+                    f.path.slice(cut), [twice(f) ? f.path.slice(0, Math.max(0, cut - 1)) : '', unchecked(f) ? 'not checked' : missing ? `${missing} not explained` : ''].filter(Boolean).join(' · '), news(f.path));
                 b.title = `${f.path}\n${f.binary ? 'Not a text file' : `${many(f.additions ?? 0, 'line', 'lines')} added, ${f.deletions ?? 0} removed`}`;
                 parts.side.append(b);
             }
@@ -299,6 +311,7 @@
         now.load?.abort();
         now.watch?.disconnect();
         const load = now.load = new AbortController();
+        for (const q of now.talk.asked) if (q.path === path && q.title === wanted?.title) q.news = false;
         side();
         const bar = el('div', 'review-file'), count = now.count = el('span', 'review-dim');
         const arrow = (by, sign, name) => { const b = button(sign, () => step(by), 'review-x'); b.title = name; b.setAttribute('aria-label', name); return b; };
@@ -337,12 +350,14 @@
         now.total = got.edits.length;
         add();
         if (diff.left) now.watch.observe(more);
+        if (whole) for (const q of now.talk.asked) if (q.path === path && q.lines) lineBox(now, q.lines);
         count.textContent = whole ? now.total ? many(now.total, 'explanation', 'explanations') : 'No explanation fits this version' : many(now.total, 'change', 'changes');
         if (!now.total) return;
         const same = s => wanted && s.title === wanted.title && s.note === wanted.note && s.agent === wanted.agent;
         const all = [...places.values()], found = wanted ? all.findIndex(p => p.notes.some(same)) : -1;
         goTo(found >= 0 ? found : from === 'last' ? now.total - 1 : 0);
-        if (found >= 0) now.places[found]?.querySelectorAll('.review-label')[all[found].notes.findIndex(same)]?.click();
+        const label = found >= 0 && now.places[found]?.querySelectorAll('.review-label')[all[found].notes.findIndex(same)];
+        if (label && label.getAttribute('aria-expanded') !== 'true') label.click();
     }
 
     function pictures(images) {
@@ -385,7 +400,7 @@
 
     function labels(place, row) {
         const line = el('div', 'review-labels'), bodies = el('div', 'review-bodies');
-        const open1 = (label, make) => {
+        const open1 = (label, make, title) => {
             const b = button(label, () => {
                 const shown = b.getAttribute('aria-expanded') === 'true';
                 b.setAttribute('aria-expanded', String(!shown));
@@ -398,11 +413,13 @@
             b.setAttribute('aria-expanded', 'false');
             line.append(b);
             bodies.append(body);
+            const key = keyOf(open.path, place, title);
+            if (open.talk.drafts.has(key) || open.talk.asked.some(q => q.key === key)) b.click();  // a talk is never hidden
         };
         for (const s of place.notes) open1(open.data.kind === 'file' ? s.title : 'What changed?', box => {
             box.append(el('strong', '', s.title), el('p', '', s.note), el('span', 'review-dim', `Explained by @${s.agent}`));
-            question(box, s.agent, 'Ask more about this', row, place);
-        });
+            question(box, s.agent, 'Ask more about this', row, place, s.title);
+        }, s.title);
         if (!place.notes.length) open1('What’s this?', box => {
             box.append(el('p', 'review-dim', 'No agent has explained this change yet.'));
             question(box, open.data.agent, 'What is this change, and why?', row, place);
@@ -412,8 +429,10 @@
         return all;
     }
 
+    const keyOf = (path, place, title) => JSON.stringify([path, place.new, place.old, place.added, title]);
+
     /** Asks in the channel, as a normal message. The answer shows here as well. */
-    function question(box, agent, text, row, place) {
+    function question(box, agent, text, row, place, title, lines) {
         if (open.from.main) return;  // a preview: nobody else has this review yet
         const form = el('form', 'review-ask'), field = el('input'), send = el('button', 'review-main', `Ask @${agent}`), whom = tag(agent), problem = el('span', 'review-warn-text');
         field.maxLength = 1000;
@@ -421,43 +440,56 @@
         field.setAttribute('aria-label', text);
         send.type = 'submit';
         form.append(field, send, problem);
-        const { data, path, asked, from } = open, channel = activeChannel, whole = data.kind === 'file';
+        const { data, path, from, talk: { asked, drafts } } = open, key = keyOf(path, place, title), channel = activeChannel, whole = data.kind === 'file';
         // Code goes into a channel with other people only from a review that was shared there.
         const quote = from.shared || !(window.Shared?.is(channel) || window.Shared?.host(channel));
+        field.value = drafts.get(key) || '';
+        field.oninput = () => { if (field.value) drafts.set(key, field.value); else drafts.delete(key); };
         form.onsubmit = async e => {
             e.preventDefault();
             const words = field.value.trim() || (place.notes.length ? '' : text);
             if (!words) return field.focus();
-            const lines = [];
-            for (let r = quote && !whole ? row : null; r && lines.length < place.added + place.removed && lines.length < 12; r = r.nextElementSibling) lines.push(r.lastChild.textContent);
-            const full = `@${whom} ${words}\n\nAbout \`${path}\`, ${place.added > 1 && whole ? `lines ${place.new}–${place.new + place.added - 1}` : `line ${place.new || place.old}`}, in ${whole ? 'the explained file' : 'the review'} “${data.title}”${lines.length ? `:\n\`\`\`diff\n${lines.join('\n').slice(0, 1200)}\n\`\`\`` : '.'}`;
-            const question = { full, thread: null, id: null };
+            const code = [];
+            for (let r = quote && !whole ? row : null; r && code.length < place.added + place.removed && code.length < 12; r = r.nextElementSibling) code.push(r.lastChild.textContent);
+            const full = `@${whom} ${words}\n\nAbout \`${path}\`, ${place.added > 1 && whole ? `lines ${place.new}–${place.new + place.added - 1}` : `line ${place.new || place.old}`}, in ${whole ? 'the explained file' : 'the review'} “${data.title}”${code.length ? `:\n\`\`\`diff\n${code.join('\n').slice(0, 1200)}\n\`\`\`` : '.'}`;
+            const question = { full, thread: null, id: null, key, path, title, lines };
             asked.push(question);
             problem.textContent = '';
             const thread = el('div', 'review-thread');
             thread.append(el('strong', '', words), el('p', 'review-dim', `Waiting for @${agent}. The answer also comes in the channel.`));
             question.thread = thread;
             send.disabled = true;
-            try { question.id = await ReviewShare.post(channel, full) ?? question.id; form.before(thread); field.value = ''; }
+            try { question.id = await ReviewShare.post(channel, full) ?? question.id; drafts.delete(key); field.value = ''; if (form.isConnected) form.before(thread); }
             catch (error) { problem.textContent = error.message; asked.splice(asked.indexOf(question), 1); }
             finally { send.disabled = false; }
         };
-        box.append(form);
+        box.append(...asked.filter(q => q.key === key).map(q => q.thread), form);
     }
     // --- An explained file: ask about marked lines, and a small edit ---
+
+    /** Questions about marked lines stand under the last of them. */
+    function lineBox(now, lines) {
+        const [from, to] = lines, rowOf = () => now.parts.main.querySelector(`.review-lines .changes-line[data-row="${to + 1}"]`);
+        while (!rowOf() && now.more()) { /* lines further down */ }
+        const id = `${from}-${to}`, there = now.parts.main.querySelector(`.review-asked[data-lines="${id}"]`);
+        if (there || !rowOf()) return there;
+        const box = el('div', 'review-note review-asked');
+        box.dataset.lines = id;
+        box.append(el('strong', '', from === to ? `Line ${from}` : `Lines ${from} to ${to}`));
+        question(box, now.data.agent, 'What does this do, and why?', null, { new: from, added: to - from + 1, removed: 0, notes: [] }, undefined, lines);
+        rowOf().after(box);
+        return box;
+    }
 
     function tools(now, got) {
         const { bar, parts } = now;
         const ask = button('Ask about these lines', () => {
-            const [from, to] = now.lines, box = el('div', 'review-note review-asked');
-            parts.main.querySelector('.review-asked')?.remove();
-            box.append(el('strong', '', from === to ? `Line ${from}` : `Lines ${from} to ${to}`));
-            question(box, now.data.agent, 'What does this do, and why?', null, { new: from, added: to - from + 1, removed: 0, notes: [] });
-            now.last.after(box);
+            parts.main.querySelectorAll('.review-asked:not(:has(.review-thread))').forEach(b => b.remove());
+            const box = lineBox(now, now.lines);
             ask.hidden = true;
             getSelection().removeAllRanges();
-            box.querySelector('input')?.focus();
-            box.scrollIntoView({ block: 'nearest' });
+            box?.querySelector('input')?.focus();
+            box?.scrollIntoView({ block: 'nearest' });
         }, 'review-plain review-ask-lines');
         ask.hidden = true;
         document.removeEventListener('selectionchange', now.marked);
@@ -552,16 +584,19 @@
     /** Every new message: finds the number of our question, then its answer. */
     function message(m) {
         waitFor(m);
-        for (const q of open?.asked || []) {
+        for (const { asked } of talks.values()) for (const q of asked) {
             if (q.id === null && m.text === q.full) q.id = m.id;
             else if (q.id !== null && m.reply_to === q.id) {
                 q.thread.querySelector('.review-dim')?.remove();
                 q.thread.append(el('span', 'review-dim', `@${m.sender}`), el('p', '', m.text));
+                if (open?.talk.asked !== asked || q.thread.isConnected && (!q.title || open.step?.title === q.title)) continue;
+                q.news = true;  // it belongs to another change than the one on screen
+                side();
             }
         }
     }
 
     let last = null;
     function channel() { if (activeChannel !== last) { last = activeChannel; $('review-card').hidden = true; if (waits.has(last)) card(); refresh(); } }
-    window.Reviews = { refresh, show, display, message, channel };
+    window.Reviews = { refresh, show, display, message, channel, wanted };
 })();

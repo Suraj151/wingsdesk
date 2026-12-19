@@ -1,8 +1,8 @@
 """Integration tests for desktop_ui: real HTTP (fake server) and real pywebview+Qt.
 
 GUI scenarios run in subprocesses (one webview.start per process) via
-qa/gui_scenarios.py with QT_QPA_PLATFORM=offscreen. They are skipped when
-pywebview/PySide6 are not importable.
+qa/gui_scenarios.py with QT_QPA_PLATFORM=offscreen. They require WINGSDESK_TEST_QT=1
+and importable pywebview/PySide6.
 """
 import json
 import os
@@ -20,14 +20,6 @@ sys.path.insert(0, str(ROOT / "qa"))
 
 from wingsdesk.desktop import ui as du  # noqa: E402
 from fake_server import FakeServer, free_port  # noqa: E402
-
-try:
-    import webview  # noqa: F401
-    import PySide6  # noqa: F401
-    HAVE_GUI = True
-except Exception:
-    HAVE_GUI = False
-
 
 class RealHttpClient(unittest.TestCase):
     def setUp(self):
@@ -107,8 +99,16 @@ def qt_thread_warnings(stderr):
     return [l for l in stderr.splitlines() if any(b in l for b in bad) and offscreen_tray not in l]
 
 
-@unittest.skipUnless(HAVE_GUI, "pywebview/PySide6 not installed")
+@unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
 class RealGui(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import webview  # noqa: F401
+            import PySide6  # noqa: F401
+        except ImportError as exc:
+            raise unittest.SkipTest(str(exc)) from exc
+
     def test_window_opens_api_and_title(self):
         r = run_scenario("basic")
         self.assertEqual(r["_rc"], 0, r["_stderr"][-3000:])

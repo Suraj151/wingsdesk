@@ -126,12 +126,31 @@ def room_chat_args(directory, project_dir, cli):
             ("-c", f'mcp_servers.agentchattr.tools.{tool}.approval_mode="approve"')]
 
 
-def launch_args(directory, cli, args):
+def launch_marker(directory, registration):
+    """A local display hint tied to one wrapper, never used to grant permissions."""
+    identity = registration.get("identity_id")
+    if isinstance(identity, str) and re.fullmatch("[a-f0-9]{32}", identity):
+        return Path(directory) / ("launch-mode-" + identity)
+
+
+def launch_args(directory, cli, args, *, registration=None):
     if cli not in MODES:
         return args
     data = read(directory, cli)
     mode, model = data["preset"], data["nextModel"]
-    if model not in data["models"]:
+    result = _apply_args(cli, args, mode, model, data["models"])
+    if registration and mode != "default":
+        marker = launch_marker(directory, registration)
+        if marker:
+            try:
+                marker.write_text(mode, encoding="ascii")
+            except OSError:
+                pass  # Display telemetry must not block startup.
+    return result
+
+
+def _apply_args(cli, args, mode, model, available_models):
+    if model not in available_models:
         print("Saved model unavailable. Using launcher model.", file=sys.stderr)
         model = "default"
     if mode == model == "default":

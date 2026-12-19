@@ -124,6 +124,7 @@ def permission_mode(row):
         return None
     if row.get("provider") == "codex":
         return {"workspace-write · on-request": "ask",
+                "workspace-write · on-request · Automatic review": "auto",
                 "danger-full-access · never": "full", "read-only · on-request": "read"}.get(value)
     if row.get("provider") == "claude":
         return {"default": "manual", "manual": "manual", "acceptEdits": "acceptEdits",

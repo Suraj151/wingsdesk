@@ -106,6 +106,25 @@ class ClaudeOverviewTests(unittest.TestCase):
         self.fx.registry(pid=2**22 + 12345)
         self.assertEqual(self.snap(), {})
 
+    def test_restarted_session_ignores_old_permissions(self):
+        self.fx.registry(status="idle")
+        self.fx.transcript([{"type": "permission-mode", "permissionMode": "plan", "timestamp": "2026-01-01T00:00:00Z"}])
+        self.assertNotIn("permissions", self.snap(since=1767225601))
+        self.assertEqual(self.snap(since=1767225599)["permissions"], "plan")
+
+    def test_real_entries_without_a_time(self):
+        """Claude Code writes no time into its permission entries, only into the messages around them."""
+        old = [{"type": "user", "timestamp": "2026-01-01T00:00:00Z", "permissionMode": "plan"},
+               {"type": "permission-mode", "permissionMode": "plan"}]
+        self.fx.registry(status="idle")
+        self.fx.transcript(old)
+        self.assertNotIn("permissions", self.snap(since=1767225601))
+        self.fx.transcript(old + [{"type": "user", "timestamp": "2026-01-01T00:01:00Z", "permissionMode": "auto"}])
+        self.assertEqual(self.snap(since=1767225601)["permissions"], "auto")
+        self.fx.transcript(old + [{"type": "system", "timestamp": "2026-01-01T00:01:00Z"},
+                                  {"type": "permission-mode", "permissionMode": "acceptEdits"}])
+        self.assertEqual(self.snap(since=1767225601)["permissions"], "acceptEdits")
+
     def test_idle_session_reports_model_tokens_permissions(self):
         self.fx.registry(status="idle", updated_ms=1797508884288)
         self.fx.transcript([

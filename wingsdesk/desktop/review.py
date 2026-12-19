@@ -3,7 +3,12 @@ import json
 import math
 import sys
 import time
+from pathlib import Path
 from PySide6 import QtCore, QtGui, QtWidgets
+
+if __name__ == "__main__":
+    # The permission hook starts this file with "python -I", which leaves out the app's own folder.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from wingsdesk.desktop.theme import Dialog
 
 

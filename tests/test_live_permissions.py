@@ -102,7 +102,7 @@ class DesktopConfirmationTests(unittest.TestCase):
             self.assertEqual(codex.confirm_full(b"owner", lambda: True), "sent")
             send.assert_called_once_with(["tmux", "send-keys", "-t", "%7", "-l", "1"], check=True, timeout=.75)
 
-    @unittest.skipUnless(__import__("os").environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+    @unittest.skipUnless(__import__("os").environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_risk_acknowledgement_is_required_and_resets(self):
         from qtpy import QtCore, QtWidgets
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

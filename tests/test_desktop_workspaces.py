@@ -119,7 +119,7 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ws.plan(path)
 
-    @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_cancel_or_guest_does_not_launch(self):
         from wingsdesk.desktop.theme import FileDialog
         with patch.object(FileDialog, "getExistingDirectory", return_value="") as choose, \

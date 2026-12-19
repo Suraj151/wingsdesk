@@ -15,7 +15,7 @@ class PermissionChoices(unittest.TestCase):
             self.assertEqual(permission_mode(dict(provider="codex", permissions=value)), expected)
         self.assertEqual(permission_mode(dict(provider="claude", permissions="default")), "manual")
 
-    @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_click_detail_and_cancel(self):
         from qtpy import QtCore, QtTest, QtWidgets
         from wingsdesk.approvals import claude_live_permissions, codex_live_permissions

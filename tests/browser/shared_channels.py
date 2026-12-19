@@ -8,6 +8,7 @@ Usage: ../../.tools/desktop-qt/bin/python shared_channels.py [--shots FOLDER]
 import base64
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -197,6 +198,15 @@ def ready(room):
 with LiveRoom() as room:
     room.call("Page.addScriptToEvaluateOnNewDocument", source=ERRORS + FAKE)
     claude, token = room.register("claude")
+    # A real agent says every few seconds that it is there. Without it the room takes it for gone after ten.
+    def alive():
+        while True:
+            time.sleep(3)
+            try:
+                room.post(f"/api/heartbeat/{claude}", {"active": False}, token)
+            except OSError:
+                return
+    threading.Thread(target=alive, daemon=True).start()
     ready(room)
     room.js("ws.send(JSON.stringify({type: 'message', text: 'A local message in my own general', channel: 'general'}))")
     room.wait("document.querySelectorAll('#messages .message.self').length === 1", "local message")

@@ -7,12 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
+@unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
 class StartMenu(unittest.TestCase):
     def test_the_button_opens_the_menu_and_starts_nothing(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from qtpy import QtTest, QtWidgets
         from wingsdesk.desktop import agents
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

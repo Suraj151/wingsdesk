@@ -785,7 +785,8 @@ def main():
     command = resolved
 
     from wingsdesk.agents.overview import launch_args as apply_overview_preset
-    extra = apply_overview_preset(data_dir, _provider_from_command(agent_cfg.get('command', agent)), extra)
+    extra = apply_overview_preset(data_dir, _provider_from_command(agent_cfg.get('command', agent)), extra,
+                                  registration=registration)
 
     project_dir = (ROOT / cwd).resolve()
 
@@ -994,6 +995,13 @@ def main():
     finally:
         control.close()
         _watcher_stop.set()
+        from wingsdesk.agents.launch_settings import launch_marker
+        marker = launch_marker(data_dir, registration)
+        if marker:
+            try:
+                marker.unlink(missing_ok=True)
+            except OSError:
+                pass
         try:
             current_name, _ = get_identity()
             current_token = get_token()

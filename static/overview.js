@@ -88,9 +88,21 @@
         codex: {ask: 'Ask for approval', auto: 'Approve for me', full: 'Full Access', read: 'Read Only'},
         claude: {manual: 'Ask before edits', acceptEdits: 'Accept edits', plan: 'Plan mode', auto: 'Auto'}
     };
+    // What the CLI reports, in the words of the list "Default permissions for new sessions". Only exact matches.
+    const reported = {
+        codex: {'workspace-write · on-request · Automatic review': 'Automatic review', 'danger-full-access · never': 'Full Access',
+            'workspace-write · on-request': 'Workspace edits · ask to escalate',
+            'read-only · on-request': 'Read only · ask to escalate', 'read-only · never': 'Read only · block escalation'},
+        claude: {default: 'Ask before edits', manual: 'Ask before edits', acceptEdits: 'Accept file edits',
+            plan: 'Plan only', auto: 'Automatic review', bypassPermissions: 'Full access without questions'}
+    };
     function permissionText(a) {
         const pending = pendingPermissions.get(a.name);
-        if (!pending) return a.permissions || '—';
+        if (!pending) {
+            if (a.permissions) return reported[a.provider]?.[a.permissions] || a.permissions;
+            const started = policies[a.launch_permission]?.[0];
+            return started ? started + ' (started with this, confirmed with the next answer)' : '—';
+        }
         const mode = liveLabels[a.provider]?.[pending.mode] || 'Change';
         if (pending.status === 'confirm') return mode + ' · Check terminal confirmation';
         if (pending.status === 'unconfirmed') return mode + ' · Unconfirmed';
@@ -155,7 +167,6 @@
         query = search.value = '';
         rendered = '';
         reveal();
-        refresh();
     }
     async function answer(name) {
         if (!window.pywebview?.api?.open_terminal) {
@@ -498,7 +509,24 @@
         approvalsToggle.classList.toggle('ov-pending', count > 0);
         approvalsToggle.title = count ? browserCount + ' here · ' + terminalCount + ' in a terminal' : 'No pending requests';
         toggle.classList.remove('ov-pending');
+        waitsAbove();
     }
+    // A large window covers the Approvals button: the same button then stands inside that window.
+    const waits = el('button', '', 'waits-above');
+    waits.type = 'button';
+    waits.onclick = () => openApprovals(true);
+    function waitsAbove() {
+        const count = terminalCount + browserCount, open = [...document.querySelectorAll('dialog[open]')].at(-1);
+        if (!count || !open || open === approvals || open === welcome) return waits.remove();
+        const who = [...activity.values()].filter(a => a.approval).map(a => a.label || a.name);
+        const text = !browserCount && who.length === 1 ? who[0] + ' waits for your approval' : count === 1 ? '1 approval waiting' : count + ' approvals waiting';
+        if (waits.textContent !== text) waits.textContent = text;
+        waits.title = 'Opens above this window. Nothing here is lost.';
+        const head = open.querySelector('.review-head'), x = head?.querySelector('.review-x');
+        waits.classList.toggle('floating', !x);
+        if (x) { if (x.previousSibling !== waits) x.before(waits); } else if (waits.parentElement !== open) open.append(waits);
+    }
+    document.addEventListener('focusin', () => { if (terminalCount + browserCount || waits.isConnected) waitsAbove(); });
     function setBrowserCount(count) {
         if (browserCount === count) return;
         browserCount = count;
@@ -540,8 +568,12 @@
         rendered = editing ? '' : key;
     }
     function reveal() {
-        if (latest) renderCards();
-        else if (!note.textContent) note.textContent = 'Loading agent activity…';
+        latest = null;
+        list.replaceChildren();
+        picklist.replaceChildren();
+        rendered = '';
+        note.textContent = 'Loading agent activity…';
+        refresh(true);
         if (!dialog.open) dialog.showModal();
         dialog.scrollTop = 0;
     }
@@ -584,10 +616,10 @@
         preparedAt = 0;
         finishCheck();
     });
-    function openApprovals() {
+    function openApprovals(above = false) {
         if (!preparedAt || performance.now() - preparedAt > 600) prepareApprovals();
         preparedAt = 0;
-        dialog.close();  // one window at a time
+        if (above !== true) dialog.close();  // one window at a time, except above a window that is in use
         if (!approvals.open) approvals.showModal();
         if (panelRoom && (!frame.src || frame.hidden || Date.now() - lastSeen > 5000)) connectOwner();
     }
@@ -770,18 +802,22 @@
         connectOwner();
         if (panelRoom) setInterval(connectOwner, 5000);
     } else showPair('offline');
-    let loading = false;
-    async function refresh() {
-        if (loading) return;
-        loading = true;
+    let loading = null;
+    async function refresh(force = false) {
+        if (loading && !force) return;
+        loading?.abort();
+        const request = loading = new AbortController();
+        const timeout = setTimeout(() => request.abort(), 6000);
         try {
-            const read = () => fetch('/api/overview', { headers, cache: 'no-store', signal: AbortSignal.timeout(6000) });
+            const read = () => fetch('/api/overview', { headers, cache: 'no-store', signal: request.signal });
             let res = await read();
+            if (request !== loading) return;
             if (window.overviewPreview && res.status === 403) {
                 // A dashboard restart rotates its read token. Renew it without
                 // reloading chat or touching the separate owner pairing.
-                const root = await fetch('/', {cache:'no-store', signal:AbortSignal.timeout(6000), mode:'same-origin', redirect:'error'});
+                const root = await fetch('/', {cache:'no-store', signal:request.signal, mode:'same-origin', redirect:'error'});
                 const token = (await root.text()).match(/window\.__SESSION_TOKEN__="([a-f0-9]{64})"/);
+                if (request !== loading) return;
                 if (token) {
                     headers['X-Session-Token'] = token[1];
                     res = await read();
@@ -793,6 +829,7 @@
             }
             if (!res.ok) throw Error();
             const { agents } = await res.json();
+            if (request !== loading) return;
             for (const [name, pending] of pendingPermissions) {
                 const row = agents.find(a => a.name === name);
                 if (!row || row.state === 'offline' || row.registered_at !== pending.registered ||
@@ -818,6 +855,7 @@
             if (!dialog.open) return;
             renderCards();
         } catch {
+            if (request !== loading) return;
             latest = null;
             stripKey = rendered = '';
             announce([]);
@@ -825,7 +863,7 @@
             strip.replaceChildren(el('span','Reconnecting to agent activity…'));
             note.textContent = 'Reconnecting. Check the CLI for pending requests.';
         }
-        finally { loading = false; }
+        finally { clearTimeout(timeout); if (request === loading) loading = null; }
     }
 
     toggle.onclick = () => {
@@ -833,7 +871,6 @@
         selected = null;
         rendered = '';
         reveal();
-        refresh();
 
     };
     // Hidden window: skip the poll; visibilitychange below refreshes as soon as it is shown.

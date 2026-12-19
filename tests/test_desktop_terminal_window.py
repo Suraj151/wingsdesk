@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("tmux"), "needs tmux")
 class TerminalWindow(unittest.TestCase):
     def test_type_paste_resize_theme_and_close(self):

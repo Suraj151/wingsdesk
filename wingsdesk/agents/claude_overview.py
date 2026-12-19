@@ -161,13 +161,17 @@ def _tool_name(rec: dict) -> str | None:
                 return short if _TOOL.fullmatch(short) else None
     return None
 
-def _usage(records: list[dict]) -> dict:
+def _usage(records: list[dict], since=None) -> dict:
     out: dict = {}
+    # The "permission-mode" entries carry no time: they are as new as the last entry before them that has one.
+    written = None
+    for rec in records:
+        written = _timestamp(rec) or written
+        mode = rec.get("permissionMode")
+        if (rec.get("type") in ("permission-mode", "user") and isinstance(mode, str)
+                and (since is None or (written or 0) >= since)):
+            out["permissions"] = _clean(mode)
     for rec in reversed(records):
-        if "permissions" not in out and rec.get("type") == "permission-mode":
-            mode = rec.get("permissionMode")
-            if isinstance(mode, str):
-                out["permissions"] = _clean(mode)
         msg = rec.get("message")
         if "model" not in out and rec.get("type") == "assistant" and isinstance(msg, dict):
             usage = msg.get("usage")
@@ -323,7 +327,7 @@ def _telemetry(session_id: str, state: str, now: float) -> dict:
         out["waiting_since"] = int(since)
     return out
 
-def snapshot(cwd: Path, *, home: Path | None = None, now: float | None = None) -> dict:
+def snapshot(cwd: Path, *, home: Path | None = None, since=None, now: float | None = None) -> dict:
     """Overview of the newest live Claude Code session in exactly ``cwd``; {} if none."""
     import time
 
@@ -361,7 +365,7 @@ def snapshot(cwd: Path, *, home: Path | None = None, now: float | None = None) -
     out["state"] = state
     if updated is not None:
         out["updated"] = int(updated)
-    out.update(_usage(records))
+    out.update(_usage(records, since))
     out.update(_telemetry(session_id, state, now))
     children = _children(project / session_id)
     if children:

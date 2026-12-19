@@ -69,6 +69,6 @@
 }
 @container composer (max-width: 345px) {
     #input-row :is(#attach-btn, #mic, #format-toggle) { width: 28px; }
-    #input-row #recipients-btn { padding: 0 4px; gap: 2px; max-width: none; }
+    #input-row #recipients-btn { padding: 0 4px; gap: 2px; max-width: 32cqi; }
     .composer-actions { gap: 2px; }
 }

@@ -67,8 +67,11 @@
         const more = el('button', 'side-more', items.length > MOST ? `${list.all} (${items.length})` : list.all);
         more.type = 'button';
         more.onclick = () => { if (kind === 'job' && board.openId) jobsBack(); list.show(); };
-        rows.push(more);
-        box.replaceChildren(...rows);
+        // Only the rows scroll. "All jobs" stays in sight under them.
+        const scroll = el('div', 'side-rows'), was = box.querySelector('.side-rows')?.scrollTop || 0;
+        scroll.append(...rows);
+        box.replaceChildren(scroll, more);
+        scroll.scrollTop = was;
     }
 
     let waiting = 0;

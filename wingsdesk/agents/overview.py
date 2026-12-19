@@ -3,7 +3,7 @@ from pathlib import Path
 
 from wingsdesk.agents import codex_overview
 from wingsdesk.approvals import requests as approvals
-from wingsdesk.agents.launch_settings import MODES as PRESETS, launch_args, read, save
+from wingsdesk.agents.launch_settings import MODES as PRESETS, launch_args, launch_marker, read, save
 
 
 def provider(cfg):
@@ -31,6 +31,7 @@ def collect(cfg, instances, status):
     for name, (cli, cwd) in sources.items():
         info = status.get(name, {})
         online = info.get("available", False)
+        registered = instances[name].get("registered_at")
         row = {}
         if cli in PRESETS:
             if cli not in presets:
@@ -44,10 +45,19 @@ def collect(cfg, instances, status):
                         from wingsdesk.agents import claude_overview as adapter
                     else:
                         adapter = codex_overview
-                    row.update(adapter.snapshot(cwd))
+                    row.update(adapter.snapshot(cwd, since=registered))
                 except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
                     row["state"] = "unknown"
             if online and cli in ("claude", "codex", "gemini"):
+                if not row.get("permissions"):
+                    marker = launch_marker(directory, instances[name])
+                    if marker:
+                        try:
+                            mode = marker.read_text(encoding="ascii")
+                            if mode in PRESETS[cli]:
+                                row["launch_permission"] = mode
+                        except (OSError, UnicodeError):
+                            pass
                 single = providers[cli] == 1
                 reason = approvals.pending(directory, name, cli, single=single)
                 if reason == approvals.LIMIT_NOTICE:
@@ -77,7 +87,6 @@ def collect(cfg, instances, status):
             row["state"] = "offline"
         elif row.get("state", "unknown") == "unknown":
             row["state"] = "active" if info.get("busy") else "unknown"
-        registered = instances[name].get("registered_at")
         if isinstance(registered, (float, int)):
             row["registered_at"] = registered
         row.update(name=name, label=info.get("label") or name)

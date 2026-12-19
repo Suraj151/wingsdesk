@@ -337,6 +337,7 @@
         const question = job ? 'What’s left on' : space ? 'How do I run' : 'What did we decide in this channel?';
         const example = target ? question + ' #' + word(target.name) + '?' : question;
         button.textContent = 'Try: ' + example;
+        button.classList.toggle('about-chat', !target);
         button.title = 'Add to your draft: ' + example;
         button.hidden = false;
         button.onclick = () => {

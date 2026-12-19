@@ -53,7 +53,7 @@ with LiveRoom() as room:
     for file, words in (("text.zip", "invalid zip archive"), ("new.zip", "unsupported archive schema_version"), ("notes.txt", "expected .zip")):
         choose(room, "#import-history-btn", files / file)
         says(room, words, f"{file} is refused in words")
-    check("the button is ready again", room.js("[document.querySelector('#import-history-btn').textContent, document.querySelector('#import-history-btn').disabled]") == ["Import History", False])
+    check("the button is ready again", room.js("[document.querySelector('#import-history-btn').textContent, document.querySelector('#import-history-btn').disabled]") == ["Import history", False])
     with Answer(room, "*/api/import") as server:
         choose(room, "#import-history-btn", good)
         server.serve()
@@ -103,7 +103,7 @@ with LiveRoom() as room:
         if (!this.download) return real.call(this);
         const name = this.download; fetch(this.href).then(r => r.arrayBuffer()).then(b => __saved.push([name, btoa(String.fromCharCode(...new Uint8Array(b)))])); }""")
     history_settings(room)
-    click(room, "button", "Export History")
+    click(room, "button", "Export history")
     says(room, "History exported", "export says when it is done")
     room.wait("__saved.length === 1", "the file")
     import base64
@@ -112,11 +112,11 @@ with LiveRoom() as room:
         texts = [json.loads(line)["text"] for line in z.read("messages.jsonl").decode().splitlines()]
     check("the file has every message", name.startswith("wingsdesk-export-") and name.endswith(".zip") and any(t.endswith("today") for t in texts) and sum("days ago" in t for t in texts) == 1, (name, texts))
     with Answer(room, "*/api/export", 500, {"error": "export failed: disk"}) as server:
-        click(room, "button", "Export History")
+        click(room, "button", "Export history")
         server.serve()
         says(room, "export failed: disk", "a failing export says why")
     with Answer(room, "*/api/export") as server:
-        click(room, "button", "Export History")
+        click(room, "button", "Export history")
         server.serve()
         says(room, "Export failed:", "one without an answer too")
     key(room, "Escape")

@@ -78,7 +78,7 @@ class QuickActions(unittest.TestCase):
           assert.equal(input.value,original);
         """], check=True, timeout=10)
 
-    @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_APP") == "1", "full desktop smoke opt-in")
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_real_room_and_window(self):
         p = subprocess.run([sys.executable, "qa/desktop_room.py"], cwd=ROOT, capture_output=True,
                            text=True, timeout=90, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))

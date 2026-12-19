@@ -32,6 +32,7 @@ class OneTheme(unittest.TestCase):
         self.assertNotIn("%(", style_sheet(good))
         self.assertAlmostEqual(contrast("#000000", "#ffffff"), 21)
 
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_windows_in_all_six_themes(self):
         try:
             import PySide6.QtWebEngineWidgets  # noqa: F401

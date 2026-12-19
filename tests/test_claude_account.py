@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -96,6 +97,7 @@ class AccountTests(unittest.TestCase):
         ui.tray.login_notice.assert_called_once()
         self.assertNotIn("@", ui.tray.login_notice.call_args.args[0])
 
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_native_cancel_default(self):
         from qtpy import QtCore, QtWidgets
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

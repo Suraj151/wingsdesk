@@ -117,6 +117,11 @@
     .review-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
     .review-head { flex-wrap: wrap; }
     .review-words { flex-basis: 100%; }
+    .review-head > .review-words { flex-basis: calc(100% - 50px); }
+    .review-file { flex-wrap: wrap; }
+    .review-file > strong { flex-basis: 100%; }
+    .review-head > .review-x { order: 1; align-self: flex-start; }  /* × stays top right, the other buttons go below */
+    .review-head > :not(.review-words, .review-x) { order: 2; }
     .review-sentence { white-space: normal; }
     .review-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
     .review-side { max-height: 22vh; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -195,3 +200,4 @@
 .review-editor:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .review-file { flex-wrap: wrap; }
 .review-lines.whole .told { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent-text); }
+.review-new { align-self: flex-start; margin-top: 3px; padding: 1px 7px; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 600; }

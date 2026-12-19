@@ -187,7 +187,7 @@ class Watch(Fakes):
                 self.assertNotIn("@", da.change_message(provider, kind))
 
 
-@unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+@unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
 class Window(Fakes):
     @classmethod
     def setUpClass(cls):

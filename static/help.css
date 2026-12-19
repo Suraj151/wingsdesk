@@ -19,6 +19,9 @@
 }
 .help-dialog::backdrop { background: rgba(5,5,14,.7); }
 .help-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+/* The title and the × stay in sight while a long window scrolls. */
+.help-dialog { --pad: clamp(14px, 3vw, 22px); }
+.help-dialog > .help-top { position: sticky; top: calc(-1 * var(--pad)); z-index: 1; margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0; padding: var(--pad) var(--pad) 6px; background: var(--bg-header); }
 .help-top h2 { margin: 0; font-size: 19px; }
 .help-close { background: none; border: 0; color: inherit; font-size: 22px; cursor: pointer; line-height: 1; }
 .help-body h3 { font-size: 14px; margin: 16px 0 6px; }

@@ -138,7 +138,7 @@ class Sessions(unittest.TestCase):
             self.assertFalse(switch.requested())
             self.assertIsNone(switch.next_session)
 
-    @unittest.skipUnless(os.getenv("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+    @unittest.skipUnless(os.getenv("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_picker(self):
         from qtpy import QtCore, QtWidgets
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

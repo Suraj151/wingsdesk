@@ -395,6 +395,7 @@ with LiveRoom() as room:
     key(room, "Escape")
     soon(room, f"document.querySelector('{HAT}').style.visibility === '' && !document.querySelector('.hat-drag-ghost, .hat-trash')", "Escape lets go of it")
     mouse(room, "mouseReleased", start[0] + 100, start[1])
+    start = place(room, HAT)  # a new status line may have moved the messages a little
     mouse(room, "mouseMoved", *start)  # a hand moves there before it presses
     time.sleep(.2)
     mouse(room, "mousePressed", *start)

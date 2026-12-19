@@ -70,7 +70,7 @@ class StopTests(unittest.TestCase):
         self.assertTrue(agents.request_stop(self.root, "codex-1", "a"*32, ask))
         ask.assert_not_called()
 
-    @unittest.skipUnless(__import__('os').environ.get('AGENTCHATTR_TEST_APP') == '1', 'Qt opt-in')
+    @unittest.skipUnless(__import__('os').environ.get('WINGSDESK_TEST_QT') == '1', 'set WINGSDESK_TEST_QT=1 for Qt tests')
     def test_menu_and_top_bar_use_same_confirmation(self):
         from qtpy import QtCore, QtWidgets
         from types import SimpleNamespace

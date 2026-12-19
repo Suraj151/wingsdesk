@@ -1173,6 +1173,10 @@ function dayFloatOnScroll() {
         const label = dayFloatLabel();
         if (!label) { dayFloatHide(); return; }
         float.querySelector('span').textContent = label;
+        // Never over something to click: the label steps aside while a button or field is under it.
+        const r = float.querySelector('span').getBoundingClientRect(), y = [r.top + 1, r.bottom - 1];
+        const covers = [r.left + 1, (r.left + r.right) / 2, r.right - 1].some(x => y.some(v => document.elementFromPoint(x, v)?.closest('#messages :is(button, a, input, select, textarea, summary)')));
+        if (covers) { dayFloatHide(); return; }
         float.classList.add('visible');
         if (dayFloatFadeTimer) clearTimeout(dayFloatFadeTimer);
         dayFloatFadeTimer = setTimeout(() => {
@@ -3352,7 +3356,11 @@ function setupPanelRoom() {
     const beside = () => wish && !narrow.matches;
     const icon = shape => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${shape}</svg>`;
     const back = () => {
-        document.querySelectorAll('.page-back').forEach(b => { b.textContent = asks.some(a => a && !a.hidden && a.childElementCount) ? '← Back to chat (a request waits)' : news ? `← Back to chat (${news} new)` : '← Back to chat'; });
+        const waits = asks.some(a => a && !a.hidden && a.childElementCount);
+        document.querySelectorAll('.page-back').forEach(b => {
+            b.textContent = waits ? '← Back to chat (a request waits)' : news ? `← Back to chat (${news} new)` : '← Back to chat';
+            b.classList.toggle('plain', !waits && !news);
+        });
         document.querySelectorAll('.page-mode').forEach(b => {
             b.innerHTML = icon(beside() ? '<rect x="4" y="4" width="16" height="16" rx="2"/>' : '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M13 4v16"/>');
             b.title = b.ariaLabel = beside() ? 'Full width' : 'Beside the chat';
@@ -4013,7 +4021,7 @@ function openImageModal(url) {
         modal = document.createElement('div');
         modal.id = 'image-modal';
         modal.className = 'hidden';
-        modal.innerHTML = `<button class="modal-nav modal-prev" aria-label="Previous picture" onclick="modalPrev(event)">&lsaquo;</button><img onclick="event.stopPropagation()"><button class="modal-nav modal-next" aria-label="Next picture" onclick="modalNext(event)">&rsaquo;</button><span class="modal-counter"></span>`;
+        modal.innerHTML = `<button class="modal-nav modal-prev" aria-label="Previous picture" onclick="modalPrev(event)">&lsaquo;</button><img onclick="event.stopPropagation()"><button class="modal-nav modal-next" aria-label="Next picture" onclick="modalNext(event)">&rsaquo;</button><span class="modal-counter"></span><button type="button" class="modal-x" aria-label="Close">×</button>`;
         modal.addEventListener('click', closeImageModal);
         document.body.appendChild(modal);
     }
@@ -4027,7 +4035,7 @@ function updateModalImage(modal) {
     modal.querySelector('img').src = modalImages[modalIndex];
     const counter = modal.querySelector('.modal-counter');
     if (counter) {
-        counter.textContent = `${modalIndex + 1} / ${modalImages.length}`;
+        counter.textContent = modalImages.length > 1 ? `${modalIndex + 1} / ${modalImages.length}` : '';
     }
     // Hide arrows at beginning/end, or if only one image
     const prev = modal.querySelector('.modal-prev');

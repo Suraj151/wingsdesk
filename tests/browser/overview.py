@@ -322,7 +322,21 @@ def exercise(ws, url):
         Fixture.expired.clear()
         print("Top-bar pairing and expiry passed", width)
         evaluate("window.pywebview={api:{request_permissions:async name=>{window.permTarget=name;return {status:'sent',mode:'ask'}},request_switch:async name=>{window.switchTarget=name;return true}}}")
-        evaluate("document.querySelector('#overview-toggle').click()")
+        # Hold an earlier poll. Opening must request a new snapshot, even before the first one completes.
+        evaluate("""window.normalFetch = fetch;
+            window.fetch = (url, opts) => {
+                if (url !== '/api/overview') return normalFetch(url, opts);
+                window.fetch = normalFetch;
+                return new Promise(resolve => window.releaseOld = () => resolve(new Response(JSON.stringify({
+                    agents: [{name:'codex', provider:'codex', permissions:'danger-full-access', state:'idle'}]
+                }))));
+            };
+            window.AgentsPanel.refresh(true);
+            document.querySelector('#overview-toggle').click()""")
+        wait_for("document.querySelector('.ov-permission-value')?.textContent === 'read-only'")
+        evaluate("window.releaseOld()")
+        time.sleep(.1)
+        assert evaluate("document.querySelector('.ov-permission-value')?.textContent === 'read-only'")
         for _ in range(100):
             text = evaluate("document.querySelector('#agent-overview')?.innerText") or ""
             if "gpt-6" in text:
@@ -436,7 +450,7 @@ def exercise(ws, url):
             const msg = document.createElement('div');
             msg.className = 'message';
             msg.innerHTML = '<span class="msg-sender">codex</span><button class="bubble-role"></button>';
-            document.body.append(msg);
+            document.querySelector('#messages').append(msg);
             const status = {codex:{available:true, busy:true, role:'builder'}};
             updateStatus(status);
             const button = msg.querySelector('button');
