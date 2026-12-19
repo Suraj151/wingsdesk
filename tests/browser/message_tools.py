@@ -88,7 +88,7 @@ with LiveRoom() as room:
     check("in the order they were written, as text", room.js(pins) == ["first " + NASTY, "in the side channel", "line 29"], room.js(pins))
     click(room, ".todo-item:nth-child(1) .todo-check")
     soon(room, f"document.querySelector('.todo-item:nth-child(1)').classList.contains('todo-done') && todos[{first}] === 'done'", "ticked off")
-    check("the message offers to unpin now", room.js(f"document.querySelector('#message-{first} .todo-hint').textContent") == "unpin")
+    check("the message offers to unpin now", room.js(f"document.querySelector('#message-{first} .todo-hint').textContent") == "Unpin")
     click(room, ".todo-item:nth-child(1) .todo-check")
     soon(room, f"todos[{first}] === 'todo'", "and open again")
     click(room, ".todo-item:nth-child(3) .msg-text")

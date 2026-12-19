@@ -250,13 +250,14 @@
         if (f.truncated) wrap.append(el('p', 'changes-note', 'There are too many changes. Only the first part is shown.'));
     }
 
-    async function load() {
+    async function load(refreshFile = null) {
         state.listCtl?.abort();
         if (!state.space) return;
         const agent = state.key, ctl = state.listCtl = new AbortController();
         if (!state.list || state.list.agent !== agent) { state.list = null; renderList(); }
         try {
             const L = await api(from(), ctl.signal);
+            if (ctl !== state.listCtl || ctl.signal.aborted) return;
             state.list = Object.assign({}, L, { agent });
             if (state.file && !(L.files || []).some(f => f.path === state.file.path)) { state.file = null; renderDiff(); }
         } catch (e) {
@@ -266,10 +267,12 @@
         if (ctl !== state.listCtl) return;
         state.loadedAt = Date.now();
         renderList();
+        // A click on another file or Close during the request takes precedence.
+        if (refreshFile && refreshFile === state.file && !state.list.error) await openFile(refreshFile.path, true);
     }
 
-    async function openFile(path) {
-        if (state.file && state.file.path === path && state.file.diff != null && !state.file.error) return;
+    async function openFile(path, force = false) {
+        if (!force && state.file && state.file.path === path && state.file.diff != null && !state.file.error) return;
         const f0 = ((state.list && state.list.files) || []).find(f => f.path === path) || {};
         state.diffCtl?.abort();
         const ctl = state.diffCtl = new AbortController();
@@ -304,7 +307,7 @@
         if (show) {
             window.Workspaces?.show();
             renderTitle();
-            load();
+            load(state.file);
             window.addEventListener('focus', onFocus);
             document.addEventListener('visibilitychange', onFocus);
         } else {
@@ -319,7 +322,7 @@
     function show() {
         if (!state.open) return toggle(true);
         window.Workspaces?.show();
-        load();
+        load(state.file);
     }
 
     /** Shows a workspace's changes; null puts them away. */

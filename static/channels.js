@@ -351,7 +351,7 @@ function switchChannel(name) {
     // Restore: scroll to saved message, or bottom if none saved
     const savedId = _channelScrollMsg[name];
     if (savedId) {
-        const el = document.querySelector(`.message[data-id="${savedId}"]`);
+        const el = messageRow(savedId);
         if (el) {
             window.revealMessage?.(el);
             autoScroll = false;

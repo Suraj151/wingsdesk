@@ -93,8 +93,9 @@
 .workspace .review-dim { display: block; overflow-wrap: anywhere; }
 .workspace-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workspace-folder { padding-top: 10px; border-top: 1px solid var(--border); }
-.workspace-folder .review-dim { flex: 1 1 130px; }
-.workspace-folder strong { color: var(--text-strong); }
+.workspace-folder .review-dim { flex: 0 0 100%; min-width: 0; }
+.workspace-folder strong { color: var(--text-strong); overflow-wrap: anywhere; }
+.workspace-local-path { display: block; margin-top: 4px; overflow-wrap: anywhere; user-select: text; }
 .workspace .workspace-use { margin: 0; }
 .workspace-new { display: grid; flex: none; gap: 8px; padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); }
 .workspace-new h3 { margin: 0 0 2px; font-size: 15px; color: var(--text-strong); }

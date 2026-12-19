@@ -38,6 +38,7 @@
     min-height: 28px;
     cursor: pointer;
 }
+.changes-header .changes-refresh { padding: 3px 12px; border-color: var(--border-strong); font-size: 13px; }
 .changes-header button:hover,
 .changes-diff-bar button:hover { border-color: var(--border); }
 #changes-body {
@@ -138,12 +139,16 @@
 .changes-git { margin: 8px 0; padding: 8px 10px; background: var(--bg-subtle); border-radius: 6px; overflow-wrap: anywhere; }
 .changes-git summary { cursor: pointer; font-weight: 600; }
 .changes-git textarea { box-sizing: border-box; display: block; width: 100%; color: inherit; background: transparent; border: 1px solid var(--border-strong); padding: 6px; margin: 6px 0; }
-/* With enough room the files stand on the left and the code of the chosen file on the right. */
+/* With enough room everything short stands on the left: the workspace, its files, past reviews.
+   The chosen file has the rest of the width and the whole height. */
 #changes-panel { container-type: inline-size; }
 @container (min-width: 680px) {
-    #changes-body:not(:empty) { display: grid; grid-template-columns: minmax(240px, 28%) minmax(0, 1fr); gap: 0 16px; align-content: start; align-items: start; }
-    .changes-title { grid-column: 1 / -1; }
-    #changes-body > .changes-diff { margin-top: 0; }
     #workspace-list > * { max-width: 640px; }
+    .changes-header { height: 52px; }
+    #changes-body:not(:empty), #workspace-list:has(~ #changes-body:not(:empty)), #changes-body:not(:empty) ~ #review-list { box-sizing: border-box; width: clamp(280px, 30cqw, 420px); }
+    #changes-body:not(:empty) ~ #review-list { border-top: 1px solid var(--border); border-bottom: 0; }
+    #changes-body > .changes-diffbox { position: absolute; top: 52px; right: 0; bottom: 0; left: clamp(280px, 30cqw, 420px); overflow: auto; border-left: 1px solid var(--border); background: var(--bg); }
+    .changes-diffbox > .changes-diff { margin: 0; border: 0; }
+    #changes-body:has(.changes-file) > .changes-diffbox:empty::before { content: 'Click a file on the left to see its changes.'; display: block; padding: 24px; color: var(--text-muted); font-size: 13px; }
 }
 .changes-diff-bar .changes-ask { padding: 2px 10px; border-color: var(--border-strong); font-size: 12px; }

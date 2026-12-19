@@ -213,8 +213,8 @@ function jobState(job) {
 window.jobState = jobState;
 window.showJobState = el => { el.textContent = jobState(localBoard.jobs.find(j => String(j.id) === el.dataset.job)); };
 function refreshJobMessages() {
-    document.querySelectorAll('.msg-tag-state').forEach(window.showJobState);
-    document.querySelectorAll('.job-outcome').forEach(showResult);
+    everywhere('.msg-tag-state').forEach(window.showJobState);
+    messageParts('.job-outcome').forEach(showResult);
     window.SideLists?.draw();
 }
 
@@ -229,14 +229,14 @@ function _unhideResolvedBreadcrumbs() {
     // Only targets elements with data-hidden-reason="no-job-data" to avoid
     // unhiding off-channel breadcrumbs hidden by the channel filter.
     const validIds = new Set(localBoard.jobs.map(a => a.id));
-    document.querySelectorAll('.job-breadcrumb[data-hidden-reason="no-job-data"]').forEach(el => {
+    everywhere('.job-breadcrumb[data-hidden-reason="no-job-data"]').forEach(el => {
         const link = el.querySelector('.job-breadcrumb-link');
         if (!link) return;
         const onclick = link.getAttribute('onclick') || '';
         const m = onclick.match(/openJobFromBreadcrumb\((\d+)\)/);
         if (m && validIds.has(Number(m[1]))) delete el.dataset.hiddenReason;
     });
-    document.querySelectorAll('.job-group').forEach(_countJobGroup);
+    everywhere('.job-group').forEach(_countJobGroup);
     refreshJobMessages();
 }
 
@@ -1683,7 +1683,7 @@ function handleJobEvent(action, data, b = localBoard) {
         b.jobs = b.jobs.filter(a => a.id !== data.id);
         delete b.unread[data.id];
         // Remove breadcrumb from timeline and fix stale group wrappers
-        if (!b.channel) document.querySelectorAll('.job-breadcrumb').forEach(el => {
+        if (!b.channel) everywhere('.job-breadcrumb').forEach(el => {
             const link = el.querySelector('.job-breadcrumb-link');
             if (link) {
                 const onclick = link.getAttribute('onclick') || '';
@@ -1720,7 +1720,7 @@ function handleJobEvent(action, data, b = localBoard) {
 // ---------------------------------------------------------------------------
 
 function showConvertToJobModal(msgId) {
-    const msgEl = document.querySelector(`.message[data-id="${msgId}"]`);
+    const msgEl = messageRow(msgId);
     if (!msgEl) return;
     const rawText = msgEl.dataset.rawText || '';
     const msgSender = msgEl.querySelector('.msg-sender')?.textContent || window.username;
@@ -1891,7 +1891,7 @@ function startJobFromMessage(msgId) {
 // ---------------------------------------------------------------------------
 
 async function acceptProposal(msgId) {
-    const msgEl = document.querySelector(`.message[data-id="${msgId}"]`);
+    const msgEl = messageRow(msgId);
     if (!msgEl) return;
     const title = msgEl.dataset.proposalTitle;
     const body = msgEl.dataset.proposalBody;
@@ -1939,7 +1939,7 @@ async function acceptProposal(msgId) {
 
 /** Turns a proposal into an ordinary chat message. */
 async function dismissProposal(msgId) {
-    const msgEl = document.querySelector(`.message[data-id="${msgId}"]`);
+    const msgEl = messageRow(msgId);
     if (!msgEl || msgEl.dataset.busy) return false;
     msgEl.dataset.busy = '1';
     try {

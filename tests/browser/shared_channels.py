@@ -148,7 +148,7 @@ CONTRAST = r"""
 """
 ERRORS = """window.__errors = []; addEventListener('error', e => __errors.push(e.message));
 addEventListener('unhandledrejection', e => __errors.push(String(e.reason)));"""
-ACTIVE = "[...document.querySelectorAll('#messages > .message, #history-older > .message')].filter(e => e.dataset.channel === activeChannel)"
+ACTIVE = "messageRows().filter(e => e.matches('.message')).filter(e => e.dataset.channel === activeChannel)"
 
 
 def check(name, ok, detail=""):

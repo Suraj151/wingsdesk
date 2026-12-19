@@ -76,6 +76,7 @@
     function soon() {
         waiting ||= requestAnimationFrame(() => {
             waiting = 0;
+            window.Tags?.suggest();
             if ($('channel-sidebar').classList.contains('hidden')) return;
             for (const kind of Object.keys(LISTS)) try { draw(kind); } catch (e) { console.error(e); }
         });

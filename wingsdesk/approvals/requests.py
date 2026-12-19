@@ -133,19 +133,33 @@ def terminal_question(pane):
 
 def _codex_access_question(pane):
     """Display only. The overlay can leave bits of old output on either side."""
+    from wingsdesk.approvals.codex_live_permissions import full_question
+    if full_question(pane) is not None:
+        return True
     _, title, tail = pane[-3000:].rpartition("Enable full access?")
     if not title:
         return False
     menu, footer, below = tail.partition("enter select · esc back")
     if not footer:
         return False
-    # A dim input placeholder and status bar may remain under the dialog.
-    rest = [line.strip() for line in below.splitlines() if line.strip()]
-    if rest and (len(rest) > 2 or not rest[0].startswith("› ")
-                 or (len(rest) == 2 and " · " not in rest[1])):
+    # Some terminals show selection by colour only. The input frame and
+    # model status remain below the overlay and may wrap on narrow screens.
+    lines = [line.strip() for line in below.splitlines() if line.strip()]
+    rest = [line for line in lines if not re.fullmatch(r"[─━]{5,}", line)]
+    framed = len(rest) < len(lines)
+    if rest:
+        if not (rest[0].startswith("› ") or rest[0] == "Ask Codex to do anything"):
+            return False
+        if len(rest) > 3 or any("·" not in line for line in rest[1:]):
+            return False
+    selected = re.search(r"[›❯>] *[12]\. ", menu)
+    if selected:
+        return bool(re.search(r"1\. +Yes, continue anyway.*?2\. +Cancel", menu, re.S))
+    if not (framed and rest):
         return False
-    return bool(re.search(r"1\. +Yes, continue anyway.*?2\. +Cancel", menu, re.S)
-                and re.search(r"[›❯>] *[12]\. ", menu))
+    return bool(re.search(
+        r"1\. +Yes, continue anyway\s+Apply full access for this session.*?"
+        r"2\. +Cancel\s+Go back without enabling full access", menu, re.S))
 
 
 def visible_request(provider, pane):

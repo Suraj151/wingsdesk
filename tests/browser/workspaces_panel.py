@@ -107,8 +107,25 @@ def main():
         assert room.js("document.querySelector('.workspace button').disabled"), "grey until tracking is on"
         assert not room.js("!!document.querySelector('#changes-panel .changes-error')")
         assert room.js("document.querySelector('.workspace-folder strong').textContent") == "plain", "which folder it is"
-        assert str(plain) not in room.js("document.documentElement.innerHTML"), "the page never gets a path"
+        assert str(plain) not in room.js("document.documentElement.innerHTML"), "no path without the desktop lookup"
+        room.wait("document.querySelector('#question-example').textContent.includes('#helloworldapp')", "a workspace example")
+        # The native owner bridge alone supplies a path, even when names repeat.
+        room.js("""window.pywebview.api.workspace_paths = async tokens =>
+            ({[tokens[0]]: '/local/' + 'long'.repeat(28) + '/plain'})""")
+        room.js("Workspaces.show()")
+        room.wait("document.querySelector('.workspace-local-path')?.textContent.startsWith('/local/')", "full local path")
+        for width in (375, 1280):
+            room.resize(width, 800)
+            assert room.js("""(() => {
+                const foot = document.querySelector('.workspace-folder');
+                const label = foot.querySelector('.workspace-local-path');
+                return label.scrollWidth <= label.clientWidth && foot.scrollWidth <= foot.clientWidth &&
+                    [...foot.querySelectorAll('button')].every(b => b.getBoundingClientRect().top >= label.getBoundingClientRect().bottom);
+            })()"""), width
         shot(room, "no-git")
+        room.js("window.oldIs = Shared.is; Shared.is = () => true; Workspaces.show()")
+        room.wait("!document.querySelector('.workspace-local-path')", "shared channel hides local paths")
+        room.js("Shared.is = window.oldIs; delete window.pywebview.api.workspace_paths; Workspaces.show()")
 
         # The same name or the same folder again is refused, and what was typed stays.
         click(room, "New workspace…")
@@ -135,7 +152,8 @@ def main():
         room.wait("[...document.querySelectorAll('.changes-path')].some(e => e.textContent === 'notes.txt')", "a new project's first file")
         assert "every file is new" in room.js("document.querySelector('.changes-scope').textContent")
         (plain / "notes.txt").unlink()
-        click(room, "View changes")
+        assert "View changes" not in buttons(room), "nothing to open: the changes stand there"
+        click(room, "↻ Refresh", PANEL)
         room.wait("document.querySelector('.changes-listbox').textContent.includes('Add or edit a file to see changes here')", "an empty new project")
         assert "last commit" not in room.js("document.querySelector('#changes-body').textContent")
         click(room, "All workspaces", PANEL)
@@ -156,6 +174,10 @@ def main():
         assert room.js("document.querySelector('.changes-title h3').textContent") == "Changes in shop"
         assert room.js("document.querySelector('.workspace.active h3').textContent") == "shop"
         assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility()).length") == 1, "only the chosen workspace"
+        tall = room.js("""(() => { const p = document.querySelector('#changes-panel').getBoundingClientRect(), b = document.querySelector('#changes-panel .changes-diffbox').getBoundingClientRect(),
+            left = ['#workspace-list', '.changes-listbox'].map(s => document.querySelector(s).getBoundingClientRect().right);
+            return p.width < 680 || (Math.abs(p.bottom - b.bottom) < 2 && b.top - p.top < 60 && left.every(x => x <= b.left + 1)); })()""")
+        assert tall, "the chosen file has the whole height, everything else stands on its left"
         shot(room, "changes")
         # Ready questions go into the message box with a real tag. What was typed before stays, and nothing is sent.
         box = "document.querySelector('#input')"

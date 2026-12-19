@@ -115,9 +115,12 @@ async def review_file(request: Request, key: str, path: str, full: bool = False)
 
 
 @routes.get("/api/tags", dependencies=[Depends(guard)])
-async def tags(channel: str, q: str):
-    """Files, commits, reviews and session results for the # list."""
+async def tags(channel: str, q: str = "", workspace: str = ""):
+    """Commits, reviews and session results for the # list, or one folder of a workspace for #workspace/…"""
     from wingsdesk.server import refs
+    if workspace:
+        rows, exact = await asyncio.to_thread(refs.paths, channel, q[:300], workspace[:128])
+        return {"tags": rows, "exact": exact}
     if state.sharing and channel in state.sharing.rooms:  # the host's database belongs to this thread
         return {"tags": refs.search(channel, q[:80])}
     return {"tags": await asyncio.to_thread(refs.search, channel, q[:80]) if q else []}

@@ -15,7 +15,7 @@ class DesktopWrapperTests(unittest.TestCase):
 
         def tmux(argv, **kwargs):
             calls.append(argv)
-            if argv[1] == "attach-session" and interrupt:
+            if "attach-session" in argv and interrupt:
                 raise KeyboardInterrupt
             code = create_code if argv[1] == "new-session" else int(argv[1] == "has-session")
             return subprocess.CompletedProcess(argv, code, self.identity)
@@ -31,7 +31,7 @@ class DesktopWrapperTests(unittest.TestCase):
 
     def test_watcher_refuses_after_exit(self):
         watcher, calls = self.launch()
-        self.assertIn(["tmux", "attach-session", "-t", "$4"], calls)
+        self.assertIn(["tmux", "-u", "attach-session", "-t", "$4"], calls)
         with patch.object(unix, "inject") as send:
             self.assertFalse(watcher.call_args.args[0]("after exit"))
             send.assert_not_called()

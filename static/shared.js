@@ -81,7 +81,7 @@
         if (!changed.size) return;
         const before = new Map(drawnOwners);
         for (const name of changed) if (now.has(name)) drawnOwners.set(name, now.get(name)); else drawnOwners.delete(name);
-        for (const slot of document.querySelectorAll('#messages .msg-owner, #history-older .msg-owner')) {
+        for (const slot of messageParts('.msg-owner')) {
             const row = slot.closest('.message');
             if (!changed.has(row.dataset.channel) || (!slot.dataset.agent && !resolveAgent(row.querySelector('.msg-sender').textContent.toLowerCase()))) continue;
             // Another member's agent keeps that member's name.
@@ -211,7 +211,7 @@
 
     // --- Messages of a joined channel, in the normal timeline ---
 
-    const rows = key => [...document.querySelectorAll('#messages > *, #history-older > *')].filter(e => e.dataset.channel === key);
+    const rows = key => messageRows().filter(e => e.dataset.channel === key);
     const number = id => Number(String(id).split('-').pop());
 
     const file = (channel, f) => ({ file_id: f.file_id, name: String(f.name || 'File'), size: f.size,
@@ -229,10 +229,10 @@
     }
 
     function add(key, m, options) {
-        if (!Number.isSafeInteger(m.id) || $(`message-${key}-${m.id}`)) return;
+        if (!Number.isSafeInteger(m.id) || messageRow(`${key}-${m.id}`)) return;
         appendMessage(local(key, m), options);
         window.Reviews?.message(local(key, m));
-        const row = $(`message-${key}-${m.id}`);
+        const row = messageRow(`${key}-${m.id}`);
         // My own message can arrive before an earlier one from somebody else.
         let before = null;
         for (let e = row.previousElementSibling; e; e = e.previousElementSibling) {
@@ -248,7 +248,7 @@
         lastMessageDates = {};
         historyBatchRows = new Map();
         for (const m of messages) {
-            if (Number.isSafeInteger(m.id) && !$(`message-${key}-${m.id}`)) appendMessage(local(key, m), { history: true, container: box });
+            if (Number.isSafeInteger(m.id) && !messageRow(`${key}-${m.id}`)) appendMessage(local(key, m), { history: true, container: box });
         }
         historyBatchRows = null;
         const lastDay = lastMessageDates[key];
@@ -1279,7 +1279,7 @@
         Hub.on('shared_channels', e => { news++; canJoin = true; setJoined(e.channels); $('members-dialog')?.redraw?.(); });
         Hub.on('sharing_changed', async () => { await refreshHosted(); $('members-dialog')?.redraw?.(); });
         Hub.on('shared_messages', receive);
-        Hub.on('shared_removed', ({ key, ids }) => { for (const id of ids || []) $(`message-${key}-${Number(id)}`)?.remove(); });
+        Hub.on('shared_removed', ({ key, ids }) => { for (const id of ids || []) messageRow(`${key}-${Number(id)}`)?.remove(); });
         Hub.on('channel_renamed', e => { renamed(e.old_name, e.new_name); refreshHosted(); });
         Hub.on('message', ({ data }) => {
             const info = hosted.get(data?.channel);

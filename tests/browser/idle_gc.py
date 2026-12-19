@@ -51,7 +51,9 @@ def exercise(ws, url):
         assert js("tick(0)") == 1, i
     # ... until 5 minutes have passed since the last one.
     js("window.__now += 60000"); js(key)
-    assert js("tick(0)") == 2
+    assert js("tick(0)") == 1, 'collected in the middle of a word'
+    js("window.__now += 1600"); time.sleep(1.8)
+    assert js("window.__gcs") == 2
     print('PASS active typing defers GC, at most 5 minutes apart', flush=True)
     # 30 s without input: collect again.
     js(key)

@@ -110,7 +110,7 @@ class Desk:
         if target in self.PAGES and self.js("document.body.classList.contains('channels-in-sidebar')"):
             panel, kind = self.PAGES[target]
             if self.js(f"!document.querySelector('#{panel}-panel').classList.contains('hidden')"):
-                target = "#app-main > aside:not(.hidden) .page-back"
+                target = "#app-main > aside:not(.hidden) .page-close"
             else:
                 target = f"#side-{kind} .side-more"
                 self.wait(f"!!document.querySelector('{target}')", "the list in the left panel")

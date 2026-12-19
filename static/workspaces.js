@@ -36,6 +36,7 @@
         };
         const native = window.pywebview?.api?.choose_workspace_folder;
         // One card for each workspace: what it is, what can be done now, the team's part, and its folder last.
+        const labels = new Map();
         const cards = workspaces.map(w => {
             const id = String(w.id), card = el('section', 'workspace' + (id === chosen ? ' active' : ''));
             const change = () => run(async () => { const got = await native(); if (got) await ask('PUT', `/${encodeURIComponent(id)}/link`, { folder: got.pick }); });
@@ -43,8 +44,10 @@
             card.append(el('h3', '', w.name));
             const tools = el('div', 'workspace-row');
             if (w.linked) {
-                tools.append(button('View changes', () => view(id, w.name), w.git ? 'review-main' : 'review-plain'), ...(window.TeamWork?.tools(w) || []));
-                card.append(tools);
+                // Its changes already stand there: nothing to open.
+                if (id !== chosen || !w.git) tools.append(button('View changes', () => view(id, w.name), w.git ? 'review-main' : 'review-plain'));
+                tools.append(...(window.TeamWork?.tools(w) || []));
+                if (tools.firstChild) card.append(tools);
                 // What can't be used yet stays in sight, grey, and the missing step stands beside it.
                 const share = tools.querySelector('[data-needs=commit]');
                 if (!w.git) {
@@ -67,6 +70,7 @@
                 const foot = el('div', 'workspace-row workspace-folder');
                 const where = el('span', 'review-dim', 'Folder: ');
                 where.append(el('strong', '', w.folder || 'on this computer'));
+                if (w.link_id && !window.Shared?.is(mine)) labels.set(w.link_id, where);
                 foot.append(where);
                 if (native) foot.append(button('Change folder…', change));
                 foot.append(button('Unlink', () => run(async () => { await ask('DELETE', `/${encodeURIComponent(id)}/link`); if (id === chosen) { chosen = null; Changes.workspace(null); } })));
@@ -74,6 +78,15 @@
             }
             return card;
         });
+        // Keep local paths out of the workspace objects used by chat and sharing.
+        const resolve = window.pywebview?.api?.workspace_paths;
+        if (resolve && labels.size) {
+            Promise.resolve(resolve([...labels.keys()])).then(paths => {
+                for (const [token, label] of labels) {
+                    if (paths?.[token]) label.append(el('span', 'workspace-local-path', paths[token]));
+                }
+            }).catch(() => {}); // Keep the folder name if the bridge is unavailable.
+        }
         const wrong = el('p', 'review-warn-text', problem);
         wrong.setAttribute('role', 'status');
         const add = !cards.length || making ? form(native, run) : button('New workspace…', () => { making = true; show().then(() => $('workspace-name').focus()); }, 'review-plain workspace-add');

@@ -425,7 +425,7 @@ async function endActiveSession() {
 function _newerDraft(draftId, revision) {
     let newest = 0;
     if (!draftId) return newest;
-    const allDrafts = document.querySelectorAll('.session-draft-card');
+    const allDrafts = everywhere('.session-draft-card');
     for (const card of allDrafts) {
         const other = parseInt(card.dataset.draftRevision || '0');
         if (card.dataset.draftId === draftId && other > revision) newest = Math.max(newest, other);
@@ -435,7 +435,7 @@ function _newerDraft(draftId, revision) {
 
 function _supersedePreviousDrafts(draftId, currentRevision) {
     if (!draftId) return;
-    const allDrafts = document.querySelectorAll('.session-draft-card');
+    const allDrafts = everywhere('.session-draft-card');
     for (const card of allDrafts) {
         if (card.dataset.draftId === draftId && parseInt(card.dataset.draftRevision || '0') < currentRevision) {
             if (!card.classList.contains('session-draft-superseded')) {
@@ -450,7 +450,7 @@ function _supersedePreviousDrafts(draftId, currentRevision) {
 }
 
 function runDraft(msgId) {
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
+    const el = messageRow(msgId);
     if (!el || !el.dataset.draftTemplate) return;
     const tmpl = JSON.parse(el.dataset.draftTemplate);
 
@@ -482,7 +482,7 @@ async function saveDraft(msgId, btn) {
 }
 
 function requestDraftChanges(draftId, proposedBy, msgId) {
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
+    const el = messageRow(msgId);
     if (!el) return;
     const actions = el.querySelector('.proposal-actions') || el.querySelector('.session-draft-actions');
     if (!actions) return;
@@ -519,7 +519,7 @@ function requestDraftChanges(draftId, proposedBy, msgId) {
 }
 
 function submitDraftChanges(draftId, proposedBy, msgId) {
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
+    const el = messageRow(msgId);
     if (!el) return;
     const inputRow = el.querySelector('.draft-changes-input');
     const ta = inputRow?.querySelector('textarea');
@@ -560,12 +560,12 @@ function dismissDraftChanges(btn) {
 }
 
 function highlightSessionOutput(messageId) {
-    const el = document.querySelector(`.message[data-id="${messageId}"]`);
+    const el = messageRow(messageId);
     if (el) el.classList.add('session-output');
 }
 
 function scrollToSessionOutput(messageId) {
-    const el = document.querySelector(`.message[data-id="${messageId}"]`);
+    const el = messageRow(messageId);
     if (el) {
         window.revealMessage?.(el);
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -584,7 +584,7 @@ Hub.on('session', function (event) {
 });
 
 Hub.on('message_update', function ({ message }) {
-    const el = message?.type === 'session_result' && document.querySelector(`.message[data-id="${message.id}"]`);
+    const el = message?.type === 'session_result' && messageRow(message.id);
     if (el) window._messageRenderers['session_result'](el, message);
 });
 

@@ -17,7 +17,7 @@ view.setHtml("""<html class="desktop"><body>
 <div class="message" data-id="1" data-raw-text="**hello** Ω">
 <button class="bubble-copy" onclick="copyMessage(1,event)">Copy message</button>
 <div class="msg-text"><strong>hello</strong> Ω</div></div>
-<script>""" + toast + copy + "</script></body></html>")
+<script>const messageRow = id => document.querySelector(`.message[data-id="${id}"]`);""" + toast + copy + "</script></body></html>")
 def wait(condition):
     for _ in range(200):
         QtTest.QTest.qWait(10)

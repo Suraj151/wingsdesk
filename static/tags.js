@@ -1,10 +1,12 @@
-// # tags: workspaces, files, commits, reviews, session results, jobs, rules and channels in one list beside the message box.
+// # tags: workspaces, jobs, rules and channels in one list beside the message box, then reviews, results and commits.
+// Files and folders come only after a workspace and are written like a path: #online-shop/src/cart.py.
 // Only an entry the person picks becomes a tag (type, id and name travel with the message). Typed text stays text.
 (function () {
     'use strict';
-    const KINDS = { workspace: 'Workspace', file: 'File', commit: 'Commit', review: 'Review', result: 'Result', job: 'Job', rule: 'Rule', channel: 'Channel' };
-    const MOST = 8;  // per kind
+    const KINDS = { workspace: 'Workspace', job: 'Job', rule: 'Rule', channel: 'Channel', review: 'Review', result: 'Result', commit: 'Commit', folder: 'Folder', file: 'File' };
+    const most = kind => ['review', 'result', 'commit'].includes(kind) ? 3 : 8;  // the list shows the kinds in the order above
     let workspaces = [], loaded = null;
+    let query = '', files = false;
     let shown = [], at = -1, start = -1, closedAt = -1;  // closedAt: Escape keeps the list closed for that word
     let picked = [];  // {type, id, name, label}: what was picked for the message being written
 
@@ -19,9 +21,12 @@
     const base = path => path.split('/').pop();
     const word = name => name.trim().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '').replace(/^[-\d]+(?=\p{L})/u, '').slice(0, 40).replace(/-+$/, '');
 
+    const pathLabel = t => { const l = word(base(t.name).replace(/\./g, '-')); return /^\p{L}/u.test(l) ? l : `${t.type}-${l || 'x'}`; };
+
     let turns = 0;
     async function load(channel = activeChannel) {
         const turn = ++turns;  // an older answer must not replace a newer one
+        if (loaded !== channel) workspaces = [];
         loaded = channel;
         let found = [];
         try {
@@ -35,28 +40,43 @@
         update();  // a # typed before the list arrived opens it now
     }
 
-    // Files, commits, reviews and results are looked up on the server while the person types.
-    let more = [], moreFor = '', timer = 0, lookup = 0;
-    function look(q) {
-        const want = activeChannel + '\n' + q;
+    // Commits, reviews, results and the files of one workspace are looked up on the server while the person types.
+    let more = [], exact = null, moreFor = '', timer = 0, lookup = 0;
+    let pendingPath = null, sendWhenReady = null;
+    function look(q, space = '') {
+        const want = activeChannel + '\n' + space + '\n' + q;
         if (want === moreFor) return;
         const ticket = ++lookup;
-        if (!moreFor.startsWith(activeChannel + '\n')) more = [];
+        pendingPath = space && q && !window.Shared?.is(activeChannel) ? ticket : null;
+        sendWhenReady = null;
+        if (!moreFor.startsWith(activeChannel + '\n' + space + '\n')) more = [];
         moreFor = want;
         clearTimeout(timer);
         timer = setTimeout(async () => {
             const channel = activeChannel;
-            let found = [];
+            let found = [], whole = null;
             try {
-                if (window.Shared?.is(channel)) found = window.TeamWork?.commits(q) || [];
+                if (window.Shared?.is(channel)) found = space ? [] : window.TeamWork?.commits(q) || [];
                 else {
-                    const r = await fetch(`/api/tags?channel=${encodeURIComponent(channel)}&q=${encodeURIComponent(q)}`, { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
-                    if (r.ok) found = (await r.json()).tags;
+                    const r = await fetch(`/api/tags?channel=${encodeURIComponent(channel)}&q=${encodeURIComponent(q)}&workspace=${encodeURIComponent(space)}`, { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
+                    if (r.ok) ({ tags: found, exact: whole = null } = await r.json());
                 }
             } catch { /* the other kinds still work */ }
             if (ticket !== lookup) return;
+            const send = sendWhenReady;
+            pendingPath = sendWhenReady = null;
             more = found;
+            exact = whole && { ...whole, space, q };
+            const input = $('input');
+            const unchanged = send && channel === activeChannel && document.activeElement === input &&
+                input.value === send.text && input.selectionStart === send.end && input.selectionEnd === send.end;
             update();
+            // A slow answer must never send a message after the user has moved on.
+            if (unchanged && performance.now() - send.time < 1000 && whole?.used === q.length &&
+                    input.value === send.text && shown.length && String(files?.id) === space) {
+                put(exact, send.end);
+                sendMessage();
+            } else if (unchanged) showToast('Check the path and press Enter again to send.');
         }, 120);
     }
 
@@ -68,10 +88,11 @@
             for (const r of window.tagRules?.() || []) list.push({ type: 'rule', id: String(r.id), name: r.text });
             for (const c of (window.channelList || []).filter(c => !window.Shared?.is(c))) list.push({ type: 'channel', id: c, name: c });
         }
-        return list.map(t => ({ ...t, label: word(t.type === 'file' ? base(t.name).replace(/\./g, '-') : ['rule', 'commit', 'result', 'review'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) })).filter(t => t.label);
+        return list.map(t => ({ ...t, label: ['file', 'folder'].includes(t.type) ? pathLabel(t) : word( ['rule', 'commit', 'result', 'review'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) })).filter(t => t.label);
     }
 
     function hide() {
+        sendWhenReady = null;
         $('tag-menu').classList.add('hidden');
         shown = [];
         at = -1;
@@ -81,11 +102,17 @@
     /** Opens for a # at the start of a word followed by a letter: not for C#, #12 or "# title". */
     function update() {
         const input = $('input'), before = input.value.slice(0, input.selectionStart);
-        const m = /(?:^|[\s(])#(\p{L}[\p{L}\p{N}_-]*)$/u.exec(before);
-        if (!m) {
+        const normalize = value => value.toLowerCase().replace(/[\s_-]+/gu, ' ');
+        // A picked workspace ends with a space, so "#online-shop /" means the same as "#online-shop/".
+        const inside = /(?:^|[\s(])#((\p{L}[\p{L}\p{N}_-]*) ?\/([^\n#]{0,299}))$/u.exec(before);
+        const space = inside && (workspaces.find(w => picked.some(p => p.type === 'workspace' && p.id === String(w.id) && p.label === inside[2]))
+            || workspaces.find(w => normalize(word(w.name)) === normalize(inside[2])));
+        const m = space ? inside : /(?:^|[\s(])#(\p{L}[\p{L}\p{N}_ -]{0,159})$/u.exec(before);
+        if (!m || !space && picked.some(p => m[1].startsWith(p.label + ' '))) {
             closedAt = -1;
             clearTimeout(timer);
             ++lookup;
+            pendingPath = sendWhenReady = null;
             moreFor = '';
             more = [];
             return hide();
@@ -95,14 +122,39 @@
         if (closedAt === from) return hide();
         closedAt = -1;
         if (loaded !== activeChannel) load();
-        look(m[1]);
-        const q = m[1].toLowerCase(), hit = t => t.label.toLowerCase().includes(q) || t.name.toLowerCase().includes(q);
-        const first = t => t.label.toLowerCase().startsWith(q) ? 0 : 1;
+        // Only send the first token to the server. Later words may be ordinary chat.
+        look(space ? inside[3] : m[1].split(' ', 1)[0], space ? String(space.id) : '');
+        const q = normalize(m[1].trimEnd());
+        const hit = t => normalize(t.label).includes(q) || normalize(t.name).includes(q);
+        const first = t => normalize(t.label).startsWith(q) ? 0 : 1;
+        if (space) return path(space, inside, from);
         const found = all().filter(hit), old = shown[at];
-        shown = Object.keys(KINDS).flatMap(k => found.filter(t => t.type === k).sort((a, b) => first(a) - first(b)).slice(0, MOST));
+        shown = Object.keys(KINDS).flatMap(k => found.filter(t => t.type === k).sort((a, b) => first(a) - first(b)).slice(0, most(k)));
         if (!shown.length) return hide();
+        files = false;
+        query = m[1];
         start = from;
         at = old ? shown.findIndex(t => t.type === old.type && t.id === old.id) : -1;
+        draw();
+    }
+
+    /** #workspace/folder/part: one folder at a time, like typing a path. Who knows the path types it to the end. */
+    function path(space, inside, from) {
+        const rest = inside[3], old = shown[at];
+        const fresh = moreFor === activeChannel + '\n' + space.id + '\n' + rest && exact?.q === rest ? exact : null;
+        // The whole path stands there and the sentence goes on: it becomes the tag, unless a longer name is possible.
+        if (fresh && fresh.used < rest.length && /^[\s.,;:!?)]/.test(rest.slice(fresh.used)) && /\s/.test(rest.slice(fresh.used)) && !more.length) {
+            start = from;
+            return put(fresh, from + 1 + inside[1].length - (rest.length - fresh.used));
+        }
+        const folder = rest.slice(0, rest.lastIndexOf('/') + 1), here = folder === rest && folder && fresh?.type === 'folder';
+        // Until the next answer arrives, the last rows stay, but only those that still fit what stands there now.
+        const part = rest.slice(folder.length).toLowerCase();
+        const fits = t => ['file', 'folder'].includes(t.type) && t.name.toLowerCase().startsWith(folder.toLowerCase()) && t.name.slice(folder.length).toLowerCase().includes(part);
+        shown = [...(here ? [{ ...fresh, use: true }] : []), ...more.filter(fits)].map(t => ({ ...t, label: pathLabel(t), shows: t.use ? 'Use this folder: ' + t.name : t.name.slice(folder.length) + (t.type === 'folder' ? '/' : '') }));
+        if (!shown.length) return hide();
+        [files, query, start] = [space, inside[1], from];
+        at = old ? shown.findIndex(t => t.type === old.type && t.id === old.id && t.use === old.use) : -1;
         draw();
     }
 
@@ -113,10 +165,11 @@
             row.id = 'tag-option-' + i;
             row.setAttribute('role', 'option');
             row.setAttribute('aria-selected', String(i === at));
-            row.append(el('span', 'tag-kind', KINDS[t.type]), el('span', 'mention-name', t.name.length > 90 ? t.name.slice(0, 90) + '…' : t.name));
+            row.append(el('span', 'tag-kind', KINDS[t.type]), el('span', 'mention-name', (t.shows || t.name).length > 90 ? (t.shows || t.name).slice(0, 90) + '…' : t.shows || t.name));
             row.onmousedown = e => { e.preventDefault(); pick(i); };
             return row;
-        }), el('div', 'tag-hint', 'Click, or ↑ ↓ and Enter. Tab takes the first one.'));
+        }), el('div', 'tag-hint', files ? '↑ ↓ and Enter, or click. A folder opens its own list. Or type the whole path.'
+            : 'Click, or ↑ ↓ and Enter. Tab takes the first one.' + (shown.some(t => t.type === 'workspace') ? ' Type / after a workspace for its files.' : '')));
         menu.classList.remove('hidden');
         const input = $('input');
         if (at >= 0) { menu.children[at].scrollIntoView({ block: 'nearest' }); input.setAttribute('aria-activedescendant', 'tag-option-' + at); }
@@ -124,12 +177,28 @@
     }
 
     function pick(i) {
-        const t = shown[i], input = $('input'), text = input.value;
+        const t = shown[i], input = $('input');
+        if (t.type !== 'folder' || t.use) return put(t, input.selectionStart);
+        // Into the folder: the path grows in the message box and the next list opens.
+        const way = `#${word(files.name)}/${t.name}/`;
+        input.value = input.value.slice(0, start) + way + input.value.slice(input.selectionStart);
+        input.setSelectionRange(start + way.length, start + way.length);
+        at = -1;
+        shown = [];
+        input.focus();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    /** The picked thing stands in the text from `start` to `end` as #label and travels with the message. */
+    function put(t, end) {
+        const input = $('input'), text = input.value, caret = input.selectionStart;
+        t = { ...t, label: t.label || pathLabel(t) };
         // Two picked things can't share one label: the second one says its kind.
         const label = picked.some(p => p.label === t.label && (p.type !== t.type || p.id !== t.id)) ? `${t.label}-${t.type}` : t.label;
-        const put = `#${label} `;
-        input.value = text.slice(0, start) + put + text.slice(input.selectionStart).replace(/^ /, '');
-        input.setSelectionRange(start + put.length, start + put.length);
+        const rest = text.slice(end), gap = /^[\s.,;:!?)]/.test(rest) && caret > end ? '' : ' ';
+        input.value = text.slice(0, start) + '#' + label + gap + (gap ? rest.replace(/^ /, '') : rest);
+        const to = caret > end ? caret + input.value.length - text.length : start + label.length + 2;
+        input.setSelectionRange(to, to);
         picked = picked.filter(p => p.label !== label).concat({ type: t.type, id: t.id, name: t.name, label });
         hide();
         input.focus();
@@ -159,7 +228,10 @@
         window.showChat?.();
         const input = $('input'), here = document.activeElement === input || input.selectionStart !== 0 || input.selectionEnd !== 0;
         const at = here ? input.selectionStart : input.value.length;
-        const before = input.value.slice(0, at).replace(/(^|[\s(])#[\p{L}\p{N}_-]*$/u, '$1'), after = input.value.slice(here ? input.selectionEnd : at);
+        const prefix = input.value.slice(0, at), after = input.value.slice(here ? input.selectionEnd : at);
+        const before = shown.length && prefix.slice(start) === '#' + query
+            ? prefix.slice(0, start)
+            : prefix.replace(/(^|[\s(])#[\p{L}\p{N}_-]*$/u, '$1');
         const name = word(['rule'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) || `${t.type}-${t.id}`;
         const label = picked.some(p => p.label === name && (p.type !== t.type || p.id !== t.id)) ? `${name}-${t.type}-${t.id}` : name;
         const put = `${before && !/[\s(]$/.test(before) ? ' ' : ''}#${label} `;
@@ -173,12 +245,30 @@
 
     /** True when the key belonged to the list. Enter sends as always until the arrows moved into the list. */
     function key(e) {
+        if (e.repeat && sendWhenReady && e.key === 'Enter') { e.preventDefault(); return true; }
+        sendWhenReady = null;
+        if (pendingPath === lookup && at < 0 && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            const input = $('input');
+            const end = input.selectionStart;
+            if (end === input.selectionEnd && end === input.value.length && !e.repeat) {
+                const request = { text: input.value, end, time: performance.now() };
+                sendWhenReady = request;
+                setTimeout(() => {
+                    if (sendWhenReady !== request) return;
+                    pendingPath = sendWhenReady = null;
+                    showToast('Still checking the path. Press Enter again to send as written.');
+                }, 1000);
+            }
+            e.preventDefault();
+            return true;
+        }
         if (!shown.length) return false;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             at = e.key === 'ArrowDown' ? (at + 1) % shown.length : (at <= 0 ? shown.length : at) - 1;
             draw();
-        } else if (e.key === 'Tab' && !e.shiftKey) pick(Math.max(at, 0));
+        } else if (e.key === 'Tab' && !e.shiftKey) pick(at >= 0 ? at : shown[0].use && shown.length > 1 ? 1 : 0);
         else if (e.key === 'Enter' && !e.shiftKey && at >= 0) pick(at);
+        else if (e.key === 'Enter' && !e.shiftKey && files && exact?.q === query.slice(query.indexOf('/') + 1) && exact.used === exact.q.length) { put(exact, $('input').selectionStart); return false; }  // the whole path, then Enter: sends it as a tag
         else if (e.key === 'Escape') { closedAt = start; hide(); }
         else return false;
         e.preventDefault();
@@ -208,7 +298,7 @@
                 const b = el('button', 'msg-tag');
                 b.type = 'button';
                 b.title = `${KINDS[r.type]}: ${r.name}`;
-                b.append(el('span', 'tag-kind', KINDS[r.type]), r.type === 'file' ? base(r.name) : r.type === 'job' ? r.name : p.slice(1));
+                b.append(el('span', 'tag-kind', KINDS[r.type]), r.type === 'file' ? base(r.name) : r.type === 'folder' ? r.name + '/' : r.type === 'job' ? r.name : p.slice(1));
                 if (r.type === 'job') { const s = el('span', 'msg-tag-state'); s.dataset.job = r.id; b.append(s); window.showJobState?.(s); }
                 b.onclick = () => open(r);
                 frag.append(b);
@@ -229,9 +319,36 @@
         if (r.type === 'review') return window.Reviews?.show(r.id);
         if (r.type === 'result') return window.scrollToMessage(Number(r.id));
         if (r.type === 'commit') return window.TeamWork?.open(r.id);
-        window.Workspaces?.open(r.type === 'file' ? r.id.split(':')[0] : r.id);
+        window.Workspaces?.open(['file', 'folder'].includes(r.type) ? r.id.split(':')[0] : r.id);
+    }
+
+    // Suggest only items from this channel. Inserting the example never sends it.
+    function suggest() {
+        const button = $('question-example');
+        if (!button) return;
+        button.hidden = true;
+        const channel = activeChannel;
+        if (window.activeSessionNow?.() || window.Shared?.is(activeChannel) || window.Shared?.host()) return;
+        const job = window.tagJobs?.().find(j => j.channel === activeChannel && word(j.title));
+        const space = loaded === activeChannel && workspaces.find(w => w.linked && word(w.name));
+        const target = job ? { type: 'job', id: String(job.id), name: job.title }
+            : space ? { type: 'workspace', id: String(space.id), name: space.name } : null;
+        const question = job ? 'What’s left on' : space ? 'How do I run' : 'What did we decide in this channel?';
+        const example = target ? question + ' #' + word(target.name) + '?' : question;
+        button.textContent = 'Try: ' + example;
+        button.title = 'Add to your draft: ' + example;
+        button.hidden = false;
+        button.onclick = () => {
+            const input = $('input');
+            if (input.value || channel !== activeChannel || window.activeSessionNow?.()) return;
+            clear();
+            if (target) picked.push({ ...target, label: word(target.name) });
+            input.value = example;
+            input.focus();
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
     }
 
     window.tagWorkspaces = () => workspaces;
-    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, compose, insert };
+    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, compose, insert, suggest };
 })();

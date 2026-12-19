@@ -2,9 +2,9 @@
 import re
 
 MOST = 10
-KINDS = ("workspace", "file", "commit", "review", "result", "job", "rule", "channel")
+KINDS = ("workspace", "file", "folder", "commit", "review", "result", "job", "rule", "channel")
 SHARED = ("workspace", "commit")  # the rest is on one member's computer only
-_LONG = {"file": 400}  # An ID has up to 128 characters, a file's is workspace:path
+_LONG = {"file": 400, "folder": 400}  # An ID has up to 128 characters, these are workspace:path
 _LABEL = re.compile(r"[^\W\d][\w-]{0,79}")
 
 

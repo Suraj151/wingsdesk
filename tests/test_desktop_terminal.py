@@ -56,7 +56,7 @@ class TerminalTests(unittest.TestCase):
 
     def test_open_terminal(self):
         cmd = self.open(self.info, b'/run/tmux/default\n', self.info)
-        self.assertEqual(cmd[-6:], ['/test/tmux', '-S', '/run/tmux/default', 'attach-session', '-t', '$2'])
+        self.assertEqual(cmd[-7:], ['/test/tmux', '-u', '-S', '/run/tmux/default', 'attach-session', '-t', '$2'])
         scrolled = self.info[:-1] + b'1'
         self.assertTrue(self.open(scrolled, b'/run/tmux/default\n', scrolled))
 

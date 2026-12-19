@@ -72,11 +72,36 @@ class Files(unittest.TestCase):
         refs._files.clear()
 
     def test_found_by_name(self):
-        self.assertEqual(refs.search("general", "cart-py"), [dict(type="file", id=f"{self.id}:src/cart.py", name="src/cart.py")])
-        self.assertEqual([t["name"] for t in refs.search("general", "cart")], ["src/cart.py", "src/cart view.py"])
+        found = lambda q: [t["name"] for t in refs.paths("general", q, self.id)[0]]
+        self.assertEqual(refs.paths("general", "src/cart.p", self.id)[0], [dict(type="file", id=f"{self.id}:src/cart.py", name="src/cart.py")])
+        self.assertEqual(found(""), ["src"])
+        self.assertEqual(found("src/"), ["src/cart view.py", "src/cart.py"])
+        self.assertEqual(found("cart.py"), ["src/cart.py"], "also further down")
+        self.assertEqual(found("SRC/CART.py"), ["src/cart.py"])
+        self.assertEqual(found("nothing/"), [])
         for hidden in ("env", "token", "big"):
-            self.assertEqual(refs.search("general", hidden), [], hidden)
-        self.assertEqual(refs.search("elsewhere", "cart"), [])
+            self.assertEqual(found(hidden), [], hidden)
+        self.assertEqual(refs.search("general", "cart"), [], "a # alone never lists files")
+        self.assertEqual(refs.paths("general", "cart", "0"), ([], None))
+        self.assertEqual(refs.paths("elsewhere", "cart", self.id), ([], None))
+
+    def test_a_whole_path_is_recognised(self):
+        exact = lambda q: (lambda e: e and (e["type"], e["name"], q[:e["used"]]))(refs.paths("general", q, self.id)[1])
+        self.assertEqual(exact("src/cart.py"), ("file", "src/cart.py", "src/cart.py"))
+        self.assertEqual(exact("src/cart.py and what it does"), ("file", "src/cart.py", "src/cart.py"))
+        self.assertEqual(exact("src/cart view.py please"), ("file", "src/cart view.py", "src/cart view.py"))
+        self.assertEqual(exact("src/cart.py, then stop"), ("file", "src/cart.py", "src/cart.py"))
+        self.assertEqual(exact("src"), ("folder", "src", "src"))
+        self.assertEqual(exact("src/ please"), ("folder", "src", "src/"))
+        self.assertEqual(exact("src/car"), None)
+
+    def test_a_folder_is_a_tag(self):
+        tag = dict(type="folder", id=f"{self.id}:src", label="src", name="x")
+        check = lambda t: refs.check([t], "see #src", "general", lambda: refs.workspaces("general"))
+        self.assertEqual([t["name"] for t in check(tag)], ["src"])
+        for bad in ("..", "", "src/cart.py", "none"):
+            self.assertEqual(check(dict(tag, id=f"{self.id}:{bad}")), [], bad)
+        self.assertIn("folder in workspace", refs.explain([tag])[0]["use"])
 
     def test_only_files_that_are_there(self):
         def check(id):

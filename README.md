@@ -67,7 +67,7 @@ Click **Open review** above the message box. Pick a change on the left to jump t
 
 ### Understand a file before you touch it
 
-Ask `@claude explain how a payment is tried again in #retry-py`. The whole file opens with explanations at its lines. **Next** follows the code step by step. Mark lines to ask about them, or choose **Edit** for a small change and see it before you save.
+Ask `@claude explain how a payment is tried again in #retry-py`. To get the file’s tag, type `#`, the workspace, `/` and a part of the file name, for example `#helloworldapp/retry`. The whole file opens with explanations at its lines. **Next** follows the code step by step. Mark lines to ask about them, or choose **Edit** for a small change and see it before you save.
 
 ![A whole file with its explanations, opened at the first step](docs/images/explain-file.png)
 

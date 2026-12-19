@@ -34,6 +34,30 @@ class Questions(unittest.TestCase):
             self.assertIsNone(requests.visible_request("codex", screen))
         self.assertIsNone(requests.visible_request("claude", overlay))
 
+    def test_codex_overlay_with_highlight_and_wrapped_status(self):
+        from wingsdesk.approvals.codex_live_permissions import _full_warning
+        screen = """co  Enable full access?
+Al  When Codex runs with full access, it can edit any file on your   of
+ag  computer and run commands with network, without your approval.    be
+ac  Exercise caution when enabling full access. This significantly
+    increases the risk of data loss, leaks, or unexpected behavior.
+    1. Yes, continue anyway  Apply full access for this session
+Co  2. Cancel                Go back without enabling full access    972)
+in  enter select · esc back
+
+─────────────────────────────────────────────────
+› Ask Codex to do anything
+─────────────────────────────────────────────────
+GPT-6 · room · a long title
+ · another line · Main [default]"""
+        for pane in (screen, screen.replace("› ", ""), screen.replace("    1.", "  › 1.")):
+            self.assertEqual(_full_warning(pane), "› 1." in pane)
+            self.assertEqual(requests.visible_request("codex", pane), requests.QUESTION)
+            self.assertIsNone(requests.parse_prompt("codex", pane))
+        for stale in (screen + "\nWorking", screen.replace("Apply full access", "Other"),
+                      screen.replace("Go back without enabling", "Something else")):
+            self.assertIsNone(requests.visible_request("codex", stale))
+
     def test_live_controls_only(self):
         for screen in (MENU, MENU.replace(' · ', ' ·\n'), 'Proceed? [Y/n]', 'Your choice:',
                        'Which folder?\n 1. A\n❯ 2. B', 'Enter to select · Esc to cancel',

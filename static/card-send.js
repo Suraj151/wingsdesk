@@ -56,9 +56,9 @@
     /** For cards drawn as HTML: the button finds its own message. */
     window.CardSend = {
         open,
-        job: id => { const e = document.querySelector(`.message[data-id="${id}"]`); if (e) open('Job proposal', e.dataset.proposalTitle, e.dataset.proposalBody); },
+        job: id => { const e = messageRow(id); if (e) open('Job proposal', e.dataset.proposalTitle, e.dataset.proposalBody); },
         session: id => {
-            const e = document.querySelector(`.message[data-id="${id}"]`), t = e?.dataset.draftTemplate && JSON.parse(e.dataset.draftTemplate);
+            const e = messageRow(id), t = e?.dataset.draftTemplate && JSON.parse(e.dataset.draftTemplate);
             if (t) open('Session proposal', t.name || '', [t.description, ...(t.phases || []).map((p, i) => `${i + 1}. **${p.name}** (${(p.participants || []).join(', ')}): ${p.prompt || ''}`)].filter(Boolean).join('\n'));
         },
     };

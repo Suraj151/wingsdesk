@@ -128,6 +128,11 @@
     setInterval(function () {
         var now = Date.now();
         if (!document.hidden && now - lastInput < 30000 && now - lastGc < 300000) return;
-        idle(function () { lastGc = Date.now(); window.gc(); }, { timeout: 10000 });
+        collect(20);
     }, 60000);
+    // Never in the middle of a word: wait for a second and a half without input, for at most 30 s.
+    function collect(tries) {
+        if (tries && !document.hidden && Date.now() - lastInput < 1500) return void setTimeout(collect, 1500, tries - 1);
+        idle(function () { lastGc = Date.now(); window.gc(); }, { timeout: 10000 });
+    }
 })();

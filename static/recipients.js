@@ -378,7 +378,7 @@
     /** Names, labels or running agents changed. Not part of render(), which runs on every key press. */
     function agentsChanged() {
         render();
-        document.querySelectorAll('.ask-line').forEach(renderLine);
+        everywhere('.ask-line').forEach(renderLine);
     }
 
     function askButton(line, text, body) {
@@ -413,7 +413,7 @@
         return button;
     }
     function update(id, asked) {
-        const line = $(`message-${id}`)?.querySelector('.ask-line');
+        const line = messageRow(id)?.querySelector('.ask-line');
         if (!line) return;
         line._asked = [...new Set([...line._asked, ...names(asked)])];
         renderLine(line);
@@ -425,7 +425,7 @@
     function rename(before, after) {
         const swap = value => names(value).map(n => n === before ? after : n);
         if (reply?.names) reply = { names: swap(reply.names) };
-        for (const line of document.querySelectorAll('.ask-line')) line._asked = swap(line._asked);
+        for (const line of everywhere('.ask-line')) line._asked = swap(line._asked);
         change(state => {
             for (const choice of Object.values(state.channels)) if (choice?.names) choice.names = swap(choice.names);
             for (const channel of Object.keys(state.last)) state.last[channel] = swap(state.last[channel]);

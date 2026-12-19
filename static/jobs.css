@@ -467,6 +467,7 @@ body.archive-no-select * {
 }
 .job-brief-card .job-brief-text p { margin: 0 0 4px; }
 .job-brief-card .job-brief-text p:last-child { margin-bottom: 0; }
+.job-brief-text :is(ol, ul) { padding-inline-start: 2em; }
 .job-brief-card .job-brief-text a { color: var(--accent-text); }
 .job-brief-card .job-brief-text code {
     background: color-mix(in srgb, var(--accent) 10%, transparent);

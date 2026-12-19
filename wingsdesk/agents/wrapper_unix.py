@@ -466,7 +466,7 @@ def run_agent(
                 if not watching:
                     start_watcher(deliver)
                     watching = True
-                attach = ["tmux", "attach-session", "-t", identity.split()[1].decode("ascii")]
+                attach = ["tmux", "-u", "attach-session", "-t", identity.split()[1].decode("ascii")]
                 if not stop_requested:
                     subprocess.run(attach)
                 else:

@@ -69,7 +69,7 @@ def attach_command(directory, selected):
     socket = ask("#{socket_path}").decode()
     if not Path(socket).is_absolute() or ask(_ID) not in expected or selected != target(directory, selected.name):
         raise ValueError
-    return [str(tmux), "-S", socket, "attach-session", "-t", session]
+    return [str(tmux), "-u", "-S", socket, "attach-session", "-t", session]
 
 
 def open_outside(directory, selected):

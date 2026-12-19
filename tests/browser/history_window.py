@@ -1,6 +1,6 @@
 """Run with the desktop Python and Chrome. Only synthetic messages are used.
 
-Older history waits in a hidden box (#history-older) so only recent rows are rendered.
+Older history waits in a box outside the page (parkedMessages) so only recent rows are rendered.
 Checks: rows stay in the document, scrolling up brings older rows back without moving
 the view, jumping to a parked message works, replies quote parents from the same batch,
 channel switch, rename and per-channel clear reach parked rows."""
@@ -56,29 +56,29 @@ def exercise(ws, url):
         deliver({type:'history', messages: rows});
         deliver({type:'history_complete'});
     """)
-    wait("!historyLoading && !!document.querySelector('#history-older')")
+    wait("!historyLoading && parkedMessages.childElementCount > 0")
     time.sleep(.3)
     assert not js("window.testErrors.length"), js("window.testErrors")
-    parked = js("document.querySelectorAll('#history-older .message').length")
+    parked = js("parkedMessages.querySelectorAll('.message').length")
     shown = js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length")
     assert parked > 700 and 140 <= shown <= 160, (parked, shown)
     # Every row is still in the document; lookups by id work for parked rows.
-    assert js("!!document.getElementById('message-3') && document.querySelectorAll('.message[data-id]').length") == 1000
+    assert js("!!messageRow(3) && everywhere('.message[data-id]').length") == 1000
     # Replies in history quote their parent, including parents built in the same batch.
-    assert js("document.querySelector('#message-52 .reply-quote')?.textContent.includes('row 51')"), js("document.querySelector('#message-52').innerHTML.slice(0,300)")
+    assert js("messageRow(52)?.querySelector('.reply-quote')?.textContent.includes('row 51')"), js("messageRow(52)?.innerHTML.slice(0,300)")
     assert js("document.querySelector('#message-1000 .reply-quote')?.textContent.includes('row 999')")
     assert js("(()=>{const t=document.querySelector('#timeline'); return t.scrollHeight - t.clientHeight - t.scrollTop})()") <= 2
     print('PASS parked older rows, visible tail and reply quotes', flush=True)
 
     # Scroll to the top: older rows come back and the row in view does not move.
-    js("""window.firstShown = document.querySelector('#history-older').nextElementSibling;
+    js("""window.firstShown = document.querySelector('#messages').firstElementChild;
           while (!firstShown.classList.contains('message')) firstShown = firstShown.nextElementSibling;
           const t = document.querySelector('#timeline');
           t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100}));
           t.scrollTo({top: 0, behavior: 'instant'});
           window.before = firstShown.getBoundingClientRect().top - t.getBoundingClientRect().top;""")
     time.sleep(.2)
-    wait("document.querySelectorAll('#history-older .message').length < %d" % parked)
+    wait("parkedMessages.querySelectorAll('.message').length < %d" % parked)
     time.sleep(.2)
     top = js("firstShown.getBoundingClientRect().top - document.querySelector('#timeline').getBoundingClientRect().top - before")
     assert abs(top) < 4, top
@@ -86,10 +86,10 @@ def exercise(ws, url):
     print('PASS scrolling up reveals older rows in order, view kept', flush=True)
 
     # Jump to a parked message (reply quote click).
-    assert js("!!document.querySelector('#history-older #message-151')")
+    assert js("!!parkedMessages.querySelector('#message-151')")
     js("scrollToMessage(151)")
     time.sleep(.6)
-    assert js("!document.querySelector('#history-older #message-151') && document.querySelector('#message-151').offsetHeight > 0")
+    assert js("!parkedMessages.querySelector('#message-151') && document.querySelector('#message-151').offsetHeight > 0")
     assert js("(()=>{const r=document.querySelector('#message-151').getBoundingClientRect(), t=document.querySelector('#timeline').getBoundingClientRect(); return r.bottom > t.top && r.top < t.bottom})()")
     assert js("[...document.querySelectorAll('#messages > *')].map(e=>+e.dataset.id).filter(Boolean).every((v,i,a)=>!i||a[i-1]<v)"), 'rows out of order'
     print('PASS jump to parked message', flush=True)
@@ -106,8 +106,8 @@ def exercise(ws, url):
         deliver({type:'history', messages: rows});
         deliver({type:'history_complete'});
     """)
-    wait("!historyLoading && !!document.querySelector('#history-older')")
-    assert js("document.querySelectorAll('#history-older .message[data-channel=side]').length") == 30
+    wait("!historyLoading && parkedMessages.childElementCount > 0")
+    assert js("parkedMessages.querySelectorAll('.message[data-channel=side]').length") == 30
     js("switchChannel('side')")
     time.sleep(.3)
     assert js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='side' && e.offsetHeight>0).length") == 30
@@ -117,7 +117,7 @@ def exercise(ws, url):
     assert js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='side' && e.offsetHeight>0).length") == 0
     # Back on general, older rows are parked again: only the newest are rendered.
     assert 140 <= js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length") <= 160
-    assert js("document.querySelectorAll('.message[data-id]').length") == 1000
+    assert js("everywhere('.message[data-id]').length") == 1000
     print('PASS channel switch fills from parked rows', flush=True)
 
     # A jump from the pin list goes to its message. The list closes.
@@ -147,13 +147,13 @@ def exercise(ws, url):
         deliver({type:'history', messages: rows});
         deliver({type:'history_complete'});
     """)
-    wait("!historyLoading && !!document.querySelector('#history-older')")
+    wait("!historyLoading && parkedMessages.childElementCount > 0")
     js("deliver({type:'channel_renamed', old_name:'side', new_name:'side2'})")
-    assert js("document.querySelectorAll('.message[data-channel=side]').length") == 0
-    assert js("document.querySelectorAll('#history-older .message[data-channel=side2]').length") == 30
+    assert js("everywhere('.message[data-channel=side]').length") == 0
+    assert js("parkedMessages.querySelectorAll('.message[data-channel=side2]').length") == 30
     js("deliver({type:'clear', channel:'side2'})")
-    assert js("document.querySelectorAll('.message[data-channel=side2]').length") == 0
-    assert js("document.querySelectorAll('.message[data-id]').length") == 970
+    assert js("everywhere('.message[data-channel=side2]').length") == 0
+    assert js("everywhere('.message[data-id]').length") == 970
     assert not js("window.testErrors.length"), js("window.testErrors")
     print('PASS rename and per-channel clear reach parked rows', flush=True)
 
@@ -167,7 +167,7 @@ def exercise(ws, url):
         time.sleep(.03)
     time.sleep(.3)
     assert 150 <= js(shown) <= 200, (js(shown), js("[autoScroll, liveRows, historyLoading, deleteMode, document.activeElement.outerHTML.slice(0,80), getSelection().isCollapsed]"))
-    assert js("document.querySelectorAll('.message[data-id]').length") == 1370
+    assert js("everywhere('.message[data-id]').length") == 1370
     assert js(gap) <= 2 and js("autoScroll"), js(gap)
     # Not while older messages are being read, and not rows with selected text or keyboard focus.
     js("{ const t = document.querySelector('#timeline'); t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100})); t.scrollBy({top: -3000, behavior: 'instant'}); }")
@@ -182,13 +182,13 @@ def exercise(ws, url):
         js("scrollToBottom(true); autoScroll = true; window.held = document.querySelector('#messages > .message[data-channel=general]'); " + hold)
         first = js("held.id")
         assert js("!getSelection().isCollapsed || held.contains(document.activeElement)"), hold
-        n = js("Math.max(...[...document.querySelectorAll('.message[data-id]')].map(e => +e.dataset.id)) + 1")
+        n = js("Math.max(...everywhere('.message[data-id]').map(e => +e.dataset.id)) + 1")
         js(live % (n, n + 60))
         assert js("document.querySelector('#messages > .message[data-channel=general]').id") == first, hold
         js(drop)
         js(live % (n + 60, n + 120))
         time.sleep(.2)
-        assert js(shown) <= 200 and js("!!held.closest('#history-older')")
+        assert js(shown) <= 200 and js("parkedMessages.contains(held)")
     assert not js("window.testErrors.length"), js("window.testErrors")
     print('PASS live messages park older rows; reading, selection and focus are left alone', flush=True)
 
@@ -196,14 +196,14 @@ def exercise(ws, url):
     js("""window.agents = data => deliver({type:'agents', data});
         ['claude','codex','claude-1','someone'].forEach((sender, i) => deliver({type:'message', data:{id:90000 + i, channel:'general', type:'chat',
             sender, timestamp:1800000000, time:'12:00', text:'hello @claude @codex @claude-1 @someone `code`'}}));
-        window.look = () => [0,1,2,3].map(i => document.getElementById('message-' + (90000 + i)).outerHTML).join();""")
+        window.look = () => [0,1,2,3].map(i => messageRow(90000 + i).outerHTML).join();""")
     for step in ("agents({claude:{color:'#da7756',label:'C'}})",
                  "deliver({type:'agent_renamed', old_name:'claude', new_name:'claude-1'}); agents({'claude-1':{color:'#da7756'},'claude-2':{color:'#aa0000'}})",
                  "deliver({type:'agent_renamed', old_name:'codex', new_name:'helper'}); agents({helper:{color:'#00aa00'},'claude-1':{color:'#da7756'}})",
                  "deliver({type:'agent_renamed', old_name:'claude-1', new_name:'claude'}); agents({claude:{color:'#da7756'}})",
                  "colorOverrides.claude = '#123456'; recolorMessages()", "delete colorOverrides.claude; agents({})"):
         js(step)
-        assert js("(() => { const some = look(); document.querySelectorAll('.message').forEach(e => { e._drawnWith = ''; }); recolorMessages(); return some === look(); })()"), step
+        assert js("(() => { const some = look(); everywhere('.message').forEach(e => { e._drawnWith = ''; }); recolorMessages(); return some === look(); })()"), step
     assert not js("window.testErrors.length"), js("window.testErrors")
     print('PASS redrawing only the recoloured rows looks the same as redrawing all', flush=True)
 

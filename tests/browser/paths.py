@@ -1,0 +1,163 @@
+"""#workspace/folder/file is written like a path: folder by folder with the list, or typed to the end. paths.py [--shots FOLDER]"""
+import base64
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from live_harness import LiveRoom
+from panel_tools import Agent, Desk
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from wingsdesk.server import workspaces
+
+SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
+BOX = "document.querySelector('#input')"
+ROWS = "[...document.querySelectorAll('#tag-menu:not(.hidden) .mention-name')].map(r => r.textContent)"
+FILES = ("README.md", "src/app.py", "src/pages/cart.py", "src/pages/cart view.py", "src/pages/deep/er/total.py", "my docs/first steps.md", "2024/plan.md", ".env",
+         *(f"images/photo{n}.txt" for n in range(30)))
+
+
+def check(what, ok, seen=""):
+    assert ok, (what, seen)
+    print("ok:", what, flush=True)
+
+
+def main():
+    with LiveRoom(1280, 800) as room:
+        desk = Desk(room)
+        desk.open()
+        Agent(room, "claude")
+        shop = room.tmp / "shop"
+        for name in FILES:
+            (shop / name).parent.mkdir(parents=True, exist_ok=True)
+            (shop / name).write_text("x\n")
+        subprocess.run(["git", "init", "-q", shop], check=True)
+        desk.js("""fetch('/api/workspaces?channel=general', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+            body: JSON.stringify({name: 'online-shop'})}).then(r => r.json())""")
+        made = desk.js("fetch('/api/workspaces?channel=general', {headers: {'X-Session-Token': SESSION_TOKEN}}).then(r => r.json())")["workspaces"][0]
+        workspaces.link(room.tmp / "data", made["link_id"], shop)
+        desk.js("Tags.load('general')")
+        desk.wait("tagWorkspaces().some(w => w.linked)", "the workspace")
+        value = lambda: desk.js(f"{BOX}.value")
+        refs = lambda: [(r["type"], r["name"]) for r in desk.js(f"Tags.refs({BOX}.value)")]
+        rows = lambda want, what: desk.wait(f"JSON.stringify({ROWS}) === {str(want).replace(chr(39), chr(34))!r}.replaceAll(', ', ',')", what)
+
+        def shot(name):
+            if SHOTS:
+                (SHOTS / f"paths-{name}.png").write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
+
+        def clean():
+            desk.js("Tags.clear()")
+            desk.fill("#input", "")
+
+        # Enter before the server answers must not turn an exact path into plain text.
+        desk.js("""window.originalPathFetch = fetch; window.fetch = async (url, options) => {
+            if (String(url).startsWith('/api/tags?')) await new Promise(resolve => window.releasePath = resolve);
+            return originalPathFetch(url, options);
+        }""")
+        desk.type("early #online-shop/src/pages/cart.py")
+        desk.key("Enter")
+        desk.wait("!!window.releasePath", "lookup held")
+        check("draft waits for lookup", value().endswith("cart.py"))
+        desk.js("releasePath(); window.releasePath = null")
+        desk.wait("document.querySelector('#messages .msg-tag')?.textContent.includes('cart.py')", "early Enter tags the file")
+        desk.type("slow #online-shop/src/app.py")
+        desk.key("Enter")
+        desk.wait("!!window.releasePath", "slow lookup held")
+        time.sleep(1.1)
+        desk.js("releasePath(); window.releasePath = null")
+        desk.wait(f"{ROWS}.includes('app.py')", "late result")
+        check("late result does not send", value().endswith("app.py"))
+        clean()
+        desk.type("edit #online-shop/src/app.py")
+        desk.key("Enter")
+        desk.wait("!!window.releasePath", "second lookup held")
+
+        desk.js("window.fetch = originalPathFetch")
+        desk.type("x")
+        desk.js("releasePath()")
+        time.sleep(.4)
+        check("edited draft stays unsent", value().endswith("app.pyx") and desk.js("document.querySelectorAll('#messages .msg-tag').length") == 1)
+        clean()
+
+        # With the list: folders first, arrows and Enter go in, and nothing is sent.
+        desk.fill("#input", "@claude explain #online-shop/")
+        rows(["2024/", "images/", "my docs/", "src/", "README.md"], "the first level")
+        check("first level: folders first, no secret file", True)
+        desk.key("ArrowDown", times=4)
+        desk.key("Enter")
+        rows(["Use this folder: src", "pages/", "app.py"], "inside src")
+        check("Enter goes into the folder", value() == "@claude explain #online-shop/src/", value())
+        shot("folder")
+        desk.key("ArrowDown", times=2)
+        desk.key("Enter")
+        rows(["Use this folder: src/pages", "deep/", "cart view.py", "cart.py"], "inside pages")
+        desk.key("Tab")
+        rows(["Use this folder: src/pages/deep", "er/"], "Tab goes into the first folder")
+        desk.key("Backspace", times=5)
+        desk.wait(f"{ROWS}[0] === 'Use this folder: src/pages'", "Backspace goes up")
+        desk.key("ArrowDown", times=4)
+        desk.key("Enter")
+        check("a file becomes the tag", value() == "@claude explain #cart-py " and refs() == [("file", "src/pages/cart.py")], (value(), refs()))
+        check("and nothing was sent", not desk.js("document.querySelector('#messages').textContent.includes('explain')"))
+
+        # A folder itself, and one whose name is a number.
+        clean()
+        desk.fill("#input", "look at #online-shop/2024/")
+        desk.wait(f"{ROWS}[0] === 'Use this folder: 2024'", "the folder")
+        desk.key("ArrowDown")
+        desk.key("Enter")
+        check("a folder is a tag", value() == "look at #folder-2024 " and refs() == [("folder", "2024")], (value(), refs()))
+
+        # A part of a name, also further down; a full folder hides no other.
+        clean()
+        desk.fill("#input", "#online-shop/tot")
+        rows(["src/pages/deep/er/total.py"], "found further down")
+        desk.fill("#input", "#online-shop/images/")
+        desk.wait(f"{ROWS}.length === 31", "all thirty files")
+        check("long folders are complete", True)
+
+        # Typed to the end, the list ignored.
+        for text, left, tag in (("see #online-shop/src/pages/cart.py and tell me", "see #cart-py and tell me", ("file", "src/pages/cart.py")),
+                                ("see #online-shop/src/pages/cart view.py please", "see #cart-view-py please", ("file", "src/pages/cart view.py")),
+                                ("see #online-shop/my docs/first steps.md, then stop", "see #first-steps-md, then stop", ("file", "my docs/first steps.md")),
+                                ("see #online-shop/src/pages/ now", "see #pages now", ("folder", "src/pages"))):
+            clean()
+            desk.type(text)
+            desk.wait(f"{BOX}.value === {left!r}", f"tag in {text!r}: {value()!r}")
+            check(f"typed: {text}", refs() == [tag] and desk.js(f"{BOX}.selectionStart") == len(left), refs())
+        clean()
+        desk.type("see #online-shop/src/app.py")
+        desk.wait(f"{ROWS}.length === 1", "the file")
+        desk.key("Enter")
+        desk.wait("[...document.querySelectorAll('#messages .msg-tag')].some(b => b.textContent.includes('app.py'))", "sent as a tag")
+        check("the whole path and Enter sends the tag", value() == "", value())
+
+        # The next answer is late: only what still fits can be picked.
+        clean()
+        desk.fill("#input", "#online-shop/src/pages/ca")
+        desk.wait(f"{ROWS}.length === 2", "both files")
+        desk.js("window.realFetch = window.fetch; window.fetch = (url, o) => String(url).includes('/api/tags') ? new Promise(() => {}) : realFetch(url, o)")
+        desk.type("rt.py")
+        desk.key("Tab")
+        check("a late answer never gives the wrong file", refs() == [("file", "src/pages/cart.py")], (value(), refs()))
+        desk.js("window.fetch = realFetch")
+        clean()
+
+        # From the left list, the slash comes after the tag and its space.
+        desk.click("#side-workspace .side-hash")
+        desk.type("/")
+        desk.wait(f"{ROWS}.length === 5", "a slash after a picked workspace")
+        desk.key("Escape")
+        for other in ("and/or #nothing/here", "#online-shop/none.py is missing"):
+            clean()
+            desk.type(other)
+            time.sleep(.4)
+            check(f"stays text: {other}", value() == other and not desk.sees("#tag-menu") and not refs(), value())
+        assert not (seen := [l for l in (room.server_log() if hasattr(room, "server_log") else "").splitlines() if "Traceback" in l]), seen
+    print("paths: all passed")
+
+
+if __name__ == "__main__":
+    main()

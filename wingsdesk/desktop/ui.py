@@ -361,8 +361,20 @@ class DesktopApi:
         bridge.terminal.emit(name)
         return True
 
+    def workspace_paths(self, tokens):
+        """Resolve existing local links for display in the owner's desktop only."""
+        if (not self._trusted() or getattr(getattr(self._ui, "room_server", None), "guest", False)
+                or not isinstance(tokens, list) or not 0 < len(tokens) <= 200
+                or not all(isinstance(t, str) and len(t) == 32 for t in tokens)):
+            return {}
+        from contextlib import closing
+        from wingsdesk.server.workspaces import database
+        with closing(database(self._ui.data_dir)) as db:
+            marks = ",".join("?" for _ in tokens)
+            return dict(db.execute(f"SELECT token, folder FROM links WHERE folder IS NOT NULL AND token IN ({marks})", tokens))
+
     def choose_workspace_folder(self):
-        """Asks the owner for a project folder. Returns its name and a token; the page never gives or gets a path."""
+        """Asks the owner for a project folder. Returns its name and a token; the page cannot supply a path."""
         from concurrent.futures import Future, TimeoutError
         bridge = getattr(self._ui, "stop_bridge", None)
         if (not self._trusted() or bridge is None

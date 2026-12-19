@@ -2,6 +2,7 @@
 import re
 import subprocess
 import time
+import unicodedata
 
 MODES = {
     "ask": "Ask for approval",
@@ -75,20 +76,60 @@ def choose(parent, name, current=None):
     return mode
 
 
+_QUESTION = (
+    "When Codex runs with full access, it can edit any file on your computer and run commands "
+    "with network, without your approval. Exercise caution when enabling full access. This "
+    "significantly increases the risk of data loss, leaks, or unexpected behavior. "
+    "1. Yes, continue anyway Apply full access for this session "
+    "2. Cancel Go back without enabling full access "
+    "enter select · esc back").split()
+
+
+def _cells(line):
+    """One character per terminal column, so that a wide character does not shift what stands below it."""
+    return "".join(c + " " * (unicodedata.east_asian_width(c) in "WF") for c in line if not unicodedata.combining(c))
+
+
+def full_question(screen):
+    """Which answer is selected in Codex's own "Enable full access?" box: "1", "2", "" for none, or None without the box.
+
+    Codex draws the box over older text, and rests of it stay visible on both sides. So only what starts in the
+    column of the title counts, and there every word of the question must follow in order."""
+    lines = [_cells(line) for line in screen.splitlines()]
+    top = next((n for n in reversed(range(len(lines))) if "Enable full access?" in lines[n]), None)
+    if top is None:
+        return None
+    left = lines[top].rindex("Enable full access?")
+    words, selected = list(_QUESTION), ""
+    for n in range(top + 1, len(lines)):
+        row = lines[n][left:]
+        found = 0
+        for word in row.split():
+            if not words or word != words[0]:
+                break
+            if word in ("1.", "2.") and found == 0 and lines[n][max(0, left - 2):left] == "› ":
+                selected = word[0]
+            words.pop(0)
+            found += 1
+        # Rows between the paragraphs are empty, with old text only beyond the right edge of the box.
+        if not found and row.strip() and len(row) - len(row.lstrip()) < 20:
+            return None
+        if not words:
+            break
+    if words:
+        return None
+    # Below stand at most Codex's own message box and its status lines. Anything later means an old picture of it.
+    below = [line.strip() for line in lines[n + 1:] if line.strip(" ─━")]
+    box = next((k for k, line in enumerate(below) if line.startswith("› ")), None)
+    after = below if box is None else below[box + 1:]
+    if (below and box is None) or len(after) > 5 or any(line.startswith(("•", "Working")) for line in after):
+        return None
+    return selected
+
+
 def _full_warning(screen):
     """Accept only the known live Codex dialog, with the affirmative choice selected."""
-    _, title, body = screen[-2400:].rpartition("Enable full access?")
-    if not title:
-        return False
-    warning, footer, rest = body.partition("enter select · esc back")
-    if not footer or (rest.strip() and not rest.strip().startswith("› ")):
-        return False
-    return " ".join(warning.split()) == (
-        "When Codex runs with full access, it can edit any file on your computer and run commands "
-        "with network, without your approval. Exercise caution when enabling full access. This "
-        "significantly increases the risk of data loss, leaks, or unexpected behavior. "
-        "› 1. Yes, continue anyway Apply full access for this session "
-        "2. Cancel Go back without enabling full access")
+    return full_question(screen) == "1"
 
 
 def full_target(name):
@@ -137,7 +178,7 @@ def confirm_full(identity, still_current):
 def menu_open(screen):
     tail = screen[-2400:]
     return bool(re.search(r"(?m)^[ \t]*(?:Enable full access\?|Update Model Permissions)[ \t]*$", tail)
-                or re.search(r"(?m)^[ \t›>]*1\. +Yes, continue anyway.*Apply full access", tail))
+                or re.search(r"(?m)(?:^|  |› )1\. +Yes, continue anyway.*Apply full access", tail))
 
 
 def selection(screen, mode):
@@ -189,8 +230,9 @@ def apply_mode(identity, mode):
             subprocess.run(["tmux", "send-keys", "-t", pane, "-l", key], check=True, timeout=.75)
             for _ in range(12):
                 time.sleep(.08)
-                tail = screen()[-1600:]
-                if "Enable full access?" in tail:
+                now = screen()
+                tail = now[-1600:]
+                if "Enable full access?" in tail or mode == "full" and _full_warning(now):
                     return "confirm"
                 if "Update Model Permissions" not in tail and "Permission selection requested: " + MODES[mode] in tail:
                     return "sent"

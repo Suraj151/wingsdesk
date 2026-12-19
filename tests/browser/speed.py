@@ -4,7 +4,7 @@ Switching channels moves only the rows it shows, a message elsewhere changes one
 socket is not compressed. Run: ../../.tools/desktop-qt/bin/python speed.py"""
 from live_harness import LiveRoom
 
-IDS = "[...document.querySelectorAll('#messages .message')].filter(isActiveRow).map(e => +e.dataset.id)"
+IDS = "messageRows().filter(e => e.matches('.message')).filter(isActiveRow).map(e => +e.dataset.id)"
 SHOWN = "[...document.querySelectorAll('#messages > .message')].filter(e => e.offsetHeight).length"
 
 
@@ -28,7 +28,7 @@ def main():
                 id: 1000 + i, channel: i % 10 === 0 ? 'side' : i < 40 && i % 13 === 1 ? 'rare' : 'general', type: 'chat',
                 sender: 'test', time: '12:00', timestamp: 1700000000 + i * 3000, text: 'row ' + i}))});
             handleServerEvent({type: 'history_complete'});""")
-        room.wait("!historyLoading && !!document.querySelector('#history-older')", "history drawn")
+        room.wait("!historyLoading && parkedMessages.childElementCount > 0", "history drawn")
         for channel in ("side", "general", "rare", "side", "general"):
             room.js(f"switchChannel('{channel}')")
             shown, moved = room.js(SHOWN), room.js("document.querySelector('#messages').childElementCount")

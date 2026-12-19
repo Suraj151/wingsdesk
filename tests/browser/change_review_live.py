@@ -94,7 +94,7 @@ def main():
         check("the page never sees the path", str(repo) not in js("document.documentElement.innerHTML"))
         js("document.querySelector('.workspace button').click()")
         room.wait("document.querySelector('.changes-listbox').innerText.includes('shop.py')", "its changes without an agent")
-        js("(i => { i.focus(); i.value = '@claude show the changes in #my'; i.setSelectionRange(99, 99); i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector('#input'))")
+        js("showChat(); (i => { i.focus(); i.value = '@claude show the changes in #my'; i.setSelectionRange(99, 99); i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector('#input'))")
         room.wait("document.querySelector('#tag-menu .tag-item')?.innerText.includes('my-shop')", "the tag list")
         js("document.querySelector('#tag-menu .tag-item').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true})); sendMessage()")
         room.wait("document.querySelector('#messages .msg-tag')?.title === 'Workspace: my-shop'", "the tag in the message")
@@ -104,7 +104,7 @@ def main():
         check("an unknown workspace is refused with the choices", "#my-shop" in asyncio.run(show_changes(room.mcp_url, token, dict(report, workspace="other"))))
         said = asyncio.run(show_changes(room.mcp_url, token, dict(report, workspace=space["id"])))
         check("a review of the tagged workspace", "saved" in said, said)
-        room.wait("document.querySelector('#review-list').innerText.includes('my-shop')", "it names the workspace")
+        room.wait("document.querySelector('#review-list').textContent.includes('my-shop')", "it names the workspace")
         shot("workspaces")
         print("Change review live passed", flush=True)
 

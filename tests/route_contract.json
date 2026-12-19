@@ -1268,7 +1268,8 @@
    ],
    "params": {
     "channel": "query <class 'str'> Query(PydanticUndefined)",
-    "q": "query <class 'str'> Query(PydanticUndefined)"
+    "q": "query <class 'str'> Query()",
+    "workspace": "query <class 'str'> Query()"
    },
    "status_code": null
   },

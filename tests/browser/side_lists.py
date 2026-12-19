@@ -39,6 +39,55 @@ def main():
         check("names are text", "Fix <b>cart</b> totals" in names(desk, "job"), names(desk, "job"))
         check("no second button at the top", not desk.sees("#jobs-toggle") and not desk.sees("#rules-toggle") and not desk.sees("#changes-toggle") and desk.sees("#pins-toggle"))
 
+        hint = "#question-example"
+        desk.wait("document.querySelector('#question-example').textContent.includes('#')", "example with a job")
+        desk.click(hint)
+        example = desk.js(f"{BOX}.value")
+        check("example uses a real job", example.startswith("What’s left on #") and
+              desk.js(f"Tags.refs({BOX}.value)[0]?.type") == "job", example)
+        check("hint disappears when typing", not desk.js("document.querySelector('#question-example').checkVisibility({visibilityProperty:true})"))
+        desk.js("document.querySelector('#question-example').click()")
+        check("a draft survives another click", desk.js(f"{BOX}.value") == example)
+        desk.js("Tags.clear()")
+
+        desk.fill("#input", "Check #export")
+        desk.type(" ")
+        check("space keeps the picker open", desk.sees("#tag-menu"))
+        desk.type(" the rep")
+        desk.key("Tab")
+        check("Tab replaces the whole query", desk.js(f"{BOX}.value") == "Check #Export-the-report ")
+        check("picked job stays closed", not desk.sees("#tag-menu") and desk.js(f"Tags.refs({BOX}.value)[0]?.id") == str(job))
+        desk.type("and #online sh")
+        check("spaces also match workspace hyphens", desk.sees("#tag-menu"))
+        desk.key("Escape")
+        desk.type("op")
+        check("Escape stays dismissed", not desk.sees("#tag-menu"))
+        desk.js("Tags.clear()")
+
+        desk.js("window.savedJobs = window.tagJobs; window.tagJobs = () => [{id: 11, title: 'Install the first update'}, {id: 12, title: 'Install the second update'}]")
+        desk.fill("#input", "Please #install the ")
+        check("both titles match", desk.js("document.querySelectorAll('#tag-menu .tag-item').length") == 2)
+        desk.type("sec")
+        check("third word narrows the list", desk.js("document.querySelectorAll('#tag-menu .tag-item').length") == 1)
+        desk.key("Tab")
+        check("second job selected", desk.js(f"Tags.refs({BOX}.value)[0]?.id") == "12")
+        desk.js("window.tagJobs = window.savedJobs; delete window.savedJobs; Tags.clear()")
+
+        # Files only after a workspace and a slash (paths.py). Alone, a # shows workspaces, jobs, rules and channels in this order.
+        desk.js("""window.realFetch = window.fetch; window.fetch = (url, o) => {
+            const u = new URL(String(url), location.origin);
+            if (u.pathname !== '/api/tags') return realFetch(url, o);
+            const tags = [1, 2, 3, 4, 5].map(i => ({type: 'commit', id: 'c' + i, name: 'c' + i + ' on the cart'}));
+            return Promise.resolve(new Response(JSON.stringify({tags}), {headers: {'Content-Type': 'application/json'}})); }""")
+        rows = "[...document.querySelectorAll('#tag-menu .tag-item')].map(r => r.querySelector('.tag-kind').textContent)"
+        desk.fill("#input", "#on")
+        desk.wait(f"{rows}.includes('Commit')", "commits that fit")
+        kinds = desk.js(rows)
+        check("workspace first, commits last and few, no files", kinds[0] == "Workspace" and kinds[-3:] == ["Commit"] * 3 and kinds.count("Commit") == 3 and "File" not in kinds, kinds)
+        check("the list says how to find a file", "Type / after a workspace" in desk.js("document.querySelector('#tag-menu .tag-hint').textContent"))
+        desk.js("window.fetch = realFetch; Tags.clear()")
+        desk.fill("#input", "")
+
         # The # goes where the cursor is. What stands in the message stays, and nothing is sent.
         desk.fill("#input", "@codex what is left on  today")
         desk.js(f"{BOX}.setSelectionRange(23, 23)")
@@ -75,7 +124,7 @@ def main():
         # Beside the chat: both in sight, the line between them can be pulled, and the choice stays.
         place = "(() => { const at = s => document.querySelector(s).getBoundingClientRect(), p = at('#jobs-panel'), f = at('footer'), m = at('#app-main'); return [p.left - f.right, m.right - p.right, p.width, p.bottom - m.bottom, p.top - m.top]; })()"
         desk.click("#side-job .side-item .side-name")
-        desk.click(("#jobs-conversation-view .page-mode", "Beside the chat"))
+        desk.click("#jobs-conversation-view .page-mode[aria-label='Beside the chat']")
         desk.wait("document.querySelector('#input').checkVisibility({visibilityProperty: true})", "the message box beside the job")
         gap, right, wide, bottom, top = desk.js(place)
         check("no overlap, full height", abs(gap) < 2 and abs(right) < 2 and abs(bottom) < 2 and abs(top) < 2 and wide > 340, desk.js(place))
@@ -93,7 +142,10 @@ def main():
         desk.wait("!document.querySelector('#app-main').classList.contains('beside')", "a narrow window has no room for both")
         check("and offers no choice", not desk.sees("#jobs-conversation-view .page-mode"))
         room.resize(1280, 800)
-        desk.click(("#jobs-conversation-view .page-mode", "Full width"))
+        desk.wait("document.querySelector('#app-main').classList.contains('beside')", "beside again")
+        check("size and close stand in the corner, as on a window", desk.js("""(() => { const a = document.querySelector('#jobs-panel').getBoundingClientRect(), [m, x] = ['.page-mode', '.page-close'].map(s => document.querySelector('#jobs-conversation-view ' + s).getBoundingClientRect());
+            return m.right <= x.left && a.right - x.right < 16 && x.top - a.top < 16 && m.top === x.top; })()""") and not desk.sees("#jobs-conversation-view .page-back"))
+        desk.click("#jobs-conversation-view .page-mode[aria-label='Full width']")
         desk.wait("!document.querySelector('#input').checkVisibility({visibilityProperty: true})", "over the chat again")
         desk.click("#jobs-conversation-view .page-back")
 

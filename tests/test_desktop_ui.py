@@ -399,6 +399,28 @@ class ApiTests(unittest.TestCase):
             self.assertIsNone(ui.api.notifications(False), bad)
         self.assertTrue(ui.notifier.enabled)
 
+    def test_workspace_paths_are_local_to_owner(self):
+        import tempfile
+        from wingsdesk.server import workspaces
+        ui, _ = make()
+        with tempfile.TemporaryDirectory() as tmp:
+            ui.data_dir = Path(tmp)
+            expected = {}
+            for name in ("first", "second"):
+                path = Path(tmp, name, "wingsdesk")
+                path.mkdir(parents=True)
+                rows = workspaces.local({"server": {"data_dir": tmp}}, "general", name)
+                token = next(w["link_id"] for w in rows if w["name"] == name)
+                workspaces.link(ui.data_dir, token, path)
+                expected[token] = str(path.resolve())
+            self.assertEqual(ui.api.workspace_paths(list(expected)), expected)
+            self.assertEqual(ui.api.workspace_paths(["0" * 32]), {})
+            ui.room_server = mock.Mock(guest=True)
+            self.assertEqual(ui.api.workspace_paths(list(expected)), {})
+            ui.room_server = None
+            ui.window.current = "https://example.org/"
+            self.assertEqual(ui.api.workspace_paths(list(expected)), {})
+
     def test_status_never_leaks_details(self):
         ui, _ = make()
         ui.tick()
@@ -408,7 +430,7 @@ class ApiTests(unittest.TestCase):
 
     def test_api_surface_is_minimal(self):
         public = sorted(n for n in dir(du.DesktopApi) if not n.startswith("_"))
-        self.assertEqual(public, ["appearance_changed", "choose_workspace_folder", "notifications", "open_in_editor", "open_terminal", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "start_agent_menu", "status"])
+        self.assertEqual(public, ["appearance_changed", "choose_workspace_folder", "notifications", "open_in_editor", "open_terminal", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "start_agent_menu", "status", "workspace_paths"])
 
 
 if __name__ == "__main__":

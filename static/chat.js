@@ -505,18 +505,32 @@ function finishLiveDuringHistory() {
 }
 
 // --- Older history parked out of rendering ---
-// Every row stays in the document, so lookups by id, updates, delete mode and copy work
-// as before. Rows older than the newest HISTORY_KEEP of the active channel wait inside
-// one hidden box: the browser skips style and layout for a display:none subtree, which
-// made dialog opening, channel switching and startup scale with the visible rows only.
+// Rows older than the newest HISTORY_KEEP of the active channel wait in one box outside the
+// document. Inside it, even hidden, they cost time with every key: Qt WebEngine went through
+// all of them (3,000 messages: 20 ms a key, without them 6 ms).
 // Scrolling near the top, or jumping to a parked message, brings them back in order.
+// So look for messages with messageRow, messageRows and messageParts, never in the document alone.
 const HISTORY_KEEP = 150;
 const HISTORY_REVEAL = 100;
+const parked = document.createElement('div');
+window.parkedMessages = parked;
 
-function olderHistoryBox() {
-    const box = document.getElementById('history-older');
-    return box && box.firstChild ? box : null;
+const rowsById = new Map();  // every row appendMessage drew; a search through the parked rows takes too long
+const onPage = row => row.isConnected || parked.contains(row);
+/** The row of one message, also while it is parked. */
+function messageRow(id) {
+    const row = rowsById.get(String(id));
+    return row && onPage(row) ? row : null;
 }
+/** Like document.querySelectorAll, with the parked messages. */
+const everywhere = selector => [...parked.querySelectorAll(selector), ...document.querySelectorAll(selector)];
+/** Every row and day divider, oldest first. */
+const messageRows = () => [...parked.children, ...document.getElementById('messages').children];
+/** Everything in the messages that fits a selector, oldest first. */
+const messageParts = selector => [...parked.querySelectorAll(selector), ...document.getElementById('messages').querySelectorAll(selector)];
+Object.assign(window, { messageRow, messageRows, messageParts, everywhere });
+
+const olderHistoryBox = () => parked.firstChild ? parked : null;
 
 function isActiveRow(el) {
     return el.classList.contains('message') && (el.dataset.channel || 'general') === activeChannel;
@@ -531,21 +545,14 @@ function withDivider(el) {
 function parkOlderHistory(live = false) {
     const container = document.getElementById('messages');
     let kept = 0, cut = null;
-    for (let el = container.lastElementChild; el && el.id !== 'history-older'; el = el.previousElementSibling) {
+    for (let el = container.lastElementChild; el; el = el.previousElementSibling) {
         if (isActiveRow(el) && ++kept >= HISTORY_KEEP) { cut = el; break; }
     }
     if (!cut) return;
     cut = withDivider(cut);
-    let box = document.getElementById('history-older');
-    if (!box) {
-        box = document.createElement('div');
-        box.id = 'history-older';
-        box.hidden = true;
-        container.prepend(box);
-    }
-    if (cut.previousSibling === box) return;
+    if (!cut.previousSibling) return;
     const range = document.createRange();
-    range.setStartAfter(box);
+    range.setStart(container, 0);
     range.setEndBefore(cut);
     if (live) {
         // While someone reads on, rows with their selected text or keyboard focus stay.
@@ -553,7 +560,8 @@ function parkOlderHistory(live = false) {
         if (!isCollapsed && (range.intersectsNode(anchorNode) || range.intersectsNode(focusNode))) return;
         if (container.contains(active) && range.intersectsNode(active)) return;
     }
-    box.append(range.extractContents());
+    parked.append(range.extractContents());
+    for (const [id, row] of rowsById) if (!onPage(row)) rowsById.delete(id);  // deleted messages
     allShownIn = null;
 }
 
@@ -586,14 +594,14 @@ function revealOlderHistory(count = HISTORY_REVEAL) {
     const divider = withDivider(rows.at(-1));
     if (divider !== rows.at(-1) && here(divider)) rows.push(divider);
     const timeline = document.getElementById('timeline');
-    const anchor = autoScroll ? null : box.nextElementSibling;
+    const container = document.getElementById('messages'), anchor = autoScroll ? null : container.firstElementChild;
     const before = anchor ? anchor.getBoundingClientRect().top : 0;
     const shown = document.createDocumentFragment();
     for (const el of rows.reverse()) {
         el.style.display = '';  // a channel switch only filters rows outside the box
         shown.append(el);
     }
-    box.after(shown);
+    container.prepend(shown);
     if (anchor) {
         const shift = anchor.getBoundingClientRect().top - before;
         if (shift) timeline.scrollTo({ top: timeline.scrollTop + shift, behavior: 'instant' });
@@ -713,7 +721,7 @@ function handleServerEvent(event) {
         // Re-render an updated message in-place (e.g. decision card resolved)
         const updated = event.message;
         if (updated && updated.id != null) {
-            const existing = document.querySelector(`.message[data-id="${updated.id}"]`);
+            const existing = messageRow(updated.id);
             if (existing && updated.type === 'decision') {
                 // Update just the choices area within the bubble
                 const choicesEl = existing.querySelector('.decision-choices');
@@ -725,7 +733,7 @@ function handleServerEvent(event) {
         }
     } else if (event.type === 'message') {
         window.Reviews?.message(event.data);
-        if (document.getElementById(`message-${event.data.id}`)) return;
+        if (messageRow(event.data.id)) return;
         // Play notification sound for new messages from others (not joins, not when focused)
         if (soundEnabled && !document.hasFocus() && event.data.type !== 'join' && event.data.type !== 'leave' && event.data.type !== 'summary' && event.data.sender && event.data.sender.toLowerCase() !== username.toLowerCase()) {
             playNotificationSound(event.data.sender);
@@ -739,7 +747,7 @@ function handleServerEvent(event) {
         const newAgentKey = (resolveAgent(event.new_name.toLowerCase()) || event.new_name).toLowerCase();
         const newHat = agentHats[newAgentKey] || '';
         // One search for the name, not several in every row of a long chat.
-        const named = [...document.querySelectorAll('#messages .msg-sender, #messages .join-text strong')]
+        const named = messageParts('.msg-sender, .join-text strong')
             .filter(e => e.textContent === event.old_name).map(e => e.closest('.message'));
         named.forEach(el => {
             if (el.dataset.external) return;  // a name on another computer
@@ -861,7 +869,7 @@ function handleServerEvent(event) {
             pendingChannelSwitch = event.new_name;
         }
         // Migrate data-channel on existing DOM elements
-        for (const el of document.querySelectorAll('#messages > *, #history-older > *')) {
+        for (const el of messageRows()) {
             if ((el.dataset.channel || 'general') === event.old_name) {
                 el.dataset.channel = event.new_name;
             }
@@ -884,7 +892,7 @@ function handleServerEvent(event) {
         // A message was edited/demoted — re-render it in place
         const updatedMsg = event.message;
         if (updatedMsg && updatedMsg.id != null) {
-            const el = document.querySelector(`.message[data-id="${updatedMsg.id}"]`);
+            const el = messageRow(updatedMsg.id);
             if (el) {
                 // Insert a fresh message after the old one, then remove the old
                 const placeholder = document.createElement('div');
@@ -914,7 +922,7 @@ function handleServerEvent(event) {
         if (clearChannel) {
             // Per-channel clear: remove only messages from that channel
             const toRemove = [];
-            for (const el of document.querySelectorAll('#messages > *, #history-older > *')) {
+            for (const el of messageRows()) {
                 const isDivider = el.classList.contains('date-divider');
                 if ((el.dataset.id || isDivider) && (el.dataset.channel || 'general') === clearChannel) {
                     toRemove.push(el);
@@ -927,6 +935,7 @@ function handleServerEvent(event) {
         } else {
             // Full clear (all channels)
             document.getElementById('messages').innerHTML = '';
+            parked.replaceChildren();
             lastMessageDate = null;
             lastMessageDates = {};
         }
@@ -1068,14 +1077,11 @@ function dayFloatLabel() {
     if (!container || !scroll) return null;
     const top = scroll.getBoundingClientRect().top;
     for (let el = container.lastElementChild; el; el = el.previousElementSibling) {
-        if (el.id === 'history-older') {  // not rendered, so all of it is above the view
-            el = el.lastElementChild;
-            while (el && !(el.classList.contains('date-divider') && el.dataset.channel === activeChannel)) el = el.previousElementSibling;
-            return el ? el.textContent : null;
-        }
         if (!el.classList.contains('date-divider') || el.style.display === 'none') continue;
         if (el.getBoundingClientRect().top <= top) return el.textContent;
     }
+    for (let el = parked.lastElementChild; el; el = el.previousElementSibling)  // all of it is above the view
+        if (el.classList.contains('date-divider') && el.dataset.channel === activeChannel) return el.textContent;
     return null;
 }
 
@@ -1119,7 +1125,7 @@ function dayFloatRefresh() {
 
 function appendMessage(msg, options = {}) {
     // History replay and a live delivery can contain the same saved message.
-    const prior = document.getElementById(`message-${msg.id}`);
+    const prior = messageRow(msg.id);
     if (prior) {
         const card = prior.querySelector('.decision-choices');
         if (card && msg.type === 'decision' && msg.metadata?.resolved)
@@ -1134,6 +1140,7 @@ function appendMessage(msg, options = {}) {
     const el = document.createElement('div');
     el.className = 'message';
     el.id = `message-${msg.id}`;
+    rowsById.set(String(msg.id), el);
     el.dataset.id = msg.id;
     const msgChannel = msg.channel || 'general';
     el.dataset.channel = msgChannel;
@@ -1176,7 +1183,7 @@ function appendMessage(msg, options = {}) {
                     <div class="proposal-status-resolved">${status === 'accepted' ? 'Accepted' : 'Dismissed'}</div>
                 `}
             </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)">reply</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button></div>` : ''}`;
+            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply(${msg.id}, event)">reply</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">del</button></div>` : ''}`;
     } else if (msg.type === 'rule_proposal') {
         el.classList.add('proposal-msg');
         const meta = msg.metadata || {};
@@ -1201,7 +1208,7 @@ function appendMessage(msg, options = {}) {
                     <div class="proposal-status-resolved">${status === 'activated' ? 'Activated' : status === 'drafted' ? 'Added to drafts' : 'Dismissed'}</div>
                 `}
             </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)">reply</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button></div>` : ''}`;
+            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply(${msg.id}, event)">reply</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">del</button></div>` : ''}`;
     } else if (window._messageRenderers && window._messageRenderers[msg.type]) {
         window._messageRenderers[msg.type](el, msg);
     } else if (msg.type === 'system' || msg.sender === 'system') {
@@ -1253,7 +1260,7 @@ function appendMessage(msg, options = {}) {
         if (msg.reply_to !== undefined && msg.reply_to !== null) {
             // By id: a hashed lookup. A `[data-id]` selector scanned the whole document for each
             // reply (O(n^2) over history) and missed parents still in the unattached batch.
-            const parentEl = document.getElementById(`message-${msg.reply_to}`)
+            const parentEl = messageRow(msg.reply_to)
                 || historyBatchRows?.get(String(msg.reply_to));
             if (parentEl) {
                 const parentSender = (parentEl.querySelector('.msg-owner')?.textContent || '') + (parentEl.querySelector('.msg-sender')?.textContent || '?');
@@ -1280,7 +1287,7 @@ function appendMessage(msg, options = {}) {
         const ownerHtml = isSelf || (who && !owner) ? '' : `<span class="msg-owner"${who ? ' data-agent="1"' : ''}>${owner ? escapeHtml(owner) + '/' : ''}</span>`;
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
-        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button>`}</div>`;
+        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`;
         if (!who) window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
         if (msg.metadata?.refs) { el.tagRefs = msg.metadata.refs; window.Tags?.decorate(el.querySelector('.msg-text'), el.tagRefs); }
         loadPictures(el);
@@ -1463,7 +1470,7 @@ function drawnWith(sender, text) {
 }
 
 function recolorMessages() {
-    const msgs = document.querySelectorAll('.message[data-id]');
+    const msgs = messageParts('.message[data-id]');
     for (const el of msgs) {
         if (el.dataset.external) continue;
         const sender = el.querySelector('.msg-sender');
@@ -1497,7 +1504,7 @@ function recolorMessages() {
 
 function updateAllHats() {
     // Update hat overlays on all message avatars
-    document.querySelectorAll('.avatar-wrap[data-agent]').forEach(wrap => {
+    everywhere('.avatar-wrap[data-agent]').forEach(wrap => {
         const agent = wrap.dataset.agent;
         const svg = agentHats[agent] || '';
         let overlay = wrap.querySelector('.hat-overlay');
@@ -2163,7 +2170,7 @@ function showBubbleRolePicker(btn, agentName) {
 function _syncBubbleRolePills(agentName) {
     const role = String(_agentRoles[agentName] || '').trim();
     const pillText = role || 'choose a role';
-    document.querySelectorAll('.message').forEach(msg => {
+    messageParts('.message').forEach(msg => {
         const senderEl = msg.querySelector('.msg-sender');
         const btn = msg.querySelector('.bubble-role');
         if (!btn || !senderEl || senderEl.textContent !== agentName) return;
@@ -3274,20 +3281,32 @@ function setupPanelRoom() {
     // Beside the chat or over its whole width: one choice for all pages, remembered. A narrow window has no room for both.
     let wish = localStorage.getItem('wingsdesk-page-beside') === '1';
     const beside = () => wish && !narrow.matches;
+    const icon = shape => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${shape}</svg>`;
     const back = () => {
-        document.querySelectorAll('.page-back').forEach(b => { b.textContent = beside() ? 'Close' : asks.some(a => a && !a.hidden && a.childElementCount) ? '← Back to chat (a request waits)' : news ? `← Back to chat (${news} new)` : '← Back to chat'; });
-        document.querySelectorAll('.page-mode').forEach(b => { b.textContent = beside() ? 'Full width' : 'Beside the chat'; b.hidden = narrow.matches; });
+        document.querySelectorAll('.page-back').forEach(b => { b.textContent = asks.some(a => a && !a.hidden && a.childElementCount) ? '← Back to chat (a request waits)' : news ? `← Back to chat (${news} new)` : '← Back to chat'; });
+        document.querySelectorAll('.page-mode').forEach(b => {
+            b.innerHTML = icon(beside() ? '<rect x="4" y="4" width="16" height="16" rx="2"/>' : '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M13 4v16"/>');
+            b.title = b.ariaLabel = beside() ? 'Full width' : 'Beside the chat';
+            b.hidden = narrow.matches;
+        });
         const both = beside() && panels.some(isOpen);  // two message boxes: each says where it sends
         document.getElementById('send').textContent = both ? 'Send to chat' : 'Send';
         document.getElementById('job-send').textContent = both ? 'Send to job' : 'Send';
     };
     const place = () => _preserveScroll(() => { main.classList.toggle('beside', beside()); news = 0; back(); });
     for (const b of document.querySelectorAll('.page-back')) {
-        const mode = document.createElement('button');
-        mode.type = 'button';
-        mode.className = 'page-mode review-plain';
+        // As on every window: size, then close, in the top right corner.
+        const corner = document.createElement('div'), mode = document.createElement('button'), x = document.createElement('button');
+        corner.className = 'page-corner';
+        mode.type = x.type = 'button';
+        mode.className = 'page-mode';
+        x.className = 'page-close';
+        x.title = x.ariaLabel = 'Close';
+        x.innerHTML = icon('<path d="M5 5l14 14M19 5L5 19"/>');
+        x.onclick = () => window.closePages();
         mode.onclick = () => { wish = !wish; localStorage.setItem('wingsdesk-page-beside', wish ? '1' : '0'); place(); };
-        b.parentElement.append(mode);
+        corner.append(mode, x);
+        b.parentElement.append(corner);
     }
     const grip = document.createElement('div');
     grip.id = 'page-grip';
@@ -3314,7 +3333,7 @@ function setupPanelRoom() {
             if (!/\bhidden\b/.test(oldValue || '') || !isOpen(target)) continue;
             if (!target.contains(document.activeElement)) {  // the keyboard goes on in what has opened
                 opener = last;
-                [...target.querySelectorAll('.page-back')].find(b => b.checkVisibility())?.focus({ preventScroll: true });
+                [...target.querySelectorAll('.page-back, .page-close')].find(b => b.checkVisibility())?.focus({ preventScroll: true });
             }
             panels.filter(p => p !== target && isOpen(p)).forEach(p => close[p.id]());
         }
@@ -3378,7 +3397,7 @@ async function copyChatContent(text, html = '') {
 
 async function copyMessage(msgId, event) {
     if (event) event.stopPropagation();
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
+    const el = messageRow(msgId);
     if (!el) return;
     const msgText = el.querySelector('.msg-text');
     const html = msgText?.innerHTML || '';
@@ -3398,7 +3417,7 @@ async function copyMessage(msgId, event) {
 
 function startReply(msgId, event) {
     if (event) event.stopPropagation();
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
+    const el = messageRow(msgId);
     if (!el) return;
     const sender = el.querySelector('.msg-sender')?.textContent?.trim() || '?';
     const text = el.dataset.rawText || el.querySelector('.msg-text')?.textContent || '';
@@ -3441,7 +3460,7 @@ function cancelReply() {
 }
 
 function scrollToMessage(msgId, instant = false) {
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
+    const el = messageRow(msgId);
     if (!el) return;
     window.showChat?.();
     cancelScrollRestore?.();
@@ -3460,9 +3479,9 @@ function scrollToMessage(msgId, instant = false) {
 // --- Todos ---
 
 function todoStatusLabel(status) {
-    if (!status) return 'pin';
-    if (status === 'todo') return 'done?';
-    return 'unpin';
+    if (!status) return 'Pin';
+    if (status === 'todo') return 'Mark done';
+    return 'Unpin';
 }
 
 function todoCycle(msgId) {
@@ -3494,7 +3513,7 @@ function todoRemove(msgId) {
 }
 
 function updateTodoState(msgId, status) {
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
+    const el = messageRow(msgId);
     if (!el) return;
 
     el.classList.remove('msg-todo', 'msg-todo-todo', 'msg-todo-done');
@@ -3506,7 +3525,7 @@ function updateTodoState(msgId, status) {
     }
 
     const hint = el.querySelector('.todo-hint');
-    if (hint) hint.textContent = todoStatusLabel(status);
+    if (hint) hint.title = hint.textContent = todoStatusLabel(status);
 
     // Update panel if open
     const panel = document.getElementById('pins-panel');
@@ -3534,7 +3553,7 @@ function enterDeleteMode(initialId) {
     document.getElementById('messages').classList.add('delete-mode');
 
     // Add radio circles to all messages (not joins)
-    document.querySelectorAll('.message[data-id]').forEach(el => {
+    messageParts('.message[data-id]').forEach(el => {
         if (el.classList.contains('join-msg') || el.classList.contains('summary-msg')) return;
         // system-msg is excluded UNLESS it's a deletable subtype (banners, breadcrumbs, drafts)
         if (el.classList.contains('system-msg')
@@ -3556,7 +3575,7 @@ function enterDeleteMode(initialId) {
     });
 
     // Add radio circles to collapsed job-groups (selects all children)
-    document.querySelectorAll('.job-group').forEach(group => {
+    everywhere('.job-group').forEach(group => {
         const ids = [...group.querySelectorAll('.job-breadcrumb[data-id]')].map(el => parseInt(el.dataset.id));
         if (ids.length === 0) return;
         const circle = document.createElement('div');
@@ -3590,7 +3609,7 @@ function enterDeleteMode(initialId) {
 }
 
 function toggleDeleteSelect(id, dragForceSelect) {
-    const el = document.querySelector(`.message[data-id="${id}"]`);
+    const el = messageRow(id);
     if (!el) return;
     const circle = el.querySelector('.delete-radio');
 
@@ -3653,7 +3672,7 @@ function exitDeleteMode() {
     }
 
     // Fade out radios then remove
-    document.querySelectorAll('.delete-radio').forEach(el => {
+    everywhere('.delete-radio').forEach(el => {
         el.style.opacity = '0';
         el.style.transition = 'opacity 0.2s';
         setTimeout(() => el.remove(), 200);
@@ -3700,7 +3719,7 @@ document.addEventListener('keydown', (e) => {
 
 function handleDeleteBroadcast(ids) {
     for (const id of ids) {
-        const el = document.querySelector(`.message[data-id="${id}"]`);
+        const el = messageRow(id);
         if (el) el.remove();
         // Clean from todos
         delete todos[id];
@@ -3737,7 +3756,7 @@ function renderTodosPanel() {
     const sorted = todoIds.map(Number).sort((a, b) => a - b);
 
     for (const id of sorted) {
-        const el = document.querySelector(`.message[data-id="${id}"]`);
+        const el = messageRow(id);
         if (!el) continue;
 
         const status = todos[id];
@@ -3906,8 +3925,8 @@ let modalImages = [];  // all image URLs in chat
 let modalIndex = 0;    // current image index
 
 function getAllChatImages() {
-    const imgs = document.querySelectorAll('.msg-attachments img, .job-msg-attachments img');
-    return [...imgs].map(img => img.src).filter(Boolean);  // a shared picture that was not fetched has none
+    const imgs = everywhere('.msg-attachments img, .job-msg-attachments img');
+    return imgs.map(img => img.src).filter(Boolean);  // a shared picture that was not fetched has none
 }
 
 function openImageModal(url) {
@@ -3980,7 +3999,7 @@ async function _preserveScroll(fn) {
     // Save the exact pixel offset of the top visible message
     let savedOffset = 0;
     if (topId) {
-        const el = document.querySelector(`.message[data-id="${topId}"]`);
+        const el = messageRow(topId);
         if (el) {
             savedOffset = el.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
         }
@@ -4005,7 +4024,7 @@ async function _preserveScroll(fn) {
         if (wasAtBottom) {
             timeline.scrollTop = timeline.scrollHeight;
         } else if (topId) {
-            const el = document.querySelector(`.message[data-id="${topId}"]`);
+            const el = messageRow(topId);
             if (el) {
                 const newRect = el.getBoundingClientRect();
                 const timelineRect = timeline.getBoundingClientRect();

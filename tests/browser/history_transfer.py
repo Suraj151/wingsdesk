@@ -131,7 +131,7 @@ with LiveRoom() as room:
     soon(room, "document.querySelector('#pins-panel').clientHeight > 0", "the list of pins opens")
     # Not decided yet: what it should say about a pin that is not loaded. Today it is an empty panel.
     print("    a pin that is not loaded:", repr(room.js("document.querySelector('#pins-list').innerText")))
-    click(room, "#pins-toggle")
+    room.js("closePages()")
     room.js("ws.send(JSON.stringify({type: 'update_settings', data: {history_limit: 'all'}}))")
 
     # --- a long history, on a slow computer, with news ---

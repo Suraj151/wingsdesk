@@ -665,6 +665,7 @@ header h1 {
 #who-answers[hidden] { display: none; }
 #empty-chat[hidden] { display: none; }
 
+#timeline { container: chat-messages / inline-size; }
 main#timeline {
     flex: 1;
     overflow-y: auto;
@@ -885,21 +886,71 @@ main#timeline {
 .bubble-copy:hover { opacity: 1 !important; color: var(--text); background: var(--white-08); }
 .bubble-copy.copied { opacity: 1 !important; color: var(--online); }
 
-/* --- Message actions (reply + pin) --- */
-
+/* Align the action row with the copy icon without covering the sender or role. */
 .msg-actions {
     display: flex;
-    flex-direction: column;
-    align-self: center;
-    opacity: 0;
+    align-self: flex-start;
+    margin-top: 2px;
     flex-shrink: 0;
+    opacity: 0;
+    pointer-events: none;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--bg-header);
 }
-
-.message:hover .msg-actions,
-.msg-actions:focus-within {
+.message:hover .msg-actions, .msg-actions:focus-within {
     opacity: 1;
+    pointer-events: auto;
 }
+.msg-actions button {
+    display: flex;
+    align-items: center; justify-content: center; letter-spacing: 0;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    font-size: 0;
+    border-radius: 7px;
+}
+.msg-actions button:hover, .msg-actions button:focus-visible { background: var(--white-08); }
+.msg-actions .delete-btn:hover, .msg-actions .delete-btn:focus-visible { background: var(--danger-soft); color: var(--danger); }
+.msg-actions button::before {
+    content: '';
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    mask: var(--message-icon) center / contain no-repeat;
+}
+.reply-btn { --message-icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M9 5 2 12l7 7v-4c6 0 10 1 13 5-1-8-5-11-13-11Z'/></svg>"); }
+.todo-hint { --message-icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M15 3l6 6-3 1-4 5-1 4-8-8 4-1 5-4Z M9 15l-6 6'/></svg>"); }
+.msg-todo-todo .todo-hint { --message-icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 12l5 5L20 6'/></svg>"); }
+.msg-todo-done .todo-hint { --message-icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 3l18 18M9 15l-6 6M5 11l4-1m4-3 2-4 6 6-4 2m-3 4-1 4-8-8'/></svg>"); }
+.delete-btn { --message-icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'/></svg>"); }
 
+@media (hover: none) {
+    .msg-actions { opacity: 1; pointer-events: auto; }
+}
+@container chat-messages (width > 560px) {
+    .chat-bubble .bubble-header { padding-right: 24px; flex-wrap: wrap; }
+    .chat-bubble:has(.convert-job-pill) .bubble-header { padding-right: 112px; }
+    .message.other .chat-bubble { min-width: 380px; }
+    .message.self .chat-bubble { min-width: 260px; }
+}
+@container chat-messages (max-width: 560px) {
+    /* Put the tools below the text so the avatar and actions don't squeeze the message. */
+    .message:has(> .chat-bubble + .msg-actions) {
+        display: grid;
+        grid-template-columns: 3px 32px minmax(0, 1fr);
+    }
+    .message.self:has(> .chat-bubble + .msg-actions) { grid-template-columns: minmax(0, 1fr) 3px; }
+    .message.self .todo-strip { grid-area: 1 / 2; }
+    .message.other > :is(.chat-bubble, .msg-actions) { grid-area: 1 / 3; }
+    .message.self > :is(.chat-bubble, .msg-actions) { grid-area: 1 / 1; }
+    #messages .message:has(> .msg-actions) .chat-bubble { min-width: 0; max-width: none; padding-bottom: 44px; }
+    .message .bubble-header { flex-wrap: wrap; padding-right: 22px; }
+    .message .convert-job-pill { top: auto; bottom: 11px; left: 9px; right: auto; }
+    .message > .chat-bubble + .msg-actions { z-index: 1; place-self: end; margin: 0 7px 6px 0; }
+
+}
 
 /* --- Todo strip --- */
 
@@ -3638,7 +3689,27 @@ a.file-attachment:hover { border-color: var(--accent); }
 }
 .sched-pop-submit:hover { opacity: 0.85; }
 
+#question-example {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: inherit;
+    font-weight: 600;
+    color: var(--accent-text);
+    background: var(--accent-soft);
+    border: 0;
+    border-radius: var(--radius-md);
+    padding: 3px 8px;
+    cursor: pointer;
+}
+#question-example:is(:hover, :focus-visible) { text-decoration: underline; }
+footer:has(#input:not(:placeholder-shown)) #question-example { visibility: hidden; }
 .input-hint {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 12px;
     font-size: 11px;
     color: var(--text-dim);
     margin-top: 6px;
@@ -4613,10 +4684,14 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
 #page-grip { display: none; }
 #app-main.beside:has(> aside:not(.hidden)) > #page-grip { display: block; position: absolute; top: 0; bottom: 0; right: calc(var(--page-w) - 4px); width: 8px; z-index: 31; cursor: col-resize; touch-action: none; }
 #page-grip:hover, #page-grip.dragging { background: var(--accent); }
-#app-main .page-mode { flex: none; order: 2; min-height: 30px; padding: 3px 12px; border: 1px solid var(--border-strong); font-size: 13px; white-space: nowrap; }
-.page-mode[hidden] { display: none; }
+#app-main .page-corner { position: absolute; width: auto; top: 8px; right: 10px; display: flex; gap: 4px; }
+#app-main .page-corner button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); cursor: pointer; }
+#app-main .page-corner button:hover { background: var(--accent-hover); color: var(--text-strong); }
+#app-main .page-corner button[hidden] { display: none; }
+#app-main > aside :is(.jobs-header, .rules-header, .changes-header, .pins-header) { position: relative; padding-right: 88px; }
+#app-main .jobs-conv-title { padding-right: 80px; box-sizing: border-box; }
+#app-main.beside .page-back { display: none; }
 #app-main > aside :is(.jobs-header, .rules-header, .changes-header, .pins-header) { flex-wrap: wrap; }
-.pins-header .page-mode { margin-left: auto; }
 /* Text and buttons stay in reach of each other on a wide window. */
 :is(#jobs-list, #rules-list, #pins-list) > *, #jobs-conv-messages, .jobs-conv-input, .jobs-conv-header > div, #rules-guide, #jobs-guide { box-sizing: border-box; width: 100%; max-width: 900px; }
 :is(#jobs-list, #rules-list, #pins-list) > .sb-ghost-card { width: auto; max-width: 560px; align-self: flex-start; }

@@ -93,7 +93,7 @@
         x.setAttribute('aria-label', 'Close');
         head.append(title, x);
         text.innerHTML = renderMarkdown(s.text);  // makes everything that isn't Markdown plain text, as in the chat
-        const here = document.querySelector(`.message[data-id="${Number(s.message)}"]`);
+        const here = messageRow(Number(s.message));
         if (here) foot.append(button('Make it a job', () => { close(); showConvertToJobModal(s.message); }));
         foot.append(button('Send to…', () => { close(); CardSend.open('Session result', s.goal || s.name, s.text); }));
         if (s.message == null) foot.append(el('span', 'session-hint', `#${s.channel} was deleted. The result stays here.`));

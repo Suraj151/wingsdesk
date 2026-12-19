@@ -95,7 +95,7 @@
             return;
         }
         if (hit.job_id == null) {
-            if (!document.querySelector('.message[data-id="' + Number(hit.id) + '"]')) {
+            if (!messageRow(Number(hit.id))) {
                 status.textContent = 'Message outside loaded history. Increase the history limit and reload to jump.';
                 return;
             }

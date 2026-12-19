@@ -4,6 +4,7 @@
  */
 (function () {
     'use strict';
+    const all = s => window.everywhere ? everywhere(s) : document.querySelectorAll(s);  // this file is loaded before chat.js
 
     const OWN = '/api/profile/avatar', SIDE = 128;
     // White on each of these is 4.5:1 or better.
@@ -37,7 +38,7 @@
         const status = selected();
         if (status === announced && !force) return;
         announced = status;
-        document.querySelectorAll('.person-avatar[data-picture="' + OWN + '"]').forEach(decorate);
+        all('.person-avatar[data-picture="' + OWN + '"]').forEach(decorate);
         if (typeof ws !== 'undefined' && ws?.readyState === WebSocket.OPEN)
             ws.send(JSON.stringify({type: 'member_presence', status}));
     }
@@ -86,13 +87,13 @@
         for (const address of changed) {
             if (!labels.has(presence[address.slice(prefix.length)])) states.delete(address);
         }
-        if (changed.size) for (const box of document.querySelectorAll('.person-avatar')) {
+        if (changed.size) for (const box of all('.person-avatar')) {
             if (changed.has(box.dataset.picture)) decorate(box);
         }
     }
     function disconnected() {
         states.clear();
-        document.querySelectorAll('.person-avatar').forEach(decorate);
+        all('.person-avatar').forEach(decorate);
     }
 
     function fill(box) {
@@ -131,7 +132,7 @@
             } catch (_) { now.rev = null; }
         }
         if (pictures.get(address) !== now) { if (now.src) URL.revokeObjectURL(now.src); return; }
-        for (const box of document.querySelectorAll('.person-avatar')) if (box.dataset.picture === address) fill(box);
+        for (const box of all('.person-avatar')) if (box.dataset.picture === address) fill(box);
         if (old?.src) URL.revokeObjectURL(old.src);
         showOwn();
     }
