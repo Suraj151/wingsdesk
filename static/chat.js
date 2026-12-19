@@ -702,6 +702,7 @@ function handleServerEvent(event) {
             }
         }
     } else if (event.type === 'message') {
+        window.Reviews?.message(event.data);
         if (document.getElementById(`message-${event.data.id}`)) return;
         // Play notification sound for new messages from others (not joins, not when focused)
         if (soundEnabled && !document.hasFocus() && event.data.type !== 'join' && event.data.type !== 'leave' && event.data.type !== 'summary' && event.data.sender && event.data.sender.toLowerCase() !== username.toLowerCase()) {
@@ -786,6 +787,8 @@ function handleServerEvent(event) {
             todos[d.id] = d.status;
         }
         updateTodoState(d.id, d.status);
+    } else if (event.type === 'reviews_changed') {
+        window.Reviews?.refresh();
     } else if (event.type === 'status') {
         updateStatus(event.data);
     } else if (event.type === 'channel_live') {
@@ -939,6 +942,7 @@ function connectWebSocket() {
     ws.onopen = () => {
         console.log('WebSocket connected');
         window.People?.reconnect();
+        window.Reviews?.refresh();
         if (reconnectTimer) {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;

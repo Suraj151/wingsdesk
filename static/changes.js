@@ -210,6 +210,33 @@
         }
     }
 
+    /** A diff as rows with both line numbers, some at a time. `each(row, number)` sees every row, counted from 1. */
+    function diffLines(text, each) {
+        const lines = text.split('\n');
+        if (lines.length && lines[lines.length - 1] === '') lines.pop();
+        let i = 0, oldNo = 0, newNo = 0, started = false;
+        const diff = { left: lines.length, first: 0, next(count) {
+            const frag = document.createDocumentFragment();
+            for (const end = Math.min(lines.length, i + count); i < end; i++) {
+                const line = lines[i];
+                const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+                let cls = 'ctx', a = '', b = '';
+                if (m) { oldNo = +m[1]; newNo = +m[2]; cls = 'hunk'; started = true; diff.first ||= newNo; }
+                else if (!started || line[0] === '\\') cls = 'meta';  // before the first lines, a removed "-- x" can't be meant
+                else if (line[0] === '+') { cls = 'add'; b = newNo++; }
+                else if (line[0] === '-') { cls = 'del'; a = oldNo++; }
+                else { a = oldNo++; b = newNo++; }
+                const row = el('div', 'changes-line ' + cls);
+                row.append(el('span', 'ln', String(a)), el('span', 'ln', String(b)), el('span', 'tx', line));
+                frag.append(row);
+                each?.(row, i + 1);
+            }
+            diff.left = lines.length - i;
+            return frag;
+        } };
+        return diff;
+    }
+
     function renderDiff() {
         const box = skeleton().querySelector('.changes-diffbox');
         box.replaceChildren();
@@ -234,32 +261,16 @@
         if (f.error) { wrap.append(el('p', 'changes-error', f.error)); return; }
         if (f.diff == null) { wrap.append(el('p', 'changes-muted', 'Loading diff…')); return; }
         if (f.binary) { wrap.append(el('p', 'changes-muted', 'Binary file: no text diff.')); return; }
-        const lines = f.diff.split('\n');
-        if (lines.length && lines[lines.length - 1] === '') lines.pop();
+        const diff = diffLines(f.diff);
         const pre = el('div', 'changes-lines');
         const more = el('button', 'changes-more');
         more.type = 'button';
         wrap.append(pre, more);
-        let i = 0, oldNo = 0, newNo = 0;
         const addLines = () => {
-            const frag = document.createDocumentFragment();
-            const end = Math.min(lines.length, i + LINE_CHUNK);
-            for (; i < end; i++) {
-                const line = lines[i];
-                const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-                let cls = 'ctx', a = '', b = '';
-                if (m) { oldNo = +m[1]; newNo = +m[2]; cls = 'hunk'; if (!f.firstLine) f.firstLine = newNo; }
-                else if (/^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|\\)/.test(line)) cls = 'meta';
-                else if (line[0] === '+') { cls = 'add'; b = newNo++; }
-                else if (line[0] === '-') { cls = 'del'; a = oldNo++; }
-                else { a = oldNo++; b = newNo++; }
-                const row = el('div', 'changes-line ' + cls);
-                row.append(el('span', 'ln', String(a)), el('span', 'ln', String(b)), el('span', 'tx', line));
-                frag.append(row);
-            }
-            pre.append(frag);
-            more.hidden = i >= lines.length;
-            more.textContent = 'Show ' + Math.min(LINE_CHUNK, lines.length - i) + ' more lines';
+            pre.append(diff.next(LINE_CHUNK));
+            if (!f.firstLine) f.firstLine = diff.first;
+            more.hidden = !diff.left;
+            more.textContent = 'Show ' + Math.min(LINE_CHUNK, diff.left) + ' more lines';
         };
         more.onclick = addLines;
         addLines();
@@ -345,5 +356,5 @@
         if (p.contains(at) || at?.id === 'changes-toggle') { e.preventDefault(); toggle(false); }
     });
 
-    window.Changes = { toggle, show, _state: state };
+    window.Changes = { toggle, show, diffLines, _state: state };
 })();

@@ -430,6 +430,47 @@
    "status_code": null
   },
   {
+   "path": "/api/reviews",
+   "kind": "APIRoute",
+   "name": "review_cards",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "channel": "query <class 'str'> Query(general)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/reviews/{key}",
+   "kind": "APIRoute",
+   "name": "review_detail",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/reviews/{key}/file",
+   "kind": "APIRoute",
+   "name": "review_file",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "path": "query <class 'str'> Query(PydanticUndefined)",
+    "full": "query <class 'bool'> Query(False)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/roles",
    "kind": "APIRoute",
    "name": "get_roles",

@@ -1,5 +1,9 @@
 """Read-only working-folder snapshots for the local desktop."""
+import base64
+import hashlib
 import os
+import re
+import stat
 from pathlib import Path
 import subprocess
 import threading
@@ -67,7 +71,7 @@ def _git_summary(root):
     return result
 
 
-def _snapshot(root, agent, shared, path, scope):
+def _snapshot(root, agent, shared, path, scope, *, full=False):
     inside, _ = _git(root, "rev-parse", "--is-inside-work-tree", allowed=(0, 128))
     if inside.strip() != b"true":
         raise ChangesError(409, "No Git working tree")
@@ -80,7 +84,7 @@ def _snapshot(root, agent, shared, path, scope):
         opts.append("--cached")
     revisions = [] if scope == "unstaged" else [revision]
     if path is not None:
-        return _preview(root, agent, path, opts, revisions)
+        return _preview(root, agent, path, opts, revisions, full=full)
     branch, _ = _git(root, "symbolic-ref", "--short", "-q", "HEAD", allowed=(0, 1))
     raw, truncated = _git(root, "diff", *opts, "--raw", "--numstat", "-z", *revisions, "--", ".")
     others, clipped = (b"", False) if scope == "staged" else _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")
@@ -125,7 +129,84 @@ def _snapshot(root, agent, shared, path, scope):
                 branch=branch.decode(errors="replace").rstrip() or None)
 
 
-def _preview(root, agent, path, opts, revisions):
+_HEADER = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(?: (.*))?$")
+
+
+def _review(diff):
+    """Index contiguous edits by 1-based patch row and source lines on each side."""
+    edits = []
+    section = None
+    active = None
+    for row, line in enumerate(diff.split("\n"), 1):
+        header = _HEADER.match(line)
+        if header:
+            old, new = map(int, header.group(1, 2))
+            section = (header[3] or "")[:160]
+            active = None
+        elif section is None or line.startswith("\\"):
+            continue
+        elif line.startswith(" "):
+            old += 1
+            new += 1
+            active = None
+        elif line.startswith(("+", "-")):
+            if active is None:
+                if len(edits) >= 1000:
+                    return edits, True
+                active = dict(row=row, section=section, old=None, new=None, added=0, removed=0)
+                edits.append(active)
+            if line.startswith("+"):
+                active["new"] = active["new"] or new
+                active["added"] += 1
+                new += 1
+            else:
+                active["old"] = active["old"] or old
+                active["removed"] += 1
+                old += 1
+    return edits, False
+
+
+FULL_LIMIT = 2 * 1024 * 1024
+IMAGE_LIMIT = 2 * 1024 * 1024
+
+
+def _image_url(data):
+    # Only passive raster formats. Never serve markup from the working folder.
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        kind = "png"
+    elif data.startswith(b"\xff\xd8\xff"):
+        kind = "jpeg"
+    elif data.startswith((b"GIF87a", b"GIF89a")):
+        kind = "gif"
+    elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        kind = "webp"
+    else:
+        return None
+    return f"data:image/{kind};base64," + base64.b64encode(data).decode("ascii")
+
+
+def _images(root, path, revision):
+    images = {"old": None, "new": None}
+    entry, _ = _git(root, "ls-tree", "-z", revision, "--", path)
+    info, _, name = entry.partition(b"\t")
+    if name == path.encode() + b"\0" and info.startswith(b"100"):
+        data, clipped = _git(root, "cat-file", "blob", info.split()[2].decode(), limit=IMAGE_LIMIT)
+        if not clipped:
+            images["old"] = _image_url(data)
+    file = root / path
+    if file.is_file() and not file.is_symlink() and file.parent.resolve() == file.parent:
+        def opener(name, flags):
+            return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        with open(file, "rb", opener=opener) as stream:
+            info = os.fstat(stream.fileno())
+            if stat.S_ISREG(info.st_mode) and info.st_size <= IMAGE_LIMIT:
+                data = stream.read(IMAGE_LIMIT + 1)
+                if len(data) <= IMAGE_LIMIT:
+                    images["new"] = _image_url(data)
+    return images
+
+
+def _preview(root, agent, path, opts, revisions, *, full=False):
     # Literal Git pathspecs still match entire directories. Reject directories,
     # non-canonical paths and symlinked parents before asking Git for a patch.
     file = root / path
@@ -144,8 +225,10 @@ def _preview(root, agent, path, opts, revisions):
                 entry, _ = _git(root, "ls-tree", "-z", *revisions, "--", path)
         if not entry or entry.startswith(b"040000 ") or entry.partition(b"\t")[2] != path.encode() + b"\0":
             raise ChangesError(404, "Changed file not found")
+    opts = [*opts, "--full-index"]
     patch, clipped = _git(root, "diff", *opts, *revisions, "--", path, limit=DIFF_LIMIT)
-    if not patch:
+    tracked = bool(patch)
+    if not tracked:
         if "--cached" in opts:
             raise ChangesError(404, "Changed file not found")
         # An empty tracked diff can also mean an ignored or unchanged file.
@@ -155,8 +238,36 @@ def _preview(root, agent, path, opts, revisions):
         patch, clipped = _git(root, "diff", "--no-index", *opts, "--", os.devnull, path,
                               allowed=(0, 1), limit=DIFF_LIMIT)
     binary = b"\nBinary files " in patch
-    return dict(agent=agent, path=path, binary=binary, truncated=clipped,
-                diff="" if binary else patch.decode("utf-8", errors="replace"))
+    diff = "" if binary else patch.decode("utf-8", errors="replace")
+    edits, limited = _review(diff)
+    # A partial or binary preview cannot establish that a report is current.
+    version = hashlib.sha256(patch).hexdigest() if not clipped else None
+    fingerprint = version if edits else None
+    extra = {}
+    if full:
+        extra["full"] = False
+        if binary and revisions:
+            extra["images"] = _images(root, path, revisions[0])
+        elif not binary:
+            # Keep the compact fingerprint for report matching. Git's full
+            # index header identifies both blobs across the two reads.
+            expanded, cut = patch, clipped
+            if tracked:
+                expanded, cut = _git(root, "diff", *opts, f"--unified={FULL_LIMIT}",
+                                     *revisions, "--", path, limit=FULL_LIMIT)
+            elif clipped:
+                expanded, cut = _git(root, "diff", "--no-index", *opts, "--", os.devnull,
+                                     path, allowed=(0, 1), limit=FULL_LIMIT)
+            if not cut:
+                if expanded.partition(b"\n@@ ")[0] != patch.partition(b"\n@@ ")[0]:
+                    raise ChangesError(409, "File changed during review. Refresh and retry.")
+            if not cut and expanded.count(b"\n") <= 30000 and b"\n@@ " in expanded:
+                diff = expanded.decode("utf-8", errors="replace")
+                edits, limited = _review(diff)
+                clipped = False
+                extra["full"] = True
+    return dict(agent=agent, path=path, binary=binary, truncated=clipped, **extra,
+                diff=diff, edits=edits, _version=version, edits_truncated=limited or clipped, fingerprint=fingerprint)
 
 
 CHOSEN = "."  # in place of an agent's name: the folder the owner chose for the Changes panel
@@ -200,7 +311,9 @@ def collect(config, instances, agent, path=None, *, status=False, scope="all"):
             raise ChangesError(409, "Working folder unavailable")
         if status:
             return _git_summary(root)
-        return _snapshot(root, agent, list(roots.values()).count(root) > 1, path, scope)
+        result = _snapshot(root, agent, list(roots.values()).count(root) > 1, path, scope)
+        result.pop("_version", None)
+        return result
     except (OSError, RuntimeError) as exc:
         raise ChangesError(503, "Git unavailable") from exc
     finally:

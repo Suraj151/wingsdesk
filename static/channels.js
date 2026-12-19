@@ -316,6 +316,7 @@ function switchChannel(name) {
     if (typeof isListening !== 'undefined' && isListening) stopVoice();
     if (name === window.activeChannel) return;
     window.Activity?.render();
+    window.Reviews?.channel();
     // Save top-visible message ID for current channel
     // (only while reading history: someone at the bottom comes back to the newest message)
     const topId = autoScroll ? null : _getTopVisibleMsgId();

@@ -126,6 +126,14 @@ If you already stopped the server and reopened the app after updating, skip thes
   and commit draft** for counts, the last known tracking status and an editable
   draft based on staged file names. Copy the draft to your Git tool. No automatic
   fetch, staging or commit occurs. Counts are scoped to the selected folder.
+- For a **Change review**, ask an agent in the chat, for example
+  `@claude show the changes`. A card with **Open review** appears above the
+  message box, and **Changes** lists the last reviews of the channel. The lines
+  come from Git on this computer. The explanations and test results are what the
+  agent reports. *Out of date* means that the code changed afterwards. Reviews
+  stay on this computer, so they work only in channels you haven't shared. A
+  question you ask from a review is a normal message in that channel, with up
+  to 12 of the changed lines.
 - Click a linked file and line to review the location before opening VS Code.
   The CLI must be installed and the file must be inside the registered project.
   Click a linked commit hash to inspect its local summary.

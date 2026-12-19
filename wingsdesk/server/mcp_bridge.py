@@ -86,6 +86,7 @@ _MCP_INSTRUCTIONS = (
     "rules as authoritative. When you see a repeated correction, a cross-agent convention or a lasting "
     "preference, propose it with chat_rules(action='propose'): short, imperative, at most 160 characters, "
     "nothing trivial or session-specific.\n\n"
+    "When a human asks to see or explain changes, call chat_show_changes and then say in chat that the review is open.\n\n"
     "Channels: every message belongs to one (default 'general'). Pass channel to chat_send and chat_read; "
     "leave it empty to read all channels.\n\n"
     "Summaries are per-channel catch-up notes. Read one at session start with chat_summary(action='read'). "
@@ -1120,7 +1121,49 @@ def chat_summary(
     return f"Unknown action: {action}. Valid actions: read, write."
 
 
+async def chat_show_changes(title: str, problem: str, fix: str, steps: list[dict],
+                      tests: list[str] = [], questions: list[str] = [],
+                      channel: str = "", chosen: bool = False,
+                      include_reviews: list[str] = [], ctx: Context | None = None) -> str:
+    """Create an owner-only local Change review when asked to show changes.
+    Use your working folder or chosen=true for the desktop's selected folder.
+    Each step has title, path (folder-relative), side ("new" or "old" for deletions),
+    start and end (inclusive 1-based source lines), and note. Write for someone who
+    did not see the work, in plain words: a short title naming the result, the fix in
+    one sentence, and per separate change one step whose note says what happened
+    before, what happens now and why it matters. For example, "Deleted files used to
+    open blank. You can now read the removed lines." Leave out paths, line numbers
+    and agent names, the window shows them. Keep test details in tests.
+    Describe only work you can account for. Give tests with actual results and any open questions.
+    Optionally include_reviews with up to five local review IDs to combine attributed
+    steps for the same channel, folder and snapshot. Tests remain your own.
+    Never include secrets. No code is sent to the channel or returned to you.
+    """
+    from wingsdesk.server import reviews, changes, state
+    inst = _authenticated_instance(ctx)
+    if not inst or member_agent(inst) or _work_context.get(_key(inst)):
+        return "Error: authenticated local agent required."
+    agent = inst["name"]
+    with _last_read_lock:
+        channel = channel or _last_read_channel.get(agent) or "general"
+    if shared_destination(channel):
+        return "Error: reviews are local only."
+    try:
+        key = await asyncio.to_thread(reviews.create, config, registry.get_all(), agent, channel,
+                                      title, problem, fix, steps, tests, questions, chosen, include_reviews)
+    except changes.ChangesError as exc:
+        return f"Error: {exc}"
+    except (OSError, RuntimeError, reviews.sqlite3.Error):
+        return "Error: review unavailable."
+    loop = state._event_loop
+    if loop and loop.is_running():
+        from wingsdesk.server.broadcast import _broadcast
+        asyncio.run_coroutine_threadsafe(_broadcast('{"type":"reviews_changed"}'), loop)
+    return f"Local review saved ({key})."
+
+
 _ALL_TOOLS = [
+    chat_show_changes,
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
 ]

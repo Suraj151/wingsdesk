@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="/static/recipients.css?v=2">
     <script src="/static/desktop.js?v=5"></script>
     <link rel="stylesheet" href="/static/changes.css?v=5">
+    <link rel="stylesheet" href="/static/reviews.css?v=1">
     <link rel="stylesheet" href="/static/shared.css?v=6">
     <link rel="stylesheet" href="/static/search.css?v=5">
 </head>
@@ -285,6 +286,7 @@
                     <button type="button" class="changes-refresh" onclick="Changes.show()" title="Refresh">↻</button>
                     <button type="button" class="changes-x" onclick="Changes.toggle(false)" aria-label="Close changes">×</button>
                 </div>
+                <div id="review-list"></div>
                 <div id="changes-body"></div>
             </aside>
             <aside id="rules-panel" class="hidden">
@@ -318,6 +320,7 @@
             </div>
             <div id="voice-status" role="status" style="font-size:13px;padding:5px 12px" hidden></div>
             <div id="connection-notice" role="status" hidden>Connection lost. Trying to reconnect. Your text is kept.</div>
+            <div id="review-card" role="region" aria-label="Change review" hidden></div>
             <div id="agent-requests" role="region" aria-label="Requests to use your agents" hidden></div>
             <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
             <div id="composer-tools">
@@ -451,18 +454,20 @@
     <script src="/static/attachments.js?v=9"></script>
     <script src="/static/channel-data.js?v=1"></script>
     <script src="/static/jobs.js?v=232"></script>
-    <script src="/static/channels.js?v=235"></script>
+    <script src="/static/channels.js?v=236"></script>
     <script src="/static/rules-panel.js?v=228"></script>
     <script src="/static/activity.js?v=3"></script>
     <script src="/static/help.js?v=4"></script>
     <script src="/static/agent-commands.js?v=2"></script>
     <script src="/static/voice.js?v=2"></script>
-    <script src="/static/changes.js?v=6"></script>
+    <script src="/static/changes.js?v=7"></script>
+    <script src="/static/code-colors.js?v=1"></script>
+    <script src="/static/reviews.js?v=1"></script>
     <script src="/static/people.js?v=2"></script>
     <script src="/static/shared.js?v=6"></script>
     <script src="/static/channel-work.js?v=1"></script>
     <script src="/static/recipients.js?v=2"></script>
-    <script src="/static/chat.js?v=305"></script>
+    <script src="/static/chat.js?v=306"></script>
     <script src="/static/editor-links.js?v=1"></script>
     <script src="/static/search.js?v=6"></script>
     <script src="/static/settings-dialog.js?v=6"></script>

@@ -1,0 +1,153 @@
+"""The Change review window, with /api/reviews answered by a fixture. change_review.py [--shots FOLDER]"""
+import base64
+import json
+from pathlib import Path
+import sys
+import time
+
+from live_harness import LiveRoom
+
+SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
+DIFF = """diff --git a/app/window.py b/app/window.py
+index 1..2 100644
+--- a/app/window.py
++++ b/app/window.py
+@@ -10,6 +10,7 @@ def close(self):
+     self.timer.stop()
+     for view in self.views:
+-        view.profile.delete()
+-        view.page.delete()
++        page = view.page  # the page goes first <img src=x onerror=window.__xss=1>
++        page.destroyed.connect(view.profile.delete)
++        page.delete()
+     self.views.clear()
+--- not a header
+@@ -40,3 +41,4 @@ def open(self):
+     self.show()
++    self.raise_()
+     return self
+"""
+STEPS = [
+    dict(title="Free the page before its profile", path="app/window.py", side="new", start=12, end=14, agent="claude", state="matched", rows=[8],
+         note="The profile was deleted while its page still used it. Now the page goes first, and the profile follows when the page is gone."),
+    dict(title="Test that closes the window", path="tests/test_window.py", side="new", start=1, end=4, agent="codex", state="matched", rows=[6],
+         note="Opens and closes the window three times."),
+    dict(title="Old note", path="app/window.py", side="new", start=99, end=99, agent="codex", state="unmatched", rows=[], note="Was here once."),
+]
+REVIEW = dict(id="r1", title="Closing a terminal window no longer crashes", agent="claude", created=time.time() - 120, channel="general",
+              problem="Closing the window sometimes crashed the app.", fix="The window now closes its parts in the right order.",
+              tests=["Window test: 3 of 3 runs passed", "Full suite: not run yet"], questions=["Should Escape close this window?"], steps=STEPS,
+              files=[dict(path="app/window.py", status="modified", additions=4, deletions=2, binary=False, outdated=False, truncated=False,
+                          edits=[dict(row=8, old=12, new=12, added=3, removed=2, section="close", explained=True),
+                                 dict(row=17, old=41, new=42, added=1, removed=0, section="open", explained=False)]),
+                     dict(path="tests/test_window.py", status="added", additions=2, deletions=0, binary=False, outdated=False, truncated=False,
+                          edits=[dict(row=6, old=None, new=1, added=2, removed=0, section="", explained=True)]),
+                     dict(path="logo.png", status="modified", additions=None, deletions=None, binary=True, outdated=False, truncated=False, edits=[]),
+                     dict(path="huge.txt", status="modified", additions=9999, deletions=0, binary=False, outdated=False, truncated=True, edits=[]),
+                     dict(path="app/old.py", status="deleted", additions=0, deletions=1, binary=False, outdated=False, truncated=False,
+                          edits=[dict(row=6, old=1, new=None, added=0, removed=1, section="", explained=False)]),
+                     dict(path="app/both.py", status="conflicted", additions=3, deletions=0, binary=False, outdated=False, truncated=False, edits=[])],
+              outdated=True, truncated=False, folder="demo", head="abc1234")
+TEST_DIFF = "diff --git a/tests/test_window.py b/tests/test_window.py\nnew file\n--- /dev/null\n+++ b/tests/test_window.py\n@@ -0,0 +1,2 @@\n+def test_close():\n+    open_window().close()\n"
+MOCK = """(() => { const R = %s, D = %s, real = window.fetch; window.__headers = [];
+  window.fetch = (url, o) => { const u = new URL(String(url), location.origin);
+    if (!u.pathname.startsWith('/api/reviews')) return real(url, o);
+    window.__headers.push(!!o?.headers?.['X-Session-Token']);
+    const json = b => Promise.resolve(new Response(JSON.stringify(b), {headers: {'Content-Type': 'application/json'}}));
+    if (u.pathname.endsWith('/file')) { const p = u.searchParams.get('path'), f = R.files.find(f => f.path === p);
+      return json({diff: D[p] || '', edits: f.edits, binary: f.binary, truncated: false, outdated: false}); }
+    if (u.pathname === '/api/reviews') return json({reviews: u.searchParams.get('channel') === 'general' ? [R, {...R, id: 'r2', title: 'Older change'}] : []});
+    return json(R); }; })();""" % (json.dumps(REVIEW), json.dumps({"app/window.py": DIFF, "tests/test_window.py": TEST_DIFF}))
+
+
+def main():
+    with LiveRoom() as room:
+        room.call("Page.addScriptToEvaluateOnNewDocument", source=MOCK)
+        room.open_page()
+        room.register("claude")
+        room.register("codex")
+        js = room.js
+        js("localStorage.setItem('help_seen','1'); window.closeHelp?.()")
+
+        def check(what, ok, seen=""):
+            assert ok, (what, seen)
+            print("ok:", what, flush=True)
+
+        def shot(name):
+            if SHOTS:
+                time.sleep(.4)
+                (SHOTS / f"review-{name}.png").write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
+
+        text = lambda selector: js(f"document.querySelector({selector!r})?.innerText || ''")
+        room.wait("!document.querySelector('#review-card').hidden", "the card")
+        check("the card names the newest review and who explained it", "Closing a terminal window" in text("#review-card") and "@claude" in text("#review-card"), text("#review-card"))
+        shot("card")
+        js("window.__errors = []; addEventListener('error', e => __errors.push(e.message)); addEventListener('unhandledrejection', e => __errors.push(String(e.reason?.stack || e.reason)))")
+        js("document.querySelector('#review-card .review-main').click()")
+        time.sleep(.7)
+        check("no page errors", js("__errors.length") == 0, js("__errors.join()"))
+        room.wait("document.querySelectorAll('.review-lines .changes-line').length === 18", "the file")
+        check("one sentence on top, details closed", "right order" in text(".review-head") and js("document.querySelector('#review-details').hidden"))
+        js("document.querySelector('.review-head .review-plain').click()")
+        check("details: problem, tests, questions, and what no longer fits", all(w in text("#review-details") for w in ("sometimes crashed", "reported by @claude", "3 of 3", "Escape", "Was here once")), text("#review-details"))
+        shot("details")
+        js("document.querySelector('.review-head .review-plain').click()")
+        check("an outdated review says so", "Out of date" in text(".review-head"))
+        side = text(".review-side")
+        check("left: the explained steps, then all files", side.index("What was changed") < side.index("Free the page") < side.index("Conflicting files (1)") < side.index("Changed files (3)") < side.index("New files (1)") < side.index("Deleted files (1)") and "1 not explained" in side and "not checked" in side and "Old note" not in side, side)
+        visible = "[...document.querySelectorAll('.review-note')].filter(n => !n.hidden).map(n => n.innerText).join('|')"
+        room.wait("[...document.querySelectorAll('.review-note')].some(n => !n.hidden)", "the first step, explained")
+        check("the first step is open at its lines", "the profile follows" in js(visible) and js("document.querySelector('.review-place.active').nextElementSibling.dataset.row") == "8", js(visible))
+        check("colours by file type", js("document.querySelector('[data-row=\"10\"] .cc').textContent").startswith("# the page goes first"))
+        check("a removed line that looks like a header is a line", js("document.querySelector('[data-row=\"14\"]').className").endswith("del"))
+        check("nothing from the code or an agent runs", js("window.__xss === undefined && !document.querySelector('.review-dialog img')"))
+        check("requests carry the session token", js("__headers.every(Boolean)"))
+        shot("window")
+        js("document.documentElement.dataset.theme = 'light'")
+        shot("light")
+        js("document.documentElement.dataset.theme = 'default'")
+        js("document.querySelector('.review-place.active .review-label').click()")
+        check("a second click closes the explanation", js(visible) == "")
+        js("document.querySelector('[aria-label=\"Next change\"]').click()")
+        check("the next change is not explained", "Change 2 of 2" in text(".review-file") and "What’s this?" in text(".review-place.active"), text(".review-file"))
+        js("document.querySelector('.review-place.active .review-label').click()")
+        js("document.querySelector('.review-place.active form').requestSubmit()")
+        room.wait("[...document.querySelectorAll('#messages .message')].some(m => m.innerText.includes('What is this change, and why?'))", "the question in the channel")
+        number = js("[...document.querySelectorAll('#messages .message')].find(m => m.innerText.includes('What is this change, and why?')).dataset.id")
+        js(f"Reviews.message({{id: 9999, sender: 'claude', text: 'It brings the window to the front.', reply_to: {number}}})")
+        check("the answer shows at the line", "to the front" in text(".review-thread"), text(".review-thread"))
+        shot("asked")
+        js("document.querySelector('[aria-label=\"Next change\"]').click()")
+        room.wait("document.querySelector('.review-file strong').textContent === 'tests/test_window.py' && !!document.querySelector('.review-place.active')", "on to the next file")
+        js("document.querySelectorAll('.review-dialog .review-item')[1].click()")
+        room.wait(visible + ".includes('three times')", "a step from the left")
+        js("[...document.querySelectorAll('.review-dialog .review-item')].find(b => b.innerText.includes('logo.png')).click()")
+        room.wait("document.querySelector('.review-file-view').innerText.includes('not a text file')", "a picture")
+        js("document.querySelector('[aria-label=\"Next change\"]').click()")
+        room.wait("document.querySelector('.review-file strong').textContent !== 'logo.png'", "on from a file without lines")
+        check("a long line closes a text, and a comment needs no space", js(
+            "(() => { const q = String.fromCharCode(34).repeat(3), r = Code.reader('a.py'); r(q); r('a'.repeat(2001) + q);"
+            " return r('return 1')[0][0] === 'ck' && r('x=1# c').some(([c]) => c === 'cc'); })()"))
+        room.call("Emulation.setDeviceMetricsOverride", width=375, height=740, deviceScaleFactor=1, mobile=False)
+        js("document.querySelector('.review-dialog .review-item').click()")
+        time.sleep(.5)
+        check("fits a phone", js("document.querySelector('.review-dialog').scrollWidth <= 375 && document.documentElement.scrollWidth <= 375"))
+        shot("phone")
+        room.call("Emulation.clearDeviceMetricsOverride")
+        js("document.querySelector('.review-head .review-x').click()")
+        room.wait("!document.querySelector('.review-dialog')", "closed")
+        js("document.querySelector('#review-card .review-x').click()")
+        check("a hidden card stays hidden", js("document.querySelector('#review-card').hidden"))
+        js("Reviews.refresh()")
+        time.sleep(.3)
+        check("also after a refresh", js("document.querySelector('#review-card').hidden"))
+        js("Changes.toggle(true)")
+        check("but stays in the list in Changes", js("document.querySelectorAll('#review-list .review-item').length") == 2, text("#review-list"))
+        shot("list")
+        js("document.querySelector('#review-list .review-item').click()")
+        room.wait("!!document.querySelector('.review-dialog')", "opened from the list")
+        print("Change review passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

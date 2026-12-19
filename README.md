@@ -39,6 +39,10 @@ Click **Changes** to see every edited file, line by line. WingsDesk never commit
 
 ![The Changes panel showing an edited file](docs/images/changes.png)
 
+Want it explained? Write `@claude show the changes`, then click **Open review** above the message box. Pick a change on the left to see the whole file at that place: red is before, green is now. **What changed?** opens the agent's explanation. **What's this?** asks about a change nobody explained yet.
+
+![A change review with the files on the left and an explained change on the right](docs/images/change-review.png)
+
 ### Turn chat into jobs
 Keep bigger tasks in **Jobs**, each with its own conversation. Move them from To Do to Active to Closed.
 
