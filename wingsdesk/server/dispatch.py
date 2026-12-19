@@ -79,6 +79,8 @@ async def _handle_new_message(msg: dict):
 
     policy = state.sharing.policy if state.sharing and channel in state.sharing.rooms else None
     owner = state.sharing.owner if policy else None
+    if policy and msg.get("origin") == "agent" and not state.sharing.selection.includes(state.sharing.rooms[channel], sender):
+        return
     guest = policy.context(channel, sender) if policy else None
     if guest:
         # A guest's agent may pass work only to another approved agent. Keep
@@ -263,6 +265,8 @@ async def _handle_new_message(msg: dict):
         else:
             targets.append(t)
     targets = list(dict.fromkeys(targets))  # dedupe, preserve order
+    if policy:
+        targets = [n for n in targets if state.sharing.selection.includes(state.sharing.rooms.get(channel), n)]
 
     if state.router.is_paused(channel):
         # Only emit the loop guard notice once per pause

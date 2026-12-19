@@ -44,6 +44,8 @@ async def api_send(request: Request):
     if not isinstance(channel, str) or reserved_channel(channel):
         return JSONResponse({"error": "invalid channel"}, status_code=400)
     room = state.sharing.rooms.get(channel) if state.sharing else None
+    if room and not state.sharing.selection.includes(room, sender):
+        return JSONResponse({"error": "This agent is not in the shared channel."}, status_code=403)
     sharing = dict(origin="agent", shared_channel_id=room, member_id="owner") if room else None
     msg = store.add(sender, text, channel=channel, sharing=sharing)
     return JSONResponse(msg)

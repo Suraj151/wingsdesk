@@ -470,6 +470,22 @@ def _report_rule_sync(server_port: int, agent_name: str, epoch: int, token: str 
         pass
 
 
+def _selected_entry(queue_file, entry):
+    """A removal invalidates already queued work, including after re-adding."""
+    if not isinstance(entry, dict) or "selection_version" not in entry:
+        return True
+    import sqlite3
+    from contextlib import closing
+    path = queue_file.parent / "channel-sharing.sqlite3"
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return bool(db.execute("""SELECT 1 FROM channel_agents a JOIN rooms r ON a.room=r.id
+                WHERE a.version=? AND r.channel=?""",
+                (entry["selection_version"], entry.get("channel"))).fetchone())
+    except sqlite3.Error:
+        return False
+
+
 def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = False, trigger_flag=None,
                    server_port: int = 8300, agent_name: str = "", get_token_fn=None,
                    refresh_interval: int = 1, stop_event=None):
@@ -485,8 +501,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                     lines = f.readlines()
                 queue_file.write_text("", "utf-8")
 
-                has_trigger = False
-                channel = "general"
+                entries = []
                 for line in lines:
                     line = line.strip()
                     if not line:
@@ -495,33 +510,28 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                         data = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    has_trigger = True
-                    if isinstance(data, dict) and "channel" in data:
-                        channel = data["channel"]
+                    if not _selected_entry(queue_file, data):
+                        continue
+                    entries.append(data)
 
-                if has_trigger:
+                while entries:
                     # Signal activity BEFORE injecting — covers the thinking phase
                     if trigger_flag is not None:
                         trigger_flag[0] = True
                     time.sleep(0.5)
 
                     # Check if this is a job/activity-scoped trigger
+                    channel = "general"
                     job_id = None
                     custom_prompt = ""
-                    for line in lines:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            data = json.loads(line)
-                            if isinstance(data, dict) and "job_id" in data:
+                    for data in entries:
+                        if isinstance(data, dict):
+                            channel = data.get("channel", channel)
+                            if "job_id" in data:
                                 job_id = data["job_id"]
-                            if isinstance(data, dict):
-                                raw_prompt = data.get("prompt", "")
-                                if isinstance(raw_prompt, str) and raw_prompt.strip():
-                                    custom_prompt = raw_prompt.strip()
-                        except json.JSONDecodeError:
-                            pass
+                            raw_prompt = data.get("prompt", "")
+                            if isinstance(raw_prompt, str) and raw_prompt.strip():
+                                custom_prompt = raw_prompt.strip()
 
                     if custom_prompt:
                         prompt = custom_prompt
@@ -568,11 +578,17 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                     # which can break injection of long session prompts
                     if stop_event is not None and stop_event.is_set():
                         return
+                    # Rebuild the prompt if a channel was revoked during delivery.
+                    remaining = [item for item in entries if _selected_entry(queue_file, item)]
+                    if len(remaining) != len(entries):
+                        entries = remaining
+                        continue
                     if inject_fn(prompt.replace("\n", " ")):
                         first_mention = False
                         if pending_epoch is not None:
                             last_rules_epoch = pending_epoch
                             _report_rule_sync(server_port, current_name, pending_epoch, _token)
+                    break
         except Exception:
             pass
 

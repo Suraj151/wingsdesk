@@ -73,7 +73,7 @@
 
     function running() {
         if (window.Shared?.is(activeChannel)) return (hostsAgents() || []).filter(a => a.state === 'allowed').map(a => a.name);
-        return Object.keys(agentConfig).filter(name => agentConfig[name].state !== 'pending');
+        return window.Shared ? Shared.agentsIn(activeChannel) : Object.keys(agentConfig).filter(name => agentConfig[name].state !== 'pending');
     }
     function label(name) {
         if (window.Shared?.host() && (hostsAgents() || Object.keys(agentConfig).map(n => ({ name: n }))).some(a => a.name.toLowerCase() === name.toLowerCase())) return Shared.agentName(name);

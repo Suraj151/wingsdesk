@@ -23,7 +23,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.settings = dict(username="Maya", channels=["general", "one", "two"])
         self.enterContext(patch.multiple(state, sharing=None, store=self.store,
             room_settings=self.settings, registry=Mock(get_all_names=lambda: ["Bot2"], get_all=lambda: self.agents),
-            session_token="private", config={"server": {"data_dir": directory}, "agents": {"bot": {}}}))
+            desktop_key="owner-window", session_token="private", config={"server": {"data_dir": directory}, "agents": {"bot": {}}}))
         app = FastAPI()
         app.include_router(sharing.routes)
         self.owner = await self.enterAsyncContext(httpx.AsyncClient(
@@ -31,8 +31,11 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
             headers={"x-session-token": "private"}))
         self.addAsyncCleanup(sharing.shutdown)
 
-    async def invite(self, channel="one", uses=1):
-        res = await self.owner.post(channel+"/invites", json={"uses": uses})
+    async def invite(self, channel="one", uses=1, selected=None):
+        if selected is None:
+            selected = [name for name, agent in self.agents.items() if agent["state"] == "active"]
+        res = await self.owner.post(channel+"/invites", json={"uses": uses, "agents": selected},
+                                    headers={"x-agentchattr-desktop": state.desktop_key})
         res.raise_for_status()
         url, secret = res.json()["invite"].split("#")
         self.guest = await self.enterAsyncContext(httpx.AsyncClient(base_url=url, trust_env=False))
@@ -321,7 +324,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         for text in (" ", "x" * 16385, "🙂" * 16385):
             response = await self.guest.post("messages", json={"client_id": "1", "text": text})
             self.assertEqual(response.status_code, 422)
-        self.assertEqual(self.store.get_recent(1), [])
+        self.assertTrue(all(m["type"] == "system" for m in self.store.get_recent()))
         self.assertEqual((await self.guest.get("sync")).json()["agent_access"][0]["state"], "waiting")
 
     async def test_accept_deny_once_and_leave_during_decision(self):
@@ -371,6 +374,145 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(reply["agent_access"][0]["state"], "allowed" if i == 1 else "declined")
             self.assertNotIn("requests", reply)
             self.assertNotIn("access", reply)
+
+    async def test_channel_selection_and_events(self):
+        self.agents = {n: dict(label=n.title(), state="active", identity_id=n, epoch=1)
+                       for n in ("claude", "codex")}
+        self.assertEqual((await self.owner.post("one/invites", json={"agents": ["codex"]})).status_code, 403)
+        await self.join(await self.invite(selected=[]))
+        guest = (await self.guest.get("sync")).json()
+        self.assertEqual(guest["members"][0]["agents"], [])
+        self.assertEqual(guest["agent_access"], [])
+        self.assertNotIn("agents", guest)
+        self.assertNotIn("codex", str(guest))
+        self.assertEqual((await self.owner.post("one/agents/add", json={"agent":"codex"})).status_code, 403)
+        self.owner.headers["x-agentchattr-desktop"] = state.desktop_key
+        for op in ("add", "add"):
+            (await self.owner.post("one/agents/"+op, json={"agent":"codex"})).raise_for_status()
+        (await self.owner.post("one/invites", json={"agents": ["claude"]})).raise_for_status()
+        info = (await self.owner.get("http://localhost/api/sharing")).json()["channels"][0]
+        self.assertEqual({a["name"]:a["added"] for a in info["agents"]}, {"claude":False, "codex":True})
+        guest = (await self.guest.get("sync")).json()
+        self.assertEqual(guest["members"][0]["agents"], ["Codex"])
+        self.assertEqual([a["name"] for a in guest["agent_access"]], ["codex"])
+        self.assertNotIn("claude", str(guest))
+        self.assertEqual([e["text"] for e in guest["messages"]],
+                         ["Sam joined #one.", "Maya added Maya/codex to #one."])
+        self.assertTrue(all(e["kind"] == "system" for e in guest["messages"]))
+        (await self.guest.post("leave")).raise_for_status()
+        self.assertEqual(self.store.get_recent(1)[0]["text"], "Sam left #one.")
+
+    async def test_drop_cancels_access_and_enqueued_work(self):
+        from wingsdesk.agents.wrapper import _selected_entry
+        from wingsdesk.server.agents import AgentTrigger
+        await self.access_setup()
+        (await self.owner.post("one/agents/decide", json=self.decision)).raise_for_status()
+        host = state.sharing
+        room = host.rooms["one"]
+        trigger = AgentTrigger(state.registry, str(self.home))
+        trigger.selection_version = lambda name, channel: host.selection.versions.get((room, name), False)
+        await trigger.trigger("claude", channel="one", guest=True)
+        path = self.home / "claude_queue.jsonl"
+        entry = json.loads(path.read_text())
+        self.assertTrue(_selected_entry(path, entry))
+        (await self.guest.post("messages", json=dict(text="@all", client_id="first"))).raise_for_status()
+        msg = self.store.get_recent(1)[0]
+        self.assertEqual((await self.owner.get("one")).json()["access"][0]["agent_name"], "claude")
+        (await self.owner.post("one/agents/drop", json={"agent":"claude"})).raise_for_status()
+        self.assertFalse(_selected_entry(path, entry))
+        self.assertEqual((await self.guest.post(self.path)).status_code, 404)
+        self.assertFalse((await self.owner.get("one")).json()["access"])
+        self.assertIn("removed Maya/claude", self.store.get_recent(1)[0]["text"])
+        with patch.multiple(mcp_bridge, store=self.store, registry=None, room_settings=self.settings):
+            self.assertIn("not in", mcp_bridge.chat_send("claude", "late", channel="one"))
+        (await self.owner.post("one/agents/add", json={"agent":"claude"})).raise_for_status()
+        self.assertEqual(list(host.policy.consume(msg)), [])
+        self.assertFalse(_selected_entry(path, entry))
+        self.assertEqual((await self.guest.post(self.path)).json(), {"state":"waiting"})
+        (await self.owner.post("one/agents/drop", json={"agent":"claude"})).raise_for_status()
+        self.assertFalse((await self.owner.get("one")).json()["requests"])
+
+    async def test_owner_routing_only_selected(self):
+        from wingsdesk.server.router import Router
+        await self.access_setup()
+        (await self.owner.post("one/agents/drop", json={"agent":"claude"})).raise_for_status()
+        trigger = AsyncMock()
+        state.registry.get_all_names = lambda: list(self.agents)
+        state.registry.get_instance = lambda n: self.agents[n]
+        state.registry.resolve_to_instances = lambda n: [n]
+        self.enterContext(patch.multiple(state, router=Router(list(self.agents)), agents=Mock(trigger=trigger),
+                                         session_engine=None))
+        self.enterContext(patch.object(dispatch, "broadcast", new_callable=AsyncMock))
+        self.enterContext(patch.object(mcp_bridge, "is_online", return_value=True))
+        self.enterContext(patch.object(mcp_bridge, "mentions"))
+        for text in ("@claude hi", "@maya/claude hi", "@all hi"):
+            await dispatch._handle_new_message(self.store.add("Maya", text, channel="one"))
+        trigger.assert_awaited_once()
+        self.assertEqual(trigger.await_args.args, ("codex",))
+        await sharing.shutdown()
+        self.agents["codex"]["identity_id"] = "replacement"
+        await sharing.startup()
+        reply = (await self.guest.get("sync")).json()
+        self.assertEqual([(a["name"], a["state"]) for a in reply["agent_access"]], [("codex", "none")])
+
+    async def test_a_renamed_agent_keeps_its_channels_and_grants(self):
+        from wingsdesk.server.registry import RuntimeRegistry
+        state.registry = registry = RuntimeRegistry(str(self.home))
+        registry.seed({"claude": {}})
+        registry.register("claude")
+        self.agents = registry.get_all()
+        await self.join(await self.invite())
+        self.owner.headers["x-agentchattr-desktop"] = state.desktop_key
+        access = lambda: self.guest.get("sync")
+        key = (await access()).json()["agent_access"][0]["id"]
+        (await self.guest.post("agents/" + key + "/request")).raise_for_status()
+        row = (await self.owner.get("one")).json()["requests"][0]
+        (await self.owner.post("one/agents/decide", json=dict(id=row["id"], allow=True))).raise_for_status()
+        host, room = state.sharing, state.sharing.rooms["one"]
+        version = host.selection.versions[room, "claude"]
+        second = registry.register("claude")  # the first one becomes claude-1
+        moved = second["_renamed_slot1"]
+        mcp_bridge.migrate_identity(moved["old"], moved["new"])
+        self.assertEqual(host.selection.versions, {(room, "claude-1"): version})
+        self.assertEqual([(a["name"], a["state"]) for a in (await access()).json()["agent_access"]], [("claude-1", "allowed")])
+        self.assertFalse(host.selection.includes(room, second["name"]))
+        # From another thread, as when an agent is found to have crashed.
+        with patch.object(state, "_event_loop", asyncio.get_running_loop()):
+            await asyncio.to_thread(mcp_bridge.migrate_identity, "claude-1", "claude")
+            await asyncio.sleep(0)
+        self.assertEqual(host.selection.versions, {(room, "claude"): version})
+        (await self.owner.post("one/agents/drop", json={"agent": "claude"})).raise_for_status()
+        self.assertFalse(host.db.execute("SELECT 1 FROM channel_registrations").fetchone())
+
+    async def test_upgrade_before_wrappers_reconnect(self):
+        from wingsdesk.server.registry import RuntimeRegistry
+        registry = RuntimeRegistry(str(self.home))
+        registry.seed({"claude": {}, "codex": {}})
+        claude = registry.register("claude")
+        codex = registry.register("codex")
+        state.registry = registry
+        self.agents = registry.get_all()
+        await self.join(await self.invite())
+        self.owner.headers["x-agentchattr-desktop"] = state.desktop_key
+        for a in (await self.guest.get("sync")).json()["agent_access"]:
+            (await self.guest.post("agents/"+a["id"]+"/request")).raise_for_status()
+            row = (await self.owner.get("one")).json()["requests"][0]
+            (await self.owner.post("one/agents/decide", json=dict(id=row["id"], allow=True))).raise_for_status()
+        # Reproduce the schema before channel selection existed.
+        state.sharing.db.executescript("DROP TABLE channel_registrations; DROP TABLE channel_agents;")
+        await sharing.shutdown()
+        state.registry = RuntimeRegistry(str(self.home))
+        state.registry.seed({"claude": {}, "codex": {}})
+        await sharing.startup()
+        self.assertFalse(state.registry.get_active_names())
+        choices = (await self.owner.get("http://localhost/api/sharing")).json()["channels"][0]["agents"]
+        self.assertEqual({a["name"] for a in choices if a["added"]}, {"claude", "codex"})
+        (await self.owner.post("one/agents/drop", json={"agent":"codex"})).raise_for_status()
+        state.registry.resolve_token(claude["token"])
+        state.registry.resolve_token(codex["token"])
+        (await self.owner.post("one/agents/add", json={"agent":"codex"})).raise_for_status()
+        status = {a["name"]: a["state"] for a in (await self.guest.get("sync")).json()["agent_access"]}
+        self.assertEqual(status, {"claude":"allowed", "codex":"none"})
 
     async def test_private_until_invited(self):
         self.assertEqual((await self.owner.get("one", headers={"x-session-token": ""})).status_code, 403)
@@ -425,7 +567,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
             host.record(agent)
         sync = (await self.guest.get("sync")).json()
         self.assertNotIn("PRIVATE", str(sync))
-        first, second, third = sync["messages"]
+        first, second, third = [m for m in sync["messages"] if m["kind"] != "system"]
         self.assertNotIn("reply_to", second)
         self.assertEqual(second["kind"], "agent")
         self.assertEqual(third["reply_to"], first["id"])
@@ -458,7 +600,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.content,b"<svg/>")
         self.assertIn("attachment",r.headers["content-disposition"])
         self.assertEqual(r.headers["cache-control"],"no-store")
-        self.assertFalse((await b.get("sync")).json()["messages"])
+        self.assertTrue(all(m["kind"] == "system" for m in (await b.get("sync")).json()["messages"]))
         self.store.clear(channel="one")
         self.assertEqual((await a.get("files/"+key)).status_code,404)
         state.sharing.files.quota = 1
@@ -515,7 +657,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         msg = self.store.add("Maya","hello",channel="one",attachments=[data],
                              sharing=dict(shared_channel_id=host.rooms["one"],member_id="owner"))
         host.record(msg)
-        shared = (await self.guest.get("sync")).json()["messages"][0]
+        shared = (await self.guest.get("sync")).json()["messages"][-1]
         self.assertEqual((await self.guest.get("files/"+data["file_id"])).content,b"abc")
         body = dict(text="reply",client_id="c",reply_to=shared["id"])
         self.assertEqual((await self.guest.post("messages",json=body)).json()["message"]["reply_to"], shared["id"])
@@ -531,6 +673,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
 
     async def test_registered_api_agent_reaches_only_its_shared_channel(self):
         from wingsdesk.server.routes import messages
+        self.agents["Bot2"] = dict(state="active", label="Bot2")
         await self.join(await self.invite())
         state.registry.resolve_token.return_value = {"name": "Bot2"}
         api = FastAPI()
@@ -547,7 +690,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
                         patch.object(state, "router", Mock(get_targets=lambda *_, **kwargs: [], is_paused=lambda *_: False)):
                     await dispatch._handle_new_message(msg)
         rows = (await self.guest.get("sync")).json()["messages"]
-        self.assertEqual([(m["sender"], m["text"], m["kind"], m["owner_member_id"]) for m in rows],
+        self.assertEqual([(m["sender"], m["text"], m["kind"], m["owner_member_id"]) for m in rows if m["kind"] != "system"],
                          [("Bot2", "reply in one", "agent", "owner")])
 
     async def test_guest_keys_never_enter_local_history(self):

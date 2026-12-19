@@ -20,6 +20,7 @@ import uvicorn
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
 from wingsdesk.sharing.agent_policy import AgentPolicy
+from wingsdesk.sharing.channel_agents import ChannelAgents
 from wingsdesk.sharing.avatars import clean_png, picture, revision
 
 
@@ -31,6 +32,7 @@ class Message(Body):
 
 
 class InviteOptions(Body):
+    agents: list[str] | None = Field(default=None, max_length=128)
     uses: int = Field(default=1, ge=1, le=50, strict=True)
     expires_in: int = Field(default=900, ge=60, le=86400, strict=True)
 
@@ -59,7 +61,7 @@ class Listener(uvicorn.Server):
 
 class Host:
     def __init__(self, directory, store, settings, agents, config=None, running=lambda: [],
-                 instances=dict, changed=lambda channel: None):
+                 instances=dict, changed=lambda channel: None, previous=None):
         self.profile = Path(directory) / "profile" / "avatar.png"
         self.store, self.settings, self.agents = store, settings, agents
         self.running = running  # names to show for the owner's running agents; showing one gives nobody access to it
@@ -95,6 +97,7 @@ class Host:
         self.rates = {}
         self.ids = {}
         self.rooms = {r["channel"]: r["id"] for r in self.db.execute("SELECT * FROM rooms")}
+        self.selection = ChannelAgents(self, previous or instances)
         for channel in list(self.rooms):
             if channel not in settings["channels"]:
                 self.delete(channel)
@@ -105,7 +108,7 @@ class Host:
                 "SELECT uid,room,id FROM feed WHERE removed IS NULL")}
             for msg in store.get_since(-1):
                 room = self.rooms.get(msg.get("channel"))
-                if not room or msg.get("shared_channel_id") != room or msg.get("type") != "chat":
+                if not room or msg.get("shared_channel_id") != room or msg.get("type") not in ("chat", "system"):
                     continue
                 uid = msg["uid"]
                 existing = known.get(uid)
@@ -150,6 +153,7 @@ class Host:
                 for row in self.db.execute("SELECT uid FROM feed WHERE room=?", (room,)):
                     self.messages.pop(row[0], None)
                 self.db.execute("DELETE FROM rooms WHERE id=?", (room,))
+            self.selection.refresh()
             self.policy.refresh_permissions()
             self.notify(room)
 
@@ -184,7 +188,8 @@ class Host:
         if channel not in self.settings["channels"]:
             raise HTTPException(404, "Unknown channel")
         room = self.rooms.get(channel)
-        people = [dict(member_id="owner", name=self.owner, role="owner", agents=self.running())]
+        people = [dict(member_id="owner", name=self.owner, role="owner", agents=sorted(a["label"] for n, a in self.policy.instances().items()
+                        if a["state"] == "active" and self.selection.includes(room, n)))]
         people.extend(dict(member_id=m["id"], name=m["name"], role="member", agents=[])
                       for m in self.db.execute("SELECT id,name FROM members WHERE room=?", (room,)))
         revisions = dict(self.db.execute("SELECT member,rev FROM avatars JOIN members ON member=id WHERE room=?", (room,)))
@@ -198,14 +203,21 @@ class Host:
 
     def invite(self, channel, options):
         self.info(channel)
+        first = channel not in self.rooms
         room = self.rooms.get(channel) or secrets.token_hex(16)
         secret = secrets.token_urlsafe(32)
         until = int(time.time()) + options.expires_in
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO rooms(id,channel,shared_from) VALUES(?,?,?)", (room, channel, self.store.next_id()))
+            if first:
+                self.selection.initial(room, options.agents or [])
             self.db.execute("DELETE FROM invites WHERE expires<=?", (time.time(),))
             self.db.execute("INSERT INTO invites VALUES(?,?,?,?,?)", (digest(secret), secrets.token_hex(12), room, until, options.uses))
         self.rooms[channel] = room
+        if first:
+            self.selection.refresh()
+            for name in dict.fromkeys(options.agents or []):
+                self.notice(channel, f"{self.owner} added {self.owner}/{name} to #{channel}.")
         return dict(invite=f"http://127.0.0.1:{self.port}/#{secret}", expires_at=until, channel_id=room)
 
     def preview(self, secret):
@@ -256,6 +268,8 @@ class Host:
             self.db.execute("UPDATE invites SET uses=uses-1 WHERE hash=?", (digest(data.invite),))
             self.db.execute("INSERT INTO members VALUES(?,?,?,?)", (member, room, name, digest(token)))
             self.bump(room)
+        self.notice(result["channel"], f"{name} joined #{result['channel']}.")
+        self.policy.changed(result["channel"])
         return dict(result, member_id=member, token=token)
 
     def auth(self, request):
@@ -270,6 +284,7 @@ class Host:
 
     def revoke(self, channel, member, *, cancel_invites=False):
         room = self.rooms.get(channel)
+        person = self.one("SELECT name FROM members WHERE room=? AND id=?", room, member)
         with self.db:
             if not self.db.execute("DELETE FROM members WHERE room=? AND id=?", (room, member)).rowcount:
                 raise HTTPException(404, "Unknown member")
@@ -278,12 +293,19 @@ class Host:
                 self.db.execute("DELETE FROM invites WHERE room=?", (room,))
             self.bump(room)
         self.policy.refresh_permissions()
+        self.notice(channel, f"{self.owner} removed {person[0]} from #{channel}." if cancel_invites
+                    else f"{person[0]} left #{channel}.")
         self.policy.changed(channel)
         return {"ok": True}
 
+    def notice(self, channel, text):
+        msg = self.store.add("system", text, msg_type="system", channel=channel,
+                             sharing=dict(origin="system", shared_channel_id=self.rooms[channel], member_id="system"))
+        self.record(msg)
+
     def record(self, msg):
         room = self.rooms.get(msg.get("channel"))
-        if not room or msg.get("shared_channel_id") != room or msg.get("type") != "chat":
+        if not room or msg.get("shared_channel_id") != room or msg.get("type") not in ("chat", "system"):
             return
         uid = msg["uid"]
         with self.db:
@@ -320,7 +342,7 @@ class Host:
         agent = msg.get("origin") == "agent"
         result = dict(id=row["id"], channel=channel, sender=msg["sender"], time=msg["time"],
                       timestamp=msg["timestamp"], member_id=row["member"], client_id=row["client"],
-                      kind="agent" if agent else "person", owner_member_id="owner" if agent else None,
+                      kind="system" if msg["type"] == "system" else "agent" if agent else "person", owner_member_id="owner" if agent else None,
                       type="chat", text=msg["text"], attachments=[])
         if msg.get("attachments"):
             result["attachments"] = [self.files.describe(f) for f in self.db.execute(

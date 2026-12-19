@@ -829,6 +829,23 @@
    "status_code": null
   },
   {
+   "path": "/api/sharing/{channel}/agents/add",
+   "kind": "APIRoute",
+   "name": "add_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.Selection'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/sharing/{channel}/agents/decide",
    "kind": "APIRoute",
    "name": "decide",
@@ -842,6 +859,23 @@
    "params": {
     "channel": "path <class 'str'> Path(PydanticUndefined)",
     "data": "body <class 'wingsdesk.server.routes.sharing.Decision'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/drop",
+   "kind": "APIRoute",
+   "name": "drop_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.Selection'> Body(PydanticUndefined)"
    },
    "status_code": null
   },

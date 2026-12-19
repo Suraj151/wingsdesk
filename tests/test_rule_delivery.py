@@ -36,6 +36,24 @@ class RuleDelivery(unittest.TestCase):
                 wrapper._queue_watcher(lambda: ('claude', path), deliver, agent_name='claude', stop_event=stop)
         return prompts, reports
 
+    def test_revocation_preserves_unrelated_trigger(self):
+        stop = threading.Event()
+        prompts = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'queue'
+            path.write_text('{"channel":"keep"}\n{"channel":"drop","prompt":"obsolete"}\n')
+            def delay(seconds):
+                if seconds == 1:
+                    stop.set()
+            with patch.object(wrapper, '_fetch_role', return_value=''), patch.object(
+                    wrapper, '_fetch_active_rules', return_value=None), patch.object(
+                    wrapper, '_selected_entry', side_effect=[True, True, True, False, True]), patch.object(
+                    wrapper.time, 'sleep', side_effect=delay):
+                wrapper._queue_watcher(lambda: ('claude', path), prompts.append, stop_event=stop)
+        self.assertEqual(len(prompts), 1)
+        self.assertIn('#keep', prompts[0])
+        self.assertNotIn('obsolete', prompts[0])
+
     def test_default_every_trigger(self):
         self.assertEqual(self.exercise(None, [True, True]), ([True, True], [1, 2]))
 

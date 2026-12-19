@@ -514,6 +514,12 @@ class RuntimeRegistry:
             inst = self._instances.get(name)
             return _inst_dict(inst) if inst else None
 
+    def channel_upgrade_instances(self):
+        """Include pre-restart registrations only when migrating old shared rooms."""
+        with self._lock:
+            return {n: _inst_dict(i) for n, i in {**self._reclaimable, **self._instances}.items()
+                    if i.state == "active"}
+
     def get_all(self) -> dict[str, dict]:
         """All registered instances as {name: {name, base, slot, label, color, state}}."""
         with self._lock:

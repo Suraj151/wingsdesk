@@ -2704,7 +2704,7 @@ function getMentionCandidates() {
     const candidates = window.Shared?.mentions() || [];
     if (window.Shared?.is(activeChannel)) return candidates;
     for (const [name, cfg] of Object.entries(agentConfig)) {
-        if (cfg.state === 'pending') continue;
+        if (cfg.state === 'pending' || (window.Shared && !Shared.agentsIn().includes(name))) continue;
         const shared = window.Shared?.host();
         candidates.push({ name: shared ? Shared.agentTag(name) : name, label: shared ? Shared.agentName(name) : cfg.label || name, color: cfg.color });
     }

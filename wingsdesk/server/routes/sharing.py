@@ -57,7 +57,8 @@ def current(*, create=False):
         directory = Path(state.config.get("server", {}).get("data_dir", "./data"))
         host = Host(directory, state.store, state.room_settings,
                     lambda: set(state.config.get("agents", {})) | set(state.registry.get_all_names()), state.config,
-                    _running_agents, lambda: state.registry.get_all(), changed)
+                    _running_agents, lambda: state.registry.get_all(), changed,
+                    lambda: state.registry.channel_upgrade_instances())
         loop = asyncio.get_running_loop()
         def removed(ids):
             if state.sharing is host:
@@ -77,7 +78,7 @@ def current(*, create=False):
 @routes.get("")
 async def channels():
     host = state.sharing
-    return {"channels": [dict(host.info(c), **host.policy.owner(c)) for c in host.rooms] if host else []}
+    return {"channels": [dict(host.info(c), agents=host.selection.choices(host.rooms[c]), **host.policy.owner(c)) for c in host.rooms] if host else []}
 
 
 @routes.get("/{channel}")
@@ -89,6 +90,10 @@ async def info(channel: str):
     owner = state.room_settings.get("username") or "Host"
     return dict(channel=channel, shared=False, channel_id=None, owner=owner, shared_from=None,
                 members=[dict(member_id="owner", name=owner, role="owner", agents=[])], allow_agents=False)
+
+
+class Selection(Body):
+    agent: str
 
 
 class Decision(Body):
@@ -107,6 +112,19 @@ def owner_window(request: Request):
         raise HTTPException(403, "Owner window required")
 
 
+@routes.post("/{channel}/agents/add", dependencies=[Depends(owner_window)])
+async def add_agent(channel: str, data: Selection):
+    return current().selection.change(channel, data.agent, True)
+
+
+@routes.post("/{channel}/agents/drop", dependencies=[Depends(owner_window)])
+async def drop_agent(channel: str, data: Selection):
+    from wingsdesk.server.mcp_bridge import mentions
+    result = current().selection.change(channel, data.agent, False)
+    mentions.read(data.agent, channel)
+    return result
+
+
 @routes.post("/{channel}/agents/decide", dependencies=[Depends(owner_window)])
 async def decide(channel: str, data: Decision):
     return current().policy.decide(channel, data)
@@ -118,7 +136,9 @@ async def remove_access(channel: str, data: RemoveAccess):
 
 
 @routes.post("/{channel}/invites")
-async def invite(channel: str, options: InviteOptions):
+async def invite(channel: str, options: InviteOptions, request: Request):
+    if options.agents:
+        owner_window(request)
     if channel == "general":
         raise HTTPException(409, "Create another channel to share")
     if channel not in state.room_settings["channels"]:

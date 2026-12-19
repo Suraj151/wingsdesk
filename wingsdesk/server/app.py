@@ -120,6 +120,13 @@ def configure(cfg: dict, session_token: str = ""):
         if state._event_loop and not state._event_loop.is_closed():
             state._event_loop.call_soon_threadsafe(_progress.queued, name, channel)
     state.agents.on_queued = queued
+
+    def selection_version(name, channel):
+        host = state.sharing
+        room = host.rooms.get(channel) if host else None
+        return host.selection.versions.get((room, name), False) if room else None
+
+    state.agents.selection_version = selection_version
     def normal_work(name):
         if state.sharing:
             state.sharing.policy.normal_work(name)

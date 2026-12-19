@@ -10,6 +10,7 @@ log = logging.getLogger(__name__)
 class AgentTrigger:
     def __init__(self, registry, data_dir: str = "./data"):
         self.on_queued = None
+        self.selection_version = None
         self.on_normal_work = None
         self._registry = registry
         self._data_dir = Path(data_dir)
@@ -35,6 +36,9 @@ class AgentTrigger:
     async def trigger(self, agent_name: str, message: str = "", channel: str = "general",
                       job_id: int | None = None, **kwargs):
         """Write to the agent's queue file. The worker terminal picks it up."""
+        version = self.selection_version(agent_name, channel) if self.selection_version else None
+        if version is False:
+            return
         if self.on_normal_work and not kwargs.get("guest"):
             self.on_normal_work(agent_name)
         queue_file = self._data_dir / f"{agent_name}_queue.jsonl"
@@ -47,6 +51,8 @@ class AgentTrigger:
             "time": time.strftime("%H:%M:%S"),
             "channel": channel,
         }
+        if version:
+            entry["selection_version"] = version
         custom_prompt = kwargs.get("prompt", "")
         if isinstance(custom_prompt, str) and custom_prompt.strip():
             entry["prompt"] = custom_prompt.strip()
@@ -63,6 +69,9 @@ class AgentTrigger:
     def trigger_sync(self, agent_name: str, message: str = "", channel: str = "general",
                      job_id: int | None = None, **kwargs):
         """Synchronous version of trigger — writes to queue file without async."""
+        version = self.selection_version(agent_name, channel) if self.selection_version else None
+        if version is False:
+            return
         if self.on_normal_work and not kwargs.get("guest"):
             self.on_normal_work(agent_name)
         queue_file = self._data_dir / f"{agent_name}_queue.jsonl"
@@ -75,6 +84,8 @@ class AgentTrigger:
             "time": time.strftime("%H:%M:%S"),
             "channel": channel,
         }
+        if version:
+            entry["selection_version"] = version
         custom_prompt = kwargs.get("prompt", "")
         if isinstance(custom_prompt, str) and custom_prompt.strip():
             entry["prompt"] = custom_prompt.strip()

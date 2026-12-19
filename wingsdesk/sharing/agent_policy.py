@@ -32,15 +32,18 @@ class AgentPolicy:
         self.working = {r["agent"]: r["room"] for r in host.db.execute("SELECT room,agent FROM guest_context")}
         self.refresh_permissions()
 
-    def running(self):
+    def running(self, instances=None):
         result = {}
-        for name, item in self.instances().items():
+        for name, item in (self.instances() if instances is None else instances).items():
             if item.get("state") != "active" or not item.get("identity_id"):
                 continue
             # Bind to the registration, not a mutable display label or reusable slot.
             key = sha256(f'{item["identity_id"]}:{item["epoch"]}'.encode()).hexdigest()[:32]
             result[key] = dict(id=key, name=name, label=item["label"])
         return result
+
+    def added(self, room):
+        return {k: a for k, a in self.running().items() if self.host.selection.includes(room, a["name"])}
 
     def rows(self, member):
         return {r["agent"]: r for r in self.host.db.execute(
@@ -49,16 +52,16 @@ class AgentPolicy:
     def guest(self, member):
         rows = self.rows(member["id"])
         return [dict(agent, state=rows[key]["state"] if key in rows else "none")
-                for key, agent in self.running().items()]
+                for key, agent in self.added(member["room"]).items()]
 
     def owner(self, channel):
         requests, access = [], []
-        live = self.running()
+        live = self.added(self.host.rooms.get(channel))
         for row in self.host.db.execute("""SELECT a.*,m.name FROM agent_access a
                 JOIN members m ON m.id=a.member WHERE m.room=?""", (self.host.rooms.get(channel),)):
             if row["agent"] not in live:
                 continue
-            item = dict(member_id=row["member"], agent_id=row["agent"], agent=live[row["agent"]]["label"])
+            item = dict(member_id=row["member"], agent_id=row["agent"], agent=live[row["agent"]]["label"], agent_name=live[row["agent"]]["name"])
             if row["state"] == "waiting":
                 requests.append(dict(item, id=row["request"], member=row["name"]))
             elif row["state"] == "allowed":
@@ -67,7 +70,8 @@ class AgentPolicy:
 
     def request(self, member, agent):
         self.host.rate(member, "agent_request", 20)
-        if agent not in self.running():
+        live = self.added(member["room"])
+        if agent not in live:
             raise HTTPException(404, "Agent unavailable")
         old = self.rows(member["id"]).get(agent)
         if old:
@@ -76,6 +80,8 @@ class AgentPolicy:
             if time.time() - old["updated"] < 60:
                 raise HTTPException(429, "Wait one minute before asking again")
         with self.host.db:
+            self.host.db.execute("INSERT OR IGNORE INTO channel_registrations VALUES(?,?,?)",
+                                 (member["room"], live[agent]["name"], agent))
             self.host.db.execute("INSERT OR REPLACE INTO agent_access VALUES(?,?,?,?,?)",
                                  (member["id"], agent, secrets.token_hex(16), "waiting", time.time()))
             self.host.bump(member["room"])
@@ -88,7 +94,7 @@ class AgentPolicy:
             if hasattr(data, "allow"):
                 row = self.host.one("""SELECT agent FROM agent_access JOIN members ON member=id
                     WHERE room=? AND request=? AND state='waiting'""", room, data.id)
-                if not row or row[0] not in self.running():
+                if not row or row[0] not in self.added(room):
                     raise HTTPException(409, "Request no longer active")
                 self.host.db.execute("UPDATE agent_access SET state=?,updated=? WHERE request=?",
                                      ("allowed" if data.allow else "declined", time.time(), data.id))
@@ -107,7 +113,7 @@ class AgentPolicy:
         # Never evaluate slash commands, agent-family aliases or owner defaults here.
         if "@" not in msg["text"]:
             return
-        running = self.running()
+        running = self.added(member["room"])
         text = local_tags(msg["text"], self.host.owner, {a["name"].lower() for a in running.values()})
         tags = {m.lower() for m in re.findall(r"(?<![\w.-])@([\w-]+)", text)}
         if not tags:
@@ -131,7 +137,7 @@ class AgentPolicy:
         if not self.host.one("SELECT 1 FROM members WHERE id=? AND room=?", member, room):
             return
         for key, request in tickets.items():
-            agent = self.running().get(key)
+            agent = self.added(room).get(key)
             if agent and self.host.one("""SELECT 1 FROM agent_access WHERE member=? AND agent=?
                     AND request=? AND state='allowed'""", member, key, request):
                 yield agent["name"]

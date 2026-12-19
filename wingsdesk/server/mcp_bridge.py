@@ -5,6 +5,7 @@ Serves two transports for compatibility:
   - SSE on port 8201 (Gemini)
 """
 
+import asyncio
 import json
 import os
 import time
@@ -325,9 +326,11 @@ def chat_send(
 
     from wingsdesk.server import state
     sharing = {}
-    if state.sharing and state.sharing.store is store and msg_type == "chat":
+    if state.sharing and state.sharing.store is store:
         room = state.sharing.rooms.get(channel)
-        if room and sender in state.sharing.agents():
+        if room and not state.sharing.selection.includes(room, sender):
+            return "This agent is not in the shared channel."
+        if room and msg_type == "chat" and sender in state.sharing.agents():
             sharing["sharing"] = dict(origin="agent", shared_channel_id=room, member_id="owner")
     msg = store.add(sender, message.strip(), attachments=attachments,
                     reply_to=reply_id, channel=channel,
@@ -496,6 +499,17 @@ def get_all_roles() -> dict[str, str]:
 def migrate_identity(old_name: str, new_name: str):
     """Migrate all runtime state when an agent is renamed (presence, cursors, activity, roles)."""
     mentions.rename(old_name, new_name)
+    from wingsdesk.server import state
+    if host := state.sharing:
+        # Its database belongs to the server's own thread. Until this has run the new name is in no shared channel.
+        try:
+            here = asyncio.get_running_loop()
+        except RuntimeError:
+            here = None
+        if state._event_loop in (None, here):
+            host.selection.renamed(old_name, new_name)
+        else:
+            state._event_loop.call_soon_threadsafe(host.selection.renamed, old_name, new_name)
     with _presence_lock:
         if old_name in _presence:
             _presence[new_name] = _presence.pop(old_name)

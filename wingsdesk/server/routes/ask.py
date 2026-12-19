@@ -33,7 +33,10 @@ def mark(event, sender, text):
     owner = host.owner if host and event.get("channel") in host.rooms else None
     if event.get("note") is True and not router.parse_mentions(text, owner):
         return {"note": True}
-    return None if _running(router.human_targets(text, owner)) else {"asked": []}
+    targets = _running(router.human_targets(text, owner))
+    if owner:
+        targets = [n for n in targets if host.selection.includes(host.rooms[event["channel"]], n)]
+    return None if targets else {"asked": []}
 
 
 def is_note(msg):
@@ -75,6 +78,8 @@ async def ask(msg_id: int, request: Request):
     tags = "@all" if everyone else " ".join("@" + n for n in names)
     # Same path as a tagged message from the owner, loop-guard reset included.
     targets = _running(router.get_targets(sender, tags, channel)) if router.parse_mentions(tags) else []
+    if state.sharing and channel in state.sharing.rooms:
+        targets = [n for n in targets if state.sharing.selection.includes(state.sharing.rooms[channel], n)]
     if not targets:
         return JSONResponse({"error": "That agent is not running."}, status_code=409)
 
