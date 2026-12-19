@@ -23,7 +23,7 @@ from wingsdesk.server.store import MessageStore
 from wingsdesk.sharing import host as host_module, lan
 
 SEED = int(os.environ.get("WINGSDESK_SEED") or random.randrange(2**32))
-DESKTOP = {"x-agentchattr-desktop": "owner-window"}
+DESKTOP = {"x-wingsdesk-desktop": "owner-window"}
 # On asyncio's own loop the listener's answers wait 40 ms each (test_sharing_stress.py, Delay). Not here: hundreds of requests.
 QUICK = SimpleNamespace(**{k: v for k, v in vars(socket).items() if not k.startswith("__")})
 QUICK.socket = lambda *a: socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)

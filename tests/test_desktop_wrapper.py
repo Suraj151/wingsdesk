@@ -72,7 +72,7 @@ class IsolatedTerminalTests(unittest.TestCase):
         import shlex
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             root = Path(tmp)
-            name = "agentchattr-synthetic"
+            name = "wingsdesk-synthetic"
             env = dict(os.environ, TERM="xterm-256color")
             env.pop("TMUX", None)
             env.pop("TMUX_PANE", None)

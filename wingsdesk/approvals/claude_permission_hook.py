@@ -34,7 +34,7 @@ import urllib.error
 import urllib.request
 
 PANEL = "http://127.0.0.1:8312"
-KEY = Path.home() / ".local/state/agentchattr/owner-session.key"
+KEY = Path.home() / ".local/state/wingsdesk/owner-session.key"
 WAIT_SECONDS = 305  # the panel answers within its own 300 s (5 min) deadline
 MAX_STDIN = 1024 * 1024
 MAX_DETAIL = 400

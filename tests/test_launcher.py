@@ -133,7 +133,7 @@ class LauncherTests(unittest.TestCase):
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
         script = app / "Contents/MacOS" / info["CFBundleExecutable"]
         self.assertEqual(app.name, "WingsDesk.app")
-        self.assertEqual(info["CFBundleIdentifier"], "org.agentchattr.desktop")
+        self.assertEqual(info["CFBundleIdentifier"], "org.wingsdesk.desktop")
         self.assertEqual(info["CFBundleIconFile"], "WingsDesk.icns")
         self.assertIn(str(install.ROOT / "static/wingsdesk.png"), convert.call_args.args[0])
         self.assertIn("exec ", script.read_text())

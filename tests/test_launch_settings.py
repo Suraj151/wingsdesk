@@ -112,6 +112,6 @@ class LaunchTests(unittest.TestCase):
             names = ('chat_read','chat_send','chat_claim','chat_who','chat_channels','chat_join')
             if cli == 'codex':
                 self.assertEqual(args, [arg for t in names for arg in
-                    ('-c', f'mcp_servers.agentchattr.tools.{t}.approval_mode="approve"')])
+                    ('-c', f'mcp_servers.wingsdesk.tools.{t}.approval_mode="approve"')])
             else:
-                self.assertEqual(args, ['--allowedTools', *('mcp__agentchattr__'+t for t in names)])
+                self.assertEqual(args, ['--allowedTools', *('mcp__wingsdesk__'+t for t in names)])

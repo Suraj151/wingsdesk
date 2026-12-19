@@ -38,7 +38,7 @@ def sees(room, what):
 with LiveRoom() as room, tempfile.TemporaryDirectory() as tmp:
     room.open_page()
     room.wait("!!document.querySelector('.first-steps')", "the first steps")
-    check("in a browser the words say where agents are started", "Workspace → Start agent" in room.js("document.querySelector('#empty-chat').innerText"))
+    check("in a browser the words say where agents are started", "WingsDesk → Start agent" in room.js("document.querySelector('#empty-chat').innerText"))
     room.call("Page.addScriptToEvaluateOnNewDocument", source=NATIVE)
     room.open_page()
     time.sleep(3)

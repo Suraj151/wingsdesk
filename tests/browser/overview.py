@@ -1,7 +1,7 @@
 """Run python tests/browser/overview.py with Chrome and websockets >= 11.
 
 The browser gets a fresh profile and a private loopback fixture. No live
-AgentChattr server, agent credentials or chat messages are needed.
+WingsDesk server, agent credentials or chat messages are needed.
 """
 import json
 import shutil
@@ -234,10 +234,10 @@ def exercise(ws, url):
             const frame = document.querySelector('#ov-panel').contentWindow;
             const card = (tool, input) => frame.show({tool, provider:'codex', deadline:Date.now()/1000+30,
                 detail:JSON.stringify({tool_input:input})});
-            const send = card('mcp__agentchattr__chat_send', {channel:'general', reply_to:42,
+            const send = card('mcp__wingsdesk__chat_send', {channel:'general', reply_to:42,
                 message:'<img>\\nsecond', image_path:'/fixture', extra:true});
-            const read = card('mcp__agentchattr__chat_read', {limit:10});
-            const masked = card('mcp__agentchattr__chat_send', {message:'[masked]'});
+            const read = card('mcp__wingsdesk__chat_read', {limit:10});
+            const masked = card('mcp__wingsdesk__chat_send', {message:'[masked]'});
             const text = send.querySelector('pre').textContent;
             return text.includes('Channel: general') && text.includes('Reply to: 42')
                 && text.includes('Image: /fixture') && text.includes('<img>\\nsecond')
@@ -296,7 +296,7 @@ def exercise(ws, url):
                     const tag = w.document.createElement("script");
                     tag.textContent = """ + script + """;
                     w.document.head.append(tag);
-                    if (!w.AgentchattrAppearance) throw Error("desktop.js failed to load");
+                    if (!w.WingsDeskAppearance) throw Error("desktop.js failed to load");
                     if (timer) timer();
                     if (calls) throw Error('GC ran before idle');
                     if (idle) idle();

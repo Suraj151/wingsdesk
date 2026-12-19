@@ -1,4 +1,4 @@
-"""Minimal repros for pre-existing AgentChattr bugs found during desktop QA."""
+"""Minimal repros for pre-existing WingsDesk bugs found during desktop QA."""
 import tempfile
 import unittest
 from pathlib import Path

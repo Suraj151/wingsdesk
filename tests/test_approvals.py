@@ -59,11 +59,11 @@ class ApprovalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, patch("wingsdesk.approvals.requests.subprocess.run") as run:
             Path(d, "tmux-codex").mkdir()
             menu = b"Would you like to run the following command?\n1. Yes, proceed\n2. No, cancel"
-            for sessions, target in [(b"agentchattr-codex-2", "codex-2"),
-                                     (b"agentchattr-codex-1\nagentchattr-codex-2", "codex")]:
+            for sessions, target in [(b"wingsdesk-codex-2", "codex-2"),
+                                     (b"wingsdesk-codex-1\nwingsdesk-codex-2", "codex")]:
                 run.side_effect = [CompletedProcess([], 0, sessions), CompletedProcess([], 0, menu)]
                 self.assertTrue(pending(d, "codex", "codex", single=True))
-                self.assertEqual(run.call_args.args[0][-1], "=agentchattr-" + target + ":")
+                self.assertEqual(run.call_args.args[0][-1], "=wingsdesk-" + target + ":")
 
 
 class ModelChoiceTests(unittest.TestCase):

@@ -46,7 +46,7 @@ class NativeLaunchTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Unix terminals")
     @patch.object(da.shutil, "which", return_value="/bin/fake")
-    @patch.dict(os.environ, {"AGENTCHATTR_DATA_DIR": "/room with spaces", "AGENTCHATTR_PORT": "18300"})
+    @patch.dict(os.environ, {"WINGSDESK_DATA_DIR": "/room with spaces", "WINGSDESK_PORT": "18300"})
     def test_argument_boundaries(self, _):
         with patch.object(da.sys, "platform", "linux"):
             args, flags = da.terminal("codex", da.ROOT)

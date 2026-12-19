@@ -193,19 +193,19 @@ def restart(room):
     print("ok: host away is said and the text is kept")
     with sqlite3.connect(room.tmp / "data/channel-sharing.sqlite3") as db:
         check("the network port is moved", db.execute("UPDATE lan_listener SET port=?", (free_port(),)).rowcount == 1)
-    env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(room.home))
+    env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", HOME=str(room.home))
     room.server = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(room.tmp / "server2.err", "w"))
-    key_file = next((room.home / ".local/state/agentchattr").glob("desktop-*.key"))
+    key_file = next((room.home / ".local/state/wingsdesk").glob("desktop-*.key"))
     for _ in range(150):
         try:
             key = key_file.read_text().strip()
-            urlopen(Request(room.base + "/", headers={"x-agentchattr-desktop": key}), timeout=1).read()
+            urlopen(Request(room.base + "/", headers={"x-wingsdesk-desktop": key}), timeout=1).read()
             break
         except OSError:
             time.sleep(.2)
     else:
         raise TimeoutError("the host did not start again")
-    room.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
+    room.call("Network.setExtraHTTPHeaders", headers={"x-wingsdesk-desktop": key})
     ready(room)
 
 

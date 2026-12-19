@@ -82,7 +82,7 @@ def exercise(ui):
         for _ in range(3):
             timings.append(time_open('overview', '#agent-overview[open] .ov-agent'))
             timings.append(time_open('approvals', '#approvals-dialog[open] .ov-term-item'))
-        if not os.environ.get('AGENTCHATTR_TIMING_BASELINE'):
+        if not os.environ.get('WINGSDESK_TIMING_BASELINE'):
             assert max(timings) < 600, timings
         assert w.evaluate_js(script(search('agent')[0], ui.server_url))
         assert wait_for(lambda: w.evaluate_js("""(() => {
@@ -159,9 +159,9 @@ def exercise(ui):
         with desktop.Instance(ui.data_dir / ".desktop") as second:
             assert second is None
         assert wait_for(lambda: gui_call(w.native.isVisible), timeout=8), "Second launch did not show the window"
-        if os.environ.get("AGENTCHATTR_TEST_SCREENSHOT"):
-            assert gui_call(lambda: w.native.grab().save(os.environ["AGENTCHATTR_TEST_SCREENSHOT"]))
-        if os.environ.get("AGENTCHATTR_TEST_SERVER_MENU") == "1":
+        if os.environ.get("WINGSDESK_TEST_SCREENSHOT"):
+            assert gui_call(lambda: w.native.grab().save(os.environ["WINGSDESK_TEST_SCREENSHOT"]))
+        if os.environ.get("WINGSDESK_TEST_SERVER_MENU") == "1":
             from unittest.mock import patch
             assert ui.room_server.child and ui.room_server.port == int(web)
             box = QtWidgets.QMessageBox
@@ -210,13 +210,13 @@ if __name__ == "__main__":
         web, http, sse = [str(s.getsockname()[1]) for s in sockets]
         for s in sockets:
             s.close()
-        os.environ.update(AGENTCHATTR_DATA_DIR=tmp, AGENTCHATTR_PORT=web,
-                          AGENTCHATTR_MCP_HTTP_PORT=http, AGENTCHATTR_MCP_SSE_PORT=sse,
-                          AGENTCHATTR_UPLOAD_DIR=str(Path(tmp) / "uploads"))
+        os.environ.update(WINGSDESK_DATA_DIR=tmp, WINGSDESK_PORT=web,
+                          WINGSDESK_MCP_HTTP_PORT=http, WINGSDESK_MCP_SSE_PORT=sse,
+                          WINGSDESK_UPLOAD_DIR=str(Path(tmp) / "uploads"))
         server = desktop.Server(desktop.load_config(ROOT))
         assert server.data == Path(tmp).resolve() and server.port == int(web)
         from wingsdesk.server.store import MessageStore
-        journal = Path(tmp) / "agentchattr_log.jsonl"
+        journal = Path(tmp) / "wingsdesk_log.jsonl"
         room = MessageStore(str(journal))
         room.add("user", "Please check the desktop build.")
         for who in ["alpha", "beta"]:

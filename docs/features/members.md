@@ -6,7 +6,7 @@ Bring a teammate into one project conversation while each person keeps their loc
 
 1. On the same private network, the host chooses **+ → New shared channel** and selects which agents to bring. The host can also share an existing channel other than `#general`.
 2. Choose **Invite → Copy invite code** and give the code privately to the intended member. By default it works once for 15 minutes.
-3. The teammate chooses **+ → Join channel**, checks the host and channel, picks a unique name and joins. To try both roles on one computer, use **Workspace → New window…** with another project.
+3. The teammate chooses **+ → Join channel**, checks the host and channel, picks a unique name and joins. To try both roles on one computer, use **WingsDesk → New window…** with another project.
 4. In **Members**, choose **Allow to use** beside a teammate’s agent. Once the owner approves, try `@asha/claude can you check the release notes?`. The work happens in the owner’s workspace.
 5. Under **Members → Your agents → Manage**, choose **Stop** for one person or **Remove from channel** to withdraw an agent.
 

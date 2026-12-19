@@ -16,13 +16,14 @@ import sys
 import threading
 import time
 
+from wingsdesk import former_name
 from wingsdesk.server.config import apply_cli_overrides, load_config
 
 ROOT = Path(__file__).resolve().parents[2]
 os.environ.setdefault("QT_API", "pyside6")
 
 
-log = logging.getLogger("agentchattr.desktop")
+log = logging.getLogger("wingsdesk.desktop")
 
 
 from wingsdesk.desktop.rooms import Conflict, StartupError, managed_pid, recover
@@ -97,7 +98,7 @@ def is_chat(port, data=None, *, expected_tag=None):
         token = re.search(rb'window\.__SESSION_TOKEN__="([0-9a-f]{64})"', page)
         if not token or b'/static/core.js' not in page:
             return False
-        tag = response.headers.get("X-AgentChattr-Room")
+        tag = response.headers.get("X-WingsDesk-Room")
         if expected_tag is not None and tag != expected_tag:
             return False
         if data is not None and tag:
@@ -221,7 +222,7 @@ def launch(server, *, services=False):
             if services:
                 if server.port != 8300 or server.mcp != (8200, 8201) or server.data != ROOT / "data":
                     raise StartupError("User services are only available for the default room.")
-                helper = Path.home() / ".local/bin/agentchattr"
+                helper = former_name.service_helper()
                 subprocess.run([str(helper), "start"], cwd=ROOT, check=True, timeout=45,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # Start the local service while loading the window modules on the main
@@ -273,7 +274,7 @@ def launch(server, *, services=False):
 
 def normalize_room_env():
     """Anchor CLI overrides before starting a child with a different cwd."""
-    for key in ("AGENTCHATTR_DATA_DIR", "AGENTCHATTR_UPLOAD_DIR"):
+    for key in ("WINGSDESK_DATA_DIR", "WINGSDESK_UPLOAD_DIR"):
         if os.environ.get(key):
             os.environ[key] = str(Path(os.environ[key]).resolve())
 
@@ -284,7 +285,7 @@ def ensure_tools(desktop_tools, run=subprocess.run, required=None) -> None:
     Cheap when everything is present (a JSON read and three stat calls). When a tool is
     missing, setup asks before installing and reports a clear error if it cannot.
     """
-    if os.environ.get("AGENTCHATTR_SKIP_TOOL_CHECK") == "1":
+    if os.environ.get("WINGSDESK_SKIP_TOOL_CHECK") == "1":
         return
     if required is None:
         from wingsdesk.desktop.deps import NAMES as required  # no tmux on Windows
@@ -307,7 +308,7 @@ def main():
         parser.add_argument("--" + arg, type=int)
     parser.add_argument("--data-dir")
     parser.add_argument("--upload-dir")
-    parser.add_argument("--user-services", action="store_true", help="Start the existing ~/.local/bin/agentchattr services")
+    parser.add_argument("--user-services", action="store_true", help="Start the existing user services")
     parser.add_argument("--check", action="store_true", help="Check imports and config without starting anything")
     parser.add_argument("--new-window", action="store_true", help="Choose a project for a separate window")
     args = parser.parse_args()
@@ -323,6 +324,8 @@ def main():
         normalize_room_env()
         if not args.check:
             ensure_tools(desktop_tools)  # before reading config: repair can change the room marker
+        if not args.check:
+            former_name.move_state()  # before reading config: the agents' folder is named there
         server = Server(load_config(ROOT))
         if args.check:
             import webview

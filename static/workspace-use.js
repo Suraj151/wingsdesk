@@ -83,6 +83,7 @@
         }
         box.replaceChildren(...lines.map(parts => { const line = el('div', 'agent-request'); line.append(...parts); return line; }));
         box.hidden = !lines.length;
+        window.SideLists?.draw();
     }
     const note = text => { const e = el('span', '', text); e.title = text; return e; };
     const count = files => files.length === 1 ? '1 file' : `${files.length} files`;
@@ -380,7 +381,9 @@
         find.focus();
     }
 
-    window.WorkspaceUse = { load, rows, changed };
+    /** How many requests and suggestions for this workspace wait for this person. */
+    const waiting = id => { const w = channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id)); return w ? w.asks.length + w.requests.length : 0; };
+    window.WorkspaceUse = { load, rows, changed, waiting };
     Hub.on('workspace_access', e => came(e.channel));
     Hub.on('channel_work', e => { if (shared() && !document.getElementById('changes-panel').classList.contains('hidden')) came(e.channel); });
 })();

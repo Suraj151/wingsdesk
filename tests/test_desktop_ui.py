@@ -295,10 +295,10 @@ class WindowTests(unittest.TestCase):
 
     def test_an_additional_window_names_its_folder(self):
         snap = du.Snapshot(ok=False)
-        with mock.patch.dict(os.environ, {"AGENTCHATTR_WORKSPACE": "/work/asha-window"}):
+        with mock.patch.dict(os.environ, {"WINGSDESK_WORKSPACE": "/work/asha-window"}):
             self.assertEqual(du.app_title(), "asha-window – WingsDesk")
             self.assertEqual(du.tooltip(snap), "asha-window – WingsDesk: server not reachable")
-        with mock.patch.dict(os.environ, {"AGENTCHATTR_WORKSPACE": ""}):
+        with mock.patch.dict(os.environ, {"WINGSDESK_WORKSPACE": ""}):
             self.assertEqual(du.app_title(), "WingsDesk")
 
     def test_close_hides_to_tray(self):

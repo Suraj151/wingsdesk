@@ -46,7 +46,7 @@ class Hostile(unittest.IsolatedAsyncioTestCase):
             r = await self.client.post("/api/workspace-use/" + path, json=body, headers={"x-session-token": "bad"})
             self.assertEqual(r.status_code, 403, path)
             if path in ("answer", "decide", "review", "close", "undo"):
-                r = await self.client.post("/api/workspace-use/" + path, json=body, headers={"x-agentchattr-desktop": "bad"})
+                r = await self.client.post("/api/workspace-use/" + path, json=body, headers={"x-wingsdesk-desktop": "bad"})
                 self.assertEqual(r.status_code, 403, path)
         self.assertEqual((await self.client.get("/api/workspace-use?channel=alpha", headers={"x-session-token": "bad"})).status_code, 403)
 

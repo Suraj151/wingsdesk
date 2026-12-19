@@ -7,14 +7,14 @@ Per-invocation overrides: the following environment variables, if set,
 override values from config.toml. This lets dotfiles/launcher layers run
 isolated instances per project without editing the repo's config file.
 
-  AGENTCHATTR_DATA_DIR        → server.data_dir
-  AGENTCHATTR_PORT            → server.port           (int)
-  AGENTCHATTR_MCP_HTTP_PORT   → mcp.http_port         (int)
-  AGENTCHATTR_MCP_SSE_PORT    → mcp.sse_port          (int)
-  AGENTCHATTR_UPLOAD_DIR      → images.upload_dir
+  WINGSDESK_DATA_DIR        → server.data_dir
+  WINGSDESK_PORT            → server.port           (int)
+  WINGSDESK_MCP_HTTP_PORT   → mcp.http_port         (int)
+  WINGSDESK_MCP_SSE_PORT    → mcp.sse_port          (int)
+  WINGSDESK_UPLOAD_DIR      → images.upload_dir
 
 Relative paths in env var overrides resolve against the current working
-directory (where the user invoked the command from), not agentchattr's
+directory (where the user invoked the command from), not wingsdesk's
 install directory.
 """
 
@@ -46,20 +46,20 @@ def desktop_tools():
 
 # Mapping: env var name → (config section, key, is_int)
 _ENV_OVERRIDES = [
-    ("AGENTCHATTR_DATA_DIR",      "server", "data_dir",   False),
-    ("AGENTCHATTR_PORT",          "server", "port",       True),
-    ("AGENTCHATTR_MCP_HTTP_PORT", "mcp",    "http_port",  True),
-    ("AGENTCHATTR_MCP_SSE_PORT",  "mcp",    "sse_port",   True),
-    ("AGENTCHATTR_UPLOAD_DIR",    "images", "upload_dir", False),
+    ("WINGSDESK_DATA_DIR",      "server", "data_dir",   False),
+    ("WINGSDESK_PORT",          "server", "port",       True),
+    ("WINGSDESK_MCP_HTTP_PORT", "mcp",    "http_port",  True),
+    ("WINGSDESK_MCP_SSE_PORT",  "mcp",    "sse_port",   True),
+    ("WINGSDESK_UPLOAD_DIR",    "images", "upload_dir", False),
 ]
 
 # Mapping: CLI flag → env var (for apply_cli_overrides)
 CLI_OVERRIDE_FLAGS = [
-    ("--data-dir",      "AGENTCHATTR_DATA_DIR"),
-    ("--port",          "AGENTCHATTR_PORT"),
-    ("--mcp-http-port", "AGENTCHATTR_MCP_HTTP_PORT"),
-    ("--mcp-sse-port",  "AGENTCHATTR_MCP_SSE_PORT"),
-    ("--upload-dir",    "AGENTCHATTR_UPLOAD_DIR"),
+    ("--data-dir",      "WINGSDESK_DATA_DIR"),
+    ("--port",          "WINGSDESK_PORT"),
+    ("--mcp-http-port", "WINGSDESK_MCP_HTTP_PORT"),
+    ("--mcp-sse-port",  "WINGSDESK_MCP_SSE_PORT"),
+    ("--upload-dir",    "WINGSDESK_UPLOAD_DIR"),
 ]
 
 
@@ -73,7 +73,7 @@ def apply_cli_overrides(argv: list[str] | None = None) -> None:
 
     Arguments after a literal `--` are treated as pass-through (e.g. for the
     agent CLI in wrapper.py) and are NOT scanned — `python wrapper.py claude
-    -- --port 9999` sets `--port 9999` on the agent, not on agentchattr.
+    -- --port 9999` sets `--port 9999` on the agent, not on wingsdesk.
     """
     if argv is None:
         argv = sys.argv
@@ -97,7 +97,7 @@ def apply_cli_overrides(argv: list[str] | None = None) -> None:
 
 
 def _apply_env_overrides(config: dict) -> None:
-    """Apply AGENTCHATTR_* env vars to the config dict in-place."""
+    """Apply WINGSDESK_* env vars to the config dict in-place."""
     for env_var, section, key, is_int in _ENV_OVERRIDES:
         raw = os.environ.get(env_var)
         if raw is None or raw == "":
@@ -110,7 +110,7 @@ def _apply_env_overrides(config: dict) -> None:
                 continue
         else:
             # Path values: resolve relative paths against current working dir,
-            # not against agentchattr's install directory.
+            # not against wingsdesk's install directory.
             p = Path(raw)
             if not p.is_absolute():
                 p = (Path.cwd() / p).resolve()
@@ -126,7 +126,7 @@ def load_config(root: Path | None = None) -> dict:
     Only the [agents] section is merged — local entries are added alongside
     (not replacing) the agents defined in config.toml.
 
-    AGENTCHATTR_* environment variables override values from config.toml
+    WINGSDESK_* environment variables override values from config.toml
     (see module docstring for the list).
     """
     root = root or ROOT
@@ -173,12 +173,12 @@ def load_config(root: Path | None = None) -> dict:
     if "gemini" not in agents and shutil.which("gemini"):
         room = root / "data/desktop-room"
         if not room.is_dir():
-            room = Path.home() / ".local/state/agentchattr/room"
+            room = Path.home() / ".local/state/wingsdesk/room"
         if room.is_dir() and not room.is_symlink():
             agents["gemini"] = dict(command="gemini", cwd=str(room.resolve()),
                                     label="Gemini", color="#4285f4")
     _apply_env_overrides(config)
-    workspace = os.environ.get("AGENTCHATTR_WORKSPACE")
+    workspace = os.environ.get("WINGSDESK_WORKSPACE")
     if workspace:
         folder = Path(workspace)
         if not folder.is_absolute() or not folder.is_dir():

@@ -37,7 +37,7 @@ def exercise(app, window):
     window.webview = QWebEngineView(window)
     window.setCentralWidget(window.webview)
     window.resize(850, 420)
-    for name in ['Workspace', 'View', 'Help']:
+    for name in ['WingsDesk', 'View', 'Help']:
         window.menuBar().addMenu(name).addAction('Test')
     window.show()
     theme = Theme(window, QtWidgets.QDialog(window))

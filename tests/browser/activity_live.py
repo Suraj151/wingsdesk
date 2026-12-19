@@ -45,7 +45,7 @@ def main():
         # The server writes its desktop key under HOME: keep it in the temp dir, never the user's state.
         home = Path(tmp) / "home"
         home.mkdir()
-        env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(home))
+        env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", HOME=str(home))
         server = subprocess.Popen([sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
                                    "--mcp-sse-port", str(sse_port), "--data-dir", str(data),
                                    "--upload-dir", str(Path(tmp) / "uploads")],
@@ -98,8 +98,8 @@ def main():
                 call("Page.enable")
                 call("Network.enable")
                 # Act as the desktop shell for this throwaway server, with the key it just wrote.
-                key = (home / ".local" / "state" / "agentchattr" / f"desktop-{port}.key").read_text().strip()
-                call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
+                key = (home / ".local" / "state" / "wingsdesk" / f"desktop-{port}.key").read_text().strip()
+                call("Network.setExtraHTTPHeaders", headers={"x-wingsdesk-desktop": key})
                 call("Page.navigate", url=base + "/")
                 wait("!!window.Activity && typeof ws !== 'undefined' && ws && ws.readyState === 1", "page connected")
                 reg = post(base + "/api/register", {"base": "claude"})

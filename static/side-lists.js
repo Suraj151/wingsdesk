@@ -17,19 +17,24 @@
             show: () => { if (!open('jobs-panel')) toggleJobsPanel(); },
             items: () => board.jobs.filter(j => j.status !== 'archived')
                 .sort((a, b) => !!b.ready - !!a.ready || (b.status === 'done') - (a.status === 'done') || (b.updated_at || 0) - (a.updated_at || 0))
-                .map(j => ({ id: String(j.id), name: j.title, note: board.channel ? '' : window.jobState(j), hot: !!j.ready, on: open('jobs-panel') && board.openId === j.id, act: () => openJobConversation(j.id) })),
+                .map(j => ({ id: String(j.id), name: j.title, note: board.channel ? '' : window.jobState(j), unread: board.unread[j.id] || 0, hot: !!j.ready, on: open('jobs-panel') && board.openId === j.id, act: () => openJobConversation(j.id) })),
             tag: () => !board.channel,
         },
         rule: {
             none: 'No active rules.', all: 'All rules', kind: 'rule',
             show: () => { if (!open('rules-panel')) toggleRulesPanel(); },
-            items: () => ruleBook.rules.filter(r => ['active', 'approved'].includes(r.status)).map(r => ({ id: String(r.id), name: r.text, act: () => {} })),
+            items: () => {
+                // A rule that waits for a decision stands first. A draft counts until its page was opened, as on the Rules button.
+                const asks = r => r.status === 'pending' || ['draft', 'proposed'].includes(r.status) && !ruleBook.channel && !ruleBook.seen?.has(r.id);
+                return [...ruleBook.rules.filter(asks).map(r => ({ id: String(r.id), name: r.text, note: 'Needs you', hot: true, act: () => {} })),
+                    ...ruleBook.rules.filter(r => ['active', 'approved'].includes(r.status)).map(r => ({ id: String(r.id), name: r.text, act: () => {} }))];
+            },
             tag: () => !ruleBook.channel,
         },
         workspace: {
             none: 'No workspace yet.', all: 'All workspaces', kind: 'workspace',
             show: () => { if (!open('changes-panel')) Changes.toggle(true); },
-            items: () => window.tagWorkspaces().map(w => ({ id: String(w.id), name: w.name, on: open('changes-panel') && Workspaces.current() === String(w.id), act: () => Workspaces.open(w.id) })),
+            items: () => window.tagWorkspaces().map(w => ({ id: String(w.id), name: w.name, ...(window.WorkspaceUse?.waiting(w.id) ? { note: 'Needs you', hot: true } : {}), on: open('changes-panel') && Workspaces.current() === String(w.id), act: () => Workspaces.open(w.id) })),
             tag: () => true,
         },
     };
@@ -39,9 +44,10 @@
         // A number that waits for the person stands out, also while the list is closed.
         const badge = kind === 'rule' && $('rules-badge'), fresh = badge && !badge.classList.contains('hidden') ? badge.textContent : 0;
         const hot = items.filter(i => i.hot).length, count = $(`side-${kind}-count`);
-        count.textContent = hot ? `${hot} to check` : fresh ? `${fresh} new` : items.length || '';
-        count.classList.toggle('hot', !!(hot || fresh));
-        const key = JSON.stringify([tag, items.map(i => [i.id, i.name, i.note, i.hot, i.on])]);
+        const unread = items.reduce((n, i) => n + (i.unread || 0), 0);
+        count.textContent = hot ? kind === 'job' ? `${hot} to check` : `${hot} need${hot === 1 ? 's' : ''} you` : fresh ? `${fresh} new` : unread ? `${unread} new` : items.length || '';
+        count.classList.toggle('hot', !!(hot || fresh || unread));
+        const key = JSON.stringify([tag, items.map(i => [i.id, i.name, i.note, i.hot, i.on, i.unread])]);
         if (box.dataset.key === key) return;
         box.dataset.key = key;
         const rows = items.slice(0, MOST).map(item => {
@@ -59,6 +65,12 @@
             name.type = 'button';
             name.title = `${item.name}${item.note ? ` (${item.note})` : ''}. Click to open.`;
             name.append(el('span', '', item.name), ...(item.note ? [el('small', '', item.note)] : []));
+            if (item.unread > 0) {
+                const badge = el('b', 'job-unread-dot', item.unread > 99 ? '99+' : item.unread);
+                badge.title = `${item.unread} unread message${item.unread === 1 ? '' : 's'}`;
+                badge.setAttribute('aria-label', badge.title);
+                name.append(badge);
+            }
             name.onclick = () => { list.show(); item.act(); };
             row.append(name);
             return row;

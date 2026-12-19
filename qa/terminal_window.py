@@ -1,4 +1,4 @@
-"""Drives Workspace > Terminals against a private tmux server: terminal_window.py FOLDER [PICTURES]"""
+"""Drives WingsDesk > Terminals against a private tmux server: terminal_window.py FOLDER [PICTURES]"""
 import os
 from pathlib import Path
 import subprocess

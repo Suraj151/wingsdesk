@@ -121,9 +121,9 @@ def room_chat_args(directory, project_dir, cli):
     if json.loads(marker.read_text()).get("chat_access") is not True:
         return []
     if cli == "claude":
-        return ["--allowedTools", *("mcp__agentchattr__" + t for t in CHAT_TOOLS)]
+        return ["--allowedTools", *("mcp__wingsdesk__" + t for t in CHAT_TOOLS)]
     return [arg for tool in CHAT_TOOLS for arg in
-            ("-c", f'mcp_servers.agentchattr.tools.{tool}.approval_mode="approve"')]
+            ("-c", f'mcp_servers.wingsdesk.tools.{tool}.approval_mode="approve"')]
 
 
 def launch_marker(directory, registration):

@@ -19,7 +19,7 @@ class EnsureToolsTests(unittest.TestCase):
         patcher = patch.dict(os.environ, {}, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)
-        os.environ.pop("AGENTCHATTR_SKIP_TOOL_CHECK", None)
+        os.environ.pop("WINGSDESK_SKIP_TOOL_CHECK", None)
 
     def test_all_present_runs_nothing(self):
         calls = []
@@ -55,7 +55,7 @@ class EnsureToolsTests(unittest.TestCase):
         desktop.ensure_tools(lambda: dict(present), run=lambda *a, **k: self.fail("ran setup"))
 
     def test_skip_env(self):
-        os.environ["AGENTCHATTR_SKIP_TOOL_CHECK"] = "1"
+        os.environ["WINGSDESK_SKIP_TOOL_CHECK"] = "1"
         desktop.ensure_tools(lambda: {}, run=lambda *a, **k: self.fail("ran setup"))
 
 

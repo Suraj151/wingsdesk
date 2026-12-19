@@ -192,13 +192,13 @@ def pending(directory, name, provider, *, single=False):
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               check=True).stdout.decode("utf-8", "replace")
 
-    target = "agentchattr-" + name
+    target = "wingsdesk-" + name
     try:
         # A chat rename leaves the wrapper's original tmux name unchanged.
         # Never guess between multiple terminals or inspect unrelated sessions.
         if single and private.is_dir() and provider in {"codex", "claude"}:
             candidates = [n for n in tmux("list-sessions", "-F", "#{session_name}").splitlines()
-                          if re.fullmatch("agentchattr-" + provider + "(-[0-9]+)?", n)]
+                          if re.fullmatch("wingsdesk-" + provider + "(-[0-9]+)?", n)]
             if target not in candidates and len(candidates) == 1:
                 target = candidates[0]
         pane = tmux("capture-pane", "-p", "-J", "-t", "=" + target + ":")

@@ -26,7 +26,7 @@ class StopTests(unittest.TestCase):
 
     def test_background_service_confirmation(self):
         from unittest.mock import patch
-        service = ("agentchattr-claude.service", "a"*32, 42)
+        service = ("wingsdesk-claude.service", "a"*32, 42)
         for accepted, latest, sent in [(False, service, False), (True, None, False),
                                        (True, (service[0], "b"*32, 43), False), (True, service, True)]:
             with patch.object(agents, "_room_service", side_effect=[service, latest]), \

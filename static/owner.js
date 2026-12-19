@@ -75,7 +75,7 @@ function show(record) {
     if (settings) {
         title = 'Save ' + who + ' settings for future launches?';
         allow = 'Save settings';
-    } else if (['mcp__agentchattr__chat_send', 'mcp__agentchattr__chat_read'].includes(record.tool)
+    } else if (['mcp__wingsdesk__chat_send', 'mcp__wingsdesk__chat_read'].includes(record.tool)
                && input && typeof input === 'object' && !Array.isArray(input)) {
         const send = record.tool.endsWith('__chat_send');
         title = who + (send ? ' wants to send a chat message' : ' wants to read chat messages');

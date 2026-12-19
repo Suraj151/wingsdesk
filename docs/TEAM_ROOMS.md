@@ -17,7 +17,7 @@ Earlier conversations and other channels remain private.
 
 ## Join from the other computer
 
-1. Open your project in WingsDesk. To test on the host computer, use **Workspace → New window…** and select another folder.
+1. Open your project in WingsDesk. To test on the host computer, use **WingsDesk → New window…** and select another folder.
 2. In the new window choose **+ → Join channel** and paste the code.
 3. Check the channel and host, choose a unique username and click **Join**.
    Capitalization alone does not make a name unique.

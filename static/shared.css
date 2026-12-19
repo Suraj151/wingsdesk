@@ -12,7 +12,9 @@
 #channel-tools { display: flex; gap: 6px; flex: none; }
 #channel-head #agent-status { gap: 6px; }
 @media (max-width: 620px) {
-    #channel-head { gap: 6px; padding: 0 8px; }
+    #channel-head { gap: 4px; padding: 0 6px; }
+    #channel-head #agent-status { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+    #channel-head :is(#members-btn, #invite-btn) { padding: 0 5px; }
     #channel-tools { gap: 4px; margin-left: auto; }
     #channel-head-by { display: none; }
     #members-faces .avatar-wrap + .avatar-wrap { display: none; }

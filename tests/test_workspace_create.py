@@ -24,6 +24,20 @@ class Create(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
+    def test_a_new_window_starts_with_its_folder_as_first_workspace(self):
+        project = self.base / "2 my shop"
+        project.mkdir()
+        workspaces.first(self.config, str(project))
+        row, = workspaces.local(self.config, "general")
+        self.assertEqual((row["name"], row["linked"], row["folder"]), ("project-2-my-shop", True, "2 my shop"))
+        workspaces.first(self.config, str(project))
+        self.assertEqual(len(workspaces.local(self.config, "general")), 1, "a restart adds nothing")
+        with workspaces.closing(workspaces.database(self.data)) as db, db:
+            db.execute("DELETE FROM workspace_names")
+            db.execute("DELETE FROM links")
+        workspaces.first(self.config, str(project))
+        self.assertEqual(workspaces.local(self.config, "general"), [], "removed stays removed")
+
     def folder(self, name):
         (self.base / name).mkdir(exist_ok=True)
         return workspaces.pick(self.data, self.base / name)["pick"]

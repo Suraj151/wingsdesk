@@ -20,8 +20,8 @@ SECRET = "SECRET-PROMPT-TEXT"
 class HookTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        os.environ["AGENTCHATTR_CLAUDE_TELEMETRY_DIR"] = self.tmp.name
-        self.addCleanup(os.environ.pop, "AGENTCHATTR_CLAUDE_TELEMETRY_DIR", None)
+        os.environ["WINGSDESK_CLAUDE_TELEMETRY_DIR"] = self.tmp.name
+        self.addCleanup(os.environ.pop, "WINGSDESK_CLAUDE_TELEMETRY_DIR", None)
         self.addCleanup(self.tmp.cleanup)
 
     def run_main(self, argv, payload):

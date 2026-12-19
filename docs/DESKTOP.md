@@ -23,15 +23,15 @@ The Linux update script refreshes the launcher. If you updated the files manuall
 sh macos-linux/install_desktop.sh --shortcut-only
 ```
 
-For a standard launcher pointing to this installation, the installer updates the name and icon while preserving the launch command and options. The filename stays `agentchattr-desktop.desktop`. If the launcher points to another installation, running setup here replaces it. If the shortcut is missing and you originally installed with `--user-services`, append that option to recreate it with service support.
+For a standard launcher pointing to this installation, the installer updates the name and icon while preserving the launch command and options. An entry from before the rename gets the file name `wingsdesk-desktop.desktop`. If the launcher points to another installation, running setup here replaces it. If the shortcut is missing and you originally installed with `--user-services`, append that option to recreate it with service support.
 
 Open **WingsDesk** from Applications. If the dock still shows the old icon, unpin it and pin WingsDesk again.
 
 ## Daily use
 
-Open **WingsDesk**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Open **Workspace → Start agent** and choose **Codex**, **Claude** or **Gemini**. Check the project folder, model and permission preset. Confirm to launch the CLI in a new terminal. Keep that terminal open. Existing terminal launchers also work. Clicking the app icon again requests that the first window come forward.
+Open **WingsDesk**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Open **WingsDesk → Start agent** and choose **Codex**, **Claude** or **Gemini**. Check the project folder, model and permission preset. Confirm to launch the CLI in a new terminal. Keep that terminal open. Existing terminal launchers also work. Clicking the app icon again requests that the first window come forward.
 
-On Linux machines already configured with the trusted `~/.local/bin/agentchattr start` service helper, install with `--user-services` to start that machine's server, Claude and Codex on launch. Only use this option for the default room on the original installation. Normal installs do not invoke a service helper.
+On Linux machines already configured with the trusted `~/.local/bin/wingsdesk start` service helper, install with `--user-services` to start that machine's server, Claude and Codex on launch. Only use this option for the default room on the original installation. Normal installs do not invoke a service helper.
 
 - Closing the window hides it on systems with a working tray. Reopen it from the tray or the launcher. Without a tray, closing exits the desktop app.
 - Quit stops a server started directly by the desktop. A pre-existing or externally managed server remains running. Agent terminals have their own lifecycle. They need the server for chat.
@@ -44,7 +44,7 @@ Choose **View** to zoom in or out. Use Ctrl and plus or minus (⌘ on macOS), or
 
 **Use Running Room** opens the existing chat with a separate browser profile. It leaves both histories intact and disables agent launch from the other installation. **Start Separately** uses free ports for this launch. Desktop approvals use the default room on port 8300. **Retry** checks again. **Cancel** leaves the server alone.
 
-**Workspace → Server** shows the current port and who controls the server. Choose **Restart Server** to reconnect everyone or **Stop Server and Quit** to disconnect the room. Save drafts first. Both actions require confirmation and apply only to the desktop’s child process or the verified WingsDesk Linux user service. For an external server, use the application that started it. After a restart, pair again.
+**WingsDesk → Server** shows the current port and who controls the server. Choose **Restart Server** to reconnect everyone or **Stop Server and Quit** to disconnect the room. Save drafts first. Both actions require confirmation and apply only to the desktop’s child process or the verified WingsDesk Linux user service. For an external server, use the application that started it. After a restart, pair again.
 
 ## Private review
 
@@ -54,7 +54,7 @@ If you close the paired window with a request waiting, open Approvals in the new
 
 ## Quick actions
 
-Choose **Workspace → Quick actions** or press **Ctrl+K** (**⌘K** on macOS). Filter by typing a word, then use the arrow keys and Enter. Escape closes the palette. Open Approvals for pending requests or Agent overview for status and settings. You can also open jobs or pinned tasks, start setting up a session, or choose a draft for a review, test run or handoff. A draft appends to the current message. Add the intended agent mention, check the channel and edit the request before sending it. The palette cannot approve requests or send messages.
+Choose **WingsDesk → Quick actions** or press **Ctrl+K** (**⌘K** on macOS). Filter by typing a word, then use the arrow keys and Enter. Escape closes the palette. Open Approvals for pending requests or Agent overview for status and settings. You can also open jobs or pinned tasks, start setting up a session, or choose a draft for a review, test run or handoff. A draft appends to the current message. Add the intended agent mention, check the channel and edit the request before sending it. The palette cannot approve requests or send messages.
 
 ## Troubleshooting
 
@@ -70,5 +70,5 @@ Use the Python environment containing the desktop dependencies to run tests from
 
 ```sh
 python -m unittest discover -s tests
-AGENTCHATTR_TEST_LOCAL_SERVER=1 python -m unittest discover -s tests -p 'test_launcher*.py'
+WINGSDESK_TEST_LOCAL_SERVER=1 python -m unittest discover -s tests -p 'test_launcher*.py'
 ```

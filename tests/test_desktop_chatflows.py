@@ -13,7 +13,7 @@ from unittest.mock import patch
 from wingsdesk.desktop import main as desktop
 
 
-@unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_LOCAL_SERVER") == "1", "local server smoke opt-in")
+@unittest.skipUnless(os.environ.get("WINGSDESK_TEST_LOCAL_SERVER") == "1", "local server smoke opt-in")
 class ChatFlows(unittest.TestCase):
     def test_two_agents_in_separate_channels(self):
         import httpx
@@ -39,10 +39,10 @@ class ChatFlows(unittest.TestCase):
         self.enterContext(patch.object(desktop, "ROOT", root))
         home = root / "home"  # never touch the real ~/.local/state desktop keys
         home.mkdir()
-        self.enterContext(patch.dict(os.environ, HOME=str(home), AGENTCHATTR_DATA_DIR=str(root / "data"),
-                                     AGENTCHATTR_UPLOAD_DIR=str(root / "uploads"),
-                                     AGENTCHATTR_PORT=port, AGENTCHATTR_MCP_HTTP_PORT=http,
-                                     AGENTCHATTR_MCP_SSE_PORT=sse))
+        self.enterContext(patch.dict(os.environ, HOME=str(home), WINGSDESK_DATA_DIR=str(root / "data"),
+                                     WINGSDESK_UPLOAD_DIR=str(root / "uploads"),
+                                     WINGSDESK_PORT=port, WINGSDESK_MCP_HTTP_PORT=http,
+                                     WINGSDESK_MCP_SSE_PORT=sse))
         server = desktop.Server(desktop.load_config(root))
         self.addCleanup(server.close)
         server.start()
@@ -55,12 +55,12 @@ class ChatFlows(unittest.TestCase):
         self.assertIn("desktop app", plain.text)
         self.assertEqual(api.post("/api/register", json={"base": "alpha"},
                                   headers={"Origin": f"http://127.0.0.1:{port}"}).status_code, 403)
-        key = (home / ".local/state/agentchattr" / f"desktop-{port}.key").read_text()
+        key = (home / ".local/state/wingsdesk" / f"desktop-{port}.key").read_text()
         self.assertRegex(key, r"^[0-9a-f]{64}$")
-        self.assertEqual(oct((home / ".local/state/agentchattr" / f"desktop-{port}.key").stat().st_mode & 0o777), "0o600")
-        page = api.get("/", headers={"X-AgentChattr-Desktop": key}).raise_for_status()
+        self.assertEqual(oct((home / ".local/state/wingsdesk" / f"desktop-{port}.key").stat().st_mode & 0o777), "0o600")
+        page = api.get("/", headers={"X-WingsDesk-Desktop": key}).raise_for_status()
         html = page.text
-        self.assertIn("agentchattr_desktop", page.headers.get("set-cookie", ""))
+        self.assertIn("wingsdesk_desktop", page.headers.get("set-cookie", ""))
         token = re.search(r'window\.__SESSION_TOKEN__="([a-f0-9]{64})"', html)[1]
         api.cookies.clear()
         url = f"ws://127.0.0.1:{port}/ws?token={token}"

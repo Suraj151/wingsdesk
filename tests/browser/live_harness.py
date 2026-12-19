@@ -126,7 +126,7 @@ class LiveRoom:
             if os.environ.get("WD_JSCOV"):
                 self.call("Profiler.enable")
                 self.call("Profiler.startPreciseCoverage", callCount=True, detailed=True)
-            self.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
+            self.call("Network.setExtraHTTPHeaders", headers={"x-wingsdesk-desktop": key})
             self.resize(self.width, self.height)
         except BaseException:
             self.__exit__(None, None, None)
@@ -139,18 +139,18 @@ class LiveRoom:
         port, http_port, sse_port = free_port(), free_port(), free_port()
         self.base = f"http://127.0.0.1:{port}"
         self.mcp_url = f"http://127.0.0.1:{http_port}/mcp"
-        env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(home))
+        env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", HOME=str(home))
         self.server = subprocess.Popen(
             [sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
              "--mcp-sse-port", str(sse_port), "--data-dir", str(tmp / "data"), "--upload-dir", str(tmp / "uploads")],
             cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(tmp / "server.err", "w"))
         # The bare root deliberately returns 403. Check readiness with
         # the temporary room's own key instead of waiting all 150 retries.
-        key_file = home / ".local" / "state" / "agentchattr" / f"desktop-{port}.key"
+        key_file = home / ".local" / "state" / "wingsdesk" / f"desktop-{port}.key"
         for _ in range(150):
             try:
                 key = key_file.read_text().strip()
-                req = Request(self.base + "/", headers={"x-agentchattr-desktop": key})
+                req = Request(self.base + "/", headers={"x-wingsdesk-desktop": key})
                 with urlopen(req, timeout=1) as response:
                     response.read()
                 break
@@ -168,7 +168,7 @@ class LiveRoom:
         self.server.terminate()
         self.server.wait(timeout=10)
         key = self._start_server()
-        self.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
+        self.call("Network.setExtraHTTPHeaders", headers={"x-wingsdesk-desktop": key})
 
     def __exit__(self, *exc):
         try:

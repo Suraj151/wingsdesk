@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
+from wingsdesk.former_name import current_path
+
 
 def _rows(data):
     for line in data.splitlines():
@@ -30,7 +32,7 @@ def _identity(path, inode):
     parent = meta.get("parent_thread_id")
     if not parent and meta.get("source") != "cli":
         return None
-    return Path(meta["cwd"]).resolve(), meta["id"], parent, meta.get("agent_path", "")
+    return current_path(meta["cwd"]).resolve(), meta["id"], parent, meta.get("agent_path", "")
 
 
 def _label(raw):

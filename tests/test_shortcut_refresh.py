@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from wingsdesk import former_name
 from wingsdesk.desktop import installer as install
 
 
@@ -31,7 +32,7 @@ class RefreshTests(unittest.TestCase):
     def test_preserve_exec_flags_mode_actions_id_and_newlines(self):
         self.assertIn("Name=WingsDesk\n", self.original)
         self.assertIn("--user-services", self.original)
-        self.assertEqual(self.path.name, "agentchattr-desktop.desktop")
+        self.assertEqual(self.path.name, "wingsdesk-desktop.desktop")
         content = self.original + "[Desktop Action Team]\nName=Other\nExec=other\nIcon=other\n"
         before = content.replace("\n", "\r\n")
         self.path.write_bytes(before.encode())
@@ -49,7 +50,7 @@ class RefreshTests(unittest.TestCase):
         logo = self.root / "static/wingsdesk.png"
         logo.parent.mkdir()
         logo.touch()
-        self.path.write_text(self.original.replace("Name=WingsDesk", "Name=AgentChattr Desktop")
+        self.path.write_text(self.original.replace("Name=WingsDesk", "Name=WingsDesk Desktop")
                              .replace("wingsdesk.png", "logo.png"))
         for _ in range(2):
             self.assertEqual(install.shortcut(self.python), self.path)
@@ -107,8 +108,8 @@ class DuplicateTests(unittest.TestCase):
     def test_archive_matching_entry_only(self):
         with tempfile.TemporaryDirectory() as t, patch.dict(os.environ, XDG_DATA_HOME=t), patch.object(install, "ROOT", Path(t)):
             path = install.shortcut(Path(t) / "python")
-            old = path.with_name("agentchattr.desktop")
-            before = path.read_text().replace("Name=WingsDesk", "Name=AgentChattr")
+            old = path.with_name(former_name.SHORTCUTS[1])
+            before = path.read_text().replace("Name=WingsDesk", former_name.SHORTCUT_NAMES[0])
             old.write_text(before.replace("desktop.py", "foreign.py"))
             install.shortcut(Path(t) / "python")
             self.assertTrue(old.exists())

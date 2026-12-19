@@ -1,4 +1,4 @@
-"""Workspace > Terminals: the agents' real terminals in a window of the app, one tab each.
+"""WingsDesk > Terminals: the agents' real terminals in a window of the app, one tab each.
 
 Each tab runs its own tmux client, so closing it leaves the agent running. The terminal is drawn by xterm.js in a page
 of its own: no network, no links, nothing shared with the chat page, which can only ask to open this window.
@@ -232,7 +232,7 @@ class Terminals(Dialog):
             bar.addWidget(button)
             self.buttons.append(button)
         self.stack = W.QStackedWidget()
-        self.empty = W.QLabel("No Claude or Codex is running here.\nChoose Workspace → Start agent.")
+        self.empty = W.QLabel("No Claude or Codex is running here.\nChoose WingsDesk → Start agent.")
         self.empty.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.stack.addWidget(self.empty)
         layout.addWidget(self.stack, 1)

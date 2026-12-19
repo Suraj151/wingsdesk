@@ -141,8 +141,8 @@ def install_access(page, server_url, guest=False):
                 except OSError:
                     return
                 if len(key) == 32:
-                    proof = hmac.digest(key, b"AgentChattr desktop owner v1", "sha256").hex()
-                    info.setHttpHeader(b"X-AgentChattr-Owner-App", proof.encode())
+                    proof = hmac.digest(key, b"WingsDesk desktop owner v1", "sha256").hex()
+                    info.setHttpHeader(b"X-WingsDesk-Owner-App", proof.encode())
 
     access = Access(page)
     page.setUrlRequestInterceptor(access)
@@ -163,7 +163,7 @@ def install(ui):
         parent = ui.window.native
         app = QtWidgets.QApplication.instance()
         app.setApplicationDisplayName("WingsDesk")
-        app.setDesktopFileName("agentchattr-desktop")
+        app.setDesktopFileName("wingsdesk-desktop")
         icon = QtGui.QIcon(str(Path(__file__).resolve().parents[2] / "static" / "wingsdesk.png"))
         if not icon.isNull():
             app.setWindowIcon(icon)
@@ -172,7 +172,7 @@ def install(ui):
         try:
             position_workspace(parent)
         except Exception:  # only a nicety: the chat must open wherever the window is
-            logging.getLogger("agentchattr.desktop").exception("Could not position the window")
+            logging.getLogger("wingsdesk.desktop").exception("Could not position the window")
         page = parent.webview.page()
         ui.native_access = install_access(page, ui.server_url, getattr(ui.room_server, "guest", False))
         page.setUrl(QtCore.QUrl(ui.server_url))
@@ -182,7 +182,7 @@ def install(ui):
             return FileDialog.getSaveFileName(parent, "Save file", str(Path(folder) / name))[0]
         parent.webview.page().profile().downloadRequested.connect(
             lambda req: save_download(req, ui.server_url, choose_destination))
-        menu = parent.menuBar().addMenu("Workspace")
+        menu = parent.menuBar().addMenu("WingsDesk")
         dialog = Dialog(parent)
         dialog.setWindowTitle("Quick actions")
         dialog.setMinimumSize(460, 340)
@@ -282,7 +282,7 @@ def install(ui):
             menu.addAction("New window…", workspaces)
             menu.addAction("Tests and runs…", tests)
             native_actions.update({"Accounts": accounts,
-                                   "New window": workspaces, "Workspaces": workspaces, "Tests and runs": tests})
+                                   "New window": workspaces, "Tests and runs": tests})
         def open_search():
             page.runJavaScript("if(location.origin===" + json.dumps(ui.server_url.split('/?', 1)[0].rstrip('/')) +
                                " && location.pathname==='/') window.LocalSearch?.open()")

@@ -17,7 +17,7 @@ html.desktop :focus-visible { outline: 2px solid var(--accent-text); outline-off
 /* The window title already says WingsDesk; drop web-only promo pills. */
 html.desktop .discord-pill { display: none; }
 /* Linux: the window's menus and buttons lie on this bar (theme.py gives their widths). Keep 44px: they are that high too. */
-html.window-bar .header-left { padding-left: calc(var(--menus-width) + 4px); position: relative; }
+html.window-bar .header-left { padding-left: calc(var(--menus-width) + 40px); position: relative; }
 html.window-bar .header-logo { position: absolute; left: 0; }
 html.window-bar .header-right { padding-right: calc(var(--buttons-width) - 6px); }
 html.window-bar :is(#room-title, .subtitle) { display: none; }

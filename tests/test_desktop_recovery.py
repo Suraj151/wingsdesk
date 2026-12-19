@@ -41,9 +41,9 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(s.service_pid, 222)
             rooms.control(s, False)
             self.assertEqual([c.args[0] for c in run.call_args_list], [
-                ["systemctl", "--user", op, "agentchattr-server.service"] for op in ("restart", "stop")])
+                ["systemctl", "--user", op, rooms.UNIT] for op in ("restart", "stop")])
 
-    @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_LOCAL_SERVER") == "1", "local server opt-in")
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_LOCAL_SERVER") == "1", "local server opt-in")
     def test_two_rooms(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
             socks = [socket.socket() for _ in range(3)]
@@ -52,16 +52,16 @@ class Lifecycle(unittest.TestCase):
             web, http, sse = [str(s.getsockname()[1]) for s in socks]
             for sock in socks:
                 sock.close()
-            os.environ.update(AGENTCHATTR_DATA_DIR=tmp, AGENTCHATTR_PORT=web,
-                              AGENTCHATTR_MCP_HTTP_PORT=http, AGENTCHATTR_MCP_SSE_PORT=sse,
-                              AGENTCHATTR_UPLOAD_DIR=tmp+"/uploads")
+            os.environ.update(WINGSDESK_DATA_DIR=tmp, WINGSDESK_PORT=web,
+                              WINGSDESK_MCP_HTTP_PORT=http, WINGSDESK_MCP_SSE_PORT=sse,
+                              WINGSDESK_UPLOAD_DIR=tmp+"/uploads")
             first = d.Server(d.load_config(d.ROOT))
             second = None
             try:
                 first.start()
                 pid = first.child.pid
                 other = Path(tmp)/"second"
-                os.environ["AGENTCHATTR_DATA_DIR"] = str(other)
+                os.environ["WINGSDESK_DATA_DIR"] = str(other)
                 guest = d.Server(d.load_config(d.ROOT))
                 with self.assertRaises(rooms.Conflict) as caught:
                     guest.start()

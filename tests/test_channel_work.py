@@ -47,7 +47,7 @@ class Work(unittest.IsolatedAsyncioTestCase):
             httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://localhost/api/channel-work/",
-                headers={"x-session-token": "token", "x-agentchattr-desktop": "window"},
+                headers={"x-session-token": "token", "x-wingsdesk-desktop": "window"},
             )
         )
         self.host = sharing.current(create=True)

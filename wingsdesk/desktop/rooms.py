@@ -6,6 +6,8 @@ import sys
 import threading
 import time
 
+from wingsdesk import former_name
+
 
 class StartupError(Exception):
     pass
@@ -56,9 +58,9 @@ def recover(server, conflict, ask=choose):
         if action == "separate":
             for base in range(18200, 48200, 1000):
                 if not any(desktop.listening(p) for p in (base, base+1, base+100)):
-                    os.environ.update(AGENTCHATTR_PORT=str(base+100),
-                                      AGENTCHATTR_MCP_HTTP_PORT=str(base),
-                                      AGENTCHATTR_MCP_SSE_PORT=str(base+1))
+                    os.environ.update(WINGSDESK_PORT=str(base+100),
+                                      WINGSDESK_MCP_HTTP_PORT=str(base),
+                                      WINGSDESK_MCP_SSE_PORT=str(base+1))
                     server.port, server.mcp = base+100, (base, base+1)
                     server.url = f"http://127.0.0.1:{server.port}/?desktop=1"
                     break
@@ -68,7 +70,7 @@ def recover(server, conflict, ask=choose):
     return False
 
 
-UNIT = "agentchattr-server.service"
+UNIT = former_name.service_unit("server")
 
 
 def managed_pid(port):

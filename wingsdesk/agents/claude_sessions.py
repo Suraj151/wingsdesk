@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 
+from wingsdesk.former_name import current_path
 from wingsdesk.agents.claude_overview import _alive, _read_json, project_slug
 
 
@@ -52,7 +53,7 @@ def list_sessions(folder: Path):
                     title = event.get("customTitle")
                 if event.get("type") not in ("user", "assistant") or event.get("isSidechain"):
                     continue
-                if not valid and event.get("cwd") != str(folder):
+                if not valid and str(current_path(event.get("cwd") or "")) != str(folder):
                     break
                 valid = True
                 if not title and event.get("type") == "user" and not event.get("isMeta"):

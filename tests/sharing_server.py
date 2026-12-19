@@ -37,18 +37,18 @@ class Server:
         self.start()
 
     def start(self):
-        key = self.home / ".local/state/agentchattr" / f"desktop-{self.port}.key"
+        key = self.home / ".local/state/wingsdesk" / f"desktop-{self.port}.key"
         key.unlink(missing_ok=True)
         with (self.root / "server.log").open("ab") as log:
             self.process = subprocess.Popen(
                 [sys.executable, "-B", "run.py", "--port", str(self.port), "--mcp-http-port", str(self.mcp),
                  "--mcp-sse-port", str(self.sse), "--data-dir", str(self.data), "--upload-dir", str(self.root / "up")],
-                cwd=ROOT, stdout=log, stderr=log, env=dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1",
+                cwd=ROOT, stdout=log, stderr=log, env=dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1",
                                                             HOME=str(self.home), PYTHONUNBUFFERED="1"))
         end = time.monotonic() + 40
         while time.monotonic() < end and self.process.poll() is None:
             try:
-                self.desktop = {"x-agentchattr-desktop": key.read_text().strip()}
+                self.desktop = {"x-wingsdesk-desktop": key.read_text().strip()}
                 page = urlopen(Request(f"http://127.0.0.1:{self.port}/", headers=self.desktop), timeout=2).read().decode()
                 self.desktop["x-session-token"] = re.search(r'__SESSION_TOKEN__="(\w+)"', page)[1]
                 return

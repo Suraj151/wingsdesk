@@ -4,7 +4,16 @@
 // - Appearance (theme, accent, density, text size, motion) is stored per
 //   device in localStorage and applied before first paint, in any mode.
 (function () {
-    var KEY = 'agentchattr.appearance';
+    // Settings saved on this device under the app's former name: take them over once.
+    try {
+        Object.keys(localStorage).forEach(function (old) {
+            if (!/^agentchattr[-.]/.test(old)) return;
+            var now = 'wingsdesk' + old.slice(11);
+            if (localStorage.getItem(now) === null) localStorage.setItem(now, localStorage.getItem(old));
+            localStorage.removeItem(old);
+        });
+    } catch (e) { /* storage can be switched off */ }
+    var KEY = 'wingsdesk.appearance';
     var root = document.documentElement;
     var DEFAULTS = { theme: 'default', accent: 'violet', density: 'comfortable', size: '14', motion: 'system' };
     var OPTIONS = {
@@ -45,9 +54,9 @@
 
     try {
         var on = new URLSearchParams(location.search).get('desktop') === '1' ||
-                 sessionStorage.getItem('agentchattr.desktop') === '1';
+                 sessionStorage.getItem('wingsdesk.desktop') === '1';
         if (on) {
-            sessionStorage.setItem('agentchattr.desktop', '1');
+            sessionStorage.setItem('wingsdesk.desktop', '1');
             root.classList.add('desktop');
         }
     } catch (e) { /* storage disabled: browser look */ }
@@ -108,7 +117,7 @@
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
     else build();
-    window.AgentchattrAppearance = { get: function () { return Object.assign({}, prefs); }, options: OPTIONS };
+    window.WingsDeskAppearance = { get: function () { return Object.assign({}, prefs); }, options: OPTIONS };
 })();
 
 // Memory: the desktop app's web engine never collected discarded chat DOM on its

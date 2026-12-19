@@ -17,7 +17,7 @@
     /** The button that opens the app's own "Start agent" menu. In a browser there is none, so the words say where it is. */
     function start(cls) {
         const native = window.pywebview?.api?.start_agent_menu;
-        return native ? button('Start an agent…', () => native(), cls) : el('span', 'first-where', 'In WingsDesk’s own window: Workspace → Start agent.');
+        return native ? button('Start an agent…', () => native(), cls) : el('span', 'first-where', 'In WingsDesk’s own window: WingsDesk → Start agent.');
     }
 
     function steps() {

@@ -5,7 +5,7 @@ def free():
     with socket.socket() as s: s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
 with tempfile.TemporaryDirectory() as t:
     t = pathlib.Path(t); (t/"project").mkdir(); (t/"home").mkdir(); (t/"state").mkdir(mode=0o700); p = [free() for _ in range(4)]
-    env = dict(os.environ, HOME=str(t/"home"), AGENTCHATTR_WORKSPACE=str(t/"project"), AGENTCHATTR_SKIP_TOOL_CHECK="1", QT_QPA_PLATFORM="offscreen",
+    env = dict(os.environ, HOME=str(t/"home"), WINGSDESK_WORKSPACE=str(t/"project"), WINGSDESK_SKIP_TOOL_CHECK="1", QT_QPA_PLATFORM="offscreen",
                QTWEBENGINE_REMOTE_DEBUGGING=str(p[3]), QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu", LIBGL_ALWAYS_SOFTWARE="1")
     for k in ("TMUX", "TMUX_PANE"): env.pop(k, None)
     a = subprocess.Popen([str(root/".tools/desktop-qt/bin/python"), "-B", str(root/"desktop.py"), "--data-dir", str(t/"state/data"), "--upload-dir", str(t/"state/uploads"),

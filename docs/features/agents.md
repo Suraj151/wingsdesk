@@ -4,7 +4,7 @@ Use the Agents panel to check which coding assistant is available, how much conv
 
 ## How to use it
 
-1. Choose **Workspace → Start agent**. Select Claude Code, Codex or Gemini CLI and sign in if requested.
+1. Choose **WingsDesk → Start agent**. Select Claude Code, Codex or Gemini CLI and sign in if requested.
 2. Open **Agents**. Search by name, provider or state. Move with the arrow keys and press **Enter** to open the card.
 3. Click the agent’s status pill to rename it or set a role such as Reviewer. A custom role can contain up to 20 characters. It follows that agent across channels and guides its behavior without granting permissions.
 4. For a future session use **Next launch** to choose a model and permission preset. To adjust an active session see [Approvals](approvals.md).

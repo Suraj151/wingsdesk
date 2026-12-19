@@ -11,6 +11,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
+from wingsdesk import former_name
 from wingsdesk.server.config import load_config, desktop_tools
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,7 +84,7 @@ def folder_args(project, additional):
     if reads:
         # Provide reference paths to shell tools without expanding the sandbox.
         value = json.dumps([str(path) for path in reads], ensure_ascii=False)
-        args.extend(["-c", "shell_environment_policy.set.AGENTCHATTR_READ_FOLDERS="
+        args.extend(["-c", "shell_environment_policy.set.WINGSDESK_READ_FOLDERS="
                      + json.dumps(value, ensure_ascii=False)])
     return args
 
@@ -185,8 +186,8 @@ def terminal(provider, project=None, additional=(), session=None):
     for option, env in CLI_OVERRIDE_FLAGS:
         if os.environ.get(env):
             cmd.extend((option, os.environ[env]))
-    if os.environ.get("AGENTCHATTR_WORKSPACE"):
-        preserved = [key + "=" + os.environ[key] for key in ("AGENTCHATTR_WORKSPACE", "TMUX_TMPDIR")
+    if os.environ.get("WINGSDESK_WORKSPACE"):
+        preserved = [key + "=" + os.environ[key] for key in ("WINGSDESK_WORKSPACE", "TMUX_TMPDIR")
                      if os.environ.get(key)]
         cmd = ["env", "-u", "TMUX", "-u", "TMUX_PANE", *preserved, *cmd]
     return in_window(cmd)
@@ -263,7 +264,7 @@ def _room_service(directory, name, expected):
             or sum(r.get("base") == name for r in rows.values()) != 1
             or Path(directory).resolve() != ROOT / "data"):
         return None
-    unit = f"agentchattr-{name}.service"
+    unit = former_name.service_unit(name)
     try:
         result = subprocess.run(
             ["systemctl", "--user", "show", unit,

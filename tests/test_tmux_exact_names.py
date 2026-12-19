@@ -1,5 +1,5 @@
 """tmux matches a bare session name by prefix. The wrapper must name its own session
-exactly, or with 'agentchattr-claude' gone it acts on 'agentchattr-claude-2'."""
+exactly, or with 'wingsdesk-claude' gone it acts on 'wingsdesk-claude-2'."""
 import os
 import shutil
 import subprocess
@@ -21,7 +21,7 @@ class ExactSessionNameTests(unittest.TestCase):
         os.environ.pop("TMUX_PANE", None)
         self.tmp = tempfile.mkdtemp(prefix="tmux-exact-")
         os.environ["TMUX_TMPDIR"] = self.tmp
-        subprocess.run(["tmux", "new-session", "-d", "-s", "agentchattr-x-2", "sleep 60"], check=True)
+        subprocess.run(["tmux", "new-session", "-d", "-s", "wingsdesk-x-2", "sleep 60"], check=True)
 
     def tearDown(self):
         subprocess.run(["tmux", "kill-server"], capture_output=True)
@@ -33,10 +33,10 @@ class ExactSessionNameTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_a_name_never_matches_a_longer_session(self):
-        self.assertTrue(wrapper_unix._session_exists("agentchattr-x-2"))
-        self.assertFalse(wrapper_unix._session_exists("agentchattr-x"))
-        self.assertIsNone(wrapper_unix._pane_id("agentchattr-x"), "a wake must not be typed into another session")
-        self.assertIsNotNone(wrapper_unix._pane_id("agentchattr-x-2"))
+        self.assertTrue(wrapper_unix._session_exists("wingsdesk-x-2"))
+        self.assertFalse(wrapper_unix._session_exists("wingsdesk-x"))
+        self.assertIsNone(wrapper_unix._pane_id("wingsdesk-x"), "a wake must not be typed into another session")
+        self.assertIsNotNone(wrapper_unix._pane_id("wingsdesk-x-2"))
 
 
 if __name__ == "__main__":

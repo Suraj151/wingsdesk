@@ -329,9 +329,12 @@
         if (!button) return;
         button.hidden = true;
         const channel = activeChannel;
-        if (window.activeSessionNow?.() || window.Shared?.is(activeChannel) || window.Shared?.host()) return;
-        const job = window.tagJobs?.().find(j => j.channel === activeChannel && word(j.title));
-        const space = loaded === activeChannel && workspaces.find(w => w.linked && word(w.name));
+        if (window.activeSessionNow?.() || window.Shared?.is(activeChannel) || window.Shared?.host()) return window.Suggestions?.show(null);
+        const jobs = (window.tagJobs?.() || []).filter(j => j.channel === activeChannel && word(j.title));
+        const spaces = loaded === activeChannel ? workspaces.filter(w => w.linked && word(w.name)) : [];
+        const job = jobs[0], space = spaces[0];
+        const entry = (type, item, name) => ({ type, id: String(item.id), name, label: word(name), ready: !!item.ready });
+        window.Suggestions?.show(jobs.slice(0, 3).map(j => entry('job', j, j.title)), spaces.slice(0, 2).map(w => entry('workspace', w, w.name)));
         const target = job ? { type: 'job', id: String(job.id), name: job.title }
             : space ? { type: 'workspace', id: String(space.id), name: space.name } : null;
         const question = job ? 'What’s left on' : space ? 'How do I run' : 'What did we decide in this channel?';
@@ -351,6 +354,9 @@
         };
     }
 
+    // A tag for words that are written into the message box by a click.
+    function add({ type, id, name, label }) { picked.push({ type, id, name, label }); }
+
     window.tagWorkspaces = () => workspaces;
-    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, compose, insert, suggest };
+    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, compose, insert, suggest, add };
 })();

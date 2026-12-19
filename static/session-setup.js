@@ -42,6 +42,9 @@
         return !who ? '' : who === me() ? 'Your turn' : `Waiting for ${who}`;
     }
 
+    /** The session goes on only when this person decides or writes. */
+    const needsYou = s => s.state === 'review' || s.state !== 'paused' && (s.choice_message_id != null || (s.current_agent || s.waiting_on) === me());
+
     /** What happens with your next message. Said in the bar, so nobody has to guess. */
     function help(s) {
         if (s.state === 'review') return 'Read the result below. Something missing? Write it here: the agents discuss it and write a new result.';
@@ -58,12 +61,15 @@
             const row = button('', () => switchChannel(s.channel), 'session-dock-row');
             row.dataset.session = s.id;
             row.classList.toggle('active', s.channel === activeChannel);
+            row.classList.toggle('needs-you', needsYou(s));
             row.append(el('strong', '', s.template_name), el('span', '', `#${s.channel} · step ${s.current_phase + 1} of ${s.total_phases || '?'}`), el('span', 'session-dock-state', state(s)));
             row.title = s.goal || s.template_name;
             return row;
         });
         list.replaceChildren(...(rows.length ? rows : [el('p', 'session-dock-none', 'No session is running.')]), ...results());
-        $('session-dock-count').textContent = rows.length || '';
+        const asks = sessions.filter(needsYou).length, count = $('session-dock-count');
+        count.textContent = asks ? `${asks} need${asks === 1 ? 's' : ''} you` : rows.length || '';
+        count.classList.toggle('hot', !!asks);
     }
 
     // Results of the channel on the screen. Asked for when the channel changes or a session ends.

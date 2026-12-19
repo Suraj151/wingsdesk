@@ -1,5 +1,5 @@
 @echo off
-REM agentchattr — starts server (if not running) + Antigravity (agy) wrapper
+REM wingsdesk — starts server (if not running) + Antigravity (agy) wrapper
 cd /d "%~dp0.."
 
 REM Pin agy's version — it self-updates and will otherwise drift out from under you

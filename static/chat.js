@@ -1,4 +1,4 @@
-/* agentchattr — WebSocket client */
+/* wingsdesk — WebSocket client */
 
 // Session token injected by the server into the HTML page.
 // Sent with every API call and WebSocket connection to authenticate.
@@ -20,12 +20,12 @@ let unreadCount = 0;    // messages received while scrolled up
 let lastMessageDate = null;  // track date for dividers (general channel)
 let lastMessageDates = {};  // { channel: dateString } for per-channel dividers
 let soundEnabled = false;  // suppress sounds during initial history load
-let activeChannel = localStorage.getItem('agentchattr-channel') || 'general';
+let activeChannel = localStorage.getItem('wingsdesk-channel') || 'general';
 let channelList = ['general'];
 let channelUnread = {};  // { channelName: count }
 let agentHats = {};  // { agent_name: svg_string }
 window.customRoles = [];  // saved custom roles from settings
-let colorOverrides = JSON.parse(localStorage.getItem('agentchattr-color-overrides') || '{}');
+let colorOverrides = JSON.parse(localStorage.getItem('wingsdesk-color-overrides') || '{}');
 let schedulesList = [];  // array of schedule objects from server
 
 // Expose globals that extracted modules (sessions.js, jobs.js) read via window.*
@@ -81,7 +81,7 @@ const SOUND_OPTIONS = [
 ];
 const DEFAULT_SOUND = 'soft-chime';
 const CROSS_CHANNEL_SOUND = 'pluck';
-let soundPrefs = JSON.parse(localStorage.getItem('agentchattr-sounds') || '{}');
+let soundPrefs = JSON.parse(localStorage.getItem('wingsdesk-sounds') || '{}');
 const soundCache = {};
 
 function playNotificationSound(sender) {
@@ -149,7 +149,7 @@ function buildSoundSettings() {
         select.addEventListener('change', () => {
             const val = select.value;
             soundPrefs[name] = val;
-            localStorage.setItem('agentchattr-sounds', JSON.stringify(soundPrefs));
+            localStorage.setItem('wingsdesk-sounds', JSON.stringify(soundPrefs));
             if (val && val !== 'none') {
                 if (!soundCache[val]) soundCache[val] = new Audio(`/static/sounds/${val}.mp3`);
                 soundCache[val].currentTime = 0;
@@ -953,7 +953,7 @@ function handleServerEvent(event) {
         if (activeChannel === event.old_name) {
             window.Shared?.renamed(event.old_name, event.new_name);
             activeChannel = event.new_name;
-            localStorage.setItem('agentchattr-channel', event.new_name);
+            localStorage.setItem('wingsdesk-channel', event.new_name);
             Store.set('activeChannel', event.new_name);
         }
         filterMessagesByChannel();
@@ -1988,7 +1988,7 @@ function showPillPopover(pillEl, opts) {
             try {
                 if (await window.pywebview.api.request_stop(opts.name)) return;
             } catch (_) {}
-            showToast('Session unavailable. Check Workspace → Stop agent.', 'error');
+            showToast('Session unavailable. Check WingsDesk → Stop agent.', 'error');
         });
         popover.appendChild(stop);
     }
@@ -2056,7 +2056,7 @@ function showPillPopover(pillEl, opts) {
     // --- Color picker handlers ---
     const applyColorOverride = (color) => {
         colorOverrides[opts.name] = color;
-        localStorage.setItem('agentchattr-color-overrides', JSON.stringify(colorOverrides));
+        localStorage.setItem('wingsdesk-color-overrides', JSON.stringify(colorOverrides));
         // Update pill color
         const pillToUpdate = document.getElementById(`status-${opts.name}`);
         if (pillToUpdate) pillToUpdate.style.setProperty('--agent-color', color);
@@ -2097,7 +2097,7 @@ function showPillPopover(pillEl, opts) {
         resetBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             delete colorOverrides[opts.name];
-            localStorage.setItem('agentchattr-color-overrides', JSON.stringify(colorOverrides));
+            localStorage.setItem('wingsdesk-color-overrides', JSON.stringify(colorOverrides));
             const defaultColor = opts.color || '#888';
             const pillToUpdate = document.getElementById(`status-${opts.name}`);
             if (pillToUpdate) pillToUpdate.style.setProperty('--agent-color', defaultColor);
@@ -2469,7 +2469,7 @@ function applySettings(data) {
         // If active channel was deleted, switch to general
         if (!channelList.includes(activeChannel) && !window.Shared?.is(activeChannel)) {
             activeChannel = 'general';
-            localStorage.setItem('agentchattr-channel', 'general');
+            localStorage.setItem('wingsdesk-channel', 'general');
             Store.set('activeChannel', 'general');
             filterMessagesByChannel();
         }

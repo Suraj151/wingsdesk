@@ -137,7 +137,7 @@ def full_target(name):
     from wingsdesk.agents.wrapper_unix import _OWNER_FORMAT, _owned_pane
     try:
         owner = subprocess.check_output(
-            ["tmux", "display-message", "-p", "-t", "=agentchattr-" + name + ":", _OWNER_FORMAT],
+            ["tmux", "display-message", "-p", "-t", "=wingsdesk-" + name + ":", _OWNER_FORMAT],
             stderr=subprocess.DEVNULL, timeout=1).strip()
         return owner if _owned_pane(owner) else None
     except (OSError, subprocess.SubprocessError):

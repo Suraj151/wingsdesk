@@ -346,9 +346,9 @@ with LiveRoom() as room:
     check("a colour is used at once", room.js("document.querySelector('#status-codex').style.getPropertyValue('--agent-color')") == "#84cc16")
     soon(room, "document.querySelector('.message:has(pre) .chat-bubble').style.getPropertyValue('--bubble-color') === '#84cc16'", "on its messages too")
     room.js(f"(() => {{ const i = document.querySelector('{POP} .pill-popover-color-input'); i.value = '#123456'; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
-    check("an own colour", room.js("JSON.parse(localStorage.getItem('agentchattr-color-overrides')).codex") == "#123456")
+    check("an own colour", room.js("JSON.parse(localStorage.getItem('wingsdesk-color-overrides')).codex") == "#123456")
     click(room, POP + " .pill-popover-color-reset")
-    check("Reset takes the normal one", room.js("localStorage.getItem('agentchattr-color-overrides')") == "{}")
+    check("Reset takes the normal one", room.js("localStorage.getItem('wingsdesk-color-overrides')") == "{}")
     key(room, "Escape")
 
     # --- name ---

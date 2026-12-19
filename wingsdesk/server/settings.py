@@ -4,6 +4,7 @@ import json
 import re as _re
 from pathlib import Path
 
+from wingsdesk import former_name
 from wingsdesk.server import state
 
 
@@ -67,6 +68,6 @@ def _save_settings():
 
 def _page_settings():
     # Display the original default under the new name without rewriting saved settings.
-    if state.room_settings.get("title") == "agentchattr":
+    if state.room_settings.get("title") == former_name.NAME:
         return dict(state.room_settings, title="WingsDesk")
     return state.room_settings

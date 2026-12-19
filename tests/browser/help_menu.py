@@ -44,7 +44,7 @@ def exercise(ws, url):
         };
         window.deliver = e => testWS.onmessage({data: JSON.stringify(e)});
         const base = {current: '0.6.0', install: 'git', revision: '3132fda', branch: 'dev', python: '3.12.3',
-                      repo: 'example/agentchattr', url: 'https://example.invalid/agentchattr',
+                      repo: 'example/wingsdesk', url: 'https://example.invalid/wingsdesk',
                       steps: ['Quit WingsDesk.', 'In the install folder run `git pull --ff-only`.', 'Start WingsDesk again.']};
         window.fakeUpdate = Object.assign({}, base, {state: 'current', latest: '3132fda', available: false, checked_at: 1766050000});
         const realFetch = window.fetch.bind(window);
@@ -66,7 +66,7 @@ def exercise(ws, url):
         assert js("document.querySelector('link[rel=icon]').getAttribute('href')") == "/static/wingsdesk.ico"
         js("deliver({type:'settings',data:{title:'Custom room',subtitle:'Lab'}})")
         assert js("document.title") == "Custom room - Lab"
-        js("localStorage.removeItem('agentchattr-dismissed-update')")
+        js("localStorage.removeItem('wingsdesk-dismissed-update')")
         js("deliver({type:'settings',data:{username:'tester'}}); deliver({type:'history',messages:[]}); deliver({type:'history_complete'})")
         assert not js("!!document.querySelector('#update-pill')"), "old update pill should be gone"
 

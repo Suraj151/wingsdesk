@@ -3,11 +3,15 @@
 To add a feature, add a file to routes/ and list it below. See docs/GUIDE.md, "Where things live".
 """
 
+import logging
+import os
 from pathlib import Path
+import sqlite3
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
-from wingsdesk.server import background, search, state
+from wingsdesk import former_name
+from wingsdesk.server import background, search, state, workspaces
 from wingsdesk.server.agents import AgentTrigger
 from wingsdesk.server.broadcast import _progress, _schedule_status
 from wingsdesk.server.events import (
@@ -70,7 +74,7 @@ def configure(cfg: dict, session_token: str = ""):
     data_dir = cfg.get("server", {}).get("data_dir", "./data")
     Path(data_dir).mkdir(parents=True, exist_ok=True)
 
-    log_path = Path(data_dir) / "agentchattr_log.jsonl"
+    log_path = former_name.chat_file(data_dir)
     legacy_log_path = Path(data_dir) / "room_log.jsonl"
     if not log_path.exists() and legacy_log_path.exists():
         # Backward compatibility for existing installs.
@@ -102,6 +106,12 @@ def configure(cfg: dict, session_token: str = ""):
 
     state.schedules = ScheduleStore(str(Path(data_dir) / "schedules.json"))
     state.schedules.on_change(_on_schedule_change)
+
+    if project := os.environ.get("WINGSDESK_WORKSPACE"):  # an additional window, opened for this folder
+        try:
+            workspaces.first(cfg, project)
+        except (OSError, ValueError, HTTPException, sqlite3.Error):
+            logging.getLogger(__name__).exception("The window's folder could not be added to its workspaces")
 
     max_hops = cfg.get("routing", {}).get("max_agent_hops", 4)
 

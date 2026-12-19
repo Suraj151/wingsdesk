@@ -370,7 +370,7 @@
             }
         };
         if (a.provider === 'codex' && !a.choices.includes('auto-review')) {
-            box.append(el('p', 'Automatic review is missing from the running server. Save drafts, then use Workspace → Server → Restart Server or restart the external room server.', 'ov-help'));
+            box.append(el('p', 'Automatic review is missing from the running server. Save drafts, then use WingsDesk → Server → Restart Server or restart the external room server.', 'ov-help'));
         }
         if (a.provider === 'gemini')
             box.append(el('small', 'Gemini folder trust and tool requests stay in its terminal. Model availability depends on your CLI and account.'));

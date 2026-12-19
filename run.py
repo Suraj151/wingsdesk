@@ -47,6 +47,15 @@ def _wait_for_ports(*ports, limit=0.5):
                 time.sleep(0.01)
 
 
+def _answers(port):
+    import socket
+    try:
+        socket.create_connection(("127.0.0.1", int(port)), timeout=0.3).close()
+        return True
+    except OSError:
+        return False
+
+
 def main():
     from wingsdesk.server.config import desktop_tools
     desktop_tools()
@@ -69,6 +78,8 @@ def main():
         print(f"Error: {config_path} not found")
         sys.exit(1)
 
+    from wingsdesk import former_name
+    former_name.move_state()
     config = load_config(ROOT)
 
     # --- Security: generate a random session token (in-memory only) ---
@@ -77,6 +88,11 @@ def main():
     # Configure the FastAPI app (creates shared store)
     from wingsdesk.server.app import app, configure
     from wingsdesk.server.events import set_event_loop
+    server_cfg = config.get("server", {})
+    chat_data = ROOT / server_cfg.get("data_dir", "./data")
+    ownership = former_name.only_server(chat_data)  # kept until this server ends
+    if ownership.__enter__() and not _answers(server_cfg.get("port", 8300)):
+        former_name.move_chat(chat_data)  # nobody else is writing the chat file
     configure(config, session_token=session_token)
 
     # Desktop-only UI: a fresh per-port key that only the desktop app can read.
@@ -142,7 +158,7 @@ def main():
             "</head>",
             f'<script>window.__SESSION_TOKEN__="{session_token}";</script>\n</head>',
         )
-        response = HTMLResponse(injected, headers={"Cache-Control": "no-store", "X-AgentChattr-Room": room_tag})
+        response = HTMLResponse(injected, headers={"Cache-Control": "no-store", "X-WingsDesk-Room": room_tag})
         response.set_cookie(desktop_gate.COOKIE, desktop_gate.cookie_value(key), httponly=True,
                             samesite="strict", path="/")
         return response

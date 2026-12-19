@@ -225,6 +225,22 @@ def local(config, channel, new=None):
     return decorate(folder, "local:" + channel, [rows] if new is not None else rows)
 
 
+def first(config, project):
+    """A window opened for a project folder has that folder as its first workspace. Once only: removed stays removed."""
+    folder = directory(config)
+    with closing(database(folder)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS started(folder TEXT PRIMARY KEY)")
+        new = db.execute("INSERT OR IGNORE INTO started VALUES(?)", (str(project),)).rowcount
+        if not new or db.execute("SELECT 1 FROM links WHERE folder IS NOT NULL").fetchone():
+            return
+    label = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(project).name).strip("-_")[:40]
+    if not label[:1].isalpha():
+        label = ("project-" + label)[:40].strip("-_")
+    if any(r["name"].casefold() == label.casefold() for r in local(config, "general")):
+        return
+    link(folder, local(config, "general", label)[0]["link_id"], project)
+
+
 def resolve(rows, value):
     from .changes import ChangesError
     if not rows and not value:

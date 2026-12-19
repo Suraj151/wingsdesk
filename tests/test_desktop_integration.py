@@ -132,7 +132,7 @@ class RealGui(unittest.TestCase):
         self.assertFalse(r["visible_after_close"])
         self.assertTrue(r["loop_exited"])
 
-    @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_TRAY_CYCLES") == "1",
+    @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_TRAY_CYCLES") == "1",
                          "opt in to repeated Qt tray lifecycle checks")
     def test_tray_cycles(self):
         with tempfile.TemporaryDirectory() as home:

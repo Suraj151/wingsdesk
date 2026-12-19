@@ -121,3 +121,58 @@ def brief(setup):
         lines.append("READ FIRST: " + ", ".join(f"#{c}" for c in names) + " (chat_read with that channel). It is background, not a request to you.")
     lines += [f"RULE FOR THIS SESSION: {r}" for r in setup.get("rules", [])]
     return lines
+
+
+def _auto_cast(roles: list[str], online_agents: list[str], started_by: str) -> dict:
+    """Auto-assign roles to available agents. Returns empty dict if not enough agents."""
+    cast = {}
+    available = list(online_agents)
+
+    for role in roles:
+        if not available:
+            # Reuse agents if we run out (one agent, multiple roles)
+            available = list(online_agents)
+        if not available:
+            return {}
+        agent = available.pop(0)
+        cast[role] = agent
+
+    return cast
+
+
+def begin_with(tmpl, channel, goal, started_by, cast=None, raw=None, asked_in=None, by=None):
+    """Start a session, for a person's form or for an agent that was asked to. -> (session, words, status)"""
+    roles = tmpl.get("roles", [])
+    if not cast:
+        cast = _auto_cast(roles, state.registry.get_active_names() if state.registry else [], started_by)
+        if not cast:
+            return None, "not enough agents online to fill all roles", 400
+    if set(roles) - {r for r, who in cast.items() if isinstance(who, str) and who}:
+        return None, "Choose someone for every role.", 400
+    try:
+        setup, rounds = resolve(tmpl, raw, channel)
+    except ValueError as error:
+        return None, str(error), 400
+    if setup.get("origin"):
+        channel = own_name(tmpl, goal, state.room_settings["channels"])
+        state.room_settings["channels"].append(channel)
+        from wingsdesk.server.settings import _save_settings  # settings itself needs the state
+        _save_settings()
+
+    def announce(session):
+        meta = {"template_id": tmpl["id"], "goal": goal, "session_id": session["id"], "setup": setup}
+        text = f"Session started: {tmpl.get('name', tmpl['id'])}"
+        if by:  # the chat shows whose words started it
+            meta.update(started_by_agent=by, asked_in=asked_in)
+            text += f". {by} started it because {started_by} asked"
+            state.session_store.change(session["id"], asked_in=asked_in)
+        state.store.add(sender="system", text=text, msg_type="session_start", channel=channel, metadata=meta)
+        state.session_engine.emit_current_phase_banner(session)
+    session = state.session_engine.start_session(tmpl["id"], channel, cast, started_by, goal, setup, plan(tmpl, rounds), announce)
+    if not session:
+        return None, f"A session is running in #{channel} already. End it first, or use another channel.", 409
+    return session, "", 200
+
+
+def begin(*args, **kw):
+    return begin_with(*args, **kw)[:2]

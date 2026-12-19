@@ -112,7 +112,7 @@ def main():
     layout = QVBoxLayout(body)
     layout.setContentsMargins(28, 24, 28, 24)
     layout.setSpacing(16)
-    title = QLabel("Set up your workspace")
+    title = QLabel("Set up WingsDesk")
     title.setWordWrap(True)
     title.setStyleSheet("font-size: 21px; font-weight: 600")
     info = QLabel()

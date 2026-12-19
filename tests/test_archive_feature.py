@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from wingsdesk import former_name
 from wingsdesk.server import state
 from wingsdesk.server.routes import history
 from wingsdesk.server import archive
@@ -244,7 +245,7 @@ class ImportExportApiTests(unittest.TestCase):
         state.summaries = self.summaries
         state.config = {"server": {"data_dir": str(self.root / "appdata"), "version": "test"}}
         state.room_settings = {
-            "title": "agentchattr",
+            "title": former_name.NAME,
             "username": "user",
             "font": "sans",
             "channels": ["general"],

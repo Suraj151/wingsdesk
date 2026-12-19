@@ -64,7 +64,7 @@ def desktop_headers(port):
     """Only for the local chat root. Re-read after server restarts."""
     if not isinstance(port, int) or not 0 < port < 65536:
         return {}
-    path = Path.home() / ".local/state/agentchattr" / f"desktop-{port}.key"
+    path = Path.home() / ".local/state/wingsdesk" / f"desktop-{port}.key"
     try:
         if path.is_symlink() or not path.is_file():
             return {}
@@ -73,7 +73,7 @@ def desktop_headers(port):
         return {}
     if not re.fullmatch(b"[a-f0-9]{64}", value):
         return {}
-    return {"X-AgentChattr-Desktop": value.decode("ascii")}
+    return {"X-WingsDesk-Desktop": value.decode("ascii")}
 
 
 def origin(url: str) -> tuple[str, str, int | None]:
@@ -263,7 +263,7 @@ class Notifier:
 
 def workspace_name() -> str:
     """The folder of an additional window; empty for the main one."""
-    return Path(os.environ.get("AGENTCHATTR_WORKSPACE", "")).name
+    return Path(os.environ.get("WINGSDESK_WORKSPACE", "")).name
 
 
 def app_title() -> str:

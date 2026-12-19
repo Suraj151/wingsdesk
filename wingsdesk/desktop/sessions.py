@@ -238,7 +238,7 @@ def request_switch(directory, name, provider, expected, parent):
             raise RestartAgentRequired(
                 f"Restart @{name} once to enable session switching.\n\n"
                 f"Save your work and exit @{name} in its terminal. Wait for it to disconnect, "
-                f"then choose Workspace → Start {label}… → Choose session… to resume.\n\n"
+                f"then choose WingsDesk → Start {label}… → Choose session… to resume.\n\n"
                 "You can leave WingsDesk and the server running."
             )
         return ticket, ticket.read_text("ascii")

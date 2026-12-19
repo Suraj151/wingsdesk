@@ -281,8 +281,8 @@ TELEMETRY_MAX_AGE = 6 * 3600
 
 
 def telemetry_dir() -> Path:
-    env = os.environ.get("AGENTCHATTR_CLAUDE_TELEMETRY_DIR")
-    return Path(env) if env else Path.home() / ".local/state/agentchattr/claude-telemetry"
+    env = os.environ.get("WINGSDESK_CLAUDE_TELEMETRY_DIR")
+    return Path(env) if env else Path.home() / ".local/state/wingsdesk/claude-telemetry"
 
 
 def _telemetry(session_id: str, state: str, now: float) -> dict:

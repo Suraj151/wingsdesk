@@ -42,7 +42,7 @@ class Native(unittest.TestCase):
         from wingsdesk.desktop.review import readable
         detail = json.dumps({"tool_input": {"message": "first\nsecond", "channel": "general",
                                              "reply_to": 42, "image_path": "/example", "extra": True}})
-        rendered = readable(detail, "mcp__agentchattr__chat_send")
+        rendered = readable(detail, "mcp__wingsdesk__chat_send")
         for line in ("Message\nfirst\nsecond", "Channel\ngeneral", "Reply to\n42",
                      "Image\n/example", '"extra": true'):
             self.assertIn(line, rendered)

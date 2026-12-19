@@ -1,5 +1,5 @@
 @echo off
-REM agentchattr — starts server (if not running) + Kimi wrapper
+REM wingsdesk — starts server (if not running) + Kimi wrapper
 cd /d "%~dp0.."
 
 REM Auto-create venv and install deps on first run

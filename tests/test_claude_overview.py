@@ -80,7 +80,7 @@ class ClaudeOverviewTests(unittest.TestCase):
         return co.snapshot(self.cwd, home=self.fx.home, **kw)
 
     def test_slug_matches_claude_code_folder_names(self):
-        self.assertEqual(co.project_slug(Path("/home/user/.local/state/agentchattr/room")), "-home-user--local-state-agentchattr-room")
+        self.assertEqual(co.project_slug(Path("/home/user/.local/state/wingsdesk/room")), "-home-user--local-state-wingsdesk-room")
 
     def test_failed_turn_overrides_idle(self):
         from unittest.mock import patch
@@ -239,8 +239,8 @@ class ClaudeOverviewTests(unittest.TestCase):
         folder = Path(self.tmp.name) / "telemetry"
         folder.mkdir(exist_ok=True)
         (folder / f"{SID}.json").write_text(json.dumps(payload))
-        os.environ["AGENTCHATTR_CLAUDE_TELEMETRY_DIR"] = str(folder)
-        self.addCleanup(os.environ.pop, "AGENTCHATTR_CLAUDE_TELEMETRY_DIR", None)
+        os.environ["WINGSDESK_CLAUDE_TELEMETRY_DIR"] = str(folder)
+        self.addCleanup(os.environ.pop, "WINGSDESK_CLAUDE_TELEMETRY_DIR", None)
 
     def test_opt_in_telemetry_adds_usage_and_permission_wait(self):
         self.fx.registry(status="busy")
@@ -297,9 +297,9 @@ class ClaudeOverviewTests(unittest.TestCase):
         self.assertEqual((out["session_left"], out["session_reset"]), (80, now + 600))
 
     def test_live_room_snapshot_has_only_schema_keys(self):
-        room = os.environ.get("AGENTCHATTR_LIVE_ROOM")
+        room = os.environ.get("WINGSDESK_LIVE_ROOM")
         if not room or not Path(room).exists():
-            self.skipTest("set AGENTCHATTR_LIVE_ROOM to check a live room")
+            self.skipTest("set WINGSDESK_LIVE_ROOM to check a live room")
         real = Path(room)
         out = co.snapshot(real)
         allowed = {"tool", "state", "updated", "model", "permissions", "tokens", "children", "capacity", "context_left", "weekly_left", "reset", "session_left", "session_reset", "waiting", "waiting_since"}

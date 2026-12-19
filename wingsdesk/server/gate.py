@@ -3,7 +3,7 @@
 The chat server serves its web app only to the WingsDesk desktop app. At every
 start the server writes a fresh random key to a private per-port file in the
 user's state directory; the desktop app reads it and sends it on ``GET /`` as
-``X-AgentChattr-Desktop``. Ordinary browser tabs, which cannot read the file,
+``X-WingsDesk-Desktop``. Ordinary browser tabs, which cannot read the file,
 get a short notice and no session token, so every API and the WebSocket (which
 require that token) stay closed to them.
 
@@ -20,8 +20,8 @@ import os
 from pathlib import Path
 import secrets
 
-HEADER = "x-agentchattr-desktop"
-COOKIE = "agentchattr_desktop"
+HEADER = "x-wingsdesk-desktop"
+COOKIE = "wingsdesk_desktop"
 
 NOTICE_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -46,7 +46,7 @@ NOTICE_HTML = """<!doctype html>
 
 
 def key_path(port: int, home: Path | None = None) -> Path:
-    return (home or Path.home()) / ".local" / "state" / "agentchattr" / f"desktop-{int(port)}.key"
+    return (home or Path.home()) / ".local" / "state" / "wingsdesk" / f"desktop-{int(port)}.key"
 
 
 def new_key() -> str:
@@ -81,7 +81,7 @@ def is_desktop(headers, key: str) -> bool:
 
 
 def cookie_value(key: str) -> str:
-    return hmac.new(key.encode(), b"agentchattr desktop cookie", hashlib.sha256).hexdigest()
+    return hmac.new(key.encode(), b"wingsdesk desktop cookie", hashlib.sha256).hexdigest()
 
 
 def has_cookie(cookies, key: str) -> bool:

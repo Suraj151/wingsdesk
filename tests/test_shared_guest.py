@@ -105,7 +105,7 @@ class Channels(Case):
         self.assertEqual(await self.guest.leave(key), {"ok": True})
         self.assertFalse(room.people)
         self.assertEqual(self.events[-1], {"type": "shared_channels", "channels": []})
-        self.assertEqual(list((self.root / ".local/state/agentchattr/team-credentials").iterdir()), [])
+        self.assertEqual(list((self.root / ".local/state/wingsdesk/team-credentials").iterdir()), [])
         await self.refuses(404, self.guest.post(key, "late", "c2"))
 
     async def test_invites_and_addresses(self):

@@ -1,5 +1,5 @@
 @echo off
-REM agentchattr — starts server (if not running) + MiniMax API agent wrapper
+REM wingsdesk — starts server (if not running) + MiniMax API agent wrapper
 REM Usage: start_minimax.bat
 REM Requires MINIMAX_API_KEY environment variable.
 cd /d "%~dp0.."

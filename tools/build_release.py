@@ -21,7 +21,7 @@ INCLUDE_FILES = [
     "launch_settings.py",
     "claude_permission_hook.py",
     "claude_telemetry_hook.py", "desktop_setup.py",
-    "owner_panel.py", "org.agentchattr.pair.policy", "docs/AGENT_OVERVIEW.md",
+    "owner_panel.py", "org.wingsdesk.pair.policy", "docs/AGENT_OVERVIEW.md",
     "docs/TEAM_ROOMS.md", "team_host.py",
     "run.py",
     "wrapper.py",

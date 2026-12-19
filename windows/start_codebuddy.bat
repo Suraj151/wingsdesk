@@ -1,5 +1,5 @@
 @echo off
-REM agentchattr - starts server (if not running) + CodeBuddy wrapper
+REM wingsdesk - starts server (if not running) + CodeBuddy wrapper
 REM Usage: start_codebuddy.bat
 REM Requires the codebuddy CLI on PATH. First launch prompts interactive login.
 cd /d "%~dp0.."

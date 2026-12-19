@@ -78,7 +78,7 @@ class OptInApprovalTests(TestCase):
         self.assertTrue(self.ds.enable(chat_access=True))
         data, room = self.ds.MARKER.parent, self.ds.ROOM
         codex = room_chat_args(data, room, "codex")
-        self.assertIn('mcp_servers.agentchattr.tools.chat_send.approval_mode="approve"', codex)
+        self.assertIn('mcp_servers.wingsdesk.tools.chat_send.approval_mode="approve"', codex)
         self.assertEqual(len(codex), 12)  # six chat tools only
         self.assertEqual(len(room_chat_args(data, room, "claude")), 7)
         self.assertEqual(room_chat_args(data, data, "codex"), [])  # other folders: never

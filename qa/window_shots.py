@@ -16,7 +16,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 REAL_HOME = os.environ["HOME"]  # the tools in .tools look there
-os.environ.update(HOME=tempfile.mkdtemp(), AGENTCHATTR_SKIP_TOOL_CHECK="1", QT_QPA_PLATFORM="xcb")
+os.environ.update(HOME=tempfile.mkdtemp(), WINGSDESK_SKIP_TOOL_CHECK="1", QT_QPA_PLATFORM="xcb")
 from wingsdesk.desktop import main as desktop, ui as desktop_ui  # noqa: E402
 
 OUT = Path(sys.argv[1])
@@ -186,8 +186,8 @@ if __name__ == "__main__":
         web, http, sse = [str(s.getsockname()[1]) for s in sockets]
         for s in sockets:
             s.close()
-        os.environ.update(AGENTCHATTR_DATA_DIR=tmp, AGENTCHATTR_PORT=web, AGENTCHATTR_MCP_HTTP_PORT=http,
-                          AGENTCHATTR_MCP_SSE_PORT=sse, AGENTCHATTR_UPLOAD_DIR=str(Path(tmp) / "uploads"))
+        os.environ.update(WINGSDESK_DATA_DIR=tmp, WINGSDESK_PORT=web, WINGSDESK_MCP_HTTP_PORT=http,
+                          WINGSDESK_MCP_SSE_PORT=sse, WINGSDESK_UPLOAD_DIR=str(Path(tmp) / "uploads"))
         desktop.launch(desktop.Server(desktop.load_config(ROOT)))
         print("PASS window" if result else "FAILED", flush=True)
         os._exit(0 if result else 1)

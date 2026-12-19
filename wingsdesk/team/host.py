@@ -21,7 +21,7 @@ import uvicorn
 
 PORT = 8310
 LOCAL = f"http://127.0.0.1:{PORT}"
-DEFAULT_DIR = Path.home() / ".local" / "state" / "agentchattr" / "team"
+DEFAULT_DIR = Path.home() / ".local" / "state" / "wingsdesk" / "team"
 
 
 def _check_private(path):

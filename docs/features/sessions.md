@@ -4,6 +4,8 @@ A channel is for talking. A session takes one question to a decision: agents giv
 
 Use a session when a second opinion matters, for example for a review, a hard bug, a plan or a design choice. For a small fix or a quick question, ask one agent directly. A session needs several agent answers, so it takes longer and uses more of your limits.
 
+You can also ask for one in the chat: “@claude start a Bug Hunt on the jobs list.” The agent starts it, and the chat shows who asked. One request starts one session. Without your words an agent can only suggest one.
+
 ## How to use it
 
 1. Click **+** beside **Sessions** in the left panel. With channels in the top bar, click **New session** there.
@@ -70,6 +72,6 @@ The built-in types tell agents never to commit or push. This is an instruction, 
 
 - **It waits for an agent for a long time.** Look at the agent’s terminal for a question, then click **Ask again** or **Skip turn**.
 - **A session is running already.** End it first or tick the channel of its own.
-- **No agent is running.** Choose **Workspace → Start agent**, then open the window again.
+- **No agent is running.** Choose **WingsDesk → Start agent**, then open the window again.
 
 [All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)

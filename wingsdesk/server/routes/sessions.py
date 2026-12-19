@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from wingsdesk.server import state
 from wingsdesk.server.broadcast import broadcast_settings
-from wingsdesk.server.session_setup import own_name, plan, resolve
+from wingsdesk.server.session_setup import begin_with
 from wingsdesk.server.settings import _save_settings
 
 routes = APIRouter()
@@ -86,41 +86,11 @@ async def start_session(request: Request):
     if not tmpl:
         return JSONResponse({"error": f"unknown template: {template_id}"}, status_code=400)
 
-    # Auto-fill cast from available agents if not fully provided
-    if not cast:
-        online = state.registry.get_active_names() if state.registry else []
-        roles = tmpl.get("roles", [])
-        cast = _auto_cast(roles, online, started_by)
-        if not cast:
-            return JSONResponse(
-                {"error": "not enough agents online to fill all roles"},
-                status_code=400,
-            )
-
-    if set(tmpl.get("roles", [])) - {r for r, who in cast.items() if isinstance(who, str) and who}:
-        return JSONResponse({"error": "Choose someone for every role."}, status_code=400)
-    try:
-        setup, rounds = resolve(tmpl, body.get("setup"), channel)
-    except ValueError as error:
-        return JSONResponse({"error": str(error)}, status_code=400)
-    if setup.get("origin"):
-        channel = own_name(tmpl, goal, state.room_settings["channels"])
-        state.room_settings["channels"].append(channel)
-        _save_settings()
+    session, error, status = begin_with(tmpl, channel, goal, started_by, cast, body.get("setup"))
+    if error:
+        return JSONResponse({"error": error}, status_code=status)
+    if session["channel"] != channel:
         await broadcast_settings()
-
-    def announce(session):
-        state.store.add(
-            sender="system",
-            text=f"Session started: {tmpl.get('name', template_id)}",
-            msg_type="session_start",
-            channel=channel,
-            metadata={"template_id": template_id, "goal": goal, "session_id": session["id"], "setup": setup},
-        )
-        state.session_engine.emit_current_phase_banner(session)
-    session = state.session_engine.start_session(template_id, channel, cast, started_by, goal, setup, plan(tmpl, rounds), announce)
-    if not session:
-        return JSONResponse({"error": f"A session is running in #{channel} already. End it first, or use another channel."}, status_code=409)
 
     return JSONResponse(session)
 
@@ -214,20 +184,3 @@ async def delete_session_template(template_id: str):
     if not deleted:
         return JSONResponse({"error": "template not found or not custom"}, status_code=404)
     return JSONResponse({"ok": True, "template_id": template_id})
-
-
-def _auto_cast(roles: list[str], online_agents: list[str], started_by: str) -> dict:
-    """Auto-assign roles to available agents. Returns empty dict if not enough agents."""
-    cast = {}
-    available = list(online_agents)
-
-    for role in roles:
-        if not available:
-            # Reuse agents if we run out (one agent, multiple roles)
-            available = list(online_agents)
-        if not available:
-            return {}
-        agent = available.pop(0)
-        cast[role] = agent
-
-    return cast

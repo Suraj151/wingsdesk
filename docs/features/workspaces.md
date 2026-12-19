@@ -29,7 +29,7 @@ A selected reference carries an ID. An exact workspace name also works. If sever
 
 **Git status and commit draft** shows counts, locally known tracking status and an editable draft based on staged file names. Copy it into your Git tool if useful. Viewing changes does not fetch, stage or commit. The folder can contain edits by several people and agents.
 
-**Unlink** removes the local association and leaves the files intact. **Workspace → New window…** creates a separate project room with its own history and terminals.
+**Unlink** removes the local association and leaves the files intact. **WingsDesk → New window…** creates a separate project room with its own history and terminals.
 
 ## Troubleshooting
 

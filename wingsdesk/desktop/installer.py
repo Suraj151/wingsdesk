@@ -14,6 +14,9 @@ import subprocess
 import sys
 import venv
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from wingsdesk import former_name
+
 ROOT = Path(__file__).resolve().parents[2]
 ENV = ROOT / ".tools" / "desktop-qt"
 
@@ -30,7 +33,7 @@ def desktop_arg(value):
 
 def _linux_shortcut_path():
     home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    return home / "applications/agentchattr-desktop.desktop"
+    return home / "applications/wingsdesk-desktop.desktop"
 
 
 def _linux_command_matches(command):
@@ -49,6 +52,8 @@ def refresh_linux_shortcut(display_name, icon_path):
     if not sys.platform.startswith("linux"):
         return False
     path = _linux_shortcut_path()
+    if path.is_absolute():
+        former_name.move_shortcut(path, _linux_command_matches)
     icon = Path(icon_path)
     if (not path.is_absolute() or not icon.is_absolute() or not display_name.strip()
             or not display_name.isprintable() or not str(icon).isprintable()):
@@ -129,17 +134,17 @@ def refresh_linux_shortcut(display_name, icon_path):
 
 def _finish_linux_upgrade(path):
     """Archive only this installation's obsolete menu entry, retaining its actions."""
-    old = path.with_name("agentchattr.desktop")
+    old = path.with_name(former_name.SHORTCUTS[1])
     if old.is_file() and not old.is_symlink():
         info = old.stat()
         if info.st_uid == os.getuid() and info.st_nlink == 1 and info.st_size <= 65536:
             lines = old.read_text(encoding="utf-8", errors="replace").splitlines()
             main = lines[1:next((i for i, line in enumerate(lines[1:], 1) if line.startswith("[")), len(lines))]
             commands = [line for line in main if line.startswith("Exec=")]
-            local = (Path.home() / ".local/share/agentchattr").resolve() == ROOT
-            legacy = f"Exec={Path.home()}/.local/bin/agentchattr open"
+            local = (Path.home() / ".local/share" / former_name.NAME).resolve() == ROOT
+            legacy = f"Exec={Path.home()}/.local/bin/{former_name.NAME} open"
             if (lines[:1] == ["[Desktop Entry]"] and "Type=Application" in main
-                    and any(line in main for line in ("Name=AgentChattr", "Name=AgentChattr Desktop",
+                    and any(line in main for line in (*former_name.SHORTCUT_NAMES,
                                                       "Name=WingsDesk (legacy launcher)"))
                     and len(commands) == 1 and (_linux_command_matches(commands[0])
                                                or (local and commands[0] == legacy))):
@@ -165,7 +170,7 @@ def shortcut(python, *, services=False, extra=()):
         (mac.parent / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIconFile": icon.name, "CFBundleDisplayName": "WingsDesk",
             "CFBundleName": "WingsDesk", "CFBundleExecutable": "WingsDesk",
-            "CFBundleIdentifier": "org.agentchattr.desktop", "CFBundlePackageType": "APPL",
+            "CFBundleIdentifier": "org.wingsdesk.desktop", "CFBundlePackageType": "APPL",
             "NSHighResolutionCapable": True,
         }))
         script = mac / "WingsDesk"
@@ -186,6 +191,7 @@ def shortcut(python, *, services=False, extra=()):
                         "$s.Save()"], check=True, env=env)
         return path
     path = _linux_shortcut_path()
+    former_name.move_shortcut(path, _linux_command_matches)
     if path.is_symlink() or (path.exists() and (
             not path.is_file() or path.stat().st_nlink != 1 or path.stat().st_uid != os.getuid())):
         raise ValueError("Unexpected shortcut type or owner")
@@ -239,8 +245,8 @@ def main():
     if sys.version_info < (3, 11):
         parser.error("Use Python 3.11 or newer")
     if args.user_services and (not sys.platform.startswith("linux") or
-                               not (Path.home() / ".local/bin/agentchattr").is_file()):
-        parser.error("--user-services requires the existing Linux agentchattr service launcher")
+                               not former_name.service_helper().is_file()):
+        parser.error("--user-services requires the existing Linux wingsdesk service launcher")
     check_sharing_files(ROOT)
     python = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not args.shortcut_only:

@@ -536,13 +536,17 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 }
 .side-item { display: flex; align-items: stretch; border-radius: var(--radius-md); }
 .side-item.active { background: var(--accent-dim, rgba(171, 134, 185, 0.18)); }
-.side-count.hot { background: var(--accent); color: var(--text-on-accent); text-transform: none; }
+:is(.side-count, #session-dock-count).hot { background: var(--accent); color: var(--text-on-accent); text-transform: none; }
 .side-item:hover { background: var(--white-06); }
 .side-hash { flex: none; width: 26px; min-height: 30px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-md); background: none; color: var(--accent-text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
 .side-hash:hover { border-color: var(--accent-text); background: var(--accent-hover); }
 .side-name { flex: 1; min-width: 0; display: grid; align-content: center; gap: 1px; padding: 5px 8px 5px 4px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.side-name:has(.job-unread-dot) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 5px; }
+.side-name .job-unread-dot { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 .side-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-name small { color: var(--text-muted); font-size: 11px; }
+.session-dock-row.needs-you { border-color: var(--accent); }
+.session-dock-row.needs-you .session-dock-state { color: var(--accent-text); font-weight: 600; }
 .side-item.hot small { color: var(--accent-text); font-weight: 600; }
 @media (min-height: 680px) { .side-list:has(.session-dock-none) { flex: none; } }  /* two short lines stay whole when the window has the height; Approvals, Agents and Settings come first */
 .side-more { flex: none; display: block; width: 100%; text-align: left; background: var(--bg-header); padding: 4px 8px; border: 0; color: var(--accent-text); font: inherit; font-size: 12px; cursor: pointer; }

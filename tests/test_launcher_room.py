@@ -9,7 +9,7 @@ from unittest.mock import patch
 from wingsdesk.desktop import main as desktop
 
 
-@unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_LOCAL_SERVER") == "1", "local server smoke opt-in")
+@unittest.skipUnless(os.environ.get("WINGSDESK_TEST_LOCAL_SERVER") == "1", "local server smoke opt-in")
 class LocalRoom(unittest.TestCase):
     def test_start_attach_and_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -21,9 +21,9 @@ class LocalRoom(unittest.TestCase):
             finally:
                 for listener in sockets:
                     listener.close()
-            with patch.dict(os.environ, AGENTCHATTR_DATA_DIR=tmp, AGENTCHATTR_PORT=web,
-                            AGENTCHATTR_MCP_HTTP_PORT=http, AGENTCHATTR_MCP_SSE_PORT=sse,
-                            AGENTCHATTR_UPLOAD_DIR=str(Path(tmp) / "uploads")):
+            with patch.dict(os.environ, WINGSDESK_DATA_DIR=tmp, WINGSDESK_PORT=web,
+                            WINGSDESK_MCP_HTTP_PORT=http, WINGSDESK_MCP_SSE_PORT=sse,
+                            WINGSDESK_UPLOAD_DIR=str(Path(tmp) / "uploads")):
                 cfg = desktop.load_config(desktop.ROOT)
                 server = desktop.Server(cfg)
                 other = desktop.Server(cfg)

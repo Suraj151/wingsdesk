@@ -34,7 +34,7 @@ with LiveRoom() as room:
     say("@claude first")
     time.sleep(1)
     asyncio.run(mcp(room.mcp_url, token, read))
-    say("@claude second")
+    say("@claude second " + "long " * 1300)  # too long to come along with the answer
     time.sleep(1)
     assert room.js(text) == "", "shown too early"
     sent = asyncio.run(mcp(room.mcp_url, token, ("chat_send", {"sender": name, "message": "reply", "channel": "general", "choices": []})))[0]

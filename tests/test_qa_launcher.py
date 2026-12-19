@@ -65,7 +65,7 @@ class _Plain(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        body = b"<html>not agentchattr</html>"
+        body = b"<html>not wingsdesk</html>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()

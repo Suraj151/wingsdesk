@@ -56,8 +56,8 @@ def second_window(room):
     other.ws, other.events, other.seq = connect(target["webSocketDebuggerUrl"], max_size=None), [], 0
     other.call("Page.enable")
     other.call("Network.enable")
-    key = next((room.home / ".local" / "state" / "agentchattr").glob("desktop-*.key")).read_text().strip()
-    other.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
+    key = next((room.home / ".local" / "state" / "wingsdesk").glob("desktop-*.key")).read_text().strip()
+    other.call("Network.setExtraHTTPHeaders", headers={"x-wingsdesk-desktop": key})
     other.resize(1280, 800)
     return other
 
@@ -88,7 +88,7 @@ with LiveRoom() as room:
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def saved():
-        return [json.loads(line) for line in (room.tmp / "data" / "agentchattr_log.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in (room.tmp / "data" / "wingsdesk_log.jsonl").read_text().splitlines()]
 
     def ready(page):
         page.open_page()
@@ -236,6 +236,7 @@ with LiveRoom() as room:
     room.js("document.documentElement.dataset.theme = 'default'")
 
     ask = f"[...{line}.querySelectorAll('button')].find(b => b.textContent === 'Ask Claude')"
+    time.sleep(.5)  # the page settles after the last theme
     box = room.js(f"(() => {{ const r = {ask}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()")
     before = {n: len(queue(n)) for n in agents}
     for clicks in (1, 2):       # a real double click

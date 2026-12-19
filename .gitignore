@@ -25,6 +25,6 @@ docs/*
 !docs/TEAM_ROOMS.md
 goals.py
 pr-reviews/
-agentchattr-*.zip
+wingsdesk-*.zip
 
 /.tools

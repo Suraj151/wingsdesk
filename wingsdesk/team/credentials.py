@@ -18,7 +18,7 @@ class CredentialStore:
         if not os.path.isabs(scope):
             raise ValueError("Team credential scope must be an absolute path")
         key = hashlib.sha256(os.fsencode(os.path.normpath(scope))).hexdigest()
-        self.path = Path.home() / ".local" / "state" / "agentchattr" / "team-credentials" / (key + ".json")
+        self.path = Path.home() / ".local" / "state" / "wingsdesk" / "team-credentials" / (key + ".json")
 
     def _directory(self, create=False):
         if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):

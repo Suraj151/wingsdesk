@@ -5,9 +5,9 @@ Find an agent that is waiting for input without searching through separate termi
 ## How to use it
 
 1. Look above the message field for activity such as reading, editing or waiting. Expand **+N more** to see additional agents.
-2. Click **Needs your answer**, or use **Workspace → Terminals** and select the named tab.
+2. Click **Needs your answer**, or use **WingsDesk → Terminals** and select the named tab.
 3. Read the actual prompt. A choice of model, sign-in request and [approval](approvals.md) call for different responses. Enter your answer in the terminal.
-4. Return to chat and check the activity indicator. Use **Workspace → Do Not Disturb** when you need quiet.
+4. Return to chat and check the activity indicator. Use **WingsDesk → Do Not Disturb** when you need quiet.
 
 ![Test agent terminal tabs in the desktop window](../images/terminal-example.png)
 

@@ -186,7 +186,7 @@ def send(room, text):
 def theme(room, name):
     prefs = json.dumps({"theme": name, "accent": "violet", "density": "comfortable", "size": "14", "motion": "reduce"})
     room.js(f"document.documentElement.dataset.theme = {json.dumps(name)}; document.documentElement.style.colorScheme = {json.dumps('light' if name == 'light' else 'dark')};"
-            f"localStorage.setItem('agentchattr.appearance', {json.dumps(prefs)})")
+            f"localStorage.setItem('wingsdesk.appearance', {json.dumps(prefs)})")
 
 
 def ready(room):
@@ -223,7 +223,7 @@ with LiveRoom() as room:
     room.resize(1280, 800)
     time.sleep(.2)
     check("a chosen layout stays", room.js(side) == "false,true,top", room.js(side))
-    room.js("localStorage.removeItem('agentchattr-channel-sidebar-mode'); setChannelSidebarMode('sidebar', false)")
+    room.js("localStorage.removeItem('wingsdesk-channel-sidebar-mode'); setChannelSidebarMode('sidebar', false)")
 
     # --- The "+" menu and joining ---
     check("no Team button or panel", room.js("!document.querySelector('[id^=team]:not(#team-asks)') && typeof Team === 'undefined'"))

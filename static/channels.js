@@ -243,7 +243,7 @@ function _showSidebarRenameDialog(oldName) {
             if (window.activeChannel === oldName) {
                 window.Shared?.renamed(oldName, newName);
                 window._setActiveChannel(newName);
-                localStorage.setItem('agentchattr-channel', newName);
+                localStorage.setItem('wingsdesk-channel', newName);
                 Store.set('activeChannel', newName);
             }
         }
@@ -342,7 +342,7 @@ function switchChannel(name) {
     else delete _channelScrollMsg[window.activeChannel];
     window._setActiveChannel(name);
     window.channelUnread[name] = 0;
-    localStorage.setItem('agentchattr-channel', name);
+    localStorage.setItem('wingsdesk-channel', name);
     filterMessagesByChannel();
     window.fillVisibleHistory?.();
     renderChannelTabs();
@@ -509,7 +509,7 @@ function showChannelRenameDialog(oldName) {
             if (window.activeChannel === oldName) {
                 window.Shared?.renamed(oldName, newName);
                 window._setActiveChannel(newName);
-                localStorage.setItem('agentchattr-channel', newName);
+                localStorage.setItem('wingsdesk-channel', newName);
                 Store.set('activeChannel', newName);
             }
         }
@@ -616,8 +616,8 @@ function deleteChannel(name) {
 // Sidebar mode toggle + resize grip
 // ---------------------------------------------------------------------------
 
-const SIDEBAR_MODE_KEY = 'agentchattr-channel-sidebar-mode';
-const SIDEBAR_WIDTH_KEY = 'agentchattr-channel-sidebar-w';
+const SIDEBAR_MODE_KEY = 'wingsdesk-channel-sidebar-mode';
+const SIDEBAR_WIDTH_KEY = 'wingsdesk-channel-sidebar-w';
 
 function setChannelSidebarMode(mode, persist = true) {
     const sidebar = document.getElementById('channel-sidebar');

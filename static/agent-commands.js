@@ -115,7 +115,7 @@
             text = ok === true
                 ? (kind === 'stop' ? 'Stop review opened for @' + name + '. Confirm there to stop it.'
                                    : 'Switch requested for @' + name + '. Follow the instructions in the desktop window.')
-                : (kind === 'stop' ? 'Stop is unavailable for @' + name + '. Use Workspace → Stop agent.'
+                : (kind === 'stop' ? 'Stop is unavailable for @' + name + '. Use WingsDesk → Stop agent.'
                                    : 'Session switching is unavailable for @' + name + '.');
         }
         c.body.replaceChildren(el('p', null, text));

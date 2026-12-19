@@ -1,5 +1,5 @@
 @echo off
-REM agentchattr — starts server (if not running) + Kilo wrapper
+REM wingsdesk — starts server (if not running) + Kilo wrapper
 REM Usage: start_kilo.bat [provider/model]
 REM   e.g. start_kilo.bat anthropic/claude-sonnet-4-20250514
 REM   Omit the model to use Kilo's configured default.

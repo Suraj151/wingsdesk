@@ -1,4 +1,4 @@
-# AgentChattr memory checks
+# WingsDesk memory checks
 
 Run from the repository root with the desktop Python environment on Linux.
 Use a quiet machine for performance comparisons. Run the same commands while
@@ -9,7 +9,7 @@ temporary rooms and synthetic messages. No active room credentials are needed.
 nice -n 15 .tools/desktop-qt/bin/python -B qa/memory_stress.py server --seconds 240
 nice -n 15 .tools/desktop-qt/bin/python -B qa/memory_stress.py desktop --seconds 90
 nice -n 15 .tools/desktop-qt/bin/python -B qa/team_memory.py
-(cd tests && PYTHONPATH=.. AGENTCHATTR_TEST_TRAY_CYCLES=1 nice -n 15 ../.tools/desktop-qt/bin/python -B -m unittest test_desktop_integration.RealGui.test_tray_cycles test_team_bridge_stress test_page_writer test_history_delivery)
+(cd tests && PYTHONPATH=.. WINGSDESK_TEST_TRAY_CYCLES=1 nice -n 15 ../.tools/desktop-qt/bin/python -B -m unittest test_desktop_integration.RealGui.test_tray_cycles test_team_bridge_stress test_page_writer test_history_delivery)
 ```
 
 For long runs set `--seconds 7200` on the server or desktop command. The

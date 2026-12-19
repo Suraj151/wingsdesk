@@ -33,7 +33,7 @@ class WorkspaceTests(unittest.TestCase):
         area.width.return_value, area.height.return_value = 1600, 900
         window.width.return_value, window.height.return_value = 1548, 873
         window.minimumWidth.return_value, window.minimumHeight.return_value = 720, 520
-        with patch.dict(os.environ, AGENTCHATTR_WORKSPACE=str(self.project)):
+        with patch.dict(os.environ, WINGSDESK_WORKSPACE=str(self.project)):
             self.assertEqual(window_title(Snapshot()), self.project.name + " – WingsDesk")
             # Like pywebview's real window: "screen" is a size here, not the Qt method.
             screen, window.screen = window.screen(), object()
@@ -43,7 +43,7 @@ class WorkspaceTests(unittest.TestCase):
                 ws.position_workspace(window)
                 window.resize.assert_called_once_with(1488, 788)
                 window.move.assert_called_once_with(-1504, 124)
-        with patch.dict(os.environ, AGENTCHATTR_WORKSPACE=""):
+        with patch.dict(os.environ, WINGSDESK_WORKSPACE=""):
             ws.position_workspace(window)
             self.assertEqual(window.move.call_count, 1)
 
@@ -67,12 +67,12 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotEqual(ws.plan(alt).state, room.state)
         self.assertFalse(room.state.exists())
         with patch.dict(os.environ, {"TMUX": "old", "TMUX_PANE": "%1",
-                                    "AGENTCHATTR_PORT": "9999", "AGENTCHATTR_DATA_DIR": "/prior"}):
+                                    "WINGSDESK_PORT": "9999", "WINGSDESK_DATA_DIR": "/prior"}):
             with patch.object(ws.subprocess, "Popen") as popen:
                 ws.launch(room)
                 self.assertEqual(ws.plan(self.project), room)
             self.assertEqual(os.environ["TMUX"], "old")
-            self.assertEqual(os.environ["AGENTCHATTR_PORT"], "9999")
+            self.assertEqual(os.environ["WINGSDESK_PORT"], "9999")
         cmd = popen.call_args.args[0]
         kwargs = popen.call_args.kwargs
         self.assertEqual(Path(cmd[1]), ws.ROOT / "desktop.py")
@@ -97,7 +97,7 @@ class WorkspaceTests(unittest.TestCase):
                         patch.object(desktop_agents.shutil, "which", return_value="/bin/fake"), \
                         patch.object(desktop_agents, "desktop_tools", return_value={}):
                     terminal, _ = desktop_agents.terminal("codex")
-                self.assertIn("AGENTCHATTR_WORKSPACE=" + str(self.project), terminal)
+                self.assertIn("WINGSDESK_WORKSPACE=" + str(self.project), terminal)
                 self.assertIn("TMUX_TMPDIR=" + str(room.state), terminal)
                 self.assertIn(str(room.state / "data"), terminal)
         self.assertEqual(len(list(self.project.iterdir())), 2)

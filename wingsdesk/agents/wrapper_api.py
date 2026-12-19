@@ -43,7 +43,7 @@ def main():
     from wingsdesk.server.config import apply_cli_overrides, load_config
     from wingsdesk.agents.wrapper import _register_instance
 
-    # Apply AGENTCHATTR_* overrides (from CLI flags or env) BEFORE loading
+    # Apply WINGSDESK_* overrides (from CLI flags or env) BEFORE loading
     # config so the API wrapper connects to the same data_dir/ports as a
     # server launched with matching flags.
     apply_cli_overrides()

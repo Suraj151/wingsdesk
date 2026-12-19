@@ -47,7 +47,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         if selected is None:
             selected = [name for name, agent in self.agents.items() if agent["state"] == "active"]
         res = await self.owner.post(channel+"/invites", json={"uses": uses, "agents": selected},
-                                    headers={"x-agentchattr-desktop": state.desktop_key})
+                                    headers={"x-wingsdesk-desktop": state.desktop_key})
         res.raise_for_status()
         url, secret = res.json()["invite"].split("#")
         self.guest = await self.enterAsyncContext(httpx.AsyncClient(base_url=url, trust_env=False))
@@ -189,7 +189,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(pending), 1)
         self.decision = dict(id=pending[0]["id"], allow=True)
         self.assertEqual((await self.owner.post("one/agents/decide", json=self.decision)).status_code, 403)
-        self.owner.headers["x-agentchattr-desktop"] = "owner-window"
+        self.owner.headers["x-wingsdesk-desktop"] = "owner-window"
 
     async def test_decision_scope(self):
         await self.access_setup()
@@ -419,7 +419,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         (await self.guest.post("agents/"+agent["id"]+"/request")).raise_for_status()
         request = (await self.owner.get("one")).json()["requests"][0]
         self.enterContext(patch.object(state, "desktop_key", "key"))
-        self.owner.headers["x-agentchattr-desktop"] = "key"
+        self.owner.headers["x-wingsdesk-desktop"] = "key"
         (await self.owner.post("one/agents/decide", json=dict(id=request["id"], allow=True))).raise_for_status()
         await sharing.shutdown()
         registry = RuntimeRegistry(str(self.home))
@@ -485,7 +485,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await ask(people[0][1])).status_code, 429)
         self.assertEqual((await ask(people[1][1])).status_code, 200)
         self.enterContext(patch.object(state, "desktop_key", "owner"))
-        self.owner.headers["x-agentchattr-desktop"] = "owner"
+        self.owner.headers["x-wingsdesk-desktop"] = "owner"
         for item in requests:
             (await self.owner.post("one/agents/decide", json=dict(
                 id=item["id"], allow=item["member_id"] == people[1][0]))).raise_for_status()
@@ -506,7 +506,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("agents", guest)
         self.assertNotIn("codex", str(guest))
         self.assertEqual((await self.owner.post("one/agents/add", json={"agent":"codex"})).status_code, 403)
-        self.owner.headers["x-agentchattr-desktop"] = state.desktop_key
+        self.owner.headers["x-wingsdesk-desktop"] = state.desktop_key
         for op in ("add", "add"):
             (await self.owner.post("one/agents/"+op, json={"agent":"codex"})).raise_for_status()
         (await self.owner.post("one/invites", json={"agents": ["claude"]})).raise_for_status()
@@ -582,7 +582,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         registry.register("claude")
         self.agents = registry.get_all()
         await self.join(await self.invite())
-        self.owner.headers["x-agentchattr-desktop"] = state.desktop_key
+        self.owner.headers["x-wingsdesk-desktop"] = state.desktop_key
         access = lambda: self.guest.get("sync")
         key = (await access()).json()["agent_access"][0]["id"]
         (await self.guest.post("agents/" + key + "/request")).raise_for_status()
@@ -613,7 +613,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         state.registry = registry
         self.agents = registry.get_all()
         await self.join(await self.invite())
-        self.owner.headers["x-agentchattr-desktop"] = state.desktop_key
+        self.owner.headers["x-wingsdesk-desktop"] = state.desktop_key
         for a in (await self.guest.get("sync")).json()["agent_access"]:
             (await self.guest.post("agents/"+a["id"]+"/request")).raise_for_status()
             row = (await self.owner.get("one")).json()["requests"][0]

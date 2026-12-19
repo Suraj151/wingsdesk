@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# agentchattr - starts server (if not running) + Claude wrapper
+# wingsdesk - starts server (if not running) + Claude wrapper
 cd "$(dirname "$0")/.."
 
 PYTHON_BIN=""

@@ -11,6 +11,8 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from wingsdesk.approvals.setup import action
+
 ORIGIN = "http://127.0.0.1:8312"
 ASSETS = Path(__file__).resolve().parents[2] / "static"
 LOG = logging.getLogger("uvicorn.error")
@@ -22,7 +24,7 @@ async def desktop_auth():
         start = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]
         subject = f"{os.getpid()},{int(start)},{os.getuid()}"
         proc = await asyncio.create_subprocess_exec(
-            "/usr/bin/pkcheck", "--action-id", "org.agentchattr.pair",
+            "/usr/bin/pkcheck", "--action-id", action(),
             "--process", subject, "--allow-user-interaction",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL)
@@ -47,7 +49,7 @@ def create_panel(code, timeout=300, key=None, *, authenticate=None):
     active_until = 0.0
     # Production desktop panels always have a fresh private hook key.
     # Domain separation keeps the hook credential out of the webview.
-    app_proof = (hmac.digest(key, b"AgentChattr desktop owner v1", "sha256").hex().encode()
+    app_proof = (hmac.digest(key, b"WingsDesk desktop owner v1", "sha256").hex().encode()
                  if key is not None and authenticate is not None else None)
 
     def valid_owner(request):
@@ -61,7 +63,7 @@ def create_panel(code, timeout=300, key=None, *, authenticate=None):
                 request.headers.get("origin", ORIGIN) != ORIGIN):
             return Response(status_code=403)
         if (app_proof is not None and request.url.path not in ("/request", "/ready") and
-                not secrets.compare_digest(request.headers.get("x-agentchattr-owner-app", "").encode(), app_proof)):
+                not secrets.compare_digest(request.headers.get("x-wingsdesk-owner-app", "").encode(), app_proof)):
             return Response("Open the WingsDesk desktop app.", status_code=403,
                             media_type="text/plain", headers={"Cache-Control":"no-store"})
         if request.method == "POST":

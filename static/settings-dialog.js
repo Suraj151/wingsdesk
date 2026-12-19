@@ -543,7 +543,7 @@
     }
 
     // Ctrl+, (Cmd+, on macOS) opens Settings in the browser. The desktop app has a
-    // matching Workspace menu item.
+    // matching WingsDesk menu item.
     document.addEventListener('keydown', function (e) {
         if (e.key !== ',' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing) return;
         var other = document.querySelector('dialog[open]');

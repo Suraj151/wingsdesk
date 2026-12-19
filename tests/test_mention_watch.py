@@ -36,9 +36,26 @@ class ReadPosition(unittest.TestCase):
         self.store.add("user", "@claude one")
         self.assertEqual(self.read(), ["@claude one"])
         self.store.add("user", "@claude two")
-        self.assertIn("1 unread message(s) from user", self.send("answer one"))
-        self.assertEqual(self.read(), ["@claude two"])
+        self.assertIn('"text": "@claude two"', self.send("answer one"))  # no second step to read it
         self.assertEqual(self.read(), [])
+
+    def test_many_missed_messages_are_read_separately(self):
+        self.store.add("user", "start")
+        self.read()
+        for i in range(6):
+            self.store.add("user", f"note {i}")
+        self.assertIn("6 unread message(s) from user", self.send("answer"))
+        self.assertEqual(self.read(), [f"note {i}" for i in range(6)])
+        self.store.add("user", "x" * 7000)
+        self.assertIn("1 unread message(s)", self.send("answer"))
+        self.assertEqual(len(self.read()), 1)
+
+    def test_reading_leaves_out_what_the_agent_knows(self):
+        self.store.add("user", "one")
+        row = json.loads(mcp_bridge.chat_read(sender="claude", channel="general"))[0]
+        self.assertEqual(set(row), {"id", "sender", "text", "time"})
+        self.store.add("user", "two")
+        self.assertEqual(json.loads(mcp_bridge.chat_read(sender="claude"))[0]["channel"], "general")
 
     def test_plain_reply_has_no_warning_and_is_not_read_back(self):
         self.store.add("user", "@claude one")

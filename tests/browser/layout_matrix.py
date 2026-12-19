@@ -193,7 +193,7 @@ OPEN = {
 
 def theme(room, name, size="14"):
     prefs = json.dumps({"theme": name, "accent": "violet", "density": "comfortable", "size": size, "motion": "reduce"})
-    room.js(f"localStorage.setItem('agentchattr.appearance', {json.dumps(prefs)})")
+    room.js(f"localStorage.setItem('wingsdesk.appearance', {json.dumps(prefs)})")
 
 
 def show(room, state):

@@ -2161,6 +2161,7 @@ function syncJobUnreadCache() {
 }
 
 function updateJobsBadge() {
+    window.SideLists?.draw();
     const badge = document.getElementById('jobs-badge');
     if (!badge) return;
     let total = 0;

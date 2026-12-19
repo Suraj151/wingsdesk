@@ -17,7 +17,7 @@ Two entry points, both reading Claude Code's JSON on stdin:
 
 Only numbers, enums, timestamps and the tool *name* are stored; never prompts,
 messages, tool inputs or paths. Files go to
-  $AGENTCHATTR_CLAUDE_TELEMETRY_DIR (default ~/.local/state/agentchattr/claude-telemetry)
+  $WINGSDESK_CLAUDE_TELEMETRY_DIR (default ~/.local/state/wingsdesk/claude-telemetry)
 as <session_id>.json, written atomically.
 """
 from __future__ import annotations
@@ -37,8 +37,8 @@ _NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
 
 def telemetry_dir() -> Path:
-    env = os.environ.get("AGENTCHATTR_CLAUDE_TELEMETRY_DIR")
-    return Path(env) if env else Path.home() / ".local/state/agentchattr/claude-telemetry"
+    env = os.environ.get("WINGSDESK_CLAUDE_TELEMETRY_DIR")
+    return Path(env) if env else Path.home() / ".local/state/wingsdesk/claude-telemetry"
 
 
 def _num(value):

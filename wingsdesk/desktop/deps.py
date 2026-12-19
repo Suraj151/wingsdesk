@@ -32,6 +32,8 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
+from wingsdesk import former_name
+
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / ".tools"
 WINDOWS = os.name == "nt"
@@ -55,7 +57,8 @@ def search_dirs(home: Path | None = None) -> list[Path]:
     manager folders, then the inherited PATH. A desktop shortcut gets a minimal
     PATH, so the explicit folders matter."""
     home = home or Path.home()
-    dirs = [TOOLS / "bin", home / ".local/share/wingsdesk/.tools/bin", home / ".local/share/agentchattr/.tools/bin", home / ".local/bin",
+    dirs = [TOOLS / "bin", home / ".local/share/wingsdesk/.tools/bin",
+            home / ".local/share" / former_name.NAME / ".tools/bin", home / ".local/bin",
             home / ".npm-global/bin", home / ".bun/bin", home / ".claude/local",
             Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin"), Path("/bin")]
     if WINDOWS:
@@ -150,7 +153,7 @@ class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def _fetch(url: str, accept: str | None = None) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "agentchattr-desktop-installer",
+    req = urllib.request.Request(url, headers={"User-Agent": "wingsdesk-desktop-installer",
                                                **({"Accept": accept} if accept else {})})
     opener = urllib.request.build_opener(_HttpsOnlyRedirects())  # urllib verifies TLS
     if not url.startswith("https://"):

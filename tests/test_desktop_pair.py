@@ -2,6 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 import httpx
+from wingsdesk.approvals.setup import action
 from wingsdesk.approvals.owner_panel import ORIGIN, create_panel, desktop_auth
 
 
@@ -167,11 +168,11 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("desktop app", r.text)
             for path in ("/pair", "/pair-desktop", "/depart", "/decide", "/request"):
                 self.assertEqual((await client.post(path, json={"pair":True})).status_code, 403)
-            proof = "X-AgentChattr-Owner-App"
+            proof = "X-WingsDesk-Owner-App"
             self.assertEqual((await client.post("/pair-desktop", json={"pair":True},
                                                 headers={proof:"wrong"})).status_code, 403)
             self.auth.assert_not_awaited()
-            native = {proof:hmac.digest(secret, b"AgentChattr desktop owner v1", "sha256").hex()}
+            native = {proof:hmac.digest(secret, b"WingsDesk desktop owner v1", "sha256").hex()}
             r = await client.post("/pair-desktop", headers=native, json={"pair":True})
             self.auth.assert_awaited_once()
             owner = {"X-Owner":r.json()["owner"]}
@@ -183,7 +184,7 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         with patch("wingsdesk.approvals.owner_panel.asyncio.create_subprocess_exec", new_callable=AsyncMock) as launch:
             launch.return_value.wait.return_value = 1
             self.assertFalse(await desktop_auth())
-            self.assertEqual(launch.call_args.args[:3], ("/usr/bin/pkcheck", "--action-id", "org.agentchattr.pair"))
+            self.assertEqual(launch.call_args.args[:3], ("/usr/bin/pkcheck", "--action-id", action()))
 
 
 class HeldBeforePairingTests(unittest.IsolatedAsyncioTestCase):
@@ -207,9 +208,9 @@ class HeldBeforePairingTests(unittest.IsolatedAsyncioTestCase):
     def panel(self, timeout=300):
         app = create_panel(None, timeout=timeout, key=self.SECRET, authenticate=self.auth)
         transport = httpx.ASGITransport(app=app)
-        proof = self.hmac.digest(self.SECRET, b"AgentChattr desktop owner v1", "sha256").hex()
+        proof = self.hmac.digest(self.SECRET, b"WingsDesk desktop owner v1", "sha256").hex()
         desk = httpx.AsyncClient(transport=transport, base_url=ORIGIN,
-                                 headers={"Origin": ORIGIN, "X-AgentChattr-Owner-App": proof})
+                                 headers={"Origin": ORIGIN, "X-WingsDesk-Owner-App": proof})
         hook = httpx.AsyncClient(transport=transport, base_url=ORIGIN)
         self.addAsyncCleanup(desk.aclose)
         self.addAsyncCleanup(hook.aclose)

@@ -55,7 +55,7 @@ class FakeServer:
                     time.sleep(fake.delay)
                 if self.path == "/":
                     html = (f'<html><head><title>fake</title><script>window.__SESSION_TOKEN__="{fake.token}";'
-                            f'</script><script src="/static/core.js"></script></head><body>fake agentchattr</body></html>')
+                            f'</script><script src="/static/core.js"></script></head><body>fake wingsdesk</body></html>')
                     return self._send(200, html.encode())
                 if self.path == "/api/overview":
                     if self.headers.get("X-Session-Token") != fake.token:

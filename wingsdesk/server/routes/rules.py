@@ -41,6 +41,8 @@ async def get_active_rules(request: Request):
                     raise HTTPException(502,"Invalid channel identity")
                 data.update(room=room,shared_rules=[x for x in active["rules"] if isinstance(x,str) and len(x)<=160])
             mcp_bridge.bind_work(inst,channel,job,data.get("room"))
+            if not job and not data.get("room") and (waiting := mcp_bridge.waiting_for(inst["name"], channel)):
+                data["waiting"] = waiting
     return JSONResponse(data)
 
 
@@ -69,6 +71,24 @@ async def report_rule_sync(agent_name: str, request: Request):
     # Clear remind flag once any agent has seen the updated rules
     state.rules.clear_remind()
     return JSONResponse({"ok": True})
+
+
+@routes.post("/api/rules/delivered")
+async def wake_delivered(request: Request):
+    """The agent's own program reports that a wake-up with messages reached the terminal."""
+    from wingsdesk.server import mcp_bridge
+    from wingsdesk.server.security import _resolve_authenticated_agent
+    inst = _resolve_authenticated_agent(request)
+    if not inst:
+        return JSONResponse({"error": "agent token required"}, status_code=403)
+    try:
+        body = await request.json()
+        channel, last = body["channel"], body["last"]
+    except (ValueError, KeyError, TypeError):
+        return JSONResponse({"error": "channel and last required"}, status_code=400)
+    if not isinstance(channel, str) or type(last) is not int:
+        return JSONResponse({"error": "channel and last required"}, status_code=400)
+    return JSONResponse({"ok": mcp_bridge.delivered(inst["name"], channel, last)})
 
 
 @routes.get("/api/rules/freshness")

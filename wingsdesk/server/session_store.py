@@ -178,6 +178,11 @@ class SessionStore:
         self._fire("create", session)
         return session
 
+    def asked_in(self, message_id: int) -> bool:
+        """Did this message of a person already start a session?"""
+        with self._lock:
+            return any(s.get("asked_in") == message_id for s in self._sessions)
+
     def rename_channel(self, old_name: str, new_name: str):
         with self._lock:
             moved = [s for s in self._sessions if s.get("channel") == old_name]

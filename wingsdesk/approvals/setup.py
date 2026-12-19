@@ -9,25 +9,35 @@ import shutil
 import subprocess
 import sys
 
+from wingsdesk import former_name
 from wingsdesk.approvals.owner_setup import setup
 
 ROOT = Path(__file__).resolve().parents[2]
-POLICY = ROOT / "org.agentchattr.pair.policy"
+POLICY = ROOT / "org.wingsdesk.pair.policy"
 DEST = Path("/usr/share/polkit-1/actions") / POLICY.name
-# Earlier releases installed this exact file. Only its wording (the app's old name) differs.
-EARLIER = {"c95a4049bf27c5fa1a4ea70c6aeba260deffff70cb235cf5ac7a573c36833327"}
+# The file an earlier release installed keeps working, so nobody has to enter a password again.
+EARLIER = DEST.with_name(former_name.POLICY + ".policy")
 MARKER = ROOT / "data/desktop-pairing.json"
 ROOM = ROOT / "data/desktop-room"
 FILES = {"codex": ".codex/hooks.json", "claude": ".claude/settings.local.json"}
 
 
 def installed():
-    return (DEST.is_file() and not DEST.is_symlink() and DEST.stat().st_uid == 0
-            and not DEST.stat().st_mode & 0o022 and _known(DEST.read_bytes()))
+    """The system policy file in use, or None."""
+    return next((path for path in (DEST, EARLIER)
+                 if path.is_file() and not path.is_symlink() and path.stat().st_uid == 0
+                 and not path.stat().st_mode & 0o022 and _known(path, path.read_bytes())), None)
 
 
-def _known(content):
-    return content == POLICY.read_bytes() or hashlib.sha256(content).hexdigest() in EARLIER
+def _known(path, content):
+    if path == DEST:
+        return content == POLICY.read_bytes()
+    return hashlib.sha256(content).hexdigest() in former_name.POLICY_HASHES
+
+
+def action():
+    """The name under which the system asks for the owner's password."""
+    return (installed() or DEST).name.removesuffix(".policy")
 
 
 def install_action():
@@ -251,7 +261,7 @@ def main():
     os.umask(0o077)
     if args.check:
         print("Desktop pairing enabled", MARKER.is_file())
-        print("Matching system policy", installed())
+        print("Matching system policy", bool(installed()))
         for name, relative in FILES.items():
             print(name, "room hooks present", (ROOM / relative).is_file())
         print("tmux available", bool(shutil.which("tmux")))
@@ -273,7 +283,7 @@ def main():
             restore(ROOM, state["hooks"])
             if state["created_policy"] and installed() and input(
                     "Remove shared system policy too? Other clones may use it. [y/N] ").lower() == "y":
-                subprocess.run(["/usr/bin/pkexec", "/usr/bin/unlink", str(DEST)], check=True)
+                subprocess.run(["/usr/bin/pkexec", "/usr/bin/unlink", str(installed())], check=True)
             MARKER.unlink()
             print("Desktop setup removed. Restart the server and agents.")
         return

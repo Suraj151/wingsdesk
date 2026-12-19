@@ -27,7 +27,7 @@ cd wingsdesk
 
 Setup offers to install Claude Code and Codex if you don't have them.
 
-**3. Start an agent.** In **WingsDesk**, click **Start an agent…** and choose **Claude**, **Codex** or **Gemini**. Sign in if asked. The same list is under **Workspace → Start agent**.
+**3. Start an agent.** In **WingsDesk**, click **Start an agent…** and choose **Claude**, **Codex** or **Gemini**. Sign in if asked. The same list is under **WingsDesk → Start agent**.
 
 **4. Ask it something.** Click **Try an example**, read the question and press Enter. Or type `@claude` and your own question. To work on your own files, click **Add a project…**.
 
@@ -128,7 +128,7 @@ If your older copy has no `update.py`, run `sh macos-linux/update.sh` instead. B
 
 For Windows and ZIP downloads, see [updating](docs/GUIDE.md#update-an-existing-installation).
 
-Update both computers and rerun the installer to get the network dependencies. For a manual update, keep the original installation folder, `config.toml`, `data/` and `uploads/`. Replace the application files together and rerun setup. Reopen every workspace and restart its agents. If you updated files while WingsDesk stayed open, use **Workspace → Server → Restart Server…**, reload with **Ctrl+R**, then restart the agents in each window.
+Update both computers and rerun the installer to get the network dependencies. For a manual update, keep the original installation folder, `config.toml`, `data/` and `uploads/`. Replace the application files together and rerun setup. Reopen every window and restart its agents. If you updated files while WingsDesk stayed open, use **WingsDesk → Server → Restart Server…**, reload with **Ctrl+R**, then restart the agents in each window.
 
 ## More help
 

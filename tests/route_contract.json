@@ -572,6 +572,17 @@
    "status_code": null
   },
   {
+   "path": "/api/rules/delivered",
+   "kind": "APIRoute",
+   "name": "wake_delivered",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/rules/freshness",
    "kind": "APIRoute",
    "name": "get_rules_freshness",

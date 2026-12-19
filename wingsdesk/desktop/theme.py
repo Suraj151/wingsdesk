@@ -190,7 +190,7 @@ class Look(QtCore.QObject):
 
     def __init__(self, app, saved=None):
         super().__init__(app)
-        self.app, self.saved = app, saved or Path.home() / '.local/state/agentchattr/theme'
+        self.app, self.saved = app, saved or Path.home() / '.local/state/wingsdesk/theme'
         self.before = app.styleSheet()
         self.current = None
         # The system's file chooser and its colours can't be changed, so the app shows Qt's own.
@@ -677,7 +677,7 @@ class Theme(QtCore.QObject):
         code = ("(() => { const e = document.documentElement; if (!e || !/^http/.test(location.protocol)) return;"
                 "e.classList.add('window-bar'); e.style.setProperty('--menus-width', '%dpx');"
                 "e.style.setProperty('--buttons-width', '%dpx'); e.style.setProperty('--window-name', %s); })()"
-                % (*self.room, json.dumps(json.dumps(name))))
+                % (*self.room, json.dumps(json.dumps(name, ensure_ascii=False))))  # CSS knows no \\u2013
         if code == getattr(self, 'told', None) and self.script:
             self.page.runJavaScript(code, 0)
             return

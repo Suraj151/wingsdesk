@@ -36,14 +36,14 @@ def _ports(key):
                 return ports
         except OSError:
             continue
-    raise ValueError("No free room ports found. Close an unused workspace and try again.")
+    raise ValueError("No free room ports found. Close a window you don’t use and try again.")
 
 
 def _location(project):
     project = checked_folder(Path(project))
-    base = Path.home() / ".local" / "state" / "agentchattr" / "workspaces"
+    base = Path.home() / ".local" / "state" / "wingsdesk" / "workspaces"
     if (base.resolve() != base or base.is_relative_to(project) or project.is_relative_to(base)):
-        raise ValueError("Choose a project outside the workspace storage directory.")
+        raise ValueError("Choose a project folder outside WingsDesk’s own storage.")
     digest = hashlib.sha256(os.fsencode(os.path.normcase(str(project)))).hexdigest()[:20]
     return project, base / digest
 
@@ -59,7 +59,7 @@ def _prepare(state):
         info = folder.lstat()
         if (folder.is_symlink() or not folder.is_dir()
                 or os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
-            raise ValueError("Workspace storage must be a private folder owned by you.")
+            raise ValueError("The window’s storage must be a private folder owned by you.")
 
 
 def launch(room):
@@ -73,7 +73,7 @@ def launch(room):
     env = os.environ.copy()
     env.pop("TMUX", None)
     env.pop("TMUX_PANE", None)
-    env.update(AGENTCHATTR_WORKSPACE=str(room.project), TMUX_TMPDIR=str(room.state))
+    env.update(WINGSDESK_WORKSPACE=str(room.project), TMUX_TMPDIR=str(room.state))
     return subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=os.name != "nt",
@@ -82,7 +82,7 @@ def launch(room):
 
 def position_workspace(window):
     """Leave part of the main window visible even on a small screen."""
-    if not os.environ.get("AGENTCHATTR_WORKSPACE") or window.isMaximized() or window.isFullScreen():
+    if not os.environ.get("WINGSDESK_WORKSPACE") or window.isMaximized() or window.isFullScreen():
         return
     from qtpy import QtWidgets
     # pywebview's window keeps a size in an attribute called "screen", which hides the method.
@@ -100,26 +100,26 @@ def show_workspaces(ui, parent):
     from wingsdesk.desktop.theme import FileDialog, MessageBox
     if getattr(getattr(ui, "room_server", None), "guest", False):
         return
-    path = FileDialog.getExistingDirectory(parent, "Open project workspace")
+    path = FileDialog.getExistingDirectory(parent, "Choose the project folder for the new window")
     if not path:
         return
     try:
         room = plan(path)
         if ui is not None and Path(ui.data_dir).resolve() == room.state / "data":
-            MessageBox.information(parent, "Workspace", "This workspace is already open here.")
+            MessageBox.information(parent, "New window", "This window already belongs to that folder.")
             return
         box = MessageBox(parent)
-        box.setWindowTitle("Open workspace")
+        box.setWindowTitle("New window")
         box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        box.setText(f"Open {room.project.name} in a separate window?")
+        box.setText(f"Open a new window for {room.project.name}?")
         box.setInformativeText(
-            f"Project folder for new agents\n{room.project}\n\n"
-            "The current window and agents stay open. Each workspace has its own chat and uploads. "
-            "Use the terminal for approvals. No agent starts automatically.\n\n"
-            "Choose the same folder again to return to this workspace.")
+            f"{room.project}\n\n"
+            "The new window has its own channels, jobs and agents. Agents started there work in this folder, "
+            "and it is the window’s first workspace. Approvals are answered in the terminal there.\n\n"
+            "This window and its agents stay open. Choose the same folder again to come back to the new window.")
         port, http, sse = room.ports
         box.setDetailedText(f"Storage: {room.state}\nProposed chat port: {port}\nMCP ports: {http}, {sse}")
-        go = box.addButton("Open workspace", box.ButtonRole.AcceptRole)
+        go = box.addButton("Open window", box.ButtonRole.AcceptRole)
         cancel = box.addButton(box.StandardButton.Cancel)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
@@ -129,4 +129,4 @@ def show_workspaces(ui, parent):
             # Reap the second invocation even when it only focuses an existing room.
             threading.Thread(target=child.wait, daemon=True).start()
     except (OSError, ValueError) as exc:
-        MessageBox.warning(parent, "Could not open workspace", str(exc))
+        MessageBox.warning(parent, "Could not open the window", str(exc))

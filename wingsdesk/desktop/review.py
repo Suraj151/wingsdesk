@@ -17,8 +17,8 @@ def visible(text):
     return "".join(c if c in "\n\t" or c.isprintable() else ascii(c)[1:-1] for c in text)
 
 
-CHAT_ACTIONS = {"mcp__agentchattr__chat_send": "send a chat message",
-                "mcp__agentchattr__chat_read": "read chat messages"}
+CHAT_ACTIONS = {"mcp__wingsdesk__chat_send": "send a chat message",
+                "mcp__wingsdesk__chat_read": "read chat messages"}
 
 
 def readable(detail, tool=None):

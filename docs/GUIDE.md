@@ -50,7 +50,7 @@ If setup stops, check your connection and choose **Retry** or run the installer 
 
 #### Update an existing installation
 
-Save drafts and let active tasks finish. For a complete update, choose **Workspace → Server → Stop Server and Quit…** before replacing files. This disconnects everyone in the room. If the server is managed externally, stop it where you started it and choose **Workspace → Quit WingsDesk…**.
+Save drafts and let active tasks finish. For a complete update, choose **WingsDesk → Server → Stop Server and Quit…** before replacing files. This disconnects everyone in the room. If the server is managed externally, stop it where you started it and choose **WingsDesk → Quit WingsDesk…**.
 
 **Git clone on Ubuntu or macOS**
 
@@ -87,16 +87,16 @@ If you already stopped the server and reopened the app after updating, skip thes
 | What changed | What to do |
 |---|---|
 | Only the chat page, styles or browser scripts | Choose **View → Reload page** (`Ctrl+R` or `F5`). The server keeps running. |
-| Server code or server settings in `config.toml` | Choose **Workspace → Server → Restart Server…**. Everyone briefly disconnects. Chat reconnects and the page reloads. Pair again for approvals. For an external server, restart it where you started it. |
-| Desktop menus, window behavior or the web engine, including the memory fix | Choose **Workspace → Quit WingsDesk…** or **Quit WingsDesk…** in the tray, then reopen the app. Closing the window can hide it in the tray. Restarting the server alone leaves the current desktop process running. |
-| An agent's model or permissions under **Agents → Next launch** | Finish its work, exit that agent in its terminal, then open **Workspace → Start agent** and choose **Codex** or **Claude**. No server restart is needed. |
+| Server code or server settings in `config.toml` | Choose **WingsDesk → Server → Restart Server…**. Everyone briefly disconnects. Chat reconnects and the page reloads. Pair again for approvals. For an external server, restart it where you started it. |
+| Desktop menus, window behavior or the web engine, including the memory fix | Choose **WingsDesk → Quit WingsDesk…** or **Quit WingsDesk…** in the tray, then reopen the app. Closing the window can hide it in the tray. Restarting the server alone leaves the current desktop process running. |
+| An agent's model or permissions under **Agents → Next launch** | Finish its work, exit that agent in its terminal, then open **WingsDesk → Start agent** and choose **Codex** or **Claude**. No server restart is needed. |
 | New Python dependencies | Rerun the installer for your system, then open the app. |
 
 ### Menu reference
 
 | Menu | Option | What it does |
 |---|---|---|
-| **Workspace** | Quick actions… (`Ctrl+K`) | Find tools, panel shortcuts, drafts and commands for connected agents |
+| **WingsDesk** | Quick actions… (`Ctrl+K`) | Find tools, panel shortcuts, drafts and commands for connected agents |
 | | New window… | Open a separate project window with its own chat, uploads, agent working folder and ports |
 | | Accounts… | Check provider sign-in, sign in or confirm sign-out |
 | | Terminals… | The agents' real terminals in a window of the app, one tab each (Linux and macOS). Type there to answer a question. Copy with Ctrl+Shift+C and paste with Ctrl+Shift+V, or right-click. Closing the window leaves the agents running. **Own window** opens the same terminal in the system's terminal program. When an agent asks something, its button shows **Needs your answer** and you get one notification: click either to open its terminal. WingsDesk never answers for you. |
@@ -128,6 +128,7 @@ See [Workspaces and tags](features/workspaces.md), [Change reviews and sharing](
   The local test runner is separate from chat jobs and remote build queues.
 - **New window…** opens a new window or focuses an existing project. A project
   gets separate chat data and terminals. Provider logins may still be shared.
+  The folder you choose is where its agents work, and it is the window's first workspace.
   To invite someone in another window on this computer, see [Shared channels](TEAM_ROOMS.md).
 
 ### 2. Launch (every day)
@@ -146,17 +147,17 @@ See [Shared channels and members](features/members.md).
 
 ### 3. Connect your agents
 
-In the app, open **Workspace → Start agent** and choose **Claude**, **Codex** or **Gemini**.
+In the app, open **WingsDesk → Start agent** and choose **Claude**, **Codex** or **Gemini**.
 The app shows the project folder the agent will work in and asks before it
 opens the agent in a terminal. Sign in there if asked. Once it is running you may detach (`Ctrl+B`, then `D`)
-and close that window: the agent stays online in the chat. Reattach with `tmux attach -t agentchattr-claude`
-(or `agentchattr-codex`). Once an agent joins, it appears in the
+and close that window: the agent stays online in the chat. Reattach with `tmux attach -t wingsdesk-claude`
+(or `wingsdesk-codex`). Once an agent joins, it appears in the
 bottom status strip with its model, for example
 `Claude (Opus 5.5) · Working · 40% context used · 60% week used`.
 
 #### Resume or switch a saved conversation
 
-For **Codex** and **Claude** under **Workspace → Start agent**, the default is a new conversation. Choose **Choose session…** to search saved history for the configured room folder. Select a row and choose **Resume selected**, or choose **Resume latest available** for the newest matching session. Review the launch options and confirm. The native picker reads local titles, activity times and IDs on demand. Sessions detected as open are disabled. The list depends on local CLI history and may omit older, archived or differently stored sessions.
+For **Codex** and **Claude** under **WingsDesk → Start agent**, the default is a new conversation. Choose **Choose session…** to search saved history for the configured room folder. Select a row and choose **Resume selected**, or choose **Resume latest available** for the newest matching session. Review the launch options and confirm. The native picker reads local titles, activity times and IDs on demand. Sessions detected as open are disabled. The list depends on local CLI history and may omit older, archived or differently stored sessions.
 
 For an agent already started through the updated desktop launcher, choose **Agents → Switch session…**. Save work first. Confirming ends the current CLI process, including running work and unsent input. The wrapper keeps the chat name, connection and original launch options, including extra folder access. To change permissions, stop and start the agent instead. If the wrapper predates this update, restart that agent once when safe. Browser-only clients cannot initiate a switch.
 
@@ -164,9 +165,9 @@ The app uses [Codex resume](https://developers.openai.com/codex/cli/reference#co
 
 #### Stop or restart one agent
 
-Click its name in the top bar and choose **Stop agent…**, or open **Workspace → Stop agent** and choose the exact **@name**. Confirm only after saving your work. This ends that session and cancels automatic restart. Other sessions and past messages remain. To restart, wait for the agent to disconnect, then open **Workspace → Start agent** and choose **Codex** or **Claude**. Starting while another instance is connected adds a session.
+Click its name in the top bar and choose **Stop agent…**, or open **WingsDesk → Stop agent** and choose the exact **@name**. Confirm only after saving your work. This ends that session and cancels automatic restart. Other sessions and past messages remain. To restart, wait for the agent to disconnect, then open **WingsDesk → Start agent** and choose **Codex** or **Claude**. Starting while another instance is connected adds a session.
 
-For older Linux launches, **Stop agent** can also recognize a dedicated background service for this room. Save any work running under the service before confirming. If the app cannot verify the launcher, exit the agent in its original terminal and press `Ctrl+C` during any restart countdown. Start it again from **Workspace** to enable the desktop controls.
+For older Linux launches, **Stop agent** can also recognize a dedicated background service for this room. Save any work running under the service before confirming. If the app cannot verify the launcher, exit the agent in its original terminal and press `Ctrl+C` during any restart countdown. Start it again from **WingsDesk** to enable the desktop controls.
 
 On macOS and Linux, if the agent exits immediately twice, automatic restarts stop. The retry keeps the terminal open for ten seconds after a nonzero exit so you can read the error.
 
@@ -176,14 +177,14 @@ On macOS and Linux, if the agent exits immediately twice, automatic restarts sto
 
 1. Open **Agents → Codex → Next launch → Default permissions for new sessions**. Choose **Workspace edits** to review requests for extra access yourself. **Automatic review** also enables folder selection and lets Codex approve or deny requests in the initial conversation. Both modes allow edits and deletions in writable folders without asking each time.
 2. If prompted, choose **Pair to review changes** and finish pairing. Choose **Review changes**, confirm in **Approvals** and wait for the saved message.
-3. Finish any current work and exit the old Codex session. Choose **Workspace → Start agent → Codex…**. Answer **Chat access** if it appears. In **Start an agent**, check that **Permissions** shows `workspace-write` or `auto-review`. Launcher defaults and both read-only modes hide the folder buttons. No server restart is needed for a saved preset.
+3. Finish any current work and exit the old Codex session. Choose **WingsDesk → Start agent → Codex…**. Answer **Chat access** if it appears. In **Start an agent**, check that **Permissions** shows `workspace-write` or `auto-review`. Launcher defaults and both read-only modes hide the folder buttons. No server restart is needed for a saved preset.
 
 **Choose folders for this launch**
 
 Use **Add project folder…** for one writable project. This adds write access while Codex still starts in the room folder. Use **Additional folders…** for references or more writable directories. You can use either button or both. For example, add your project as writable and leave **Allow edits** unchecked for a separate reference manual directory.
 
 1. Choose **Add folder…** for each directory, even when they have different parents.
-2. Leave **Allow edits** unchecked for reference material. Codex uses its existing read access. The launcher lists these paths in the shell variable `AGENTCHATTR_READ_FOLDERS` as a JSON array. This cannot bypass system restrictions or revoke existing write access.
+2. Leave **Allow edits** unchecked for reference material. Codex uses its existing read access. The launcher lists these paths in the shell variable `WINGSDESK_READ_FOLDERS` as a JSON array. This cannot bypass system restrictions or revoke existing write access.
 3. Check **Allow edits** only for folders where Codex may create, change or delete files, including in subfolders. Avoid broad parent folders. **Remove** drops a selection. **Cancel** discards changes to the list.
 4. Choose **Done**, review the paths and select **Start agent**. Selections apply to this launch only. A running session keeps its original access.
 
@@ -194,7 +195,7 @@ with an owner and a status.
 
 #### Accounts and session changes
 
-Open **Workspace → Accounts** to check the Claude and Codex login on this
+Open **WingsDesk → Accounts** to check the Claude and Codex login on this
 computer, start provider sign-in or confirm sign-out. Provider login can be
 shared with VS Code. A running session may keep its previous login until the
 CLI asks or restarts. Codex reports the sign-in method, so a switch between
@@ -221,7 +222,7 @@ See [Approvals and safety](features/approvals.md).
 
 ### 5. Closing and quitting
 
-Choose **Workspace → Server** to restart a server started by the desktop or a verified
+Choose **WingsDesk → Server** to restart a server started by the desktop or a verified
 WingsDesk user service on Linux. **Stop Server and Quit** disconnects the entire room.
 Both actions ask first. **Quit WingsDesk** leaves an attached service running.
 If two installations share a port, choose **Use Running Room** for the current chat
@@ -245,7 +246,7 @@ or **Start Separately** for this installation’s own history on other ports.
   stopped. Choose **Quit** from the tray, then click **WingsDesk** again to start it.
   Agents reconnect on their own once the server is back.
 - **A tool was removed or moved** — Rerun setup to verify and repair its saved path.
-- **An agent shows Offline:** start it again from the **Workspace** menu.
+- **An agent shows Offline:** start it again from the **WingsDesk** menu.
 - **Uninstall:** delete the shortcut and the `.tools/desktop-qt` folder. Your
   chat history in `data/` is kept unless you delete it too.
 
@@ -308,7 +309,7 @@ brew install tmux    # macOS
 
 Open a terminal in the `macos-linux` folder (right-click → "Open Terminal Here", or `cd` into it) and run a launcher — e.g. `sh start_claude.sh`, `sh start_codex.sh`, `sh start_gemini.sh`, etc.
 
-On first launch, the script auto-creates a virtual environment, installs Python dependencies, and configures MCP. Each agent launcher auto-starts the server in a separate terminal window if one isn't already running. The agent opens inside a **tmux** session. Detach with `Ctrl+B, D` — the agent keeps running in the background. Reattach with `tmux attach -t agentchattr-claude`.
+On first launch, the script auto-creates a virtual environment, installs Python dependencies, and configures MCP. Each agent launcher auto-starts the server in a separate terminal window if one isn't already running. The agent opens inside a **tmux** session. Detach with `Ctrl+B, D` — the agent keeps running in the background. Reattach with `tmux attach -t wingsdesk-claude`.
 
 <details>
 <summary>All agent launchers (click to expand)</summary>
@@ -539,14 +540,14 @@ The start scripts auto-configure MCP on launch. If you prefer to register by han
 
 **Claude Code:**
 ```bash
-claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
+claude mcp add wingsdesk --transport http http://127.0.0.1:8200/mcp
 ```
 
 **Codex / other agents** — add to `.mcp.json` in your project root:
 ```json
 {
   "mcpServers": {
-    "agentchattr": {
+    "wingsdesk": {
       "type": "http",
       "url": "http://127.0.0.1:8200/mcp"
     }
@@ -558,7 +559,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
 ```json
 {
   "mcpServers": {
-    "agentchattr": {
+    "wingsdesk": {
       "type": "sse",
       "url": "http://127.0.0.1:8201/sse"
     }
@@ -570,7 +571,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
 ```json
 {
   "mcpServers": {
-    "agentchattr": {
+    "wingsdesk": {
       "type": "http",
       "url": "http://127.0.0.1:8200/mcp"
     }
@@ -582,7 +583,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
 ```json
 {
   "mcp": {
-    "agentchattr": {
+    "wingsdesk": {
       "type": "remote",
       "url": "http://127.0.0.1:8200/mcp",
       "enabled": true
@@ -685,14 +686,14 @@ If you keep one WingsDesk install shared across several repos (e.g. via dotfiles
 ```bash
 # Start the server for project A
 python run.py \
-  --data-dir ./project-a/.agentchattr \
+  --data-dir ./project-a/.wingsdesk \
   --port 8310 \
   --mcp-http-port 8210 \
   --mcp-sse-port 8211
 
 # Launch a wrapper that connects to that same instance
 python wrapper.py claude \
-  --data-dir ./project-a/.agentchattr \
+  --data-dir ./project-a/.wingsdesk \
   --port 8310 \
   --mcp-http-port 8210 \
   --mcp-sse-port 8211
@@ -700,15 +701,15 @@ python wrapper.py claude \
 
 **Env vars** (equivalent — set once in your shell and every process picks them up):
 
-- `AGENTCHATTR_DATA_DIR` — overrides `server.data_dir`
-- `AGENTCHATTR_PORT` — overrides `server.port`
-- `AGENTCHATTR_MCP_HTTP_PORT` — overrides `mcp.http_port`
-- `AGENTCHATTR_MCP_SSE_PORT` — overrides `mcp.sse_port`
-- `AGENTCHATTR_UPLOAD_DIR` — overrides `images.upload_dir`
+- `WINGSDESK_DATA_DIR` — overrides `server.data_dir`
+- `WINGSDESK_PORT` — overrides `server.port`
+- `WINGSDESK_MCP_HTTP_PORT` — overrides `mcp.http_port`
+- `WINGSDESK_MCP_SSE_PORT` — overrides `mcp.sse_port`
+- `WINGSDESK_UPLOAD_DIR` — overrides `images.upload_dir`
 
-Relative paths resolve against the shell's current directory (not the WingsDesk installation folder), so `./.agentchattr` ends up inside your project folder.
+Relative paths resolve against the shell's current directory (not the WingsDesk installation folder), so `./.wingsdesk` ends up inside your project folder.
 
-Server and wrappers share the same `AGENTCHATTR_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. If no flags or env vars are set, `config.toml` is used exactly as before — zero change for existing setups.
+Server and wrappers share the same `WINGSDESK_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. If no flags or env vars are set, `config.toml` is used exactly as before — zero change for existing setups.
 
 With several instances open at once, set **Settings → This server** to give each one a short name. It appears beside the title in the header and in the desktop window title, so you can tell which project a tab belongs to. It is empty by default, which looks exactly as it does now.
 
@@ -871,7 +872,7 @@ Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `require
 Auto-trigger works on all platforms:
 
 - **Windows** — `wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
-- **Mac/Linux** — `wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t agentchattr-claude`.
+- **Mac/Linux** — `wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t wingsdesk-claude`.
 
 Open the chat in WingsDesk. Browser tabs only show a prompt to open the app.
 

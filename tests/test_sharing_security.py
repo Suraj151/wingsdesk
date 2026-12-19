@@ -724,8 +724,8 @@ class LocalApi(unittest.TestCase):
         self.assertGreater(count, 200)
         self.assertEqual(len(self.server.api("GET", "/api/sharing/one")["members"]), 2)
         # A page with a rebound name gets the notice and never the token. The key alone opens the page.
-        for headers in ({"Host": "evil.example"}, {"x-agentchattr-desktop": "0" * 64}):
-            self.assertEqual(self.status("GET", "/", None, {"x-agentchattr-desktop": "", **headers}), 403)
+        for headers in ({"Host": "evil.example"}, {"x-wingsdesk-desktop": "0" * 64}):
+            self.assertEqual(self.status("GET", "/", None, {"x-wingsdesk-desktop": "", **headers}), 403)
         log = self.server.log()
         self.assertNotIn(joined["token"], log)
         self.assertNotIn(code, log)
@@ -735,9 +735,9 @@ class LocalApi(unittest.TestCase):
                      "sharing/one/agents/x/request", *(f"shared/shared-{'0' * 16}/agents/{a}" for a in ("add", "drop", "decide", "remove"))):
             body = dict(agent="claude") if path.endswith(("add", "drop")) else dict(id="x", allow=True) if path.endswith("decide") else dict(
                 member_id="x", agent_id="x") if path.endswith("remove") else None
-            self.assertEqual(self.status("POST", "/api/" + path, body, {"x-agentchattr-desktop": ""}), 403, path)
-        self.assertEqual(self.status("POST", "/api/sharing/one/invites", {"agents": ["claude"]}, {"x-agentchattr-desktop": ""}), 403)
-        self.assertEqual(self.status("POST", "/api/shared/join", {"invite": "x", "name": "x", "agents": ["claude"]}, {"x-agentchattr-desktop": ""}), 403)
+            self.assertEqual(self.status("POST", "/api/" + path, body, {"x-wingsdesk-desktop": ""}), 403, path)
+        self.assertEqual(self.status("POST", "/api/sharing/one/invites", {"agents": ["claude"]}, {"x-wingsdesk-desktop": ""}), 403)
+        self.assertEqual(self.status("POST", "/api/shared/join", {"invite": "x", "name": "x", "agents": ["claude"]}, {"x-wingsdesk-desktop": ""}), 403)
 
     def test_odd_bodies_never_break_a_route(self):
         values = [None, "", "\ud800", "x" * 70_000, 5, -1, True, [], ["\ud800"], {}, {"a": []}, 10**30]

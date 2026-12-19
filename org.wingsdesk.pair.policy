@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <policyconfig>
   <vendor>WingsDesk</vendor>
-  <action id="org.agentchattr.pair">
+  <action id="org.wingsdesk.pair">
     <description>Pair WingsDesk for eight hours</description>
     <message>Pair WingsDesk for eight hours? Only authenticate if you just clicked Pair and your tab says “Waiting for Ubuntu”. This replaces any paired tab.</message>
     <defaults>

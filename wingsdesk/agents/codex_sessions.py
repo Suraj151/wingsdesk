@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+
+from wingsdesk.former_name import current_path, earlier_path
 import re
 import sqlite3
 from contextlib import closing
@@ -36,8 +38,8 @@ def _candidates(home, folder):
                 columns = {r[1] for r in conn.execute("pragma table_info(threads)")}
                 title = "coalesce(nullif(name,''),title)" if "name" in columns else "title"
                 rows = conn.execute(f"SELECT rollout_path, id, substr({title},1,140) FROM threads "
-                                    "WHERE cwd=? AND source='cli' AND archived=0 "
-                                    "ORDER BY updated_at DESC LIMIT 200", (str(folder),)).fetchall()
+                                    "WHERE cwd IN (?,?) AND source='cli' AND archived=0 "
+                                    "ORDER BY updated_at DESC LIMIT 200", (str(folder), str(earlier_path(folder) or folder))).fetchall()
                 return rows
         except sqlite3.Error:
             pass
@@ -68,7 +70,7 @@ def list_sessions(folder: Path):
             meta = row["payload"]
             sid = meta["id"]
             if (row["type"] != "session_meta" or meta.get("source") != "cli"
-                    or meta.get("parent_thread_id") or Path(meta["cwd"]).resolve() != folder
+                    or meta.get("parent_thread_id") or current_path(meta["cwd"]).resolve() != folder
                     or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", sid)
                     or (expected is not None and expected != sid)
                     or not path.name.endswith("-" + sid + ".jsonl")):

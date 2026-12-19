@@ -49,7 +49,7 @@ class ChannelActivity(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.a.rows)
 
     async def test_hints(self):
-        self.assertEqual(detail(dict(state="tool",tool="mcp__agentchattr__chat_send")), "tool:chat")
+        self.assertEqual(detail(dict(state="tool",tool="mcp__wingsdesk__chat_send")), "tool:chat")
         self.assertEqual(detail(dict(state="tool",tool="sensitive details")), "tool:other")
         self.assertEqual(terminal_detail("gemini","✦ Reading private.txt\nEsc to cancel"),"tool:read")
         self.assertIsNone(terminal_detail("codex","• Running something\nReady"))
