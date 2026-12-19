@@ -7,6 +7,7 @@ import uuid
 from wingsdesk.server import state
 from wingsdesk.server.session_store import validate_session_template
 from wingsdesk.server.broadcast import _progress, broadcast, broadcast_status
+from wingsdesk.server.router import local_tags
 from wingsdesk.server.routes.ask import is_note
 
 
@@ -77,6 +78,7 @@ async def _handle_new_message(msg: dict):
     channel = msg.get("channel", "general")
 
     policy = state.sharing.policy if state.sharing and channel in state.sharing.rooms else None
+    owner = state.sharing.owner if policy else None
     guest = policy.context(channel, sender) if policy else None
     if guest:
         # A guest's agent may pass work only to another approved agent. Keep
@@ -88,7 +90,7 @@ async def _handle_new_message(msg: dict):
         if not state.router.is_agent(sender) or policy.context(channel, sender) != guest:
             return
         turn = state.session_engine.get_allowed_agent(channel) if state.session_engine else None
-        for target in state.router.get_targets(sender, text, channel):
+        for target in state.router.get_targets(sender, text, channel, owner=owner):
             if turn and turn != target:
                 continue
             if policy.permits_handoff(channel, guest, sender, target) and state.agents.is_available(target):
@@ -100,7 +102,7 @@ async def _handle_new_message(msg: dict):
         return
 
     # Strip @mentions to find the slash command (e.g. "@claude @codex /hatmaking")
-    stripped = _re.sub(r"@[\w-]+\s*", "", text).strip().lower()
+    stripped = _re.sub(r"@[\w-]+(?![\w-]|/\w)\s*", "", local_tags(text, owner, state.router.agent_names, None)).strip().lower()
     _broadcast_cmds = ("/hatmaking", "/artchallenge", "/roastreview", "/poetry")
     cmd_word = stripped.split()[0] if stripped else ""
     is_broadcast_cmd = cmd_word in _broadcast_cmds
@@ -245,7 +247,7 @@ async def _handle_new_message(msg: dict):
                            "errors": ["Invalid JSON in session block"], "valid": False},
             )
 
-    raw_targets = state.router.get_targets(sender, text, channel)
+    raw_targets = state.router.get_targets(sender, text, channel, owner=owner)
     if is_note(msg):
         raw_targets = []
     if raw_targets and state.sharing and state.sharing.policy.guest_elsewhere(sender, channel):

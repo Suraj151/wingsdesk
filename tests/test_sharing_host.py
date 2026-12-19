@@ -84,6 +84,36 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.guest.post(self.path)).json()["state"], "waiting")
         self.assertEqual((await self.owner.post("one/agents/decide", json=self.decision)).status_code, 409)
 
+    async def test_host_and_mcp_qualified_agent(self):
+        from wingsdesk.server.routes import ask
+        from wingsdesk.server.router import Router
+        await self.access_setup()
+        trigger = AsyncMock()
+        router = Router(["claude", "codex"], default_mention="all")
+        state.registry.get_all_names = lambda: list(self.agents)
+        state.registry.get_active_names = lambda: list(self.agents)
+        state.registry.get_instance = lambda name: self.agents.get(name)
+        state.registry.resolve_to_instances = lambda name: [name]
+        state.registry.is_agent_family = lambda name: False
+        self.enterContext(patch.multiple(state, router=router, session_engine=None, agents=Mock(trigger=trigger)))
+        self.enterContext(patch.object(dispatch, "broadcast", new_callable=AsyncMock))
+        self.enterContext(patch.object(mcp_bridge, "is_online", return_value=True))
+        self.enterContext(patch.object(mcp_bridge, "mentions"))
+        self.assertIsNone(ask.mark({"channel": "one"}, "Maya", "@maya/claude hi"))
+        self.assertEqual(ask.mark({"channel": "one"}, "Maya", "@sam/claude hi"), {"asked": []})
+        with patch.multiple(mcp_bridge, store=self.store, registry=None, router=router,
+                            room_settings=self.settings):
+            for text in ("@sam/codex hello", "@MAYA/codex hello"):
+                result = mcp_bridge.chat_send("claude", text, channel="one")
+                self.assertIn("Sent", result)
+                msg = self.store.get_recent(1)[0]
+                self.assertEqual(msg["text"], text)
+                await dispatch._handle_new_message(msg)
+                if text.startswith("@sam"):
+                    trigger.assert_not_awaited()
+        trigger.assert_awaited_once()
+        self.assertEqual(trigger.await_args.args, ("codex",))
+
     async def test_permission_dispatch(self):
         await self.access_setup()
         trigger = AsyncMock()
@@ -100,11 +130,12 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         earlier = await send("@all")
         (await self.owner.post("one/agents/decide", json=self.decision)).raise_for_status()
         await dispatch._handle_new_message(earlier)
-        for text in ["no tags", "@codex", "a@claude", "@claude-other", "/continue"]:
+        for text in ["@sam/claude", "@maya/codex", "@maya/all", "@other/claude", "no tags", "@codex", "a@claude", "@claude-other", "/continue"]:
             await dispatch._handle_new_message(await send(text))
         trigger.assert_not_awaited()
-        for text in ["@all", "@claude @claude"]:
+        for text in ["@all", "@claude @claude", "@MaYa/CLAUDE", "@maya/claude @claude"]:
             msg = await send(text)
+            self.assertEqual(msg["text"], text)
             await dispatch._handle_new_message(msg)
             await dispatch._handle_new_message(msg)
             trigger.assert_awaited_once()
@@ -171,7 +202,9 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         (await self.guest.post("agents/"+second["id"]+"/request")).raise_for_status()
         request = (await self.owner.get("one")).json()["requests"][0]
         (await self.owner.post("one/agents/decide", json=dict(id=request["id"], allow=True))).raise_for_status()
-        await relay("@codex")
+        await relay("@other/codex")
+        trigger.assert_not_awaited()
+        await relay("@maya/codex")
         trigger.assert_awaited_once()
         self.assertEqual(state.sharing.policy.context("one", "codex"), self.member)
         self.assertIsNone(state.sharing.policy.context("two", "codex"))
@@ -180,7 +213,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(read("claude")["guest_allowed"])
         await relay("@claude", "codex")
         trigger.assert_not_awaited()
-        owner = self.store.add("Maya", "@claude", channel="one", sharing=shared)
+        owner = self.store.add("Maya", "@maya/claude", channel="one", sharing=shared)
         await dispatch._handle_new_message(owner)
         self.assertIsNone(state.sharing.policy.context("one", "claude"))
         self.assertEqual(state.sharing.policy.context("one", "codex"), self.member)
@@ -511,7 +544,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
                 response.raise_for_status()
                 msg = self.store.get_recent(1)[0]
                 with patch.object(dispatch, "broadcast", new_callable=AsyncMock), \
-                        patch.object(state, "router", Mock(get_targets=lambda *_: [], is_paused=lambda *_: False)):
+                        patch.object(state, "router", Mock(get_targets=lambda *_, **kwargs: [], is_paused=lambda *_: False)):
                     await dispatch._handle_new_message(msg)
         rows = (await self.guest.get("sync")).json()["messages"]
         self.assertEqual([(m["sender"], m["text"], m["kind"], m["owner_member_id"]) for m in rows],

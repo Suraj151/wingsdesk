@@ -272,6 +272,7 @@ class Membership:
         self.guest, self.key, self.link, self.saved = guest, key, link, saved
         self.member_id, self.name = row["member_id"], row["name"]
         self.channel, self.owner, self.channel_id = row["channel"], row["owner"], row.get("channel_id")
+        self.agent_tags = False            # The host knows agents as owner/agent
         self.members, self.allow_agents, self.status = [], False, "connecting"  # then live, offline or removed
         self.agent_access = None           # The host's agents and whether this person may use them
         self.last = self.revision = None   # Newest message seen; the host's version of the channel
@@ -286,7 +287,7 @@ class Membership:
     def public(self):
         return {"key": self.key, "channel": self.channel, "owner": self.owner,
                 "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
-                "allow_agents": self.allow_agents, "agent_access": self.agent_access, "status": self.status}
+                "allow_agents": self.allow_agents, "agent_tags": self.agent_tags, "agent_access": self.agent_access, "status": self.status}
 
     def row(self):
         return {"key": self.key, "member_id": self.member_id, "name": self.name, "channel": self.channel,
@@ -316,7 +317,8 @@ class Membership:
         for number in (*self.gone, *removed):
             found.pop(number, None)
         return {"channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
-                "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access")), "removed": removed, "revision": revision,
+                "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access")),
+                "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
                 "end": max(numbers, default=since)}
 
@@ -407,6 +409,7 @@ class Membership:
         self.channel, self.owner, self.members = reply["channel"], reply["owner"], reply["members"]
         self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
         self.allow_agents, self.agent_access, self.status = reply["allow_agents"], reply["agent_access"], "live"
+        self.agent_tags = reply["agent_tags"]
         removed = [i for i in reply["removed"] if i not in self.gone]
         for number in removed:
             self.gone[number] = True

@@ -682,8 +682,16 @@ def chat_read(
     msgs = msgs[-limit:]
     if skipped and sender and not since_id:
         # After a long absence, keep the mentions that fall outside the limit.
-        tag = re.compile(rf"@({re.escape(sender)}|all|both)\b", re.IGNORECASE)
-        msgs = [m for m in skipped if tag.search(m.get("text", ""))][-20:] + msgs
+        from wingsdesk.server import state
+        from wingsdesk.server.router import local_tags
+        tag = re.compile(rf"@({re.escape(sender)}|all|both)(?![\w-])", re.IGNORECASE)
+        host = state.sharing
+
+        def mentioned(m):
+            owner = host.owner if host and m.get("channel") in host.rooms else None
+            return tag.search(local_tags(m.get("text", ""), owner, {sender.lower()}))
+
+        msgs = [m for m in skipped if mentioned(m)][-20:] + msgs
     _update_cursor(sender, msgs, ch)
     if sender and mentions.read(sender, ch) and on_read:
         on_read()

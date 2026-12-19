@@ -10,6 +10,8 @@ import time
 
 from fastapi import HTTPException
 
+from wingsdesk.server.router import local_tags
+
 
 class AgentPolicy:
     def __init__(self, host, instances, changed):
@@ -103,11 +105,15 @@ class AgentPolicy:
 
     def capture(self, member, msg):
         # Never evaluate slash commands, agent-family aliases or owner defaults here.
-        tags = {m.lower() for m in re.findall(r"(?<![\w.-])@([\w-]+)", msg["text"])}
+        if "@" not in msg["text"]:
+            return
+        running = self.running()
+        text = local_tags(msg["text"], self.host.owner, {a["name"].lower() for a in running.values()})
+        tags = {m.lower() for m in re.findall(r"(?<![\w.-])@([\w-]+)", text)}
         if not tags:
             return
         rows = self.rows(member["id"])
-        tickets = {key: rows[key]["request"] for key, agent in self.running().items()
+        tickets = {key: rows[key]["request"] for key, agent in running.items()
                    if ("all" in tags or agent["name"].lower() in tags)
                    and key in rows and rows[key]["state"] == "allowed"}
         if tickets:

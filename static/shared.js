@@ -33,6 +33,35 @@
     const is = name => KEY.test(name || '');
     const view = key => views.get(key) || views.set(key, {}).get(key);
     const label = name => joined.get(name)?.channel ?? (is(name) ? 'shared channel' : name);
+    /** In a shared channel agents are called owner/agent, so everybody can have a Claude. Null in other channels. */
+    function host(name = activeChannel) {
+        const c = joined.get(name);
+        return c ? c.owner : hosted.has(name) ? username : null;
+    }
+    const agentName = (agent, channel = activeChannel) => host(channel) ? `${host(channel)}/${agent}` : agent;
+    /** The tag for an agent. A server that does not know owner/agent yet gets the short one. */
+    const agentTag = (agent, channel = activeChannel) => (joined.get(channel) || hosted.get(channel))?.agent_tags ? agentName(agent, channel) : agent;
+    /** Whose agent wrote a message, for in front of its name. */
+    function ownerOf(msg) {
+        const c = joined.get(msg.channel);
+        if (c) return msg.kind !== 'agent' ? '' : (c.members.find(m => m.member_id === msg.owner_member_id)?.name || c.owner);
+        return hosted.has(msg.channel) && msg.origin !== 'guest' && resolveAgent(msg.sender.toLowerCase()) ? username : '';
+    }
+    /** The owner's name in front of agents, after a channel became shared, stopped being shared, or its host was renamed. */
+    const drawnOwners = new Map();
+    function renameOwners() {
+        if (historyLoading) return void setTimeout(renameOwners, 300);
+        const now = new Map([...hosted.keys(), ...joined.keys()].map(name => [name, host(name)]));
+        const changed = new Set([...now.keys(), ...drawnOwners.keys()].filter(name => now.get(name) !== drawnOwners.get(name)));
+        if (!changed.size) return;
+        for (const name of changed) if (now.has(name)) drawnOwners.set(name, now.get(name)); else drawnOwners.delete(name);
+        for (const slot of document.querySelectorAll('#messages .msg-owner, #history-older .msg-owner')) {
+            const row = slot.closest('.message');
+            if (!changed.has(row.dataset.channel) || (!slot.dataset.agent && !resolveAgent(row.querySelector('.msg-sender').textContent.toLowerCase()))) continue;
+            const owner = now.get(row.dataset.channel);
+            slot.textContent = owner ? owner + '/' : '';
+        }
+    }
     const possessive = name => name + '’s';
 
     // --- Requests ---
@@ -97,7 +126,6 @@
             self, color: self ? 'var(--user-color)' : agent ? getColor(msg.sender) : People.color(msg.member_id),
             avatar: self ? '' : face({ id: msg.member_id, name: msg.sender, agent, external: !owner || owner.member_id !== me,
                 picture: pictureOf(msg.channel, msg.member_id) }),
-            note: owner ? possessive(owner.name) : '',
         };
     }
 
@@ -118,8 +146,8 @@
         const c = joined.get(name), people = [], agents = [];
         const add = (m, host, you) => {
             people.push({ id: m.member_id, name: m.name, you, host, external: !you, picture: you ? People.OWN : pictureOf(name, m.member_id) });
-            if (c?.agent_access && host) for (const a of c.agent_access) agents.push({ name: a.name, label: a.label, agent: true, owner: m.name, external: true, access: a, closed: a.state !== 'allowed' });
-            else for (const a of m.agents || []) agents.push({ name: a, agent: true, owner: m.name, external: !you, closed: !c?.allow_agents && !you });
+            if (c?.agent_access && host) for (const a of c.agent_access) agents.push({ name: a.name, label: agentName(a.name, name), agent: true, external: true, access: a, closed: a.state !== 'allowed' });
+            else for (const a of m.agents || []) agents.push({ name: a, label: `${m.name}/${a}`, agent: true, external: !you, closed: !c?.allow_agents && !you });
         };
         if (c) {
             // Just after joining, or with the host away since the start, the list has not arrived: these two are known.
@@ -129,7 +157,7 @@
             return { people, agents };
         }
         people.push({ id: 'owner', name: username, you: true, host: hosted.has(name), picture: People.OWN });
-        for (const [key, a] of Object.entries(agentConfig)) agents.push({ name: key, label: a.label || key, agent: true });
+        for (const [key, a] of Object.entries(agentConfig)) agents.push({ name: key, label: hosted.has(name) ? agentName(key, name) : a.label || key, agent: true });
         for (const m of hosted.get(name)?.members || []) if (m.role !== 'owner') add(m, false, false);
         return { people, agents };
     }
@@ -142,7 +170,7 @@
         const { people, agents } = members();
         const open = is(activeChannel) ? agents.filter(a => !a.closed) : [];
         return [...people.filter(m => !m.you), ...open]
-            .map(m => ({ name: m.name, label: m.owner ? `${m.label || m.name} (${m.owner})` : m.name, avatar: face(m) }))
+            .map(m => ({ name: m.agent ? agentTag(m.name) : m.name, label: m.label || m.name, avatar: face(m) }))
             .concat(open.length > 1 ? [{ name: 'all agents', label: 'all agents', color: 'var(--accent)' }] : []);
     }
 
@@ -296,7 +324,7 @@
         for (const row of rows(activeChannel).reverse()) {
             const said = row.dataset.rawText;
             if (said === undefined) continue;
-            const sender = row.querySelector('.msg-sender').textContent;
+            const sender = (row.querySelector('.msg-owner')?.textContent || '') + row.querySelector('.msg-sender').textContent;
             const files = [...row.querySelectorAll('.msg-attachments [title]')].map(f => f.alt || f.dataset.name).join(' ');
             const all = `${said} ${files}`, at = all.toLowerCase().indexOf(wanted);
             if (at < 0 && !sender.toLowerCase().includes(wanted)) continue;
@@ -319,14 +347,15 @@
         for (const [key, c] of next) {
             for (const a of c.agent_access || []) {
                 const before = old.get(key)?.find(b => b.id === a.id)?.state;
-                if (before === 'waiting' && a.state === 'allowed') showToast(`${c.owner} allowed you to use ${a.label} in #${c.channel}.`);
-                if (before === 'waiting' && a.state === 'declined') showToast(`${c.owner} did not allow ${a.label} in #${c.channel}.`);
-                if (before === 'allowed' && a.state !== 'allowed') showToast(`You can no longer use ${a.label} in #${c.channel}.`);
+                if (before === 'waiting' && a.state === 'allowed') showToast(`${c.owner} allowed you to use ${c.owner}/${a.name} in #${c.channel}.`);
+                if (before === 'waiting' && a.state === 'declined') showToast(`${c.owner} did not allow ${c.owner}/${a.name} in #${c.channel}.`);
+                if (before === 'allowed' && a.state !== 'allowed') showToast(`You can no longer use ${c.owner}/${a.name} in #${c.channel}.`);
             }
             joined.set(key, c);
         }
         known = true;
         for (const [key, c] of joined) updatePictures(key, c.members);
+        renameOwners();
         if (is(activeChannel) && !joined.has(activeChannel)) switchChannel('general');
         else if (joined.has(activeChannel) && !view(activeChannel).loaded) load(activeChannel);
         renderChannelTabs();
@@ -346,6 +375,7 @@
         renderChannelTabs();
         render();
         shareLines();
+        renameOwners();
         $('members-dialog')?.redraw?.();
     }
 
@@ -773,8 +803,7 @@
         function row(m) {
             const line = el('div', 'member-row'), words = el('div', 'member-words');
             words.append(el('span', 'member-name', m.label || m.name));
-            const detail = m.agent ? (m.owner ? `(${m.owner})` : 'Yours')
-                : [m.you && 'You', m.host && 'Host'].filter(Boolean).join(' · ');
+            const detail = m.agent ? '' : [m.you && 'You', m.host && 'Host'].filter(Boolean).join(' · ');
             if (detail) words.append(el('span', 'member-detail', detail));
             line.append(html(face(m)), words);
             if (c && m.access) line.append(...accessButtons(c, m, error));
@@ -808,7 +837,7 @@
             find.hidden = all.people.length + all.agents.length <= 8;
             list.replaceChildren();
             for (const [title, group] of [['People', all.people], ['Agents', all.agents]]) {
-                const hits = group.filter(m => `${m.label || ''} ${m.name} ${m.owner || ''}`.toLowerCase().includes(wanted));
+                const hits = group.filter(m => `${m.label || ''} ${m.name}`.toLowerCase().includes(wanted));
                 if (hits.length) list.append(el('h3', '', title), ...hits.map(row));
             }
             if (!list.firstChild) list.append(el('p', 'help-muted', 'Nobody by that name.'));
@@ -826,12 +855,12 @@
     function accessButtons(c, m, error) {
         const a = m.access, badge = (text, cls) => { const b = el('span', 'access-badge ' + cls, text); b.setAttribute('role', 'status'); return b; };
         if (a.state === 'allowed') return [badge('✓ Allowed to use', 'allowed')];
-        if (a.state === 'waiting') return [badge(`Waiting for ${c.owner}`, 'waiting')];
+        if (a.state === 'waiting') return [badge('Waiting for approval', 'waiting')];
         const go = button(a.state === 'declined' ? 'Ask again' : 'Allow to use', () => during(go, async () => {
             await ask('POST', `/api/shared/${c.key}/agents/${a.id}/request`, {});
         }, error));
-        go.title = `Asks ${c.owner} to let you use ${a.label}`;
-        go.setAttribute('aria-label', `${go.textContent}: ${a.label}`);
+        go.title = `Asks ${c.owner} to let you use ${m.label}`;
+        go.setAttribute('aria-label', `${go.textContent}: ${m.label}`);
         return a.state === 'declined' ? [badge('Not allowed', 'declined'), go] : [go];
     }
 
@@ -1003,5 +1032,5 @@
         render();
     }
 
-    window.Shared = { is, label, renamed, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, agentsHere, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
+    window.Shared = { is, host, agentName, agentTag, ownerOf, renameOwners, label, renamed, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, agentsHere, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
 })();

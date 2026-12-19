@@ -76,8 +76,7 @@
         return Object.keys(agentConfig).filter(name => agentConfig[name].state !== 'pending');
     }
     function label(name) {
-        const other = hostsAgents()?.find(a => a.name.toLowerCase() === name.toLowerCase());
-        if (other) return other.label;
+        if (window.Shared?.host() && (hostsAgents() || Object.keys(agentConfig).map(n => ({ name: n }))).some(a => a.name.toLowerCase() === name.toLowerCase())) return Shared.agentName(name);
         const config = own(agentConfig, name) || own(baseColors, name);
         return (config && config.label) || name;
     }
@@ -105,9 +104,15 @@
         const live = running();
         const known = [...new Set([...live, ...(hostsAgents() || []).map(a => a.name), ...Object.keys(baseColors).map(n => n.toLowerCase())])]
             .sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-        const tags = [...text.matchAll(new RegExp(`@(${[...known, 'both', 'all'].join('|')})(?![\\w-])`, 'gi'))]
-            .map(m => m[1].toLowerCase());
-        if (!tags.length) return null;
+        const here = window.Shared?.host()?.toLowerCase();
+        // In a shared channel owner/agent: an agent of somebody else is never one of these.
+        const foreign = [];
+        const tags = [...text.matchAll(new RegExp(`@(?:([\\w-]+)/)?(${[...known, 'both', 'all'].join('|')})(?![\\w-])`, 'gi'))].filter(m => {
+            if (!m[1] || (here && m[1].toLowerCase() === here)) return true;
+            if (here) foreign.push(m[0].slice(1));
+            return false;
+        }).map(m => m[2].toLowerCase());
+        if (!tags.length) return foreign.length ? { kind: 'typed', note: true, people: foreign, names: [], missing: [] } : null;
         if (tags.includes('all') || tags.includes('both')) return { kind: 'typed', all: true, names: live, missing: [] };
         const found = [], missing = [];
         for (const name of new Set(tags)) {
@@ -122,7 +127,7 @@
         const known = text.includes('@') ? window.Shared?.people() || [] : [];
         if (!known.length) return [];
         const pattern = known.sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-        const tags = [...text.matchAll(new RegExp(`(?<![\\w.-])@(${pattern})(?![\\w-])`, 'gi'))].map(m => m[1].toLowerCase());
+        const tags = [...text.matchAll(new RegExp(`(?<![\\w.-])@(${pattern})(?![\\w-]|/\\w)`, 'gi'))].map(m => m[1].toLowerCase());
         return known.filter(n => tags.includes(n.toLowerCase()));
     }
 
@@ -155,7 +160,7 @@
     /** The text to send, with the chosen agents tagged in front. */
     function address(text, who) {
         if (who.kind === 'typed' || !who.names.length) return text;
-        const tags = who.all ? '@all' : who.names.map(n => '@' + n).join(' ');
+        const tags = who.all ? '@all' : who.names.map(n => '@' + (window.Shared?.agentTag(n) || n)).join(' ');
         // A code block, heading, list, quote or table only works at the start of a line.
         const block = /^(```|~~~|#{1,6}\s|[-*+>]\s|>|\||\d+[.)]\s)/.test(text);
         return (tags + (block ? '\n\n' : ' ') + text).trim();

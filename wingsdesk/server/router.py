@@ -3,6 +3,27 @@
 import re
 
 
+_QUALIFIED = re.compile(r"(?<![\w.-])@([\w-]+)/([\w-]+)(/[\w/-]*)?")
+
+
+def local_tags(text, owner, active, other=" "):
+    """In a shared channel of `owner`, owner/agent becomes the agent's own tag, for matching only.
+
+    Never expands a family or group. Any other @name/word becomes `other` (None: stays as it is).
+    Channels that are not shared have no owner, and their text is not changed.
+    """
+    if not owner or "/" not in text or "@" not in text:
+        return text
+
+    def resolve(match):
+        user, name = match.group(1).lower(), match.group(2).lower()
+        if not match.group(3) and user == owner.lower() and name not in ("all", "both") and name in active:
+            return "@" + name
+        return match.group(0) if other is None else other
+
+    return _QUALIFIED.sub(resolve, text)
+
+
 class Router:
     def __init__(self, agent_names: list[str], default_mention: str = "both",
                  max_hops: int = 4, online_checker=None):
@@ -31,7 +52,10 @@ class Router:
             rf"@({alternatives})(?![\w-])", re.IGNORECASE
         )
 
-    def parse_mentions(self, text: str) -> list[str]:
+    def parse_mentions(self, text: str, owner=None) -> list[str]:
+        if owner and "/" in text and "@" in text:
+            active = self._online_checker() if self._online_checker else self.agent_names
+            text = local_tags(text, owner, active)
         mentions = set()
         for match in self._mention_re.finditer(text):
             name = match.group(1).lower()
@@ -49,18 +73,21 @@ class Router:
     def is_agent(self, sender: str) -> bool:
         return sender.lower() in self.agent_names
 
-    def human_targets(self, text: str) -> list[str]:
+    def human_targets(self, text: str, owner=None) -> list[str]:
         """Who a person's message is for. Reads no channel state and changes none."""
-        mentions = self.parse_mentions(text)
+        mentions = self.parse_mentions(text, owner)
         if mentions:
             return mentions
+        # A tag for another person's agent must never fall back to Everyone.
+        if owner and _QUALIFIED.search(text):
+            return []
         if self.default_mention in ("both", "all"):
             return list(self.agent_names)
         if self.default_mention == "none":
             return []
         return [self.default_mention]
 
-    def get_targets(self, sender: str, text: str, channel: str = "general") -> list[str]:
+    def get_targets(self, sender: str, text: str, channel: str = "general", *, owner=None) -> list[str]:
         """Determine which agents should receive this message."""
         ch = self._get_ch(channel)
 
@@ -69,13 +96,13 @@ class Router:
             ch["hop_count"] = 0
             ch["paused"] = False
             ch["guard_emitted"] = False
-            return self.human_targets(text)
+            return self.human_targets(text, owner)
         else:
             # Agent message: blocked while loop guard is active
             if ch["paused"]:
                 return []
             # Only route if explicit @mention
-            mentions = self.parse_mentions(text)
+            mentions = self.parse_mentions(text, owner)
             if not mentions:
                 return []
             ch["hop_count"] += 1

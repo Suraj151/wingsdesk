@@ -29,9 +29,11 @@ def mark(event, sender, text):
     router, registry = state.router, state.registry
     if sender.lower() == "system" or router.is_agent(sender) or registry.is_agent_family(sender):
         return None
-    if event.get("note") is True and not router.parse_mentions(text):
+    host = state.sharing
+    owner = host.owner if host and event.get("channel") in host.rooms else None
+    if event.get("note") is True and not router.parse_mentions(text, owner):
         return {"note": True}
-    return None if _running(router.human_targets(text)) else {"asked": []}
+    return None if _running(router.human_targets(text, owner)) else {"asked": []}
 
 
 def is_note(msg):

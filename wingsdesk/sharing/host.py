@@ -194,7 +194,7 @@ class Host:
                 person["avatar_rev"] = value
         row = self.one("SELECT shared_from FROM rooms WHERE id=?", room)
         return dict(channel=channel, channel_id=room, shared_from=row[0] if row else None, shared=bool(room), owner=self.owner,
-                    members=people, allow_agents=False)
+                    members=people, allow_agents=False, agent_tags=True)
 
     def invite(self, channel, options):
         self.info(channel)

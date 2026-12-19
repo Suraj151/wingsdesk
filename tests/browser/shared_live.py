@@ -168,7 +168,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     key = join(invite(), "ben", "Maya")
     listed = ben.js("[document.querySelector('#members-btn').click(), document.querySelector('#members-dialog').innerText][1]")
     check("the guest sees two people and the host's agent with the host's name", "maya" in listed and "ben" in listed
-          and "Claude" in listed and "(maya)" in listed and "Codex" not in listed, listed)
+          and "maya/claude" in listed and "codex" not in listed, listed)
     check("no warning after joining", ben.js("!document.querySelector('#shared-note').classList.contains('problem')"))
     ben.js("document.querySelector('#members-dialog').close()")
 
@@ -216,15 +216,15 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.js(FACE % "orange")
     maya.wait("[...document.querySelectorAll('#messages .person-avatar img')].length > 0", "the guest's picture", 600)
     asyncio.run(agent_says(maya.mcp_url, token, {"sender": agent, "message": "Agent here", "channel": "launch", "choices": []}))
-    sees(ben, "Agent here", "e.querySelector('.msg-owner')?.textContent === 'maya’s' && !!e.querySelector('.avatar svg')")
+    sees(ben, "Agent here", "e.querySelector('.msg-owner')?.textContent === 'maya/' && !!e.querySelector('.avatar svg')")
     maya.post("/api/send", {"text": "Agent here over REST", "channel": "launch"}, token)
-    sees(ben, "Agent here over REST", "e.querySelector('.msg-owner')?.textContent === 'maya’s' && !!e.querySelector('.avatar svg')")
+    sees(ben, "Agent here over REST", "e.querySelector('.msg-owner')?.textContent === 'maya/' && !!e.querySelector('.avatar svg')")
     print("ok: the host's agent reaches the guest over MCP and over /api/send")
 
     # --- using the host's agent: only after the host accepts, and only until it is taken back ---
     queue = maya.tmp / "data" / f"{agent}_queue.jsonl"
     asked = lambda: queue.read_text().count("shared request") if queue.exists() else 0
-    row = "[...document.querySelectorAll('#members-dialog .member-row')].find(r => /Claude/.test(r.innerText))"
+    row = "[...document.querySelectorAll('#members-dialog .member-row')].find(r => /claude/.test(r.innerText))"
     to = lambda: ben.js("document.querySelector('#recipients-names').textContent")
     check("ben may not use the agent yet", to() == "People only", to())
     send(ben, "@claude before permission")
@@ -232,14 +232,14 @@ with LiveRoom() as maya, LiveRoom() as ben:
     time.sleep(1)
     check("a tag without permission starts nothing", asked() == 0)
     ben.js(f"document.querySelector('#members-btn').click(); {row}.querySelector('button').click()")
-    ben.wait(f"/Waiting for maya/.test({row}.innerText)", "ben waits", 400)
+    ben.wait(f"/Waiting for approval/.test({row}.innerText)", "ben waits", 400)
     maya.wait("/ben wants to use Claude in #launch/.test(document.querySelector('#agent-requests').innerText)", "maya is asked", 400)
     maya.js("document.querySelector('#agent-requests .accept').click()")
     ben.wait(f"!!{row}.querySelector('.access-badge.allowed')", "ben sees it is allowed", 600)
     ben.js("document.querySelector('#members-dialog').close()")
     check("the same To rule for ben", to() == "Everyone", to())
     check("asking alone starts nothing", asked() == 0)
-    for text, shown in (("@claude please look", "@claude please look"), ("everyone please look", "@all everyone please look")):
+    for text, shown in (("@claude please look", "@claude please look"), ("@Maya/claude please look", "@Maya/claude please look"), ("everyone please look", "@all everyone please look")):
         before = asked()
         send(ben, text)
         sees(maya, shown)
@@ -249,8 +249,9 @@ with LiveRoom() as maya, LiveRoom() as ben:
             time.sleep(.1)
         check(f"starts the agent once: {text}", asked() == before + 1, asked())
     before = asked()
-    send(ben, "@maya only you")
-    sees(maya, "@maya only you")
+    for text in ("@maya only you", "@ben/claude is mine"):
+        send(ben, text)
+        sees(maya, text)
     maya.js("document.querySelector('#members-btn').click()")
     maya.js("document.querySelector('#members-dialog .member-row button.allowed').click()")
     ben.wait("document.querySelector('#recipients-names').textContent === 'People only'", "taken back", 600)

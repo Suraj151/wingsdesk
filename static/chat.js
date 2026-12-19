@@ -311,7 +311,7 @@ function decorateText(root) {
     const windows = '[A-Z]:[\\\\/][\\w\\-.\\\\ /]+';
     const unix = '(?<![\\w/:])/(?:Users|home|tmp|opt|var|etc|usr)/[\\w\\-./ ]+';
     const pattern = new RegExp('(https?://[^\\s<>"\')\\]]+)|((?<![\\w/])' + windows
-        + (serverPlatform !== 'win32' ? '|' + unix : '') + ')|@(\\w[\\w-]*)', 'g');
+        + (serverPlatform !== 'win32' ? '|' + unix : '') + ')|@(\\w[\\w-]*(?:/\\w[\\w-]*)?)', 'g');
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
@@ -1180,9 +1180,9 @@ function appendMessage(msg, options = {}) {
 
         // Update last mentioned agent if message is from user (Ben)
         if (msg.sender.toLowerCase() === username.toLowerCase() && !window.Shared?.who(msg)) {
-            const mentions = msg.text.match(/@(\w[\w-]*)/g);
+            const mentions = msg.text.match(/@(\w[\w-]*(?:\/\w[\w-]*)?)/g);
             if (mentions) {
-                const lastMention = mentions[mentions.length - 1].slice(1).toLowerCase();
+                const lastMention = mentions[mentions.length - 1].slice(1).toLowerCase().split('/').pop();
                 // Check against registered agents (agentConfig keys are name labels)
                 if (agentConfig[lastMention]) {
                     _lastMentionedAgent = lastMention;
@@ -1222,7 +1222,7 @@ function appendMessage(msg, options = {}) {
             const parentEl = document.getElementById(`message-${msg.reply_to}`)
                 || historyBatchRows?.get(String(msg.reply_to));
             if (parentEl) {
-                const parentSender = parentEl.querySelector('.msg-sender')?.textContent || '?';
+                const parentSender = (parentEl.querySelector('.msg-owner')?.textContent || '') + (parentEl.querySelector('.msg-sender')?.textContent || '?');
                 const parentText = parentEl.dataset.rawText || parentEl.querySelector('.msg-text')?.textContent || '';
                 const truncated = parentText.length > 80 ? parentText.slice(0, 80) + '...' : parentText;
                 const parentColor = parentEl.querySelector('.msg-sender')?.style.color || 'var(--text-dim)';
@@ -1240,10 +1240,13 @@ function appendMessage(msg, options = {}) {
         el._drawnWith = drawnWith(msg.sender, msg.text);
         const senderRole = _agentRoles[msg.sender] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
-        const rolePillHtml = who ? (who.note ? `<span class="msg-owner">${escapeHtml(who.note)}</span>` : '') : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole || 'choose a role'}</button>` : '';
+        const rolePillHtml = who ? '' : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole || 'choose a role'}</button>` : '';
+        // In a shared channel an agent is owner/agent. The slot is there for its own agents too: the channel may be shared later.
+        const owner = window.Shared?.ownerOf(msg) || '';
+        const ownerHtml = isSelf || (who && !owner) ? '' : `<span class="msg-owner"${who ? ' data-agent="1"' : ''}>${owner ? escapeHtml(owner) + '/' : ''}</span>`;
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
-        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header"><span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button>`}</div>`;
+        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button>`}</div>`;
         if (!who) window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
         loadPictures(el);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
@@ -1336,7 +1339,7 @@ window.readableColor = readableColor;
 function mentionColor(name) {
     const lower = name.toLowerCase();
     if (lower === 'both' || lower === 'all') return 'var(--accent)';
-    const resolved = resolveAgent(lower);
+    const resolved = resolveAgent(lower) || (lower.includes('/') && resolveAgent(lower.split('/').pop()));
     // Non-agent mention (e.g. @ben, @user): use user color
     return resolved ? getColor(resolved) : 'var(--user-color)';
 }
@@ -1419,7 +1422,7 @@ function applyAgentConfig(data) {
 
 /** Everything outside the message itself that its look depends on. */
 function drawnWith(sender, text) {
-    const names = (text || '').match(/@\w[\w-]*/g) || [];
+    const names = (text || '').match(/@\w[\w-]*(?:\/\w[\w-]*)?/g) || [];
     return [serverPlatform, getColor(sender), ...names.map(n => mentionColor(n.slice(1)))].join();
 }
 
@@ -2280,6 +2283,7 @@ function applySettings(data) {
         username = data.username;
         document.getElementById('sender-label').textContent = username;
         document.getElementById('setting-username').value = username;
+        window.Shared?.renameOwners();  // agents in shared channels carry this name
     }
     if (data.font) {
         document.body.classList.remove('font-mono', 'font-serif', 'font-sans');
@@ -2701,7 +2705,8 @@ function getMentionCandidates() {
     if (window.Shared?.is(activeChannel)) return candidates;
     for (const [name, cfg] of Object.entries(agentConfig)) {
         if (cfg.state === 'pending') continue;
-        candidates.push({ name, label: cfg.label || name, color: cfg.color });
+        const shared = window.Shared?.host();
+        candidates.push({ name: shared ? Shared.agentTag(name) : name, label: shared ? Shared.agentName(name) : cfg.label || name, color: cfg.color });
     }
     candidates.push({ name: 'all agents', label: 'all agents', color: 'var(--accent)' });
     return candidates;
@@ -2725,7 +2730,7 @@ function updateMentionMenu() {
     for (let i = cursor - 1; i >= 0; i--) {
         if (text[i] === '@') { atPos = i; break; }
         // Allow spaces if we are still matching a multi-word label like "all agents"
-        if (!/[\w\-\s]/.test(text[i])) break;
+        if (!/[\w\-\s/]/.test(text[i])) break;
         // Optimization: don't look back more than 30 chars
         if (cursor - i > 30) break;
     }
@@ -2778,7 +2783,8 @@ let _lastMentionedAgent = ''; // track most recent mention for auto-assignment
 
 function selectMention(name) {
     const input = document.getElementById('input');
-    if (agentConfig[name] && !window.Shared?.is(activeChannel)) _lastMentionedAgent = name; // remember for auto-assigning jobs
+    const agent = name.split('/').pop();
+    if (agentConfig[agent] && !window.Shared?.is(activeChannel)) _lastMentionedAgent = agent; // remember for auto-assigning jobs
     const text = input.value;
     const cursor = input.selectionStart;
     // Replace from @ to cursor with @name + space
@@ -3245,7 +3251,8 @@ function startReply(msgId, event) {
     if (!el) return;
     const sender = el.querySelector('.msg-sender')?.textContent?.trim() || '?';
     const text = el.dataset.rawText || el.querySelector('.msg-text')?.textContent || '';
-    replyingTo = { id: msgId, sender, text, color: el.querySelector('.msg-sender')?.style.color };
+    const shown = (el.querySelector('.msg-owner')?.textContent || '') + sender;
+    replyingTo = { id: msgId, sender, shown, text, color: el.querySelector('.msg-sender')?.style.color };
     renderReplyPreview();
 
     // The reply goes to its author; the channel's own choice stays as it is.
@@ -3270,7 +3277,7 @@ function renderReplyPreview() {
     }
     const truncated = replyingTo.text.length > 100 ? replyingTo.text.slice(0, 100) + '...' : replyingTo.text;
     const color = replyingTo.color || readableColor(getColor(replyingTo.sender));
-    container.innerHTML = `<span class="reply-preview-label">replying to</span> <span class="reply-preview-text"><span style="color: ${color}; font-weight: 600">${escapeHtml(replyingTo.sender)}</span>: ${escapeHtml(truncated)}</span> <button class="dismiss-btn reply-cancel" onclick="cancelReply()" title="Cancel reply" aria-label="Cancel reply">&times;</button>`;
+    container.innerHTML = `<span class="reply-preview-label">replying to</span> <span class="reply-preview-text"><span style="color: ${color}; font-weight: 600">${escapeHtml(replyingTo.shown || replyingTo.sender)}</span>: ${escapeHtml(truncated)}</span> <button class="dismiss-btn reply-cancel" onclick="cancelReply()" title="Cancel reply" aria-label="Cancel reply">&times;</button>`;
 }
 
 function cancelReply() {

@@ -31,7 +31,7 @@ FAKE = r"""
   F.messages.push(F.make(301, 'asha', 'MARKER hello from the host'), F.make(302, 'Codex', 'The build is green', {kind: 'agent', owner_member_id: 'owner'}),
       F.make(303, 'Claude', 'I am a person, not an agent', {member_id: 'm-claude'}));
   F.channel = () => ({key: KEY, channel: 'general', owner: 'asha', me: {...F.me}, members: [...F.members, {...F.me, role: 'member', agents: []}],
-      allow_agents: false, agent_access: F.access?.map(a => ({...a})), status: F.status || 'live'});
+      allow_agents: false, agent_tags: F.tags !== false, agent_access: F.access?.map(a => ({...a})), status: F.status || 'live'});
   F.joined = sessionStorage.fakeJoined === '1';
   F.push = e => handleServerEvent(e);
   F.list = () => F.push({type: 'shared_channels', channels: F.joined ? [F.channel()] : []});
@@ -91,7 +91,7 @@ FAKE = r"""
     if (what === 'invites' && method === 'GET') return reply({invites: F.invites});
     if (what === 'invites' && method === 'DELETE') { F.invites = F.invites.filter(i => i.id !== id); return reply({ok: true}); }
     if (what === 'invites') {
-      F.hosted[name] ??= {channel: name, channel_id: 'x', shared: true, shared_from: F.sharedFrom, owner: username, allow_agents: false,
+      F.hosted[name] ??= {channel: name, channel_id: 'x', shared: true, agent_tags: true, shared_from: F.sharedFrom, owner: username, allow_agents: false,
         members: [{member_id: 'owner', name: username, role: 'owner', agents: []}]};
       F.invites.push({id: 'i' + ++F.made, uses_left: body.uses, expires_at: now + body.expires_in});
       return reply({invite: 'http://127.0.0.1:9999/#secret' + F.made, expires_at: now + body.expires_in});
@@ -242,7 +242,7 @@ with LiveRoom() as room:
         f"(document.querySelector('.channel-tab[data-channel=\"{KEY}\"]'))"))
     check("welcome line", "You joined. You can see messages since sharing started." in room.js(f"{ACTIVE}.at(-1).textContent"))
     codex = room.js(f"(e => [e.querySelector('.msg-sender').textContent, e.querySelector('.msg-owner').textContent, !!e.querySelector('.avatar svg'), !!e.querySelector('.away-badge')])(document.getElementById('message-{KEY}-302'))")
-    check("host's agent: own icon, name and owner", codex == ["Codex", "asha’s", True, True], codex)
+    check("host's agent: own icon, name and owner", codex == ["Codex", "asha/", True, True], codex)
     person = room.js(f"(e => [e.querySelector('.msg-sender').textContent, !!e.querySelector('.avatar svg'), e.querySelector('.person-avatar').textContent, !!e.querySelector('.msg-owner'), !!e.querySelector('.away-badge')])(document.getElementById('message-{KEY}-303'))")
     check("a person called Claude gets a letter, not the Claude icon", person == ["Claude", False, "C", False, True], person)
     room.wait(f"document.querySelector('#message-{KEY}-301 .person-avatar img')?.src.startsWith('blob:')", "the host's picture")
@@ -368,27 +368,34 @@ with LiveRoom() as room:
     room.wait(f"{ACTIVE}.at(-1).dataset.rawText === 'to people'", "sent without a tag")
     room.js("document.querySelector('#members-btn').click()")
     row = "[...document.querySelectorAll('#members-dialog .member-row')].at(-1)"
-    check("the host's agent with the host's name", room.js(f"{row}.innerText.replace(/\\s+/g, ' ').trim()") == "Codex (asha) Allow to use", room.js(f"{row}.innerText"))
+    check("the host's agent with the host's name", room.js(f"{row}.innerText.replace(/\\s+/g, ' ').trim()") == "asha/codex Allow to use", room.js(f"{row}.innerText"))
     shot(room, "agent-ask-1280")
     room.js(f"{row}.querySelector('button').click()")
-    room.wait(f"/Waiting for asha/.test({row}.innerText) && !{row}.querySelector('button')", "waiting")
+    room.wait(f"/Waiting for approval/.test({row}.innerText) && !{row}.querySelector('button')", "waiting")
     shot(room, "agent-waiting-1280")
     room.js("__fake.access[0].state = 'declined'; __fake.list()")
     check("declined: said, and can ask again", room.js(f"/Not allowed/.test({row}.innerText) && {row}.querySelector('button').textContent === 'Ask again'")
-          and "did not allow Codex" in room.js("document.querySelector('#toasts').textContent"))
+          and "did not allow asha/codex" in room.js("document.querySelector('#toasts').textContent"))
     room.js(f"{row}.querySelector('button').click()")
-    room.wait(f"/Waiting for asha/.test({row}.innerText)", "waiting again")
+    room.wait(f"/Waiting for approval/.test({row}.innerText)", "waiting again")
     room.js("__fake.access = [{...__fake.access[0], state: 'allowed'}]; __fake.list()")
-    check("allowed: green, and said", room.js(f"!!{row}.querySelector('.access-badge.allowed')") and "asha allowed you to use Codex" in room.js("document.querySelector('#toasts').textContent"))
+    check("allowed: green, and said", room.js(f"!!{row}.querySelector('.access-badge.allowed')") and "asha allowed you to use asha/codex" in room.js("document.querySelector('#toasts').textContent"))
     shot(room, "agent-allowed-1280")
     room.js("document.querySelector('#members-dialog').close()")
     to_text = lambda text: room.js(f"(w => [Recipients.address({json.dumps(text)}, w), w.names.join()])(Recipients.current({json.dumps(text)}))")
     check("no name: everyone, with the allowed agent", to() == "Everyone" and to_text("hi") == ["@all hi", "codex"], [to(), to_text("hi")])
     check("a person tagged: no agent", to_text("@asha hi") == ["@asha hi", ""], to_text("@asha hi"))
     check("the agent tagged", to_text("@codex hi") == ["@codex hi", "codex"], to_text("@codex hi"))
+    check("the agent tagged with its owner", to_text("@Asha/codex hi") == ["@Asha/codex hi", "codex"], to_text("@Asha/codex hi"))
+    check("my own Codex is not the host's", to_text("@ben/codex hi") == ["@ben/codex hi", ""], to_text("@ben/codex hi"))
+    picked = "(Recipients.address('hi', {kind: 'picked', names: ['codex'], missing: []}))"
+    check("a picked agent is tagged with its owner", room.js(picked) == "@asha/codex hi", room.js(picked))
+    room.js("__fake.tags = false; __fake.list()")
+    check("an older host gets the short tag", room.js(picked) == "@codex hi", room.js(picked))
+    room.js("__fake.tags = true; __fake.list()")
     check("an agent not allowed here", "not allowed" in room.js("(document.querySelector('#input').value = '@claude hi', Recipients.render(), document.querySelector('#recipients-names').textContent)"))
     put(room, "#input", "@")
-    check("@ lists the allowed agent", "Codex (asha)" in room.js("document.querySelector('#mention-menu').innerText"))
+    check("@ lists the allowed agent", "asha/codex" in room.js("document.querySelector('#mention-menu').innerText"))
     send(room, "everyone please look")
     room.wait(f"{ACTIVE}.at(-1).dataset.rawText === '@all everyone please look'", "sent to everyone")
     room.js(f"document.querySelector('#message-{KEY}-301 .reply-btn').click()")
@@ -424,7 +431,7 @@ with LiveRoom() as room:
     room.js("document.querySelector('#local-search section button').click()")
     room.js("document.querySelector('#members-btn').click()")
     listed = room.js("document.querySelector('#members-dialog').innerText")
-    check("members: people, then agents with their owner", listed.index("asha") < listed.index("Claude") < listed.index("ben") < listed.index("Codex") and "(asha)" in listed and "Remove" not in listed, listed)
+    check("members: people, then agents with their owner", listed.index("asha") < listed.index("Claude") < listed.index("ben") < listed.lower().index("asha/codex") and "Remove" not in listed, listed)
     shot(room, "members-joined-1280")
     room.js("document.querySelector('#members-dialog').close()")
 
@@ -506,6 +513,22 @@ with LiveRoom() as room:
     check("no name: everyone", who("hello") == ["@all hello", False, "claude,codex"], who("hello"))
     for text in ("@asha hows you ?", "hi @Asha, thanks", "(@asha)"):
         check(f"only a person tagged: {text}", who(text) == [text, True, ""], who(text))
+    check("my agent with my name in front", who("@maya/claude look") == ["@maya/claude look", False, "claude"], who("@maya/claude look"))
+    check("a guest's agent with the same name is not mine", who("@asha/claude look") == ["@asha/claude look", True, ""], who("@asha/claude look"))
+    put(room, "#input", "@maya/cl")
+    check("@ finds owner/agent", room.js("[...document.querySelectorAll('#mention-menu .mention-item')].map(i => i.dataset.name).join()") == "maya/claude")
+    check("my agents are listed with my name", all(f"maya/{a}" in room.js("[document.querySelector('#members-btn').click(), document.querySelector('#members-dialog').innerText][1]") for a in ("claude", "codex")))
+    room.js("document.querySelector('#members-dialog').close()")
+    room.js("""__fake.push({type: 'message', data: {id: 9002, sender: 'claude', text: 'For @maya/claude and @asha/claude', type: 'chat', channel: 'launch', time: '10:01:00', timestamp: Date.now() / 1000}})""")
+    name9002 = "document.querySelector('#message-9002 .msg-owner').textContent + document.querySelector('#message-9002 .msg-sender').textContent"
+    room.wait("!!document.querySelector('#message-9002')", "agent message")
+    check("my agent's message carries my name", room.js(name9002) == "maya/claude", room.js(name9002))
+    check("whole tags are coloured", room.js("[...document.querySelectorAll('#message-9002 .mention')].map(m => m.textContent).join()") == "@maya/claude,@asha/claude")
+    room.js("document.querySelector('#message-9002 .reply-btn').click()")
+    check("a reply names and tags it so", "maya/claude" in room.js("document.querySelector('#reply-preview').textContent") and who("yes") == ["@maya/claude yes", False, "claude"], who("yes"))
+    room.js("cancelReply(); switchChannel('general')")
+    check("a private channel keeps the short name", room.js("Shared.agentName('claude') + ' ' + Shared.agentTag('claude')") == "claude claude")
+    room.js("switchChannel('launch')")
     check("person and agent: only that agent", who("@asha @claude look") == ["@asha @claude look", False, "claude"], who("@asha @claude look"))
     check("person and @all: everyone", who("@asha @all look") == ["@asha @all look", False, "claude,codex"], who("@asha @all look"))
     for text in ("@ashaben hi", "mail ben@asha.com", "asha hi"):
@@ -551,7 +574,7 @@ with LiveRoom() as room:
     check("the picker says so", "Only asha, no agent" in room.js("document.querySelector('#recipients-menu').innerText"))
     shot(room, "host-reply-person-1280")
     room.js("document.querySelector('#recipients-menu input[value=\"agent:claude\"]').click()")
-    check("an agent can still be picked for the reply", who("fine") == ["@claude fine", False, "claude"], who("fine"))
+    check("an agent can still be picked for the reply", who("fine") == ["@maya/claude fine", False, "claude"], who("fine"))
     room.js("document.querySelector('#recipients-btn').click(); cancelReply()")
     check("after the reply: everyone again", who("hello")[0] == "@all hello")
     put(room, "#input", "")
