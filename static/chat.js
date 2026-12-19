@@ -2237,6 +2237,19 @@ const _ROLE_EMOJI = {
     'chaos gremlin': '😈', 'red team': '🛡️', 'roast': '🔥', 'hype': '🎉',
 };
 
+/** What the colour of the agent's tag says: working, waiting (for the owner), problem or idle. */
+function agentStateOf(name) {
+    const tag = document.getElementById(`status-${name}`)?.classList;
+    return tag?.contains('ov-problem') ? 'problem' : tag?.contains('ov-terminal') ? 'waiting' : tag?.contains('working') ? 'working' : 'idle';
+}
+/** The agent's picture among the members has the same dot. Called after every change of a tag. */
+function syncAgentDots() {
+    for (const dot of document.querySelectorAll('.agent-dot')) {
+        const state = agentStateOf(dot.dataset.agent);
+        if (dot.dataset.state !== state) dot.dataset.state = state;
+    }
+}
+
 function renderStatusPill(pill) {
     if (pill.classList.contains('pending')) return;
     const mode = pill.dataset.activity || pill.dataset.presence || 'offline';
@@ -2245,6 +2258,7 @@ function renderStatusPill(pill) {
     }
     const label = pill.dataset.activityLabel ||
         ({ working: 'Working', available: 'Ready', offline: 'Offline' })[mode];
+    syncAgentDots();
     const title = '@' + pill.id.slice(7) + ' · ' + (label === 'Ready' ? 'Ready to chat' : label);
     if (pill.title !== title) pill.title = title;
 }

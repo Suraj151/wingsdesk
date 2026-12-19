@@ -80,13 +80,34 @@
 .review-thread { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 .review-ask { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .review-ask input { flex: 1; min-width: 160px; min-height: 32px; box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
-#workspace-list { max-height: 45vh; }
-#workspace-list p { margin: 4px 0; line-height: 1.5; }
-.workspace { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--border); }
-.workspace.active { border-radius: var(--radius-md); background: var(--accent-soft); }
-.workspace .review-words { flex-basis: 100%; }
-.workspace strong, .workspace .review-dim { display: block; overflow-wrap: anywhere; }
-.workspace strong { font-size: 14px; color: var(--text-strong); }
+/* One card for each workspace, then a part of its own for adding one. */
+#workspace-list { display: flex; flex: 0 1 auto; flex-direction: column; gap: 10px; min-height: 120px; max-height: none; }
+/* While changes are open, only their own workspace stays above them. */
+#changes-panel:not(:has(#changes-body:empty)) #workspace-list { min-height: 0; max-height: 45vh; }
+#changes-panel:not(:has(#changes-body:empty)) :is(.workspace:not(.active), .workspace-new, .workspace-add) { display: none; }
+#workspace-list p { margin: 0; font-size: 13px; line-height: 1.5; }
+#changes-body:empty, #review-list[hidden] { display: none; }
+.workspace { display: grid; flex: none; gap: 10px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-subtle); }
+.workspace.active { border-color: var(--accent-text); }
+.workspace h3 { margin: 0; font-size: 15px; color: var(--text-strong); overflow-wrap: anywhere; }
+.workspace .review-dim { display: block; overflow-wrap: anywhere; }
+.workspace-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workspace-folder { padding-top: 10px; border-top: 1px solid var(--border); }
+.workspace-folder .review-dim { flex: 1 1 130px; }
+.workspace-folder strong { color: var(--text-strong); }
+.workspace .workspace-use { margin: 0; }
+.workspace-new { display: grid; flex: none; gap: 8px; padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); }
+.workspace-new h3 { margin: 0 0 2px; font-size: 15px; color: var(--text-strong); }
+.workspace-new :is(label, .workspace-label) { font-size: 13px; font-weight: 600; color: var(--text); }
+.workspace-new input { width: 100%; min-height: 34px; box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
+.workspace-picked { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; color: var(--text-strong); }
+.workspace-new .workspace-row:last-child { justify-content: flex-end; margin-top: 4px; }
+.workspace-add { align-self: flex-start; }
+#workspace-list .workspace-off { font-size: 12px; color: var(--text-muted); }
+.workspace-start { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+#workspace-list > .review-warn-text:empty { display: none; }
+.changes-title { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.changes-title h3 { flex: 1; min-width: 0; margin: 0; font-size: 14px; color: var(--text-strong); overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
     .review-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
@@ -147,7 +168,6 @@
 #team-asks { margin: 0 16px; }
 #team-asks[hidden] { display: none; }
 .workspace-use.team-met { border-left-color: var(--warning-color, var(--error-color)); }
-.workspace-use.team-tools { border-left-color: transparent; }
 .workspace-use .workspace-more { flex-basis: 100%; margin: 0; }
 .workspace-use .workspace-more:not([open]) { flex-basis: auto; }
 .team-files { margin: 4px 0; padding-left: 18px; max-height: 160px; overflow: auto; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; color: var(--text-strong); }

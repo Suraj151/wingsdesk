@@ -4,18 +4,22 @@ A channel can discuss several repositories. A workspace gives one project a stab
 
 ## How to use it
 
-1. Open **Workspaces** at the top right. Enter a name such as `shop` and click **Add**. Start with a letter and use up to 40 letters, digits, underscores or hyphens.
-2. Click **Choose folder…** and select your local Git project. Click **View changes** to inspect the files immediately.
-3. In chat type `@codex show the changes in #sh`. Pick **Workspace · shop** from the filtered list. The label distinguishes a workspace from a job, rule or channel with the same name.
+1. Open **Workspaces** at the top right (the folder icon). Fill in both fields of **New workspace**:
+   - **Name**, such as `helloworldapp`. Start with a letter and use up to 40 letters, digits, underscores or hyphens.
+   - **Folder**. Click **Choose folder…** and select your project. **New folder…** in that window asks for a name and creates an empty one. For a folder whose name starts with a dot, tick **Show hidden folders** or type its path.
+2. Click **Create**. Each workspace has its own card. If the folder already uses Git, click **View changes**. If not, the buttons stay grey until you click **Start change tracking**. This turns on Git in the folder. Your files stay as they are and nothing is committed.
+3. In chat type `@codex show the changes in #hello`. Pick **Workspace · helloworldapp** from the filtered list. The label distinguishes a workspace from a job, rule or channel with the same name.
 4. Send the request and open the [review](reviews.md). On a teammate’s computer, link their own copy to the same workspace name.
 
 ![The picker distinguishes a workspace and channel with the same name](../images/tag-picker.png)
 
 Click a suggestion or move with the arrow keys and press **Enter**. **Tab** accepts a suggestion. **Escape** closes the list. Enter without a highlighted suggestion sends the message. Plain text and pasted names stay plain until you select an entry.
 
-![A linked folder, View changes and the list of past reviews](../images/workspaces.png)
+![A folder without change tracking, a project with Git, and the changes of the chosen one](../images/workspaces.png)
 
 ## Limits and details
+
+Among your own workspaces each name and each folder is used once, in all channels. **Unlink** makes both free again.
 
 A selected reference carries an ID. An exact workspace name also works. If several workspaces exist, specify one. A private channel can also suggest jobs, rules and channels. Shared channels offer workspace tags.
 
@@ -25,7 +29,9 @@ A selected reference carries an ID. An exact workspace name also works. If sever
 
 ## Troubleshooting
 
-- **No folder on this computer yet.** Link your local copy. Another member’s folder choice never sets yours. To work in their copy, [ask for access](workspace-access.md).
+- **The buttons are grey.** The folder has no change tracking yet. Click **Start change tracking** on the card.
+- **This folder already belongs to your workspace.** Use that workspace, or unlink it first.
+- **Choose the project’s folder on this computer.** A teammate created this workspace. Choose your own copy. Another member’s folder choice never sets yours. To work in their copy, [ask for access](workspace-access.md).
 - **No changes.** Verify the chosen folder is inside the intended working tree. Check whether the changes were already committed.
 - **Wrong project.** Use **Change folder…** and request a fresh review. Old reviews are tied to their original folder.
 

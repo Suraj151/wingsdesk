@@ -46,7 +46,6 @@
     padding: 8px 12px 16px;
     font-size: 13px;
 }
-.changes-agents { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .changes-agent {
     background: none;
     color: inherit;
@@ -55,7 +54,6 @@
     padding: 3px 10px;
     cursor: pointer;
 }
-.changes-agent.active { background: var(--accent, #5b7cfa); border-color: transparent; color: var(--text-on-accent); }
 .changes-muted { color: var(--text-dim); }
 .changes-scope { margin: 2px 0 6px; font-size: 12px; }
 .changes-note {

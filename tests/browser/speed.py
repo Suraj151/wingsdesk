@@ -54,7 +54,7 @@ def main():
             for (let i = 0; i < 120; i++) handleServerEvent({type: 'message', data: {id: 9000 + i, channel: 'side', type: 'chat',
                 sender: 'test', time: '12:00', timestamp: 1800000000, text: 'news'}});""")
         counts = room.js("[...document.querySelectorAll('[data-channel=side] > .channel-unread-dot, [data-channel=side] > .channel-sidebar-row-unread')].map(e => e.textContent + '|' + e.nextElementSibling.className)")
-        check("unread counts in both lists", counts == ["99+|channel-tab-actions", "99+|channel-sidebar-row-actions"], counts)
+        check("unread counts in both lists", sorted(counts) == ["99+|channel-sidebar-row-actions", "99+|channel-tab-actions"], counts)
         check("unread counts change without building the lists again", room.js("built") == 0, room.js("built"))
         room.js("switchChannel('side')")
         check("opening the channel clears its count", not room.js("document.querySelectorAll('.channel-unread-dot, .channel-sidebar-row-unread').length"))

@@ -1,0 +1,171 @@
+"""The Workspaces panel as a first-time user meets it, and the agents' names above the message box.
+
+Only what works is offered: no Git buttons without Git, no agents in a channel that has none, no red error for a
+normal state. Pictures go to WD_SHOTS when it is set. Run: ../../.tools/desktop-qt/bin/python workspaces_panel.py
+"""
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from live_harness import ROOT, LiveRoom
+
+sys.path.insert(0, str(ROOT))
+from wingsdesk.server import workspaces  # noqa: E402
+
+OUT = os.environ.get("WD_SHOTS")
+PANEL = "document.querySelector('#changes-panel')"
+
+
+def shot(room, name):
+    if OUT:
+        Path(OUT, name + ".png").write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
+
+
+def buttons(room, where="#workspace-list"):
+    return room.js(f"[...document.querySelectorAll('{where} button')].map(b => b.textContent)")
+
+
+def choose(room, path):
+    """What the app's own folder window does: the page gets a name and a token."""
+    got = json.dumps(workspaces.pick(room.tmp / "data", path))
+    room.js(f"window.__pick = {got}; 1")
+
+
+def click(room, text, where="document"):
+    room.js(f"[...{where}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)}).click()")
+
+
+def fill(room, name):
+    room.js(f"(() => {{ const i = document.querySelector('#workspace-name'); i.value = '{name}'; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
+
+
+def main():
+    if OUT:
+        Path(OUT).mkdir(parents=True, exist_ok=True)
+    with LiveRoom() as room, tempfile.TemporaryDirectory() as tmp:
+        room.call("Page.addScriptToEvaluateOnNewDocument", source="window.pywebview = {api: {choose_workspace_folder: async () => window.__pick}}")
+        room.open_page()
+        for name in ("claude", "codex"):
+            room.register(name)
+        room.wait("document.querySelectorAll('.recipient-quick').length === 2", "both agents above the message box")
+
+        # An agent's picture among the members has the colour of its tag at the top right.
+        for busy, tag, state in ((True, "", "working"), (True, "ov-terminal", "waiting"), (True, "ov-problem", "problem"), (False, "", "idle")):
+            room.js(f"""(() => {{ const tag = document.querySelector('#status-claude'); tag.classList.remove('ov-terminal', 'ov-problem');
+                if ('{tag}') tag.classList.add('{tag}');
+                updateStatus({{claude: {{available: true, busy: {json.dumps(busy)}}}}}); }})()""")
+            dots = room.js("""[...document.querySelectorAll('#members-faces .agent-dot')].map(d => [d.dataset.agent, d.dataset.state, getComputedStyle(d).backgroundColor,
+                getComputedStyle(document.querySelector('#status-' + d.dataset.agent + ' .status-dot')).backgroundColor])""")
+            assert dots[0][:2] == ["claude", state] and len(dots) == 2 and all(d[2] == d[3] for d in dots), dots
+            shot(room, "dot-" + state)
+
+        # One click asks an agent, the next takes it back. The "To:" button says the same.
+        room.js("document.querySelector('.recipient-quick[data-agent=claude]').click()")
+        assert room.js("document.querySelector('.recipient-quick[data-agent=claude]').getAttribute('aria-pressed')") == "true"
+        assert room.js("document.querySelector('#recipients-names').textContent") == room.js("document.querySelector('.recipient-quick[data-agent=claude]').textContent.slice(1)")
+        shot(room, "names")
+        room.js("document.querySelector('.recipient-quick[data-agent=claude]').click()")
+        assert room.js("document.querySelector('#recipients-names').textContent") == "Everyone"
+
+        # Nothing yet: one explanation, one field. No agents, no Git words, no error.
+        room.js("document.querySelector('#changes-toggle').click()")
+        room.wait("!!document.querySelector('.workspace-about')", "the first look")
+        text = room.js(PANEL + ".innerText")
+        assert "helloworldapp" in text and "simulator" not in text.lower() and "Git" not in text and "@codex" not in text, text
+        assert buttons(room) == ["Choose folder…", "Create"], buttons(room)
+        off = "[...document.querySelectorAll('.workspace-new button')].at(-1).disabled"
+        assert room.js(off), "a name and a folder are needed"
+        shot(room, "empty")
+
+        plain, project = Path(tmp).resolve() / "plain", Path(tmp).resolve() / "project"
+        plain.mkdir()
+        project.mkdir()
+        (plain / "notes.txt").write_text("keep me\n")
+        git = lambda *a: subprocess.run(["git", "-C", str(project), "-c", "user.name=A", "-c", "user.email=a@example.com", *a], check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        (project / "hello.py").write_text("print('hello')\n")
+        git("add", ".")
+        git("commit", "-qm", "Start")
+        (project / "hello.py").write_text("print('hello world')\n")
+
+        fill(room, "helloworldapp")
+        assert room.js(off), "the folder is missing"
+        choose(room, plain)
+        click(room, "Choose folder…")
+        room.wait("document.querySelector('.workspace-picked').textContent === 'plain'", "the chosen folder's name")
+        assert room.js("document.querySelector('#workspace-name').value") == "helloworldapp" and not room.js(off)
+        shot(room, "filled")
+        click(room, "Create")
+
+        # A folder without Git: one small option, and the other buttons wait for it.
+        room.wait("!!document.querySelector('.workspace')", "its card")
+        assert buttons(room) == ["View changes", "Start change tracking", "Change folder…", "Unlink", "New workspace…"], buttons(room)
+        assert room.js("document.querySelector('.workspace button').disabled"), "grey until tracking is on"
+        assert not room.js("!!document.querySelector('#changes-panel .changes-error')")
+        assert room.js("document.querySelector('.workspace-folder strong').textContent") == "plain", "which folder it is"
+        assert str(plain) not in room.js("document.documentElement.innerHTML"), "the page never gets a path"
+        shot(room, "no-git")
+
+        # The same name or the same folder again is refused, and what was typed stays.
+        click(room, "New workspace…")
+        room.wait("!!document.querySelector('#workspace-name')", "the form")
+        fill(room, "HelloWorldApp")
+        choose(room, project)
+        click(room, "Choose folder…")
+        room.wait("document.querySelector('.workspace-picked')?.textContent === 'project'", "another folder")
+        click(room, "Create")
+        room.wait("document.querySelector('#workspace-list').innerText.includes('already have a workspace named helloworldapp')", "the name is used")
+        assert room.js("document.querySelector('#workspace-name').value") == "HelloWorldApp"
+        shot(room, "used-name")
+        fill(room, "shop")
+        choose(room, plain)
+        click(room, "Change…")
+        room.wait("document.querySelector('.workspace-picked')?.textContent === 'plain'", "the used folder")
+        click(room, "Create")
+        room.wait("document.querySelector('#workspace-list').innerText.includes('already belongs to your workspace helloworldapp')", "the folder is used")
+
+        click(room, "Start change tracking")
+        room.wait("!document.querySelector('.workspace-start') && !document.querySelector('.workspace button').disabled", "tracking is on")
+        assert (plain / ".git").is_dir() and (plain / "notes.txt").read_text() == "keep me\n"
+        click(room, "View changes")
+        room.wait("[...document.querySelectorAll('.changes-path')].some(e => e.textContent === 'notes.txt')", "a new project's first file")
+        assert "every file is new" in room.js("document.querySelector('.changes-scope').textContent")
+        (plain / "notes.txt").unlink()
+        click(room, "View changes")
+        room.wait("document.querySelector('.changes-listbox').textContent.includes('Add or edit a file to see changes here')", "an empty new project")
+        assert "last commit" not in room.js("document.querySelector('#changes-body').textContent")
+        click(room, "All workspaces")
+
+        room.wait("!!document.querySelector('#workspace-name')?.checkVisibility()", "the form again")
+        choose(room, project)
+        click(room, "Change…")
+        room.wait("document.querySelector('.workspace-picked')?.textContent === 'project'", "the project")
+        click(room, "Create")
+        # Git is there already, so nothing has to be started.
+        room.wait("document.querySelectorAll('.workspace').length === 2", "the second card")
+        assert "Start change tracking" not in buttons(room)
+        # Alone in a private channel there is nobody to share with.
+        assert "Share a commit…" not in buttons(room)
+        shot(room, "two")
+        click(room, "View changes", "document.querySelector('[aria-label=\"Workspace shop\"]')")
+        room.wait("document.querySelectorAll('.changes-file').length === 1", "its changes")
+        assert room.js("document.querySelector('.changes-title h3').textContent") == "Changes in shop"
+        assert room.js("document.querySelector('.workspace.active h3').textContent") == "shop"
+        assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility()).length") == 1, "only the chosen workspace"
+        shot(room, "changes")
+        # Every button lies inside the card it belongs to, and cards don't touch.
+        assert room.js("""(() => { const c = [...document.querySelectorAll('.workspace')].map(e => e.getBoundingClientRect());
+            return c.every((r, i) => !i || r.top - c[i - 1].bottom >= 8) && [...document.querySelectorAll('.workspace')].every(e => {
+                const r = e.getBoundingClientRect(); return [...e.querySelectorAll('button')].every(b => { const q = b.getBoundingClientRect(); return q.left >= r.left && q.right <= r.right; }); }); })()""")
+        room.js("document.querySelector('.changes-title button').click()")
+        room.wait("!document.querySelector('#changes-body').firstChild && !document.querySelector('.workspace.active')", "put away")
+        assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility()).length") == 3
+        print("Workspaces panel passed (agents' names, first look, folder, no Git, changes)", flush=True)
+
+
+if __name__ == "__main__":
+    main()

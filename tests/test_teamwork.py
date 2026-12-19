@@ -11,7 +11,7 @@ W, BASE = "a" * 32, "b" * 40
 
 
 def card(*ranges, path="spi.py", clashes=None, **more):
-    return dict(dict(task="Faster SPI", branch="work", base=BASE, files=[dict(path=path, ranges=list(ranges), hash="", new=False)], more=0,
+    return dict(dict(task="Online shop", branch="work", base=BASE, files=[dict(path=path, ranges=list(ranges), hash="", new=False)], more=0,
                      clashes={k: [dict(path=path, lines=v)] for k, v in (clashes or {}).items()}), **more)
 
 

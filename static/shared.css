@@ -46,8 +46,18 @@
 #members-faces .person-avatar::after, .mention-item .person-avatar::after {
     width:7px; height:7px; border-width:1px; right:0; bottom:0;
 }
-#members-faces .avatar-wrap:has(.person-avatar) + .avatar-wrap { margin-left:2px; }
+#members-faces .avatar-wrap:is(:has(.person-avatar), :has(.agent-dot)) + .avatar-wrap { margin-left:3px; }
 .member-row .avatar:has(.person-avatar), #picture-preview { overflow:visible; }
+/* An agent's state, in the same place as a person's dot and in the colours of its tag (overview.css). */
+.agent-dot {
+    position: absolute; z-index: 1; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; box-sizing: content-box;
+    border: 2px solid var(--bg-header); background: var(--text-dim); pointer-events: none;
+}
+.agent-dot[data-state="working"] { background: var(--success); }
+.agent-dot[data-state="waiting"] { background: var(--wait); }
+.agent-dot[data-state="problem"] { background: var(--danger); }
+:is(#members-faces, .mention-item) .agent-dot { width: 7px; height: 7px; border-width: 1px; right: 0; bottom: 0; }
+#messages .agent-dot { display: none; }
 /* Someone on another computer. */
 .away-badge {
     position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%;

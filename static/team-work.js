@@ -120,13 +120,14 @@
         const found = data.commits.filter(c => c.workspace === id);
         for (const c of found.slice(0, all.has(id) ? 50 : 2)) out.push(commit(w, c));
         if (found.length > 2 && !all.has(id)) out.push(button(`Show all ${found.length} commits`, () => { all.add(id); Workspaces.show(); }));
-        if (w.linked) {
-            const tools = el('div', 'workspace-use team-tools');
-            if (!mine) tools.append(button('Show what I’m working on…', () => share(w)));
-            tools.append(button('Share a commit…', () => pick(w)));
-            out.push(tools);
-        }
         return out;
+    }
+
+    /** Only for a shared channel and a project with Git: alone, or without Git, there is nothing to show. */
+    function tools(w) {
+        if (channel !== activeChannel || !shared()) return [];
+        const mine = data.mine.some(m => m.workspace === String(w.id));
+        return [...(mine ? [] : [button('Show what I’m working on…', () => share(w))]), button('Share a commit…', () => pick(w))];
     }
 
     function commit(w, c) {
@@ -178,7 +179,7 @@
         const base = el('select'), compare = el('label', 'workspace-extra', 'Compare with the team’s branch'), shown = el('div', 'team-preview'), wrong = el('p', 'review-warn-text'), foot = el('div', 'review-share-row');
         task.maxLength = 160;
         task.required = true;
-        task.placeholder = 'For example: faster SPI displays';
+        task.placeholder = 'For example: online shop checkout';
         task.value = again?.task || '';
         label.append(task);
         wrong.setAttribute('role', 'status');
@@ -267,6 +268,6 @@
 
     const commits = q => data.commits.filter(c => c.subject.toLowerCase().replace(/\s+/g, '-').includes(q.toLowerCase())).slice(0, 8).map(c => ({ type: 'commit', id: c.id, name: `${c.subject} (${c.commit.slice(0, 12)})` }));
 
-    window.TeamWork = { load, rows, line, commits, open: id => find(data.commits.find(c => c.id === id)) };
+    window.TeamWork = { load, rows, tools, line, commits, open: id => find(data.commits.find(c => c.id === id)) };
     Hub.on('team_work', e => changed(e.channel));
 })();

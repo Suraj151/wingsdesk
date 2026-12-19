@@ -112,8 +112,8 @@ If you already stopped the server and reopened the app after updating, skip thes
 | **Help** (menu bar and `?` button in the chat) | Guide / Keyboard shortcuts | Open the in-app guide or the shortcut list |
 | | Check for updates… | Show whether a newer version exists and the update steps for a Git clone or ZIP install |
 | | About WingsDesk | Version, revision, branch, install type and Python version, with Copy details |
-| **Agents** (button in the chat) | Search / Next launch | Find an agent by name, provider or status; model and permission preset for each agent's next start |
-| **Approvals** (button in the chat) | Pair / review | Pair with your system password, then allow or deny agent requests |
+| **Agents** (bottom of the left panel) | Search / Next launch | Find an agent by name, provider or status; model and permission preset for each agent's next start |
+| **Approvals** (bottom of the left panel) | Pair / review | Pair with your system password, then allow or deny agent requests |
 | **Tray icon** | Show WingsDesk / Notifications / Quit WingsDesk… | Bring back the hidden window, toggle notifications, or quit |
 
 #### Working with project files and tests

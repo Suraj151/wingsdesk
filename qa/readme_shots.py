@@ -23,9 +23,12 @@ DIFF = "\n".join(["@@ -12,6 +12,9 @@ function showRecipe(recipe) {", "   const p
 FILES = [("src/recipe.js", "modified", 4, 1), ("src/recipe.css", "modified", 18, 2), ("tests/recipe.test.js", "added", 31, 0)]
 CHANGES = """
 (() => {
+  window.pywebview = {api: {choose_workspace_folder: async () => null}};
   const real = window.fetch, json = b => Promise.resolve(new Response(JSON.stringify(b), {headers: {'Content-Type': 'application/json'}}));
   window.fetch = (url, opts) => {
     const u = new URL(String(url), location.origin), path = u.searchParams.get('path');
+    if (u.pathname === '/api/workspaces') return json({workspaces: [
+      {id: '1', name: 'helloworldapp', linked: true, git: true, folder: 'helloworldapp', link_id: 'a'}, {id: '2', name: 'notes', linked: true, git: false, folder: 'notes', link_id: 'b'}]});
     if (u.pathname !== '/api/changes') return real(url, opts);
     if (u.searchParams.has('status')) return json({upstream: 'origin/main', staged: 0, unstaged: 3, conflicts: 0, ahead: 1, behind: 0, draft: 'Show recipe steps as a list'});
     return json(path ? {agent: 'claude', path, binary: false, truncated: false, diff: %s}
@@ -121,10 +124,13 @@ def main():
         s.frame(320)
         s.movie("chat.gif")
         s.still("chat.png")
-
-        room.js("document.querySelector('#changes-toggle').click()")
-        room.wait("document.querySelectorAll('.changes-file').length === 3", "changes")
+        room.js("Changes.toggle(true)")
+        room.wait("document.querySelectorAll('.workspace').length === 2", "workspaces")
+        s.still("workspaces.png")
+        room.js("document.querySelector('.workspace button').click()")
+        room.wait("document.querySelectorAll('.changes-file').length === 3", "files")
         room.js("document.querySelector('.changes-file').click()")
+        room.wait("document.querySelectorAll('.changes-line').length > 5", "diff")
         s.still("changes.png")
         room.js("Changes.toggle(false)")
 

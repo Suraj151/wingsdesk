@@ -62,6 +62,10 @@
     display: none;
 }
 
+/* A small window: the open job scrolls and its header stays, so the reply box is always reachable. */
+#jobs-conversation-view { overflow-y: auto; }
+#jobs-conversation-view > .jobs-conv-header { position: sticky; top: 0; z-index: 2; background: var(--bg-header); }
+
 
 @media (prefers-reduced-motion: reduce) {
     @keyframes jobs-slide-in-left {

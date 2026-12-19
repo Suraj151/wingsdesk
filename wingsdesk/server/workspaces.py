@@ -22,6 +22,10 @@ def database(folder):
     db.execute("""CREATE TABLE IF NOT EXISTS links(
         token TEXT PRIMARY KEY, scope TEXT, workspace TEXT, folder TEXT,
         UNIQUE(scope,workspace))""")
+    # A table of its own: an older version of the app can still write to links.
+    db.execute("CREATE TABLE IF NOT EXISTS link_names(token TEXT PRIMARY KEY, name TEXT)")
+    # Folders chosen in the app's own window and not used yet. The page knows only the token.
+    db.execute("CREATE TABLE IF NOT EXISTS picks(id INTEGER PRIMARY KEY, token TEXT UNIQUE, folder TEXT)")
     return db
 
 
@@ -43,7 +47,7 @@ def catalog(db, scope, new=None):
         try:
             db.execute("INSERT INTO workspace_names VALUES(?,?,?)", (key, scope, label))
         except sqlite3.IntegrityError:
-            raise HTTPException(409, "This channel already has that workspace") from None
+            raise HTTPException(409, "This channel already has a workspace with this name.") from None
         return dict(id=key, name=label)
     return [dict(id=k, name=n) for k, n in db.execute(
         "SELECT id,name FROM workspace_names WHERE scope=? ORDER BY name", (scope,))]
@@ -64,7 +68,8 @@ def decorate(folder, scope, rows):
         return result
     with closing(database(folder)) as db, db:
         links = {key: (token, linked) for key, token, linked in db.execute(
-            "SELECT workspace,token,folder IS NOT NULL FROM links WHERE scope=?", (scope,))}
+            "SELECT workspace,token,folder FROM links WHERE scope=?", (scope,))}
+        names = dict(db.execute("SELECT token,name FROM link_names"))
         for row in rows:
             key = row.get("id") if isinstance(row, dict) else None
             if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key):
@@ -72,11 +77,22 @@ def decorate(folder, scope, rows):
             label = name(row.get("name"))
             if key not in links:
                 db.execute("INSERT OR IGNORE INTO links VALUES(?,?,?,NULL)", (uuid.uuid4().hex, scope, key))
-                links[key] = db.execute("SELECT token,folder IS NOT NULL FROM links WHERE scope=? AND workspace=?",
+                links[key] = db.execute("SELECT token,folder FROM links WHERE scope=? AND workspace=?",
                                         (scope, key)).fetchone()
             token, linked = links[key]
-            result.append(dict(id=key, name=label, linked=bool(linked), link_id=token, copies=members(row.get("copies"))))
+            if names.get(token) != label:
+                db.execute("INSERT OR REPLACE INTO link_names VALUES(?,?)", (token, label))
+            result.append(dict(id=key, name=label, linked=bool(linked), git=bool(linked) and uses_git(Path(linked)),
+                               folder=Path(linked).name if linked else None, link_id=token, copies=members(row.get("copies"))))
     return result
+
+
+def uses_git(path):
+    """Looked up on disk, without starting Git: the panel asks for every workspace each time it opens."""
+    try:
+        return any((place / ".git").exists() for place in (path, *path.parents))
+    except OSError:
+        return False
 
 
 def link(folder, token, selected):
@@ -86,6 +102,94 @@ def link(folder, token, selected):
     with closing(database(folder)) as db, db:
         if not db.execute("UPDATE links SET folder=? WHERE token=?", (str(path) if path else None, token)).rowcount:
             raise OSError("Unknown workspace")
+
+
+def pick(folder, selected):
+    """Keeps a folder the owner chose, and gives the page a token for it."""
+    path = Path(selected).resolve(strict=True)
+    if not path.is_dir():
+        raise OSError("Folder required")
+    token = uuid.uuid4().hex
+    with closing(database(folder)) as db, db:
+        db.execute("INSERT INTO picks(token,folder) VALUES(?,?)", (token, str(path)))
+        db.execute("DELETE FROM picks WHERE id <= (SELECT max(id) FROM picks) - 20")
+    return dict(pick=token, name=path.name or str(path))
+
+
+def picked(folder, token):
+    with closing(database(folder)) as db:
+        row = db.execute("SELECT folder FROM picks WHERE token=?", (token,)).fetchone() if isinstance(token, str) else None
+    if not row or not Path(row[0]).is_dir():
+        raise HTTPException(409, "Choose the folder again.")
+    return row[0]
+
+
+async def alive(scope):
+    """The channel a link belongs to, or None when that channel is gone: its folder is free again."""
+    from . import state
+    kind, _, rest = scope.partition(":")
+    if kind == "local":
+        return rest if rest in state.room_settings["channels"] else None
+    if kind == "host":
+        return next((c for c, room in (state.sharing.rooms if state.sharing else {}).items() if room == rest), None)
+    from .routes import shared
+    from wingsdesk.sharing.guest import SharedError
+    channel, room, _member = rest.rsplit(":", 2)
+    try:
+        return channel if (await shared._guest()).current(channel).channel_id == room else None
+    except SharedError:
+        return None
+
+
+async def unique(folder, path, label=None, but=None):
+    """Among this person's own workspaces each name and each folder is used once."""
+    with closing(database(folder)) as db:
+        rows = db.execute("SELECT scope,name,folder FROM links LEFT JOIN link_names USING(token) WHERE folder IS NOT NULL AND token IS NOT ?", (but,)).fetchall()
+    for scope, used, where in rows:
+        same_name = label and used and used.casefold() == label.casefold()
+        if (where == path or same_name) and await alive(scope):
+            raise HTTPException(409, f"This folder already belongs to your workspace {used or 'in another channel'}. Choose another folder."
+                                if where == path else f"You already have a workspace named {used}. Choose another name.")
+
+
+async def create(channel, label, token=None):
+    from . import state
+    folder, label = directory(state.config), name(label)
+    path = picked(folder, token) if token is not None else None
+    await unique(folder, path, label)
+    row = (await entries(channel, label))[0]
+    if path:
+        link(folder, row["link_id"], path)
+        row.update(linked=True, git=uses_git(Path(path)), folder=Path(path).name)
+    return row
+
+
+async def relink(channel, key, token):
+    from . import state
+    folder = directory(state.config)
+    row = next((r for r in await entries(channel) if r["id"] == key), None)
+    if not row:
+        raise HTTPException(404, "Unknown workspace")
+    path = picked(folder, token)
+    await unique(folder, path, but=row["link_id"])
+    link(folder, row["link_id"], path)
+    return {**row, "linked": True, "git": uses_git(Path(path)), "folder": Path(path).name}
+
+
+def track(config, token):
+    """Turns Git on in the owner's own folder. Files stay as they are and nothing is committed."""
+    from .changes import ChangesError, _git
+    path = root(config, token)
+    if uses_git(path):
+        return
+    if path == Path(path.anchor) or path == Path.home().resolve():
+        raise ChangesError(409, "This is your whole home folder. Choose the project’s own folder first.")
+    try:
+        _git(path, "init", "-q")
+    except FileNotFoundError:
+        raise ChangesError(503, "Git is not installed on this computer. Install Git, then try again.") from None
+    except ChangesError:
+        raise ChangesError(503, "Change tracking could not be started. Check that you may write in this folder.") from None
 
 
 def root(config, token):

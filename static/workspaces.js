@@ -1,5 +1,5 @@
 // Workspaces of a channel, at the top of the panel: a name everyone can tag with #, and this computer's folder behind it.
-// The folder is chosen in the app's own dialog. The page never gets a path.
+// The folder is chosen in the app's own dialog. The page gets its name and a token, never a path.
 (function () {
     'use strict';
     const $ = id => document.getElementById(id);
@@ -34,39 +34,93 @@
             Tags.load(mine);
             await show(wrong);
         };
-        const native = window.pywebview?.api?.choose_changes_folder;
-        const rows = workspaces.map(w => {
-            const id = String(w.id), row = el('div', 'workspace' + (id === chosen ? ' active' : '')), words = el('div', 'review-words');
-            words.append(el('strong', '', w.name));
-            if (!w.linked) words.append(el('span', 'review-dim', 'No folder on this computer yet'));
-            row.append(words);
-            if (w.linked) row.append(button('View changes', () => view(id, w.name)));
-            if (native) row.append(button(w.linked ? 'Change folder…' : 'Choose folder…', () => run(() => native(w.link_id)), w.linked ? 'review-plain' : 'review-main'));
-            if (w.linked) row.append(button('Unlink', () => run(async () => { await ask('DELETE', `/${encodeURIComponent(id)}/link`); if (id === chosen) { chosen = null; Changes.workspace(null); } })));
-            const all = el('div');
-            all.append(row, ...(window.WorkspaceUse?.rows(id) || []), ...(window.TeamWork?.rows(w) || []));
-            return all;
+        const native = window.pywebview?.api?.choose_workspace_folder;
+        // One card for each workspace: what it is, what can be done now, the team's part, and its folder last.
+        const cards = workspaces.map(w => {
+            const id = String(w.id), card = el('section', 'workspace' + (id === chosen ? ' active' : ''));
+            const change = () => run(async () => { const got = await native(); if (got) await ask('PUT', `/${encodeURIComponent(id)}/link`, { folder: got.pick }); });
+            card.setAttribute('aria-label', `Workspace ${w.name}`);
+            card.append(el('h3', '', w.name));
+            const tools = el('div', 'workspace-row');
+            if (w.linked) {
+                tools.append(button('View changes', () => view(id, w.name), w.git ? 'review-main' : 'review-plain'), ...(window.TeamWork?.tools(w) || []));
+                card.append(tools);
+                if (!w.git) {
+                    for (const b of tools.children) { b.disabled = true; b.title = 'Start change tracking first'; }
+                    const off = el('p', 'workspace-off', 'Change tracking is off in this folder. ');
+                    const start = button('Start change tracking', () => run(() => ask('POST', `/${encodeURIComponent(id)}/track`)), 'workspace-start');
+                    start.title = 'Turns on Git in this folder. Your files stay as they are.';
+                    off.append(start);
+                    card.append(off);
+                }
+            } else {
+                card.append(el('p', 'review-dim', native ? 'Choose the project’s folder on this computer.' : 'To choose its folder, open WingsDesk’s own window.'));
+                if (native) { tools.append(button('Choose folder…', change, 'review-main')); card.append(tools); }
+            }
+            card.append(...(window.WorkspaceUse?.rows(id) || []), ...(window.TeamWork?.rows(w) || []));
+            if (w.linked) {
+                const foot = el('div', 'workspace-row workspace-folder');
+                const where = el('span', 'review-dim', 'Folder: ');
+                where.append(el('strong', '', w.folder || 'on this computer'));
+                foot.append(where);
+                if (native) foot.append(button('Change folder…', change));
+                foot.append(button('Unlink', () => run(async () => { await ask('DELETE', `/${encodeURIComponent(id)}/link`); if (id === chosen) { chosen = null; Changes.workspace(null); } })));
+                card.append(foot);
+            }
+            return card;
         });
-        const form = el('form', 'review-ask'), name = el('input'), add = button('Add', null), wrong = el('p', 'review-warn-text', problem);
-        name.maxLength = 60;
-        name.placeholder = 'New workspace, for example simulator';
-        name.setAttribute('aria-label', 'Name of the new workspace');
-        add.type = 'submit';
+        const wrong = el('p', 'review-warn-text', problem);
         wrong.setAttribute('role', 'status');
-        form.append(name, add);
+        const add = !cards.length || making ? form(native, run) : button('New workspace…', () => { making = true; show().then(() => $('workspace-name').focus()); }, 'review-plain workspace-add');
+        box.replaceChildren(...cards, ...(cards.length ? [] : [el('p', 'workspace-about', 'A workspace is a project. Give it a name and a folder, then ask in the chat: “@claude show the changes in #helloworldapp”.')]), add, wrong);
+    }
+
+    // A new workspace needs both: a name, and a folder of this computer. What was filled in stays until it is created.
+    let making = false, draft = { name: '', folder: null };
+    function form(native, run) {
+        const form = el('form', 'workspace-new'), name = el('input'), label = el('label', '', 'Name'), create = button('Create', null, 'review-main');
+        const where = el('div', 'workspace-row'), path = el('span', 'workspace-picked', draft.folder?.name || 'No folder chosen'), foot = el('div', 'workspace-row');
+        const ready = () => { create.disabled = !draft.name.trim() || !!native && !draft.folder; };
+        name.maxLength = 60;
+        name.id = 'workspace-name';
+        name.value = draft.name;
+        name.placeholder = 'For example helloworldapp';
+        name.oninput = () => { draft.name = name.value; ready(); };
+        label.htmlFor = name.id;
+        create.type = 'submit';
+        where.append(path);
+        if (native) where.append(button(draft.folder ? 'Change…' : 'Choose folder…', async () => {
+            const got = await native();
+            if (!got) return;
+            draft.folder = got;
+            show();
+        }));
+        else path.textContent = 'To choose a folder, open WingsDesk’s own window.';
+        if (making) foot.append(button('Cancel', () => { making = false; draft = { name: '', folder: null }; show(); }));
+        foot.append(create);
+        form.append(el('h3', '', 'New workspace'), label, name, el('span', 'workspace-label', 'Folder'), where, foot);
         form.onsubmit = e => {
             e.preventDefault();
-            const value = name.value.trim().replace(/\s+/g, '-');
-            if (value) run(async () => { await ask('POST', '', { name: value }); name.value = ''; }); else name.focus();
+            if (create.disabled) return;
+            create.disabled = true;
+            run(async () => {
+                await ask('POST', '', { name: draft.name.trim().replace(/\s+/g, '-'), ...(draft.folder && { folder: draft.folder.pick }) });
+                draft = { name: '', folder: null };
+                making = false;
+            });
         };
-        const typed = box.querySelector('input');  // keep a name being typed
-        if (typed?.value) name.value = typed.value;
-        box.replaceChildren(...rows, ...(rows.length ? [] : [el('p', 'review-dim', 'A workspace is a project. Name it, choose its folder, and tag it in the chat: “@claude show the changes in #simulator”.')]), form, wrong);
+        ready();
+        return form;
     }
 
     function view(id, name) {
         chosen = id;
         Changes.workspace({ id, channel, name });
+        show();
+    }
+    function hide() {
+        chosen = null;
+        Changes.workspace(null);
         show();
     }
     /** From a # tag in a message. */
@@ -85,5 +139,5 @@
         if (chosen) { chosen = null; Changes.workspace(null); }
         show();
     }
-    window.Workspaces = { show, open, channel: switched };
+    window.Workspaces = { show, open, hide, channel: switched };
 })();

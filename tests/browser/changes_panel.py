@@ -1,7 +1,7 @@
 """Changes panel against a real throwaway server, with /api/changes answered by a fixture in the page
 (the server endpoint is Codex's; this pins the agreed contract on the UI side).
 
-Checks: agent chips, file list (status letters, counts, nullable counts, binary), shared-folder note, truncated
+Checks: file list (status letters, counts, nullable counts, binary), shared-folder note, truncated
 note, inline diff with line numbers and add/del rows, diff text never parsed as HTML, error mapping (409),
 close/refresh, keyboard open, and phone layout. Run: ../../.tools/desktop-qt/bin/python changes_panel.py
 """
@@ -26,7 +26,7 @@ MOCK = r"""
     const u = new URL(String(url), location.origin);
     if (u.pathname !== '/api/changes') return real(url, opts);
     window.__changesCalls.push({q: u.search, token: !!(opts && opts.headers && opts.headers['X-Session-Token'])});
-    const agent = u.searchParams.get('agent'), path = u.searchParams.get('path');
+    const agent = u.searchParams.get('workspace'), path = u.searchParams.get('path');
     const json = (status, body) => Promise.resolve(new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}}));
     if (u.searchParams.has('status')) return json(200, {upstream:'origin/dev', staged:2, unstaged:3, conflicts:0, ahead:2, behind:1, draft:'Update demo'});
     if (agent === 'big') return json(200, path ? {agent, path, binary: false, truncated: false, diff: '@@ -1,2000 +1,2000 @@\n' + Array.from({length: 2000}, (_, i) => ' line ' + i).join('\n')}
@@ -37,6 +37,8 @@ MOCK = r"""
   };
 })();
 """ % json.dumps(FIXTURE)
+
+OPEN = "Changes.workspace({id: '%s', channel: 'general', name: '%s'})"
 
 
 def main():
@@ -49,16 +51,12 @@ def main():
         room.wait(f"!!document.querySelector('#status-{b}')", "agent pills")
         assert room.js("document.querySelector('#changes-panel').classList.contains('hidden')")
         room.js("document.querySelector('#changes-toggle').click()")
+        assert room.js("document.querySelector('#changes-body').childElementCount") == 0, "nothing is shown until a workspace is chosen"
+        assert room.js("__changesCalls.length") == 0
+        room.js(OPEN % ("claude", "demo"))
         room.wait("document.querySelectorAll('.changes-file').length === 3", "file list")
-        chips = room.js("[...document.querySelectorAll('.changes-agent')].map(e => e.textContent)")
-        assert chips == ["@claude", "@codex"], chips
-        assert room.js("document.querySelector('.changes-agent.active').textContent") == "@claude"
-        # A workspace of the channel instead of an agent's folder, then back.
-        room.js("Changes.workspace({id: 'w1', channel: 'general', name: 'demo'})")
-        room.wait("__changesCalls.some(c => c.q === '?workspace=w1&channel=general')", "its changes are asked for")
-        room.wait("document.querySelector('#changes-body').innerText.includes('add it as a workspace')", "help for a folder without Git")
-        room.js("Changes.show('claude')")
-        room.wait("document.querySelectorAll('.changes-file').length === 3", "the agent's files again")
+        assert room.js("document.querySelector('.changes-title h3').textContent") == "Changes in demo"
+        assert room.js("__changesCalls[0].q") == "?workspace=claude&channel=general"
         assert room.js("__changesCalls.every(c => c.token)"), "requests carry the session token"
         rows = room.js("[...document.querySelectorAll('.changes-file')].map(li => [...li.children].map(c => c.textContent))")
         assert rows[0] == ["M", "src/a.py", "+3", "−1"], rows
@@ -66,8 +64,8 @@ def main():
         assert rows[2][0] == "U" and rows[2][1] == "docs/<b>x</b>.md", rows
         assert not room.js("!!document.querySelector('#changes-body b')"), "file path rendered as HTML"
         text = room.js("document.querySelector('#changes-body').innerText")
-        assert "vs abc1234" in text and "dev" in text, text
-        assert "Working folder changes vs HEAD (staged + unstaged)." in text
+        assert "branch dev" in text and "Everything that changed since the last commit." in text, text
+        assert "abc1234" in room.js("document.querySelector('.changes-head').title")
         assert room.js("__changesCalls.every(c => !c.q.includes('status='))")
         room.js("document.querySelector('.changes-git summary').click()")
         room.wait("!!document.querySelector('.changes-git textarea')", "Git status")
@@ -92,18 +90,19 @@ def main():
         assert room.js("document.querySelector('.changes-file.active .changes-path').textContent") == "src/a.py"
         assert room.js("document.querySelector('.changes-open').hidden"), "no editor bridge in a browser"
 
-        # Close the diff, then an agent without a worktree maps 409 to plain words.
+        # Close the diff, then a folder without Git maps 409 to plain words.
         room.js("document.querySelector('.changes-close').click()")
         room.wait("!document.querySelector('.changes-diff')", "diff closed")
-        room.js("[...document.querySelectorAll('.changes-agent')][1].click()")
-        room.wait("document.querySelector('.changes-error')?.textContent.includes('does not use Git')", "409 message")
+        room.js(OPEN % ("other", "other"))
+        room.wait("document.querySelector('.changes-error')?.textContent.includes('doesn’t use Git')", "409 message")
 
         # Close the panel; phone layout covers the screen when open.
         room.js("document.querySelector('#changes-panel .changes-x').click()")
         room.wait("document.querySelector('#changes-panel').classList.contains('hidden')", "panel hidden")
         assert not room.js("document.querySelector('#changes-toggle').classList.contains('active')")
         room.resize(375, 740)
-        room.js("Changes.show('claude')")
+        room.js("Changes.show()")
+        room.js(OPEN % ("claude", "demo"))
         room.wait("document.querySelectorAll('.changes-file').length === 3", "phone list")
         r = room.js("(() => { const b = document.querySelector('#changes-panel').getBoundingClientRect(); return [b.left, b.width, innerWidth]; })()")
         assert r[0] == 0 and abs(r[1] - r[2]) < 1, (r, room.js("(() => { const p = document.querySelector('#changes-panel'), s = getComputedStyle(p); return [s.position, s.width, s.minWidth, s.left, s.right, s.boxSizing, p.style.cssText, matchMedia('(max-width: 600px)').matches, innerWidth, document.documentElement.clientWidth]; })()"))
@@ -111,10 +110,10 @@ def main():
         room.resize(1280, 800)
 
         # Large lists and diffs render in chunks; no idle polling.
-        room.js("Changes.show('big')")
+        room.js(OPEN % ("big", "big"))
         room.wait("document.querySelectorAll('.changes-file').length === 200", "first file chunk")
         assert room.js("document.querySelector('.changes-listbox .changes-more').textContent") == "Show 200 more files"
-        assert "vs HEAD" in room.js("document.querySelector('.changes-head').textContent"), "null head shows HEAD"
+        assert not room.js("document.querySelector('.changes-head').title"), "no commit yet"
         room.js("document.querySelector('.changes-listbox .changes-more').click()")
         room.js("document.querySelector('.changes-listbox .changes-more').click()")
         assert room.js("document.querySelectorAll('.changes-file').length") == 450

@@ -23,7 +23,7 @@ def shot(room, name):
 
 
 def readable(desk, what):
-    desk.js(AUDIT)
+    desk.js(AUDIT + "\ndocument.querySelector('#day-float')?.remove();")  # it fades in and out; layout_matrix checks its colours
     desk.wait("!document.querySelector('.toast')", "notices gone", 900)
     for name in THEMES:
         desk.js(f"document.documentElement.dataset.theme = {json.dumps(name)}")

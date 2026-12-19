@@ -76,7 +76,7 @@
     }
     const strip = el('div', null, 'ov-strip');
     strip.setAttribute('aria-label', 'Current agent activity');
-    const app = document.querySelector('#app');
+    const app = document.querySelector('#app-main');
     app?.append(strip);
     const names = document.querySelector('#ov-names');
     // Quick settings for many agents: a searchable list, and only the selected agent's card is rendered.
@@ -194,6 +194,7 @@
             const waiting = question || !!agent?.approval || state === 'approval';
             pill.classList.toggle('ov-terminal', waiting);
             pill.classList.toggle('ov-problem', !!alerts[state]);
+            syncAgentDots();
             if (agent) {
                 pill.dataset.activity = waiting ? 'available' : busy(state) ? 'working' :
                     state === 'offline' ? 'offline' : 'available';

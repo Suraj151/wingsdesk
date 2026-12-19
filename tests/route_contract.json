@@ -1798,6 +1798,39 @@
    "status_code": null
   },
   {
+   "path": "/api/workspaces/{key}/link",
+   "kind": "APIRoute",
+   "name": "workspace_link",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/{key}/track",
+   "kind": "APIRoute",
+   "name": "workspace_track",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/docs",
    "kind": "Route",
    "name": "swagger_ui_html",

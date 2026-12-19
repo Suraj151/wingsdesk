@@ -4,21 +4,21 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=273">
+    <link rel="stylesheet" href="/static/style.css?v=274">
     <link rel="stylesheet" href="/static/sessions.css?v=229">
-    <link rel="stylesheet" href="/static/jobs.css?v=232">
+    <link rel="stylesheet" href="/static/jobs.css?v=233">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
-    <link rel="stylesheet" href="/static/overview.css?v=22">
-    <link rel="stylesheet" href="/static/desktop.css?v=11">
+    <link rel="stylesheet" href="/static/overview.css?v=23">
+    <link rel="stylesheet" href="/static/desktop.css?v=12">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=2">
     <link rel="stylesheet" href="/static/activity.css?v=4">
     <link rel="stylesheet" href="/static/help.css?v=2">
-    <link rel="stylesheet" href="/static/recipients.css?v=2">
+    <link rel="stylesheet" href="/static/recipients.css?v=3">
     <script src="/static/desktop.js?v=5"></script>
-    <link rel="stylesheet" href="/static/changes.css?v=5">
-    <link rel="stylesheet" href="/static/reviews.css?v=4">
-    <link rel="stylesheet" href="/static/shared.css?v=7">
+    <link rel="stylesheet" href="/static/changes.css?v=6">
+    <link rel="stylesheet" href="/static/reviews.css?v=5">
+    <link rel="stylesheet" href="/static/shared.css?v=8">
     <link rel="stylesheet" href="/static/search.css?v=5">
     <link rel="stylesheet" href="/static/composer.css?v=1">
 </head>
@@ -35,6 +35,7 @@
                 <span class="subtitle" id="room-subtitle"></span>
             </div>
             <div class="header-right">
+                <div id="app-tools">
                 <button type="button" id="approvals-toggle" aria-haspopup="dialog" aria-controls="approvals-dialog" title="Agent permission requests">Approvals</button>
                 <button type="button" id="overview-toggle" aria-haspopup="dialog" aria-controls="agent-overview">Agents</button>
                 <button class="settings-btn" id="settings-toggle" onclick="toggleSettings()" title="Settings">
@@ -42,7 +43,9 @@
                         <path d="M6.5 1L7.1 3.1C7.4 3.2 7.7 3.4 8 3.6L10 2.8L11.5 5.4L9.8 6.7C9.8 7 9.8 7.3 9.8 7.6L11.5 8.9L10 11.5L8 10.7C7.7 10.9 7.4 11 7.1 11.2L6.5 13.3H3.5L2.9 11.2C2.6 11 2.3 10.9 2 10.7L0 11.5L-1.5 8.9L0.2 7.6C0.2 7.3 0.2 7 0.2 6.7L-1.5 5.4L0 2.8L2 3.6C2.3 3.4 2.6 3.2 2.9 3.1L3.5 1H6.5Z" transform="translate(3 1)" stroke="currentColor" stroke-width="1.2" fill="none"/>
                         <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none"/>
                     </svg>
+                    <span class="tool-name">Settings</span>
                 </button>
+                </div>
                 <button class="settings-btn" id="help-btn" onclick="toggleHelp()" title="Help">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                         <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.2"/>
@@ -52,6 +55,22 @@
             </div>
         </header>
 
+        <div id="app-body">
+            <aside id="channel-sidebar" class="hidden">
+                <div class="channel-sidebar-header">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="channel-sidebar-list">Channels</button>
+                    <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="Create or join a channel" aria-label="Create or join a channel" aria-haspopup="menu">+</button>
+                </div>
+                <div id="channel-sidebar-list"></div>
+                <div class="channel-sidebar-header" id="session-dock">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="session-dock-list">Sessions <span id="session-dock-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" id="session-new" onclick="showSessionLauncher()" title="New session: agents work on one goal step by step" aria-label="New session">+</button>
+                </div>
+                <div id="session-dock-list"></div>
+                <div id="side-foot"></div>
+                <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
+            </aside>
+        <div id="app-main">
         <div id="settings-bar" class="hidden">
             <div class="settings-field">
                 <label for="setting-username">Name</label>
@@ -78,7 +97,7 @@
             </div>
             <div class="settings-field">
                 <label for="setting-subtitle">This server</label>
-                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to WingsDesk, to tell this server apart from others">
+                <input type="text" id="setting-subtitle" placeholder="For example: Office computer" maxlength="40" title="Shown next to WingsDesk, to tell this server apart from others">
             </div>
             <div class="settings-field">
                 <label for="setting-font">Font</label>
@@ -223,19 +242,6 @@
         </div>
 
         <div id="content-area">
-            <aside id="channel-sidebar" class="hidden">
-                <div class="channel-sidebar-header">
-                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="channel-sidebar-list">Channels</button>
-                    <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="Create or join a channel" aria-label="Create or join a channel" aria-haspopup="menu">+</button>
-                </div>
-                <div id="channel-sidebar-list"></div>
-                <div class="channel-sidebar-header" id="session-dock">
-                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="session-dock-list">Sessions <span id="session-dock-count"></span></button>
-                    <button type="button" class="channel-sidebar-header-add" id="session-new" onclick="showSessionLauncher()" title="New session: agents work on one goal step by step" aria-label="New session">+</button>
-                </div>
-                <div id="session-dock-list"></div>
-                <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
-            </aside>
             <main id="timeline">
                 <div id="day-float" aria-hidden="true"><span></span></div>
                 <div id="loading-indicator">
@@ -297,8 +303,8 @@
                     <button type="button" class="changes-x" onclick="Changes.toggle(false)" aria-label="Close workspaces">×</button>
                 </div>
                 <div id="workspace-list"></div>
-                <div id="review-list"></div>
                 <div id="changes-body"></div>
+                <div id="review-list" hidden></div>
             </aside>
             <aside id="rules-panel" class="hidden">
                 <div class="rules-grip" id="rules-grip"></div>
@@ -337,6 +343,7 @@
             <div id="agent-requests" role="region" aria-label="Requests to use your agents" hidden></div>
             <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
             <div id="composer-tools">
+                <div id="recipients-quick" role="group" aria-label="Ask an agent"></div>
                 <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()" title="Clear chat in this channel">Clear Chat</button>
             </div>
             <div id="slash-menu" class="hidden"></div>
@@ -454,6 +461,8 @@
                 Enter to send &middot; Shift+Enter for newline &middot; Drop files &middot; / commands &middot; @ mentions
             </div>
         </footer>
+        </div>
+        </div>
     </div>
 
     <div id="dropzone" class="hidden">
@@ -464,30 +473,30 @@
     <script src="/static/core.js?v=225"></script>
     <script src="/static/store.js?v=223"></script>
     <script src="/static/card-send.js?v=1"></script>
-    <script src="/static/session-setup.js?v=2"></script>
+    <script src="/static/session-setup.js?v=3"></script>
     <script src="/static/sessions.js?v=231"></script>
     <script src="/static/attachments.js?v=10"></script>
     <script src="/static/channel-data.js?v=1"></script>
     <script src="/static/jobs.js?v=236"></script>
-    <script src="/static/channels.js?v=242"></script>
+    <script src="/static/channels.js?v=243"></script>
     <script src="/static/rules-panel.js?v=232"></script>
     <script src="/static/activity.js?v=3"></script>
     <script src="/static/help.js?v=4"></script>
     <script src="/static/agent-commands.js?v=2"></script>
     <script src="/static/voice.js?v=2"></script>
-    <script src="/static/changes.js?v=9"></script>
+    <script src="/static/changes.js?v=10"></script>
     <script src="/static/tags.js?v=4"></script>
-    <script src="/static/workspaces.js?v=2"></script>
+    <script src="/static/workspaces.js?v=3"></script>
     <script src="/static/code-colors.js?v=2"></script>
-    <script src="/static/reviews.js?v=3"></script>
+    <script src="/static/reviews.js?v=4"></script>
     <script src="/static/review-share.js?v=1"></script>
     <script src="/static/workspace-use.js?v=1"></script>
-    <script src="/static/team-work.js?v=1"></script>
+    <script src="/static/team-work.js?v=2"></script>
     <script src="/static/people.js?v=2"></script>
-    <script src="/static/shared.js?v=7"></script>
+    <script src="/static/shared.js?v=8"></script>
     <script src="/static/channel-work.js?v=2"></script>
-    <script src="/static/recipients.js?v=3"></script>
-    <script src="/static/chat.js?v=321"></script>
+    <script src="/static/recipients.js?v=4"></script>
+    <script src="/static/chat.js?v=322"></script>
     <script src="/static/composer.js?v=1"></script>
     <script src="/static/editor-links.js?v=1"></script>
     <script src="/static/search.js?v=6"></script>
@@ -520,6 +529,6 @@
         <div id="ov-terminal-list"></div>
         <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
     </dialog>
-    <script src="/static/overview.js?v=50"></script>
+    <script src="/static/overview.js?v=51"></script>
 </body>
 </html>

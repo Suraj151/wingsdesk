@@ -129,7 +129,25 @@ async def workspace_list(channel: str):
 
 @routes.post("/api/workspaces", dependencies=[Depends(guard)])
 async def workspace_add(channel: str, body: dict):
-    return (await workspaces.entries(channel, workspaces.name(body.get("name"))))[0]
+    return await workspaces.create(channel, body.get("name"), body.get("folder"))
+
+
+@routes.put("/api/workspaces/{key}/link", dependencies=[Depends(guard)])
+async def workspace_link(channel: str, key: str, body: dict):
+    return await workspaces.relink(channel, key, body.get("folder"))
+
+
+@routes.post("/api/workspaces/{key}/track", dependencies=[Depends(guard)])
+async def workspace_track(channel: str, key: str):
+    from wingsdesk.server.changes import ChangesError
+    for row in await workspaces.entries(channel):
+        if row["id"] == key:
+            try:
+                await asyncio.to_thread(workspaces.track, state.config, row["link_id"])
+            except ChangesError as exc:
+                raise HTTPException(exc.status, str(exc)) from None
+            return {"git": True}
+    raise HTTPException(404, "Unknown workspace")
 
 
 @routes.delete("/api/workspaces/{key}/link", dependencies=[Depends(guard)])

@@ -50,13 +50,13 @@
     /** In the Changes panel: every review of this channel, also the hidden ones. */
     function panel() {
         const box = $('review-list');
+        box.hidden = !list.length;
         box.replaceChildren(el('h3', '', 'Past reviews'));
         for (const r of list) {
             const b = button('', () => show(r.id), 'review-item');
             b.append(el('span', 'review-item-title', r.title), el('span', 'review-dim', [r.workspace?.name, `@${r.agent}`, ago(r.created)].filter(Boolean).join(' · ')));
             box.append(b);
         }
-        if (!list.length) box.append(el('p', 'review-dim', 'None yet. Ask an agent, for example “@claude show the changes”. It explains what it changed and why, at the lines themselves.'));
     }
     function card() {
         const box = $('review-card'), first = list[0];

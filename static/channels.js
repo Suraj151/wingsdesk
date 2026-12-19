@@ -626,6 +626,17 @@ function setChannelSidebarMode(mode, persist = true) {
     if (on) renderChannelSidebar();
 }
 
+/** Approvals, Agents and Settings stand at the bottom of the left panel. While that panel is not on the screen
+    (channels in the top bar, or a narrow window with a side panel open) they go to the top bar, so they can always be reached. */
+function placeAppTools() {
+    const tools = document.getElementById('app-tools'), side = document.getElementById('channel-sidebar');
+    const place = side.checkVisibility() ? document.getElementById('side-foot') : document.querySelector('.header-right');
+    if (tools.parentElement === place) return;
+    const focused = tools.contains(document.activeElement) ? document.activeElement : null;
+    place.prepend(tools);
+    focused?.focus();
+}
+
 function setupChannelSidebarGrip() {
     const grip = document.getElementById('channel-sidebar-grip');
     const panel = document.getElementById('channel-sidebar');
@@ -675,11 +686,9 @@ function _restoreSidebarState() {
             panel.style.width = savedWidth + 'px';
         }
     }
-    const savedMode = localStorage.getItem(SIDEBAR_MODE_KEY);
-    if (savedMode) return setChannelSidebarMode(savedMode, false);
-    // Nobody chose a layout here: the left panel, or the top bar while the window is too narrow for both.
-    const narrow = matchMedia('(max-width: 600px)');
-    const follow = () => { if (!localStorage.getItem(SIDEBAR_MODE_KEY)) setChannelSidebarMode(narrow.matches ? 'top' : 'sidebar', false); };
+    // The chosen layout, or the left panel. A window too narrow for both columns has the channels in the top bar for now.
+    const narrow = matchMedia('(max-width: 760px)');
+    const follow = () => setChannelSidebarMode(narrow.matches ? 'top' : localStorage.getItem(SIDEBAR_MODE_KEY) || 'sidebar', false);
     narrow.addEventListener('change', follow);
     follow();
 }
@@ -702,6 +711,8 @@ function _syncClearChatWidth() {
 function _channelsInit() {
     setupChannelSidebarGrip();
     _restoreSidebarState();
+    placeAppTools();
+    new ResizeObserver(placeAppTools).observe(document.getElementById('channel-sidebar'));  // also when it is hidden
 
     const setting = document.getElementById('setting-channel-sidebar');
     if (setting) {

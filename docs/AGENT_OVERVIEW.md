@@ -1,6 +1,6 @@
 # Agent overview
 
-Open **Agents** in the chat header. The dashboard uses local CLI records from the configured working directory. It reports working, tool use, idle, offline and missing signals. The timestamps belong to the source records. A worker that finished remains in the session list. Codex context is an estimate based on the latest request. Claude can report remaining percentages with the status line. A missing measurement stays blank.
+Open **Agents** at the bottom of the left panel. The dashboard uses local CLI records from the configured working directory. It reports working, tool use, idle, offline and missing signals. The timestamps belong to the source records. A worker that finished remains in the session list. Codex context is an estimate based on the latest request. Claude can report remaining percentages with the status line. A missing measurement stays blank.
 
 ## Desktop setup
 

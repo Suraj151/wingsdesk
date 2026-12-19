@@ -106,6 +106,9 @@ QDialog QCheckBox::indicator:disabled { border-color:%(faded)s; }
 QDialog QAbstractItemView::item { padding:6px; border-radius:4px; }
 QDialog QAbstractItemView::item:hover { background:%(hover)s; }
 QDialog QAbstractItemView::item:selected { background:%(accent)s; color:%(on_accent)s; }
+/* A table's head and the field for a name inside a list are small: the padding above would cut their text off. */
+QDialog QHeaderView { padding:0; border:0; border-radius:0; }
+QDialog QAbstractItemView QLineEdit { padding:0 2px; border-radius:0; }
 QDialog QHeaderView::section { color:%(text)s; background:%(header)s; border:0; border-bottom:1px solid %(border)s; padding:5px; }
 QDialog QProgressBar { color:%(strong)s; background:%(field)s; border:1px solid %(edge)s; border-radius:6px; text-align:center; }
 QDialog QProgressBar::chunk { background:%(accent)s; border-radius:5px; }
@@ -389,12 +392,131 @@ class MessageBox(Dressed, QtWidgets.QMessageBox):
 
 
 class FileDialog(Dressed, QtWidgets.QFileDialog):
+    def dress(self):
+        """Words instead of Qt's small icons, and only the buttons people need."""
+        super().dress()
+        def part(kind, name):
+            return self.findChild(kind, name)
+        for name, text in (('backButton', 'Back'), ('toParentButton', 'Up'), ('newFolderButton', 'New folder…')):
+            button = part(QtWidgets.QToolButton, name)
+            if button:
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+                button.setText(text)
+                button.setMinimumSize(0, 0)
+                button.setMaximumSize(16777215, 16777215)
+        for name in ('forwardButton', 'listModeButton', 'detailModeButton'):
+            button = part(QtWidgets.QToolButton, name)
+            if button:
+                button.hide()
+        new = part(QtWidgets.QToolButton, 'newFolderButton')
+        if new:
+            new.clicked.disconnect()
+            new.clicked.connect(self.new_folder)
+        if self.testOption(self.Option.ShowDirsOnly):
+            tree = part(QtWidgets.QTreeView, 'treeView')
+            if tree:
+                self.setViewMode(self.ViewMode.Detail)
+                for column in (1, 2):  # size and type say nothing about a folder
+                    tree.setColumnHidden(column, True)
+                tree.header().setStretchLastSection(False)
+                tree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
+                tree.header().setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+            for kind, name in ((QtWidgets.QLabel, 'fileTypeLabel'), (QtWidgets.QComboBox, 'fileTypeCombo')):
+                if part(kind, name):
+                    part(kind, name).hide()
+            label = part(QtWidgets.QLabel, 'fileNameLabel')
+            if label:
+                self.setLabelText(self.DialogLabel.FileName, 'Folder:')
+            self.offer_hidden(part(QtWidgets.QGridLayout, 'gridLayout'), part(QtWidgets.QLineEdit, 'fileNameEdit'))
+        self.resize(max(self.width(), 760), max(self.height(), 480))
+
+    def offer_hidden(self, grid, typed):
+        """Folders whose name starts with a dot: shown after a tick, or as soon as such a path is typed."""
+        if grid is None or self.findChild(QtWidgets.QCheckBox, 'showHidden'):
+            return
+        tick = QtWidgets.QCheckBox('Show hidden folders')
+        tick.setObjectName('showHidden')
+        tick.setToolTip('Folders whose name starts with a dot, such as .config')
+        plain = self.filter()
+        tick.toggled.connect(lambda on: self.setFilter(plain | QtCore.QDir.Filter.Hidden if on else plain))
+        grid.addWidget(tick, 3, 1)
+        if typed:
+            def check():  # Qt knows only folders it has listed already; a pasted path would stay refused
+                choose = self.findChild(QtWidgets.QDialogButtonBox, 'buttonBox').button(QtWidgets.QDialogButtonBox.StandardButton.Open)
+                path = Path(self.directory().absolutePath()) / Path(typed.text().strip()).expanduser()
+                if choose and typed.text().strip() and path.is_dir():
+                    choose.setEnabled(True)
+
+            def changed(text):
+                if re.search(r'(^|[/\\])\.[^./\\]', text):
+                    tick.setChecked(True)
+                for wait in (0, 150, 600):  # Qt judges again when the list has loaded
+                    QtCore.QTimer.singleShot(wait, check)
+            typed.textChanged.connect(changed)
+
+    def new_folder(self):
+        """Asks for the name first, in a window of its own, then opens the new folder."""
+        box = Dialog(self)
+        box.setWindowTitle('New folder')
+        layout = QtWidgets.QVBoxLayout(box)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+        place = QtWidgets.QLabel(f'Name of the new folder in {self.directory().dirName() or self.directory().path()}:')
+        place.setTextFormat(Qt.TextFormat.PlainText)
+        name, wrong = QtWidgets.QLineEdit(), QtWidgets.QLabel()
+        name.setPlaceholderText('For example helloworldapp')
+        name.setMinimumWidth(380)
+        name.setAccessibleName('Name of the new folder')
+        wrong.setWordWrap(True)
+        wrong.hide()
+        kind = QtWidgets.QDialogButtonBox.StandardButton
+        buttons = QtWidgets.QDialogButtonBox(kind.Ok | kind.Cancel)
+        ok = buttons.button(kind.Ok)
+        ok.setText('Create')
+        ok.setEnabled(False)
+        for widget in (place, name, wrong, buttons):
+            layout.addWidget(widget)
+
+        def create():
+            text = name.text().strip()
+            path = Path(self.directory().absolutePath()) / text
+            problem = ''
+            if text in ('', '.', '..') or any(c in text for c in '/\\'):
+                problem = 'Use a plain name, without / or \\.'
+            else:
+                try:
+                    path.mkdir()
+                except FileExistsError:
+                    problem = 'This name is already used here. Choose another one.'
+                except OSError as error:
+                    problem = f'The folder could not be created: {error.strerror or error}.'
+            if problem:
+                wrong.setText(problem)
+                wrong.show()
+                name.setFocus()
+                return
+            self.setDirectory(str(path))
+            box.accept()
+
+        name.textChanged.connect(lambda text: (ok.setEnabled(bool(text.strip())), wrong.hide()))
+        buttons.accepted.connect(create)
+        buttons.rejected.connect(box.reject)
+        name.setFocus()
+        box.exec()
+
     @classmethod
     def getExistingDirectory(cls, parent=None, title='', folder=''):
         box = cls(parent, title, folder)
         box.setFileMode(cls.FileMode.Directory)
         box.setOption(cls.Option.ShowDirsOnly)
-        return box.selectedFiles()[0] if box.exec() else ''
+        return box.folder() if box.exec() else ''
+
+    def folder(self):
+        """What the field says. While a path is typed Qt selects its first parts, and would give back one of them."""
+        field = self.findChild(QtWidgets.QLineEdit, 'fileNameEdit')
+        text = field.text().strip() if field else ''
+        typed = Path(self.directory().absolutePath()) / Path(text).expanduser()
+        return str(typed) if text and typed.is_dir() else self.selectedFiles()[0]
 
     @classmethod
     def getSaveFileName(cls, parent=None, title='', path=''):

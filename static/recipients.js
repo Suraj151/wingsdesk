@@ -218,11 +218,35 @@
         return sentence ? `You are not allowed to use ${name} yet. Ask in the members list.` : 'not allowed';
     }
 
+    /** The running agents above the message box: one click asks an agent, another click takes it back. */
+    function renderQuick() {
+        const box = $('recipients-quick'), live = running();
+        const who = current(''), on = who.all ? [] : who.names, color = n => colorOverrides[n] || own(agentConfig, n)?.color || '';
+        const key = JSON.stringify(live.map(n => [n, label(n), color(n), on.includes(n)]));
+        if (box._key === key) return;  // runs on every key press
+        box._key = key;
+        const focused = box.contains(document.activeElement) ? document.activeElement.dataset.agent : null;
+        box.replaceChildren(...live.map(name => {
+            const b = document.createElement('button'), active = on.includes(name);
+            b.type = 'button';
+            b.className = 'recipient-quick' + (active ? ' active' : '');
+            b.dataset.agent = name;
+            b.textContent = '@' + label(name);
+            b.title = active ? `${label(name)} answers here. Click to change it.` : `Ask ${label(name)}`;
+            b.setAttribute('aria-pressed', String(active));
+            if (color(name)) b.style.setProperty('--agent-color', color(name));
+            b.onclick = () => pick({ value: 'agent:' + name, checked: !active });
+            return b;
+        }));
+        if (focused) [...box.children].find(b => b.dataset.agent === focused)?.focus();
+    }
+
     let announced = null;
     function render() {
         const button = $('recipients-btn');
         if (!button) return;
         window.Shared?.endTyping();
+        renderQuick();
         const who = current($('input').value.trim());
         const { text, more } = describe(who);
         const state = who.kind === 'command' ? 'command' : who.people?.length ? 'some' : who.names.length ? (who.all ? 'all' : 'some') : 'none';

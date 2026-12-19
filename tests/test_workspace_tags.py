@@ -90,6 +90,8 @@ class WorkspaceSharing(unittest.IsolatedAsyncioTestCase):
         def url(channel):
             return "/api/workspaces?channel=" + channel
         reply = await client.post(url(self.fx.key), json={"name":"Board", "folder":"/private"})
+        self.assertEqual(reply.status_code, 409, "a path from the page is never used")
+        reply = await client.post(url(self.fx.key), json={"name":"Board"})
         self.assertEqual(reply.status_code, 200, reply.text)
         guest = reply.json()
         ws.link(self.fx.root, guest["link_id"], self.fx.root)

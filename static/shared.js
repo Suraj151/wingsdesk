@@ -138,7 +138,8 @@
     const pictureOf = (channel, id) => `${base(channel)}/avatars/${encodeURIComponent(id)}`;
 
     function face({ id, name, agent, external, picture }) {
-        const badge = external ? '<span class="away-badge" title="From another computer"></span>' : '';
+        const badge = agent && !external ? `<span class="agent-dot" data-state="${agentStateOf(name)}" data-agent="${escapeHtml(name)}"></span>`
+            : external ? '<span class="away-badge" title="From another computer"></span>' : '';
         return `<div class="avatar-wrap"><div class="avatar" style="background-color: ${agent ? getColor(name) : People.color(id)}">`
             + `${agent ? getAvatarSvg(name) : People.avatar({ name, picture })}</div>${badge}</div>`;
     }

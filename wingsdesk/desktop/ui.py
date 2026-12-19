@@ -351,17 +351,14 @@ class DesktopApi:
         bridge.terminal.emit(name)
         return True
 
-    def choose_changes_folder(self, link_id=None):
-        """Asks the owner for the folder that Changes shows. Returns its name; the page never gives or gets a path."""
+    def choose_workspace_folder(self):
+        """Asks the owner for a project folder. Returns its name and a token; the page never gives or gets a path."""
         from concurrent.futures import Future, TimeoutError
         bridge = getattr(self._ui, "stop_bridge", None)
         if (not self._trusted() or bridge is None
                 or getattr(getattr(self._ui, "room_server", None), "guest", False)):
             return None
         future = Future()
-        if link_id is not None and (not isinstance(link_id, str) or not re.fullmatch("[a-f0-9]{32}", link_id)):
-            return None
-        future.workspace_link = link_id
         bridge.changes_folder.emit(future)
         try:
             return future.result(timeout=600)

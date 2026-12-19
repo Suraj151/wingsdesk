@@ -155,6 +155,25 @@ html[data-theme] body.high-contrast {
     height: 100vh;
 }
 
+/* Under the top bar: the left panel over the full height, and beside it the open channel with its message box. */
+#app-body { display: flex; flex: 1; min-height: 0; }
+#app-main { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+
+/* Approvals, Agents and Settings: at the bottom of the left panel, or in the top bar while there is no such panel (channels.js). */
+#app-tools { display: flex; flex: none; align-items: center; gap: 10px; }
+#side-foot { flex: none; margin-top: auto; padding: 8px 6px; border-top: 1px solid var(--border); }
+#side-foot:empty { display: none; }
+#side-foot #app-tools { flex-direction: column; align-items: stretch; gap: 2px; }
+#side-foot #app-tools button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 1px solid transparent; border-radius: var(--radius-md); background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; }
+#side-foot #app-tools button:hover { background: var(--accent-hover); color: var(--text-strong); }
+#side-foot #app-tools button.ov-pending { border-color: var(--warning); color: var(--text-strong); background: color-mix(in srgb, var(--warning) 24%, transparent); font-weight: 600; }
+#side-foot #app-tools button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+#side-foot :is(#approvals-toggle, #overview-toggle)::before { content: ""; flex: none; width: 16px; height: 16px; background: currentColor; mask: var(--icon) center / contain no-repeat; }
+#approvals-toggle { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 1.8l5 1.9v4c0 3-2.1 5.3-5 6.5-2.9-1.200-5-3.500-5-6.500v-4z'/%3E%3Cpath d='M5.800 8l1.600 1.600 2.900-3.200'/%3E%3C/svg%3E"); }
+#overview-toggle { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.500' y='5' width='11' height='8' rx='2'/%3E%3Cpath d='M8 5V2.500M6 8.500v1M10 8.500v1'/%3E%3C/svg%3E"); }
+#side-foot svg { flex: none; }
+.header-right .tool-name { display: none; }
+
 /* --- Header --- */
 
 /* One of two bars: this one is for the whole app, #channel-head (shared.css) for the open channel. */
@@ -4530,7 +4549,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 }
 @media (max-width: 900px) {
     /* No room for channels, chat and a side panel together: the channels come back when the panel closes. */
-    #content-area:has(> :is(#jobs-panel, #changes-panel, #rules-panel):not(.hidden)) > #channel-sidebar { display: none; }
+    #app-body:has(> #app-main > #content-area > :is(#jobs-panel, #changes-panel, #rules-panel):not(.hidden)) > #channel-sidebar { display: none; }
 }
 @media (max-width: 620px), (max-height: 680px) {
     .input-hint { display: none; }

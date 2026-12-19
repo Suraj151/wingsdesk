@@ -219,7 +219,7 @@
         const active = (window.tagRules?.() || []).filter(r => r.status === 'active');
         if (active.length) {
             const more = el('details');
-            more.append(el('summary', '', 'Rules to stress in this session'), rules);
+            more.append(el('summary', '', 'Remind the agents of your rules'), el('p', 'session-hint', 'These are the active rules you saved under Rules. All of them apply anyway. Select one to have it repeated in every turn.'), rules);
             rules.append(...active.map(r => { const l = el('label', 'session-rule'), c = el('input'); c.type = 'checkbox'; c.value = r.id; l.append(c, el('span', '', r.text)); return l; }));
             work.append(more);
         }

@@ -85,7 +85,7 @@ def main():
         # The same folder as a workspace: added in the panel, linked as the app's dialog does, tagged in a message.
         js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); Changes.toggle(true)")
         room.wait("!!document.querySelector('#workspace-list input')", "the Workspaces panel")
-        js("document.querySelector('#workspace-list input').value = 'my shop'; document.querySelector('#workspace-list form').requestSubmit()")
+        js("(i => { i.value = 'my shop'; i.dispatchEvent(new Event('input')); i.form.requestSubmit(); })(document.querySelector('#workspace-name'))")
         room.wait("document.querySelector('.workspace')?.innerText.includes('my-shop')", "a new workspace")
         space = js("fetch('/api/workspaces?channel=general', {headers: {'X-Session-Token': SESSION_TOKEN}}).then(r => r.json()).then(r => r.workspaces[0])")
         workspaces.link(room.tmp / "data", space["link_id"], repo)

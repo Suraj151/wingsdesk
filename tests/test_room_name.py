@@ -19,10 +19,10 @@ class RoomSubtitleTests(unittest.TestCase):
     """
 
     def test_a_name_is_kept_as_typed(self):
-        self.assertEqual(settings.normalize_room_subtitle("urbly"), "urbly")
+        self.assertEqual(settings.normalize_room_subtitle("office"), "office")
 
     def test_surrounding_whitespace_is_trimmed(self):
-        self.assertEqual(settings.normalize_room_subtitle("  urbly  "), "urbly")
+        self.assertEqual(settings.normalize_room_subtitle("  office  "), "office")
 
     def test_an_empty_value_clears_the_name(self):
         self.assertEqual(settings.normalize_room_subtitle("   "), "")
@@ -35,7 +35,7 @@ class RoomSubtitleTests(unittest.TestCase):
     def test_a_non_string_is_refused_rather_than_coerced(self):
         self.assertIsNone(settings.normalize_room_subtitle(42))
         self.assertIsNone(settings.normalize_room_subtitle(None))
-        self.assertIsNone(settings.normalize_room_subtitle(["urbly"]))
+        self.assertIsNone(settings.normalize_room_subtitle(["office"]))
 
     def test_newlines_cannot_break_the_header_onto_two_lines(self):
         self.assertEqual(settings.normalize_room_subtitle("ur\nbly"), "ur bly")
@@ -48,27 +48,27 @@ class RoomSubtitleTests(unittest.TestCase):
         saved = state.room_settings.get("subtitle")
         self.addCleanup(lambda: state.room_settings.__setitem__("subtitle", saved))
 
-        settings.apply_room_subtitle({"subtitle": "  urbly\nlab  "})
+        settings.apply_room_subtitle({"subtitle": "  office\nlab  "})
 
-        self.assertEqual(state.room_settings["subtitle"], "urbly lab")
+        self.assertEqual(state.room_settings["subtitle"], "office lab")
 
     def test_a_payload_without_a_subtitle_leaves_the_current_one_alone(self):
         saved = state.room_settings.get("subtitle")
         self.addCleanup(lambda: state.room_settings.__setitem__("subtitle", saved))
-        state.room_settings["subtitle"] = "urbly"
+        state.room_settings["subtitle"] = "office"
 
         settings.apply_room_subtitle({"font": "mono"})
 
-        self.assertEqual(state.room_settings["subtitle"], "urbly")
+        self.assertEqual(state.room_settings["subtitle"], "office")
 
     def test_an_unusable_subtitle_does_not_overwrite_the_current_one(self):
         saved = state.room_settings.get("subtitle")
         self.addCleanup(lambda: state.room_settings.__setitem__("subtitle", saved))
-        state.room_settings["subtitle"] = "urbly"
+        state.room_settings["subtitle"] = "office"
 
         settings.apply_room_subtitle({"subtitle": {"evil": 1}})
 
-        self.assertEqual(state.room_settings["subtitle"], "urbly")
+        self.assertEqual(state.room_settings["subtitle"], "office")
 
     def test_a_subtitle_read_from_disk_is_normalised_like_a_typed_one(self):
         """settings.json is hand-editable, so the load path must check too."""

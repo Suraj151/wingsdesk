@@ -1,6 +1,6 @@
-// Changes panel: each agent's working folder changes vs HEAD (staged + unstaged), with an inline diff.
-// Server contract (Codex): GET /api/changes?agent=NAME -> {agent, folder, branch, head, shared, files[], truncated}
-//                          GET /api/changes?agent=NAME&path=REL -> {agent, path, diff, binary, truncated}
+// Changes of the workspace chosen in the panel vs HEAD (staged + unstaged), with an inline diff.
+// Server contract: GET /api/changes?workspace=ID&channel=NAME -> {folder, branch, head, shared, files[], truncated}
+//                  the same with &path=REL -> {path, diff, binary, truncated}
 // Performance (owner #1719): no idle polling (refresh on open, on the button, and on window focus at most every
 // 5 s); stale requests are aborted; the file list stays mounted while diffs change; rows are rendered in chunks
 // (FILE_CHUNK / LINE_CHUNK) with "Show more"; a closed panel does no work. Text is only set as textContent.
@@ -9,14 +9,14 @@
     const FILE_CHUNK = 200, LINE_CHUNK = 800, FOCUS_REFRESH_MS = 5000;
     const ERRORS = {
         403: 'Only the room owner can view changes.',
-        404: 'That agent, folder or file is not available.',
-        409: 'This folder does not use Git, so there are no changes to show.',
+        404: 'This folder or file is not available.',
+        409: 'This folder doesn’t use Git, or it was moved. Choose the folder again.',
         503: 'Git is not installed on the room’s computer.',
     };
     const STATUS = { added: 'A', modified: 'M', deleted: 'D', untracked: 'U', conflicted: '!' };
-    const state = { agent: null, space: null, list: null, file: null, listCtl: null, diffCtl: null, loadedAt: 0, open: false };
-    /** Whose changes to ask for: an agent's folder, or a workspace of the channel. */
-    const from = () => state.space ? { workspace: state.space.id, channel: state.space.channel } : { agent: state.agent };
+    const state = { key: null, space: null, list: null, file: null, listCtl: null, diffCtl: null, loadedAt: 0, open: false };
+    /** Whose changes to ask for. */
+    const from = () => ({ workspace: state.space.id, channel: state.space.channel });
     const $ = id => document.getElementById(id);
 
     function el(tag, cls, text) {
@@ -35,40 +35,23 @@
         return body || {};
     }
 
-    function agents() {
-        return [...new Set([...document.querySelectorAll('#agent-status [id^="status-"]')].map(e => e.id.slice(7)).filter(Boolean))];
-    }
-
     function count(n, sign) { return n == null ? '–' : sign + n; }
 
     // Picker, list and diff are separate containers, so changing the diff never rebuilds the list.
     function skeleton() {
         const body = $('changes-body');
-        if (body && !body.firstChild) body.append(el('div', 'changes-agents'), el('div', 'changes-listbox'), el('div', 'changes-diffbox'));
+        if (body && !body.firstChild) body.append(el('div', 'changes-title'), el('div', 'changes-listbox'), el('div', 'changes-diffbox'));
         return body;
     }
 
-    function renderPicker() {
-        const row = skeleton().querySelector('.changes-agents');
-        const names = agents();
-        row.replaceChildren();
-        if (!names.length) row.append(el('span', 'changes-muted', 'No agents online.'));
-        for (const name of names) {
-            const b = el('button', 'changes-agent' + (name === state.agent ? ' active' : ''), '@' + name);
-            b.type = 'button';
-            b.setAttribute('aria-pressed', String(name === state.agent));
-            b.onclick = () => {
-                if (name === state.agent) return;
-                state.agent = name;
-                state.space = null;
-                state.file = null;
-                state.diffCtl?.abort();
-                renderPicker();
-                renderDiff();
-                load();
-            };
-            row.append(b);
-        }
+    /** Which workspace these changes belong to, and a way to put them away. */
+    function renderTitle() {
+        const body = $('changes-body');
+        if (!state.space) { body?.replaceChildren(); return; }
+        const x = el('button', 'review-plain', 'All workspaces');
+        x.type = 'button';
+        x.onclick = () => window.Workspaces ? Workspaces.hide() : workspace(null);
+        skeleton().querySelector('.changes-title').replaceChildren(el('h3', null, `Changes in ${state.space.name}`), x);
     }
 
     function gitPanel(agent, untracked) {
@@ -83,7 +66,7 @@
             body.textContent = 'Reading Git status…';
             try {
                 const result = await api({ ...from(), status: 'true' }, state.listCtl?.signal);
-                if (!details.isConnected || agent !== state.agent) return;
+                if (!details.isConnected || agent !== state.key) return;
                 const tracking = result.upstream ?
                     result.upstream + (result.ahead == null ? '' : ' · ' + result.ahead + ' ahead · ' + result.behind + ' behind') :
                     'No upstream branch';
@@ -117,23 +100,27 @@
     }
 
     function renderList() {
+        if (!state.space) return;
         const box = skeleton().querySelector('.changes-listbox');
         box.replaceChildren();
-        if (!state.agent) { box.append(el('p', 'changes-muted', 'Choose an agent to see its working folder changes.')); return; }
         const L = state.list;
         if (!L) { box.append(el('p', 'changes-muted', 'Loading…')); return; }
         if (L.error) {
             box.append(el('p', 'changes-error', L.error));
-            box.append(el('p', 'changes-muted', 'To see a project’s changes, add it as a workspace above.'));
             return;
         }
         const head = el('div', 'changes-head');
         head.append(el('strong', null, L.folder || ''),
-            el('span', 'changes-muted', ' · ' + (L.branch || 'detached') + ' · vs ' + (L.head || 'HEAD')));
-        box.append(head, el('p', 'changes-muted changes-scope', 'Working folder changes vs HEAD (staged + unstaged).'));
+            el('span', 'changes-muted', ' · ' + (L.branch ? 'branch ' + L.branch : 'no branch')));
+        if (L.head) head.title = 'Compared with commit ' + L.head;
+        if (!L.head && !(L.files || []).length) {  // a new, empty project
+            box.append(head, el('p', 'changes-muted changes-scope', 'Change tracking is on. Add or edit a file to see changes here.'));
+            return;
+        }
+        box.append(head, el('p', 'changes-muted changes-scope', L.head ? 'Everything that changed since the last commit.' : 'Change tracking is on. Nothing is committed yet, so every file is new.'));
         if (L.shared) box.append(el('p', 'changes-note', 'Shared folder: changes may include other agents\' or your own edits.'));
         const files = L.files || [];
-        box.append(gitPanel(state.agent, files.filter(f => f.status === 'untracked').length));
+        box.append(gitPanel(state.key, files.filter(f => f.status === 'untracked').length));
         if (!files.length) { box.append(el('p', 'changes-muted', 'No changes.')); return; }
         const list = el('ul', 'changes-files');
         list.setAttribute('role', 'listbox');
@@ -216,6 +203,7 @@
     }
 
     function renderDiff() {
+        if (!state.space) return;
         const box = skeleton().querySelector('.changes-diffbox');
         box.replaceChildren();
         markActive();
@@ -228,7 +216,7 @@
         const openBtn = el('button', 'changes-open', 'Open in editor');
         openBtn.type = 'button';
         openBtn.hidden = !bridge || !!state.space;
-        openBtn.onclick = () => bridge && bridge(state.agent, f.path, f.firstLine || 1);
+        openBtn.onclick = () => bridge && bridge(state.key, f.path, f.firstLine || 1);
         const close = el('button', 'changes-close', '×');
         close.type = 'button';
         close.setAttribute('aria-label', 'Close diff');
@@ -257,8 +245,8 @@
 
     async function load() {
         state.listCtl?.abort();
-        if (!state.agent) { renderList(); return; }
-        const agent = state.agent, ctl = state.listCtl = new AbortController();
+        if (!state.space) return;
+        const agent = state.key, ctl = state.listCtl = new AbortController();
         if (!state.list || state.list.agent !== agent) { state.list = null; renderList(); }
         try {
             const L = await api(from(), ctl.signal);
@@ -309,9 +297,8 @@
         if (show === state.open) { if (show) load(); return; }
         state.open = show;
         if (show) {
-            if (!state.agent) state.agent = agents()[0] || null;
             window.Workspaces?.show();
-            renderPicker();
+            renderTitle();
             load();
             window.addEventListener('focus', onFocus);
             document.addEventListener('visibilitychange', onFocus);
@@ -323,20 +310,24 @@
         }
     }
 
-    function show(agent) {
-        if (agent && agent !== state.agent) { state.agent = agent; state.space = null; state.file = null; state.list = null; state.diffCtl?.abort(); }
-        if (state.open) { window.Workspaces?.show(); renderPicker(); renderDiff(); load(); } else { toggle(true); renderDiff(); }
+    /** Opens the panel, or reads everything in it again. */
+    function show() {
+        if (!state.open) return toggle(true);
+        window.Workspaces?.show();
+        load();
     }
 
-    /** Shows a workspace's changes, or the agents' folders again for null. Its key can't be an agent's name. */
+    /** Shows a workspace's changes; null puts them away. */
     function workspace(space) {
         state.space = space;
-        state.agent = space ? 'workspace:' + space.id : agents()[0] || null;
+        state.key = space && 'workspace:' + space.id;
         state.file = null;
         state.list = null;
+        state.listCtl?.abort();
         state.diffCtl?.abort();
-        renderPicker();
+        renderTitle();
         renderDiff();
+        renderList();
         load();
     }
 

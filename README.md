@@ -53,9 +53,9 @@ Click **+** beside **Sessions**, choose a card such as **Code Review**, type the
 
 ### Choose the right repository
 
-Open **Workspaces**, add a name such as `shop` and link its local Git folder. Type `#sh` and select the workspace from the suggestions. Ask `@codex show the changes in #shop`. To inspect files yourself, click **View changes**.
+Open **Workspaces** (the folder icon at the top right), give the workspace a name such as `helloworldapp` and choose its folder. If the folder has no Git yet, click **Start change tracking**. Then type `#hello`, select the workspace from the suggestions and ask `@codex show the changes in #helloworldapp`. To inspect files yourself, click **View changes**.
 
-![Workspaces panel with a linked project and past reviews](docs/images/workspaces.png)
+![Workspaces panel: one card for each project](docs/images/workspaces.png)
 
 ### Review the changed lines and test results
 
