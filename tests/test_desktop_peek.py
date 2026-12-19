@@ -67,6 +67,32 @@ class PeekTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             peek.target(self.root, 'codex')
 
+    def open(self, *outputs):
+        """Whether a window opened, and with which command."""
+        self.replace('in_window', side_effect=lambda cmd: (['terminal', *cmd], 0))
+        popen = patch.object(peek.subprocess, 'Popen')
+        with popen as window, patch.object(peek.subprocess, 'run',
+                                           side_effect=[SimpleNamespace(stdout=v) for v in outputs]):
+            try:
+                peek.open_terminal(self.root, self.selected)
+            except ValueError:
+                window.assert_not_called()
+                return None
+            return window.call_args.args[0]
+
+    def test_open_terminal(self):
+        cmd = self.open(self.info, b'/run/tmux/default\n', self.info)
+        self.assertEqual(cmd[-6:], ['/test/tmux', '-S', '/run/tmux/default', 'attach-session', '-t', '$2'])
+        scrolled = self.info[:-1] + b'1'
+        self.assertTrue(self.open(scrolled, b'/run/tmux/default\n', scrolled))
+
+    def test_open_terminal_only_of_the_selected_session(self):
+        self.assertIsNone(self.open(self.info, b'/run/tmux/default\n', self.info.replace(b'123', b'124')))
+        self.assertIsNone(self.open(self.info, b'\n', self.info))
+        # The same name after a stop and a new start.
+        self.rows['codex']['token'] = 'd' * 32
+        self.assertIsNone(self.open())
+
     def test_rate_limit(self):
         capture = self.replace('capture', return_value='safe')
         with patch.object(peek, '_next', 0):
@@ -103,6 +129,13 @@ class PeekTests(unittest.TestCase):
             self.assertLessEqual(dialog.width(), dialog.screen().availableGeometry().width())
             self.assertEqual(len(ids), 2)
             self.assertNotIn(threading.get_ident(), ids)
+            live = next(b for b in dialog.findChildren(W.QPushButton) if b.text() == 'Open terminal')
+            while not live.isEnabled() and time.monotonic() < end:
+                app.processEvents()
+                time.sleep(.01)
+            opened = self.replace('open_terminal')
+            live.click()
+            opened.assert_called_once_with(self.root, self.selected)
         finally:
             dialog.reject()
         self.assertIsNone(ui._peek_dialog)

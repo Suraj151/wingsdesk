@@ -614,6 +614,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state.registry.get_active_names())
         choices = (await self.owner.get("http://localhost/api/sharing")).json()["channels"][0]["agents"]
         self.assertEqual({a["name"] for a in choices if a["added"]}, {"claude", "codex"})
+        self.assertFalse(any(a["running"] for a in choices))
         (await self.owner.post("one/agents/drop", json={"agent":"codex"})).raise_for_status()
         state.registry.resolve_token(claude["token"])
         state.registry.resolve_token(codex["token"])

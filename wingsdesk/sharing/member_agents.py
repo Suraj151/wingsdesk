@@ -79,7 +79,7 @@ class MemberAgents:
         added = {live.get(r["registration"], r)["name"]: r["label"] for r in rows}
         labels = {a["name"]: a["label"] for a in live.values()}
         result = dict(
-            agents=[dict(name=n, label=l, added=n in added) for n, l in sorted((added | labels).items())],
+            agents=[dict(name=n, label=l, added=n in added, running=n in labels) for n, l in sorted((added | labels).items())],
             requests=[],
             access=[],
         )

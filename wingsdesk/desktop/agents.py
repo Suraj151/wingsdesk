@@ -189,6 +189,11 @@ def terminal(provider, project=None, additional=(), session=None):
         preserved = [key + "=" + os.environ[key] for key in ("AGENTCHATTR_WORKSPACE", "TMUX_TMPDIR")
                      if os.environ.get(key)]
         cmd = ["env", "-u", "TMUX", "-u", "TMUX_PANE", *preserved, *cmd]
+    return in_window(cmd)
+
+
+def in_window(cmd):
+    """(command, flags) that runs `cmd` in a terminal window of its own."""
     if sys.platform == "darwin":
         applescript = ('on run argv\n'
                        'tell application "Terminal"\n'
@@ -556,7 +561,8 @@ def add_agents(menu, ui):
         except (ValueError, OSError, KeyError) as exc:
             MessageBox.warning(parent, "Agent unavailable", str(exc))
 
+    submenu = menu.addMenu("Start agent")
     for name in PROVIDERS:
-        action = menu.addAction(f"Start {name.capitalize()}…")
+        action = submenu.addAction(f"{name.capitalize()}…")
         action.triggered.connect(lambda checked=False, provider=name: launch(provider))
     add_stop_menu(menu, ui)

@@ -52,7 +52,7 @@ class ChannelAgents:
     def choices(self, room):
         added = self.names(room)
         labels = {n: a["label"] for n, a in self.host.policy.instances().items() if a["state"] == "active"}
-        return [dict(name=name, label=labels.get(name, name), added=name in added)
+        return [dict(name=name, label=labels.get(name, name), added=name in added, running=name in labels)
                 for name in sorted(added | labels.keys())]
 
     def initial(self, room, names):

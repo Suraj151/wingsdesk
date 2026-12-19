@@ -158,7 +158,7 @@ class InjectTransportTests(unittest.TestCase):
         self.assertIs(ok, False)
         result = subprocess.run(["tmux", "list-buffers", "-F", "#{buffer_name}"],
                                 capture_output=True, text=True)
-        leftovers = [b for b in result.stdout.split() if b.startswith("agentchattr-inject-")]
+        leftovers = [b for b in result.stdout.split() if b.startswith(f"agentchattr-inject-{os.getpid()}-")]  # not those of agents running now
         self.assertEqual(leftovers, [], "a failed injection must not leak its paste buffer")
 
 

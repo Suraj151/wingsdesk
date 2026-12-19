@@ -10,7 +10,7 @@ import threading
 import time
 
 from wingsdesk.server.config import desktop_tools
-from wingsdesk.desktop.agents import control_path, live_instances
+from wingsdesk.desktop.agents import control_path, in_window, live_instances
 
 _ID = "#{pid} #{session_id} #{pane_id} #{pane_pid} #{pane_current_command} #{pane_dead} #{pane_in_mode}"
 _SECRET = re.compile(
@@ -66,12 +66,14 @@ def target(directory, name, rows=None):
     return Target(name, row["base"], row["token"], nonce, owner)
 
 
-def capture(directory, selected):
+def connect(directory, selected, scrolled=False):
+    """Finds the verified pane. Returns tmux, the pane, `run` for tmux commands and `matches`: is it still that pane?
+    `scrolled`: also while somebody reads back in the terminal."""
     tmux = desktop_tools().get("tmux") or shutil.which("tmux")
     if not tmux or selected != target(directory, selected.name):
         raise ValueError
     pane = selected.identity.split()[2].decode("ascii")
-    expected = selected.identity + b" " + selected.provider.encode() + b" 0 0"
+    expected = selected.identity + b" " + selected.provider.encode() + b" 0 "
     env = os.environ.copy()
 
     def run(*args):
@@ -79,7 +81,8 @@ def capture(directory, selected):
                               env=env, timeout=1, check=True).stdout
 
     def matches():
-        return run("display-message", "-p", "-t", pane, _ID).strip() == expected
+        found = run("display-message", "-p", "-t", pane, _ID).strip()
+        return found == expected + b"0" or scrolled and found == expected + b"1"
 
     try:
         found = matches()
@@ -91,10 +94,28 @@ def capture(directory, selected):
         env["TMUX_TMPDIR"] = str(Path(directory).resolve() / ("tmux-" + selected.provider))
         if not matches():
             raise ValueError
+    return tmux, pane, run, matches
+
+
+def capture(directory, selected):
+    _, pane, run, matches = connect(directory, selected)
     raw = run("capture-pane", "-p", "-J", "-t", pane)
     if not matches() or selected != target(directory, selected.name):
         raise ValueError
     return masked(raw)
+
+
+def open_terminal(directory, selected):
+    """Shows the agent's real terminal in a window, next to one that may be open already. Closing it leaves the agent running."""
+    tmux, pane, run, matches = connect(directory, selected, scrolled=True)
+    # The terminal program may not pass our environment on, so name the socket.
+    socket = run("display-message", "-p", "-t", pane, "#{socket_path}").decode().strip()
+    if not Path(socket).is_absolute() or not matches() or selected != target(directory, selected.name):
+        raise ValueError
+    session = selected.identity.split()[1].decode("ascii")
+    cmd, flags = in_window(["env", "-u", "TMUX", "-u", "TMUX_PANE", str(tmux), "-S", socket, "attach-session", "-t", session])
+    subprocess.Popen(cmd, creationflags=flags, start_new_session=os.name != "nt", stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def snapshot(directory, selected):
@@ -127,7 +148,8 @@ def show_peek(ui, parent):
     area = dialog.screen().availableGeometry()
     dialog.resize(min(760, int(area.width() * .9)), min(460, int(area.height() * .85)))
     layout = W.QVBoxLayout(dialog)
-    notice = W.QLabel("Local snapshot only. Common secrets are masked. Other private text may be visible.")
+    notice = W.QLabel("This is a picture of the terminal. To type or answer a question, choose Open terminal. "
+                      "Common secrets are hidden here, other private text may be visible.")
     notice.setWordWrap(True)
     layout.addWidget(notice)
     picker = W.QComboBox()
@@ -143,8 +165,8 @@ def show_peek(ui, parent):
     layout.addWidget(screen)
     bar = W.QHBoxLayout()
     layout.addLayout(bar)
-    refresh, compact, stop, close = [W.QPushButton(t) for t in ("Refresh", "Compact…", "Stop…", "Close")]
-    for button in (refresh, compact, stop, close):
+    live, refresh, compact, stop, close = [W.QPushButton(t) for t in ("Open terminal", "Refresh", "Compact…", "Stop…", "Close")]
+    for button in (live, refresh, compact, stop, close):
         button.setAutoDefault(False)
         bar.addWidget(button)
     close.setDefault(True)
@@ -168,6 +190,7 @@ def show_peek(ui, parent):
         selected = picker.currentData()
         picker.setEnabled(True)
         refresh.setEnabled(bool(selected))
+        live.setEnabled(bool(selected))
         compact.setEnabled(bool(selected and bridge and can_compact))
         stop.setEnabled(bool(selected and bridge))
 
@@ -192,7 +215,7 @@ def show_peek(ui, parent):
         nonlocal result
         if result is not None:
             return
-        for widget in (picker, refresh, stop, compact):
+        for widget in (picker, live, refresh, stop, compact):
             widget.setEnabled(False)
         screen.setPlainText("Working…")
         result = Future()
@@ -235,6 +258,15 @@ def show_peek(ui, parent):
             start(lambda: "Compact request: " + submit(ui, selected.name, selected.token, ticket,
                                                        selected.nonce.decode("ascii")))
 
+    def show_live():
+        selected = picker.currentData()
+        try:
+            open_terminal(directory, selected)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            screen.setPlainText("The terminal could not be opened. Reopen Terminal preview and try again.")
+            return
+        dialog.accept()
+
     def clear():
         timer.stop()
         screen.clear()
@@ -242,6 +274,7 @@ def show_peek(ui, parent):
 
     timer.timeout.connect(finish)
     refresh.clicked.connect(update)
+    live.clicked.connect(show_live)
     picker.currentIndexChanged.connect(update)
     compact.clicked.connect(lambda: action(True))
     stop.clicked.connect(lambda: action(False))

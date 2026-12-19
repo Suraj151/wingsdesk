@@ -948,7 +948,16 @@
         const access = () => shared(name)?.access || [];
         function myAgent(a) {
             const users = access().filter(x => x.agent_name === a.name), who = agentName(a.name, name);
+            const gone = a.running === false, dropped = 'These people can’t use it any more, and nobody';
+            if (gone && !users.length) {  // such as a second session of an earlier day: nothing to manage, only to remove
+                const row = line({ name: a.name, label: who, agent: true });
+                row.classList.add('member-gone');
+                row.append(...remove('agent:' + a.name, 'Remove', `Remove ${who} from this channel`, `Remove ${who} from #${name}?`, 'Remove',
+                    post('/agents/drop', { agent: a.name }, '.add-agent')));
+                return [row];
+            }
             const row = line({ name: a.name, label: who, agent: true }, !users.length ? 'Only you can use it' : users.length === 1 ? '1 person can use it' : `${users.length} people can use it`);
+            row.classList.toggle('member-gone', gone);
             const open = opened === a.name;
             const manage = button(open ? 'Close' : 'Manage', () => { opened = open ? null : a.name; confirming = null; draw(); list.querySelector(`[data-manage="${CSS.escape(a.name)}"]`)?.focus(); });
             manage.dataset.manage = a.name;
@@ -968,7 +977,7 @@
             }
             const last = el('div', 'member-row');
             last.append(...remove('agent:' + a.name, 'Remove from channel', `Remove ${who} from this channel`,
-                `Remove ${who} from #${name}? ${users.length ? 'These people can’t use it any more, and nobody' : 'Nobody'} can ask it anything here.`, 'Remove', post('/agents/drop', { agent: a.name }, '.add-agent')));
+                `Remove ${who} from #${name}? ${users.length ? dropped : 'Nobody'} can ask it anything here.`, 'Remove', post('/agents/drop', { agent: a.name }, '.add-agent')));
             box.append(last);
             return [row, box];
         }
@@ -1005,7 +1014,9 @@
             find.hidden = all.people.length + all.agents.length <= 8;
             const groups = [];
             if (mine) {
-                groups.push(['Your agents', [...mine.filter(a => a.added), ...mine.filter(a => !a.added)], a => a.added ? myAgent(a) : addAgent(a)]);
+                groups.push(['Your agents', mine.filter(a => a.running !== false).sort((a, b) => b.added - a.added), a => a.added ? myAgent(a) : addAgent(a)]);
+                const gone = mine.filter(a => a.running === false).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+                if (gone.length) groups.push(['Not running', gone, myAgent]);
                 if (users.size) groups.push([`Can use your agents (${users.size})`, people.filter(m => users.has(m.id)), person]);
                 if (others.length) groups.push(['Other people’s agents', others, agent]);
                 groups.push([users.size ? 'Everyone else' : 'People', people.filter(m => !users.has(m.id)), person]);

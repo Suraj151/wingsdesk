@@ -29,7 +29,7 @@ Open **WingsDesk** from Applications. If the dock still shows the old icon, unpi
 
 ## Daily use
 
-Open **WingsDesk**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Choose **Workspace → Start Codex** or **Workspace → Start Claude**. Check the project folder, model and permission preset. Confirm to launch the CLI in a new terminal. Keep that terminal open. Existing terminal launchers also work. Clicking the app icon again requests that the first window come forward.
+Open **WingsDesk**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Open **Workspace → Start agent** and choose **Codex**, **Claude** or **Gemini**. Check the project folder, model and permission preset. Confirm to launch the CLI in a new terminal. Keep that terminal open. Existing terminal launchers also work. Clicking the app icon again requests that the first window come forward.
 
 On Linux machines already configured with the trusted `~/.local/bin/agentchattr start` service helper, install with `--user-services` to start that machine's server, Claude and Codex on launch. Only use this option for the default room on the original installation. Normal installs do not invoke a service helper.
 

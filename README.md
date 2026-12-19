@@ -62,7 +62,7 @@ Press `Ctrl+Shift+F` to search your messages and jobs.
 | Jump to any tool | `Ctrl+K` |
 | Open a file an agent mentions in VS Code | click the file name in the chat |
 | Run your project's tests on this computer (Linux, macOS) | **Workspace → Tests and runs** |
-| View a snapshot of a terminal managed by WingsDesk | **Workspace → Terminal preview** |
+| See an agent's terminal, or open it to type and answer questions | **Workspace → Terminal preview** |
 | Keep projects apart | **Workspace → Workspaces** |
 | Check or switch your Claude and Codex accounts | **Workspace → Accounts** |
 | Silence alerts | **Workspace → Do Not Disturb** |
@@ -86,7 +86,7 @@ cd wingsdesk
 
 Setup offers to install Claude Code and Codex if you don't have them. It's tested on Ubuntu 22.04 and 24.04; macOS and Windows still need testing.
 
-**3. Start an agent.** Open **WingsDesk**, then choose **Workspace → Start Claude** or **Start Codex**. Sign in if asked.
+**3. Start an agent.** In **WingsDesk**, open **Workspace → Start agent** and choose **Claude**, **Codex** or **Gemini**. Sign in if asked.
 
 **4. Say hello.** Type `@claude hello` and press Enter.
 

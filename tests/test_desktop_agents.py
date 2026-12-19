@@ -6,6 +6,29 @@ from wingsdesk.desktop import agents as da
 
 
 class NativeLaunchTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+    def test_start_submenu_dispatches_each_provider(self):
+        from types import SimpleNamespace
+        from qtpy import QtWidgets
+        from wingsdesk.desktop.theme import MessageBox
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        menu = QtWidgets.QMenu()
+        ui = SimpleNamespace(window=SimpleNamespace(native=None), snapshot=SimpleNamespace(ok=True),
+                             data_dir=da.ROOT / "test-room", server_url="http://127.0.0.1:8300")
+        da.add_agents(menu, ui)
+        start, stop = menu.actions()
+        self.assertEqual((start.text(), stop.text()), ("Start agent", "Stop agent"))
+        entries = start.menu().actions()
+        self.assertEqual([a.text() for a in entries], [p.capitalize() + "…" for p in da.PROVIDERS])
+        with patch.object(da, "plan", side_effect=ValueError("test")) as plan, \
+                patch.object(MessageBox, "warning"), patch.object(da.subprocess, "Popen") as launch:
+            for action, provider in zip(entries, da.PROVIDERS):
+                action.trigger()
+                plan.assert_called_once_with(provider, ui.data_dir, ui.server_url)
+                plan.reset_mock()
+            launch.assert_not_called()
+
     def test_reject_unknown_provider(self):
         for value in ("", "codex --help", "arbitrary"):
             with self.assertRaises(ValueError):

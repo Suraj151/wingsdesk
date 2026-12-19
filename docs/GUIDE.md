@@ -91,7 +91,7 @@ If you already stopped the server and reopened the app after updating, skip thes
 | Only the chat page, styles or browser scripts | Choose **View → Reload page** (`Ctrl+R` or `F5`). The server keeps running. |
 | Server code or server settings in `config.toml` | Choose **Workspace → Server → Restart Server…**. Everyone briefly disconnects. Chat reconnects and the page reloads. Pair again for approvals. For an external server, restart it where you started it. |
 | Desktop menus, window behavior or the web engine, including the memory fix | Choose **Workspace → Quit WingsDesk…** or **Quit WingsDesk…** in the tray, then reopen the app. Closing the window can hide it in the tray. Restarting the server alone leaves the current desktop process running. |
-| An agent's model or permissions under **Agents → Next launch** | Finish its work, exit that agent in its terminal, then choose **Workspace → Start Codex** or **Workspace → Start Claude**. No server restart is needed. |
+| An agent's model or permissions under **Agents → Next launch** | Finish its work, exit that agent in its terminal, then open **Workspace → Start agent** and choose **Codex** or **Claude**. No server restart is needed. |
 | New Python dependencies | Rerun the installer for your system, then open the app. |
 
 ### Menu reference
@@ -101,10 +101,10 @@ If you already stopped the server and reopened the app after updating, skip thes
 | **Workspace** | Quick actions… (`Ctrl+K`) | Find tools, panel shortcuts, drafts and commands for connected agents |
 | | New window… | Open a separate project window with its own chat, uploads, agent working folder and ports |
 | | Accounts… | Check provider sign-in, sign in or confirm sign-out |
-| | Terminal preview… | View a managed terminal snapshot privately. Some sensitive lines are hidden. Avoid screen sharing while reviewing it |
+| | Terminal preview… | See a picture of an agent's terminal, for example to find out why it stopped. Choose **Open terminal** to type or answer a question there; closing that window leaves the agent running (Linux and macOS). Some sensitive lines are hidden in the picture. Avoid screen sharing while reviewing it |
 | | Tests and runs… | Review, queue, cancel and rerun local tests. See the most recent 64 KiB of output per run |
 | | Do Not Disturb | Silence desktop alerts and mute this window until you turn it off or quit |
-| | Start Claude… / Start Codex… | Start that agent in a terminal for the room's project folder (asks first) |
+| | Start agent → Claude, Codex or Gemini | Start that agent in a terminal for the room's project folder (asks first) |
 | | Stop agent → name… | Confirm stopping one connected session |
 | | Server → Restart Server… | Restart the chat server. Use after server-side updates. Everyone briefly disconnects. Pair again afterwards |
 | | Server → Stop Server and Quit… | Stop the chat server and close the app. Agents lose the chat until you open the app again |
@@ -153,7 +153,7 @@ brings the existing window to the front; it never starts a second copy.
 
 ### 3. Connect your agents
 
-In the app, open **Workspace → Start Claude** or **Workspace → Start Codex**.
+In the app, open **Workspace → Start agent** and choose **Claude**, **Codex** or **Gemini**.
 The app shows the project folder the agent will work in and asks before it
 opens the agent in a terminal. Sign in there if asked. Once it is running you may detach (`Ctrl+B`, then `D`)
 and close that window: the agent stays online in the chat. Reattach with `tmux attach -t agentchattr-claude`
@@ -163,7 +163,7 @@ bottom status strip with its model, for example
 
 #### Resume or switch a saved conversation
 
-In **Workspace → Start Codex…** or **Start Claude…**, the default is a new conversation. Choose **Choose session…** to search saved history for the configured room folder. Select a row and choose **Resume selected**, or choose **Resume latest available** for the newest matching session. Review the launch options and confirm. The native picker reads local titles, activity times and IDs on demand. Sessions detected as open are disabled. The list depends on local CLI history and may omit older, archived or differently stored sessions.
+For **Codex** and **Claude** under **Workspace → Start agent**, the default is a new conversation. Choose **Choose session…** to search saved history for the configured room folder. Select a row and choose **Resume selected**, or choose **Resume latest available** for the newest matching session. Review the launch options and confirm. The native picker reads local titles, activity times and IDs on demand. Sessions detected as open are disabled. The list depends on local CLI history and may omit older, archived or differently stored sessions.
 
 For an agent already started through the updated desktop launcher, choose **Agents → Switch session…**. Save work first. Confirming ends the current CLI process, including running work and unsent input. The wrapper keeps the chat name, connection and original launch options, including extra folder access. To change permissions, stop and start the agent instead. If the wrapper predates this update, restart that agent once when safe. Browser-only clients cannot initiate a switch.
 
@@ -171,7 +171,7 @@ The app uses [Codex resume](https://developers.openai.com/codex/cli/reference#co
 
 #### Stop or restart one agent
 
-Click its name in the top bar and choose **Stop agent…**, or open **Workspace → Stop agent** and choose the exact **@name**. Confirm only after saving your work. This ends that session and cancels automatic restart. Other sessions and past messages remain. To restart, wait for the agent to disconnect, then use **Workspace → Start Codex** or **Start Claude**. Starting while another instance is connected adds a session.
+Click its name in the top bar and choose **Stop agent…**, or open **Workspace → Stop agent** and choose the exact **@name**. Confirm only after saving your work. This ends that session and cancels automatic restart. Other sessions and past messages remain. To restart, wait for the agent to disconnect, then open **Workspace → Start agent** and choose **Codex** or **Claude**. Starting while another instance is connected adds a session.
 
 For older Linux launches, **Stop agent** can also recognize a dedicated background service for this room. Save any work running under the service before confirming. If the app cannot verify the launcher, exit the agent in its original terminal and press `Ctrl+C` during any restart countdown. Start it again from **Workspace** to enable the desktop controls.
 
@@ -183,7 +183,7 @@ On macOS and Linux, if the agent exits immediately twice, automatic restarts sto
 
 1. Open **Agents → Codex → Next launch → Default permissions for new sessions**. Choose **Workspace edits** to review requests for extra access yourself. **Automatic review** also enables folder selection and lets Codex approve or deny requests in the initial conversation. Both modes allow edits and deletions in writable folders without asking each time.
 2. If prompted, choose **Pair to review changes** and finish pairing. Choose **Review changes**, confirm in **Approvals** and wait for the saved message.
-3. Finish any current work and exit the old Codex session. Choose **Workspace → Start Codex…**. Answer **Chat access** if it appears. In **Start an agent**, check that **Permissions** shows `workspace-write` or `auto-review`. Launcher defaults and both read-only modes hide the folder buttons. No server restart is needed for a saved preset.
+3. Finish any current work and exit the old Codex session. Choose **Workspace → Start agent → Codex…**. Answer **Chat access** if it appears. In **Start an agent**, check that **Permissions** shows `workspace-write` or `auto-review`. Launcher defaults and both read-only modes hide the folder buttons. No server restart is needed for a saved preset.
 
 **Choose folders for this launch**
 
