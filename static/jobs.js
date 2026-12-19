@@ -97,6 +97,8 @@ function showBoard(channel, shared) {
         document.getElementById('jobs-conversation-view').classList.add('hidden');
         document.getElementById('jobs-list-view').classList.remove('hidden');
     }
+    const opened = board.openId && !shared && !allJobs && board.jobs.find(j => j.id === board.openId);
+    if (opened && (opened.channel || 'general') !== channel) showJobsListView();  // its draft stays with it
     updateJobsBadge();
     renderJobsList();
 }
@@ -108,7 +110,6 @@ function keepJobDraft() {
     input.value = '';
     input.style.height = 'auto';
 }
-let pendingDeleteJobId = null;
 let archiveDeleteBatchIds = null; // Set<number> while client-side archive delete animation is active
 let jobReorderMute = null; // { ids:Set<number>, channel, status, until:number, suppressed:boolean }
 let jobReorderMuteTimer = null;
@@ -828,6 +829,7 @@ function renderJobsList() {
             if (!board.channel && group.key !== 'archived' && !a.ready) {
                 const begun = a.asked?.length, to = a.asked?.[0] || null;
                 controls.appendChild(jobButton(begun ? 'Ask for the status' : 'Ask to start', () => {
+                    if ((a.channel || 'general') !== window.activeChannel) window.switchChannel(a.channel || 'general');  // it belongs there
                     if (begun) window.Tags.compose('what is the status of {w}?', { id: a.id, name: a.title }, 'job', false, to);
                     else window.Tags.compose('please start {w}', { id: a.id, name: a.title }, 'job', true);
                 }, 'job-ask'));
@@ -842,6 +844,7 @@ function renderJobsList() {
                 button.onclick = () => moveJob(a.id, status);
                 controls.appendChild(button);
             }
+            if (!board.channel && group.key === 'archived') controls.appendChild(jobButton('Delete…', () => askDeleteJobs([a.id], () => deleteJob(a.id)), 'job-delete'));
             if (board.channel && group.key === 'archived') {
                 const undo = document.createElement('button');
                 undo.textContent = 'Undo';
@@ -982,10 +985,11 @@ function renderJobsList() {
             trashZone.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="archive-trash-hint">Drag here to delete</span>`;
 
             // Click to delete selected items
-            trashZone.addEventListener('click', async () => {
+            trashZone.addEventListener('click', () => {
                 const selected = [...itemsContainer.querySelectorAll('.archive-selected')];
                 if (selected.length === 0) return;
-                await deleteArchiveIds(selected.map(c => c.dataset.id), trashZone);
+                const ids = selected.map(c => c.dataset.id);
+                askDeleteJobs(ids, () => deleteArchiveIds(ids, trashZone));
             });
 
             // Drag-and-drop support
@@ -999,7 +1003,7 @@ function renderJobsList() {
                 let ids;
                 try { ids = JSON.parse(e.dataTransfer.getData('application/x-archive-ids')); } catch { return; }
                 if (!ids || ids.length === 0) return;
-                await deleteArchiveIds(ids, trashZone);
+                askDeleteJobs(ids, () => deleteArchiveIds(ids, trashZone));
             });
 
             itemsInner.appendChild(trashZone);
@@ -1436,7 +1440,10 @@ function updateJobToggles(status) {
     state.textContent = ready ? 'Ready to check' : { open: 'To do', done: 'Active', archived: 'Closed' }[status] || '';
     const close = board.channel ? 'Remove job' : 'Close job';
     const moves = ready ? [['archived', close]] : { open: [['done', 'Make active'], ['archived', close]], done: [['open', 'Move to To do'], ['archived', close]], archived: [['done', 'Open again']] }[status] || [];
-    row.replaceChildren(state, ...moves.map(([to, text]) => jobButton(text, () => toggleJobStatus(to), 'job-move-to ' + (ready ? 'review-main' : 'review-plain'))));
+    const now = () => board.jobs.find(a => a.id === board.openId), own = [];
+    if (!board.channel || status !== 'archived') own.push(jobButton('Rename…', () => startEditJobTitle(now(), document.getElementById('jobs-conv-title'))));
+    if (!board.channel && status === 'archived') own.push(jobButton('Delete…', () => { const id = board.openId; askDeleteJobs([id], () => deleteJob(id)); }));
+    row.replaceChildren(state, ...moves.map(([to, text]) => jobButton(text, () => toggleJobStatus(to), 'job-move-to ' + (ready ? 'review-main' : 'review-plain'))), ...own);
 }
 
 function jobButton(text, act, cls = 'review-plain') {
@@ -1834,59 +1841,6 @@ function closeConvertJobModal() {
     if (modal) modal.classList.add('hidden');
 }
 
-// ---------------------------------------------------------------------------
-// Delete-Job Lightbox
-// ---------------------------------------------------------------------------
-
-function showDeleteJobModal(jobId) {
-    let modal = document.getElementById('delete-job-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'delete-job-modal';
-        modal.className = 'convert-job-modal hidden';
-        modal.innerHTML = `
-            <div class="convert-job-dialog delete-job-dialog">
-                <h3 class="convert-job-title">Delete Job Permanently?</h3>
-                <p class="convert-job-subtitle">This removes the job and its messages permanently. This cannot be undone.</p>
-                <div class="delete-job-target"></div>
-                <div class="convert-job-actions">
-                    <button class="convert-job-cancel">Cancel</button>
-                    <button class="delete-job-confirm">Delete</button>
-                </div>
-            </div>`;
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) closeDeleteJobModal();
-        });
-        document.body.appendChild(modal);
-    }
-
-    pendingDeleteJobId = jobId;
-    const job = board.jobs.find(a => a.id === jobId);
-    const target = modal.querySelector('.delete-job-target');
-    if (target) {
-        const title = job?.title || `Job #${jobId}`;
-        target.textContent = title;
-    }
-
-    const cancelBtn = modal.querySelector('.convert-job-cancel');
-    const confirmBtn = modal.querySelector('.delete-job-confirm');
-    const newCancel = cancelBtn.cloneNode(true);
-    cancelBtn.parentNode.replaceChild(newCancel, cancelBtn);
-    const newConfirm = confirmBtn.cloneNode(true);
-    confirmBtn.parentNode.replaceChild(newConfirm, confirmBtn);
-    newCancel.addEventListener('click', closeDeleteJobModal);
-    newConfirm.addEventListener('click', confirmDeleteJobPermanent);
-
-    modal.classList.remove('hidden');
-    requestAnimationFrame(() => newConfirm.focus());
-}
-
-function closeDeleteJobModal() {
-    const modal = document.getElementById('delete-job-modal');
-    if (modal) modal.classList.add('hidden');
-    pendingDeleteJobId = null;
-}
-
 function startJobFromMessage(msgId) {
     showConvertToJobModal(msgId);
 }
@@ -2011,8 +1965,13 @@ async function resolveSuggestion(jobId, msgIndex, resolution) {
 // Permanent delete for archived jobs
 // ---------------------------------------------------------------------------
 
-async function deleteJobPermanent(jobId) {
-    showDeleteJobModal(jobId);
+/** Asked once for one job or for several, from a button or from the bin. */
+function askDeleteJobs(ids, act) {
+    const jobs = board.jobs.filter(j => ids.some(id => Number(id) === j.id));
+    if (!jobs.length) return;
+    const one = jobs.length === 1;
+    askOnce(one ? 'Delete this job?' : `Delete ${jobs.length} jobs?`, [jobs.slice(0, 5).map(j => `“${j.title}”`).join(', ') + (jobs.length > 5 ? ' and more' : ''),
+        `${one ? 'The job and all messages in it are' : 'The jobs and all messages in them are'} deleted. This can’t be undone.`], 'Delete', act);
 }
 
 /** The server's own words if it gave any, such as who may delete a job. */
@@ -2021,14 +1980,14 @@ async function jobFailed(problem, text) {
     showToast(data?.error || (typeof data?.detail === 'string' && data.detail) || text, 'error');
 }
 
-async function confirmDeleteJobPermanent() {
-    const jobId = pendingDeleteJobId;
-    if (!jobId) return;
-    closeDeleteJobModal();
+async function deleteJob(jobId) {
+    const origin = board;
     try {
-        const resp = await board.request(`/${jobId}?permanent=true`, 'DELETE');
+        const resp = await origin.request(`/${jobId}?permanent=true`, 'DELETE');
         if (!resp.ok) throw resp;
-        board.jobs = board.jobs.filter(a => a.id !== jobId);
+        origin.jobs = origin.jobs.filter(a => a.id !== jobId);
+        if (board !== origin) return;
+        if (origin.openId === jobId) showJobsListView();
         renderJobsList();
     } catch (e) {
         jobFailed(e, 'The job was not deleted. Please try again.');
@@ -2367,9 +2326,6 @@ window.dismissProposal = dismissProposal;
 window.requestChangesProposal = requestChangesProposal;
 window.acceptSuggestion = acceptSuggestion;
 window.dismissSuggestion = dismissSuggestion;
-window.deleteJobPermanent = deleteJobPermanent;
-window.showDeleteJobModal = showDeleteJobModal;
-window.closeDeleteJobModal = closeDeleteJobModal;
 window.submitCreateJob = submitCreateJob;
 window.uploadJobImage = uploadJobImage;
 window.removeJobAttachment = removeJobAttachment;

@@ -143,6 +143,7 @@
         clearTimeout(clock);
         if ([...waits.values()].some(w => !w.problem)) clock = setTimeout(check, 2000);
         card();
+        updateNeeds();
     }
     const names = list => { const all = list.map(n => window.agentConfig?.[n]?.label || n); return all.length > 2 ? 'The agents' : all.join(' and '); };
     function preparing(box, wait) {
@@ -597,6 +598,22 @@
     }
 
     let last = null;
-    function channel() { if (activeChannel !== last) { last = activeChannel; $('review-card').hidden = true; if (waits.has(last)) card(); refresh(); } }
-    window.Reviews = { refresh, show, display, message, channel, wanted };
+    const fresh = new Set();  // own channels with a review that was not seen yet
+    /** A review was saved. In another channel it gets a mark on the channel's row. */
+    function changed(where) {
+        if (!where || where === activeChannel) return refresh();
+        const wait = waits.get(where);
+        if (wait && !wait.problem) waits.delete(where);
+        fresh.add(where);
+        updateNeeds();
+    }
+    const marks = name => [...fresh.has(name) ? ['A review is ready'] : [], ...waits.get(name)?.problem ? [waits.get(name).problem] : []];
+    Hub.on('channel_renamed', e => {
+        if (waits.has(e.old_name)) { waits.set(e.new_name, waits.get(e.old_name)); waits.delete(e.old_name); }
+        if (fresh.delete(e.old_name)) fresh.add(e.new_name);
+        if (last === e.old_name) last = e.new_name;
+    });
+    Hub.on('channel_deleted', e => { waits.delete(e.name); fresh.delete(e.name); });
+    function channel() { fresh.delete(activeChannel); if (activeChannel !== last) { last = activeChannel; list = []; $('review-card').hidden = true; if (waits.has(last)) card(); refresh(); } }
+    window.Reviews = { refresh, changed, waits: marks, show, display, message, channel, wanted };
 })();

@@ -768,7 +768,8 @@ function handleServerEvent(event) {
         return;
     }
     if (historyLoading && !showingLiveDuringHistory
-            && ['edit', 'message_update', 'asked', 'delete', 'clear', 'channel_renamed', 'agent_renamed'].includes(event.type)) {
+            && (['edit', 'message_update', 'asked', 'delete', 'clear', 'channel_renamed', 'agent_renamed'].includes(event.type)
+                || event.type === 'settings' && pendingLiveEvents.some(e => e.type === 'channel_renamed'))) {  // the new list comes after the new name
         pendingLiveEvents.push(event);
         return;
     }
@@ -888,7 +889,7 @@ function handleServerEvent(event) {
         }
         updateTodoState(d.id, d.status);
     } else if (event.type === 'reviews_changed') {
-        window.Reviews?.refresh();
+        window.Reviews?.changed(event.channel);
     } else if (event.type === 'status') {
         updateStatus(event.data);
     } else if (event.type === 'channel_live') {
@@ -935,6 +936,7 @@ function handleServerEvent(event) {
             delete channelUnread[event.old_name];
         }
         window.Recipients?.renameChannel(event.old_name, event.new_name);
+        for (const s of schedulesList) if (s.channel === event.old_name) s.channel = event.new_name;
         if (pendingChannelSwitch === event.old_name) {
             pendingChannelSwitch = event.new_name;
         }
@@ -2465,6 +2467,7 @@ function applySettings(data) {
         window.customRoles = data.custom_roles;
     }
     if (data.channels && Array.isArray(data.channels)) {
+        const gone = channelList.filter(name => !data.channels.includes(name));
         channelList = data.channels;
         // If active channel was deleted, switch to general
         if (!channelList.includes(activeChannel) && !window.Shared?.is(activeChannel)) {
@@ -2473,6 +2476,7 @@ function applySettings(data) {
             Store.set('activeChannel', 'general');
             filterMessagesByChannel();
         }
+        gone.forEach(forgetChannel);
         renderChannelTabs();
 
         if (pendingChannelSwitch && channelList.includes(pendingChannelSwitch)) {
@@ -2481,6 +2485,17 @@ function applySettings(data) {
             switchChannel(name);
         }
     }
+}
+
+/** A deleted channel leaves nothing on the page: a new one with its name starts empty. */
+function forgetChannel(name) {
+    const there = m => (m.channel || 'general') !== name;
+    pendingHistory = pendingHistory.filter(there);
+    earlierHistory = earlierHistory.filter(there);
+    for (const el of messageRows()) if (el.dataset.channel === name) el.remove();
+    delete lastMessageDates[name];
+    delete channelUnread[name];
+    Hub.emit('channel_deleted', { name });
 }
 
 function toggleSettings() {
@@ -2764,8 +2779,6 @@ function setupKeyboardShortcuts() {
             if (nameModal && !nameModal.classList.contains('hidden')) { _closeAgentNameModal(); return; }
             const convertModal = document.getElementById('convert-job-modal');
             if (convertModal && !convertModal.classList.contains('hidden')) { closeConvertJobModal(); return; }
-            const deleteJobModal = document.getElementById('delete-job-modal');
-            if (deleteJobModal && !deleteJobModal.classList.contains('hidden')) { closeDeleteJobModal(); return; }
             if (modalOpen) { closeImageModal(); return; }
             if (replyingTo) { cancelReply(); }
         }
@@ -4153,6 +4166,10 @@ window.escapeHtml = escapeHtml;
 
 // --- Schedules strip ---
 
+/** Those of the open channel. A message that was sent counts as unread in its channel, like any other. */
+const schedulesHere = () => schedulesList.filter(s => (s.channel || 'general') === activeChannel);
+Store.watch('activeChannel', () => renderSchedulesBar());
+
 function handleScheduleEvent(action, schedule) {
     if (action === 'create') {
         schedulesList = schedulesList.filter(s => s.id !== schedule.id);
@@ -4169,8 +4186,8 @@ function renderSchedulesBar() {
     const bar = document.getElementById('schedules-bar');
     if (!bar) return;
 
-    const active = schedulesList.filter(s => s.active !== false);
-    if (schedulesList.length === 0) {
+    const schedules = schedulesHere(), active = schedules.filter(s => s.active !== false);
+    if (schedules.length === 0) {
         bar.classList.add('hidden');
         bar.classList.remove('expanded');
         document.getElementById('schedules-list')?.classList.add('hidden');
@@ -4190,8 +4207,8 @@ function renderSchedulesBar() {
     summaryDiv.querySelector('.schedule-delete-inline')?.remove();
     summaryDiv.querySelector('.schedule-edit-inline')?.remove();
 
-    if (schedulesList.length === 1) {
-        const s = schedulesList[0];
+    if (schedules.length === 1) {
+        const s = schedules[0];
         const isPaused = s.active === false;
         const targetStr = (s.targets || []).map(t => '@' + t).join(', ');
         countEl.textContent = `${targetStr} "${s.prompt}"` + (isPaused ? ' (paused)' : '');
@@ -4200,7 +4217,7 @@ function renderSchedulesBar() {
             ? formatScheduleInterval(s) + ' -- next in ' + nextStr
             : formatScheduleInterval(s);
     } else if (active.length > 0) {
-        const paused = schedulesList.length - active.length;
+        const paused = schedules.length - active.length;
         const parts = [`${active.length} active`];
         if (paused > 0) parts.push(`${paused} paused`);
         countEl.textContent = parts.join(', ');
@@ -4208,15 +4225,15 @@ function renderSchedulesBar() {
         const nextTimeStr = futureRuns.length > 0 ? formatScheduleTime(Math.min(...futureRuns)) : '';
         nextEl.textContent = nextTimeStr ? 'next in ' + nextTimeStr : '';
     } else {
-        const paused = schedulesList.length;
+        const paused = schedules.length;
         countEl.textContent = `${paused} paused schedule${paused !== 1 ? 's' : ''}`;
         nextEl.textContent = '';
     }
 
     // Inline pause + trash when only 1 schedule; hide "See all" link
     const seeAllLink = summaryDiv.querySelector('.schedules-see-all');
-    if (schedulesList.length === 1) {
-        const s = schedulesList[0];
+    if (schedules.length === 1) {
+        const s = schedules[0];
         const isPaused = s.active === false;
 
         const pauseBtn = document.createElement('button');
@@ -4255,7 +4272,7 @@ function renderSchedulesBar() {
     // Expanded list
     const list = document.getElementById('schedules-list');
     list.innerHTML = '';
-    for (const s of schedulesList) {
+    for (const s of schedules) {
         const row = document.createElement('div');
         row.className = 'schedule-row' + (s.active === false ? ' paused' : '');
 
@@ -4504,6 +4521,7 @@ function populateScheduleDropdowns() {
     nextQuarter.setMinutes(Math.ceil(nextQuarter.getMinutes() / 15) * 15 + 15, 0, 0);
     const defHr = nextQuarter.getHours();
     const defMin = nextQuarter.getMinutes();
+    if (nextQuarter.getDate() !== now.getDate()) dateEl.selectedIndex = 1;  // after 23:30 the next one is tomorrow
 
     // Hour (1-12)
     hourEl.innerHTML = '';
@@ -4666,12 +4684,13 @@ async function submitSchedulePopover() {
     const submitBtn = document.querySelector('.sched-pop-submit');
     if (submitBtn) submitBtn.disabled = true;
     let submitError = '';
+    const here = activeChannel;
 
     try {
         const body = {
             prompt: prompt,
             targets: [...targets],
-            channel: activeChannel,
+            channel: here,
             spec: spec,
             created_by: username,
         };
@@ -4690,6 +4709,7 @@ async function submitSchedulePopover() {
             // Only now: a rejection must leave the popover open with the
             // user's choices intact, rather than make them start over.
             closeSchedulePopover();
+            if (here !== activeChannel) return window.Shared?.sentElsewhere(here, text);  // the box has another channel's words now
             input.value = '';
             restartVoiceAfterEdit();
             input.style.height = 'auto';

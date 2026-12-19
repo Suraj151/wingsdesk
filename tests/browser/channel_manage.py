@@ -10,6 +10,7 @@ from page_tools import (OtherWindow, api, check, click, drag, finish, fits, hove
 
 ROW, TAB = ".channel-sidebar-row", ".channel-tab"
 BOX = ".channel-inline-create input"
+ASK = "#ask-once"
 
 
 def row(name):
@@ -186,23 +187,39 @@ with LiveRoom() as room:
     check("general has neither button", room.js(f"!document.querySelector('{ROW}[data-channel=general] button')"))
     open_row(room, "drawings")
     ask_delete(room, "drawings")
-    check("it asks first", names(room)[1] == "delete #drawings?", names(room))
-    click(room, f"{ROW}.confirm-delete button[title=Cancel]")
-    check("the cross keeps it", names(room)[1] == "# drawings" and "drawings" in channels(room), names(room))
+    asked = room.js(f"document.querySelector('{ASK}').innerText")
+    check("it asks first and says what goes", "Delete #drawings?" in asked and "All its messages are deleted" in asked and "job" not in asked, asked)
+    check("Enter would cancel", room.js("document.activeElement.textContent") == "Cancel")
+    click(room, ASK + " button", "Cancel")
+    check("Cancel keeps it", names(room)[1] == "# drawings" and "drawings" in channels(room), names(room))
     ask_delete(room, "drawings")
-    click(room, f"{ROW}.confirm-delete .channel-sidebar-row-label")
-    check("a click on the question is no answer", room.js(f"!!document.querySelector('{ROW}.confirm-delete')"))
-    click(room, "#timeline")
-    check("a click elsewhere keeps it", names(room)[1] == "# drawings" and "drawings" in channels(room), names(room))
+    key(room, "Escape")
+    soon(room, f"!document.querySelector('{ASK}')", "Escape closes the question")
+    check("and keeps the channel", "drawings" in channels(room))
+    made = room.js("""(async () => { const send = (path, body) => fetch(path, {method: 'POST', headers: {'X-Session-Token': SESSION_TOKEN, 'Content-Type': 'application/json'}, body: JSON.stringify(body)}).then(r => r.json());
+        const job = await send('/api/jobs', {title: 'Draw a cart', channel: 'drawings', created_by: 'user'});
+        const rule = await send('/api/rules', {action: 'propose', text: 'Use blue', channel: 'drawings'});
+        return [job.id, rule.id]; })()""")
+    soon(room, "localBoard.jobs.length === 1 && localRules.rules.length === 1", "a job and a rule in it")
+    room.resize(360, 740)
+    room.js("deleteChannel('drawings')")
+    asked = room.js(f"document.querySelector('{ASK}').innerText")
+    check("the question names them", "Its job moves to #general." in asked and "Its rule goes to the archive under Rules." in asked, asked)
+    fits(room, f"{ASK}, {ASK} *", "the question fits a small phone")
+    key(room, "Escape")
+    room.resize(1280, 800)
+    time.sleep(.3)
     ask_delete(room, "drawings")
-    x, y = place(room, f"{ROW}.confirm-delete button[title='Confirm delete']")
+    x, y = place(room, ASK + " button", "Delete channel")
     for n in (1, 2):  # a double click
         mouse(room, "mousePressed", x, y, count=n)
         mouse(room, "mouseReleased", x, y, count=n)
     soon(room, "!channelList.includes('drawings') && activeChannel === 'general'", "deleted, and general opens")
     check("only that one", channels(room) == ["general", "ideas"], channels(room))
     check("its messages are gone from the store", not any(m["channel"] == "drawings" for m in api(room, "/api/messages")))
-    check("a double click asks for nothing else", not room.js(f"document.querySelector('{ROW}.confirm-delete')"))
+    check("a double click asks for nothing else", not room.js(f"document.querySelector('{ASK}')"))
+    check("the job and the rule went where it said", [(j["id"], j["channel"]) for j in api(room, "/api/jobs")] == [(made[0], "general")]
+          and [(r["id"], r["status"], r["channel"]) for r in api(room, "/api/rules")] == [(made[1], "archived", "")])
 
     # --- unread count and names that look like HTML ---
     name, token = room.register("codex")
@@ -266,17 +283,12 @@ with LiveRoom() as room:
     check("the cross leaves the name", channels(room)[-1] == "last")
     buttons()
     click(room, TAB + ".active .ch-delete-btn")
-    check("the tab asks first", room.js(f"document.querySelector('{TAB}.confirm-delete .channel-tab-label')?.textContent") == "delete #last?")
-    click(room, TAB + ".confirm-delete .ch-confirm-no")
+    check("the tab asks first", room.js(f"document.querySelector('{ASK} h2')?.textContent") == "Delete #last?")
+    click(room, ASK + " button", "Cancel")
     check("no keeps it", room.js(f"document.querySelector('{TAB}.active .channel-tab-label').textContent") == "# last")
     buttons()
     click(room, TAB + ".active .ch-delete-btn")
-    click(room, TAB + ".confirm-delete .channel-tab-label")
-    click(room, "#timeline")
-    check("a click elsewhere keeps it", not room.js(f"document.querySelector('{TAB}.confirm-delete')") and channels(room)[-1] == "last")
-    buttons()
-    click(room, TAB + ".active .ch-delete-btn")
-    click(room, TAB + ".confirm-delete .ch-confirm-yes")
+    click(room, ASK + " button", "Delete channel")
     soon(room, "!channelList.includes('last') && activeChannel === 'general'", "yes deletes it")
 
     # --- a phone ---

@@ -15,6 +15,12 @@ Use a job for a deliverable, a rule for a recurring instruction and a pin for a 
 
 ![A job that is ready to check: Close job, Not finished, the agent's report and the message box](../images/job-ready.png)
 
+## Rename, close and delete
+
+- **A job.** Open it and click **Rename…**, or click its title. **Close job** keeps it under **Closed**. A closed job also has **Delete…**, which asks once and then deletes the job with its messages.
+- **A rule.** **Edit** changes its words. **Archive** takes it out of use, and **Reactivate** brings it back. **Delete…** in **Edit**, or beside a rule in the archive, asks once. A deleted rule can’t be brought back.
+- **The channel.** When you delete a channel, its jobs move to #general as they are and its rules go to the archive.
+
 ## Limits and details
 
 **Who answers** below the messages chooses the agent that reads your next message. **Nobody, only a note** keeps it as a note. If you write an @name in the message, that agent answers, and the list says so before you send.
@@ -25,7 +31,7 @@ An agent working inside a job receives its title, status and discussion. Its pro
 
 Jobs and rules belong to the channel they were made in, and the left panel shows only those of the open channel. A new rule applies in this channel; **Applies in** or **Use in all channels** makes it hold everywhere, and **Only in #channel** takes that back. Agents are told only the rules of the channel they are asked in. Rules written before this update hold in all channels. Shared channels have their own jobs and rules. A dot on a channel in the list means a job or session there needs you.
 
-Rules have a 160-character limit. Active rules reach agents on their next trigger and refresh when changed or according to **Remind agents of the rules**. Drag a rule between **Active**, **Drafts** and **Archive**. Archive a rule before deleting it. Rules guide work without changing system permissions.
+Rules have a 160-character limit. Active rules reach agents on their next trigger and refresh when changed or according to **Remind agents of the rules**. Drag a rule between **Active**, **Drafts** and **Archive**. Rules guide work without changing system permissions.
 
 ### In a shared channel
 

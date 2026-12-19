@@ -407,6 +407,20 @@ def _auth_headers(token: str, *, include_json: bool = False) -> dict[str, str]:
     return headers
 
 
+def _leave(server_port, name, token, proxy):
+    """Take the agent out of the chat."""
+    import urllib.request
+    try:
+        urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{server_port}/api/deregister/{name}", method="POST", data=b"",
+            headers=_auth_headers(token)), timeout=5)
+        print(f"  Deregistered {name}")
+    except Exception:
+        pass
+    if proxy is not None:
+        proxy.stop()
+
+
 # ---------------------------------------------------------------------------
 # Queue watcher
 # ---------------------------------------------------------------------------
@@ -839,6 +853,18 @@ def main():
     from wingsdesk.agents.launch_settings import room_chat_args
     launch_args.extend(room_chat_args(data_dir, project_dir, _provider_from_command(agent_cfg.get("command", agent))))
     print(f"  === {assigned_name.capitalize()} Chat Wrapper ===")
+    from wingsdesk.agents.start_check import check as check_start
+    can_start, notes = check_start(_provider_from_command(agent_cfg.get("command", agent)), command, launch_args,
+                                   project_dir, env, ROOT)
+    for note in notes:
+        print("  " + note)
+    if not can_start:
+        _leave(server_port, assigned_name, assigned_token, proxy)
+        if sys.stdin.isatty():
+            input("\n  Press Enter to close this window.")
+        sys.exit(1)
+    if notes:
+        time.sleep(4)  # the agent's own screen comes next
     if not needs_proxy:
         print(f"  MCP: direct connect ({inject_mode}) with bearer auth")
         if mcp_settings_path:
@@ -1027,22 +1053,7 @@ def main():
                 marker.unlink(missing_ok=True)
             except OSError:
                 pass
-        try:
-            current_name, _ = get_identity()
-            current_token = get_token()
-            dereg_req = urllib.request.Request(
-                f"http://127.0.0.1:{server_port}/api/deregister/{current_name}",
-                method="POST",
-                data=b"",
-                headers=_auth_headers(current_token),
-            )
-            urllib.request.urlopen(dereg_req, timeout=5)
-            print(f"  Deregistered {current_name}")
-        except Exception:
-            pass
-
-        if proxy is not None:
-            proxy.stop()
+        _leave(server_port, get_identity()[0], get_token(), proxy)
 
     print("  Wrapper stopped.")
 

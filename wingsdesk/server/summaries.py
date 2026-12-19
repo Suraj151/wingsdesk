@@ -68,3 +68,12 @@ class SummaryStore:
                 self._save()
                 return True
             return False
+
+    def rename_channel(self, old_name: str, new_name: str):
+        with self._lock:
+            if old_name in self._summaries:
+                self._summaries[new_name] = self._summaries.pop(old_name)
+                self._save()
+
+    def delete_channel(self, name: str):
+        self.delete(name)

@@ -92,7 +92,7 @@ def main():
         js("Changes.show()")
         room.wait("document.querySelector('.workspace').innerText.includes('View changes')", "linked")
         check("the page never sees the path", str(repo) not in js("document.documentElement.innerHTML"))
-        js("document.querySelector('.workspace button').click()")
+        js("document.querySelector('.workspace .workspace-row button').click()")
         room.wait("document.querySelector('.changes-listbox').innerText.includes('shop.py')", "its changes without an agent")
         js("showChat(); (i => { i.focus(); i.value = '@claude show the changes in #my'; i.setSelectionRange(99, 99); i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector('#input'))")
         room.wait("document.querySelector('#tag-menu .tag-item')?.innerText.includes('my-shop')", "the tag list")

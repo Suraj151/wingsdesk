@@ -103,8 +103,8 @@ def main():
 
         # A folder without Git: one small option, and the other buttons wait for it.
         room.wait("!!document.querySelector('.workspace')", "its card")
-        assert buttons(room) == ["View changes", "Start change tracking", "Explain a file", "Change folder…", "Unlink", "Rename…", "Remove…", "New workspace…"], buttons(room)
-        assert room.js("document.querySelector('.workspace button').disabled"), "grey until tracking is on"
+        assert buttons(room) == ["×", "View changes", "Start change tracking", "Explain a file", "Change folder…", "Unlink", "Rename…", "New workspace…"], buttons(room)
+        assert room.js("document.querySelector('.workspace .workspace-row button').disabled"), "grey until tracking is on"
         assert not room.js("!!document.querySelector('#changes-panel .changes-error')")
         assert room.js("document.querySelector('.workspace-folder strong').textContent") == "plain", "which folder it is"
         assert str(plain) not in room.js("document.documentElement.innerHTML"), "no path without the desktop lookup"
@@ -146,7 +146,7 @@ def main():
         room.wait("document.querySelector('#workspace-list').innerText.includes('already belongs to your workspace helloworldapp')", "the folder is used")
 
         click(room, "Start change tracking")
-        room.wait("!document.querySelector('.workspace-start') && !document.querySelector('.workspace button').disabled", "tracking is on")
+        room.wait("!document.querySelector('.workspace-start') && !document.querySelector('.workspace .workspace-row button').disabled", "tracking is on")
         assert (plain / ".git").is_dir() and (plain / "notes.txt").read_text() == "keep me\n"
         click(room, "View changes")
         room.wait("[...document.querySelectorAll('.changes-path')].some(e => e.textContent === 'notes.txt')", "a new project's first file")
@@ -169,6 +169,16 @@ def main():
         # Alone in a private channel there is nobody to share with.
         assert "Share a commit…" not in buttons(room)
         shot(room, "two")
+        # The cross stands in the card's top right corner, away from the folder, and its question right below the name.
+        for width in (375, 1280):
+            room.resize(width, 800)
+            assert room.js("""[...document.querySelectorAll('.workspace')].every(c => { const r = c.getBoundingClientRect(), x = c.querySelector('.workspace-x').getBoundingClientRect();
+                return x.width >= 24 && x.right <= r.right && r.right - x.right < 20 && x.top >= r.top && x.top - r.top < 20 && !c.querySelector('.workspace-folder .workspace-x'); })"""), width
+        room.js("document.querySelector('.workspace-x').click()")
+        assert room.js("document.querySelector('.workspace-sure').getBoundingClientRect().height > 0 && document.activeElement.textContent === 'Keep'")
+        shot(room, "remove-question")
+        room.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+        assert room.js("!document.querySelector('.workspace-sure') && document.activeElement.className === 'workspace-x' && !document.querySelector('#changes-panel').classList.contains('hidden')"), "kept, and the panel stays open"
         click(room, "View changes", "document.querySelector('[aria-label=\"Workspace shop\"]')")
         room.wait("document.querySelectorAll('.changes-file').length === 1", "its changes")
         assert room.js("document.querySelector('.changes-title h3').textContent") == "Changes in shop"
@@ -210,13 +220,16 @@ def main():
         room.js("(() => { const i = document.querySelector('.workspace-manage input'); i.value = 'my store'; i.dispatchEvent(new Event('input')); })()")
         click(room, "Save", shop % "shop")
         room.wait("!!(" + shop % "my-store" + ")", "the new name")
-        click(room, "Remove…", shop % "my-store")
+        click(room, "×", shop % "my-store")
+        assert "The folder and all its files stay" in room.js("document.querySelector('.workspace-sure').textContent")
         shot(room, "remove")
         click(room, "Keep", shop % "my-store")
-        click(room, "Remove…", shop % "my-store")
+        assert not room.js("!!document.querySelector('.workspace-sure')") and room.js("document.querySelectorAll('.workspace').length") == 2, "kept"
+        click(room, "×", shop % "my-store")
         click(room, "Remove", shop % "my-store")
         room.wait("document.querySelectorAll('.workspace').length === 1", "removed")
         room.wait("document.querySelectorAll('#side-workspace .side-item').length === 1", "also on the left")
+        assert (project / "hello.py").is_file(), "the folder stays"
         print("Workspaces panel passed (agents' names, first look, folder, no Git, changes)", flush=True)
 
 

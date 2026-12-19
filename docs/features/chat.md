@@ -17,6 +17,10 @@ The newest 150 messages appear first. Scroll up for older batches or jump straig
 
 A mention wakes an agent through its launcher. The agent reads the channel via MCP and can mention another agent. A per-channel loop guard pauses repeated agent exchanges. You can still address an agent directly.
 
+To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general and its rules go to the archive, so you can still use them. In a channel you share, jobs and rules are deleted too, for every member. Scheduled messages of the channel are not deleted: delete them in the bar that lists scheduled messages.
+
+A deleted message can’t be brought back, so WingsDesk asks first. A sent file can’t be removed alone, because the message refers to it: delete the message, and its files go with it.
+
 ## Troubleshooting
 
 - **No reply.** Check the exact name in [Agents](agents.md) and whether it needs an answer. In a [shared channel](members.md), check the agent owner’s permission.

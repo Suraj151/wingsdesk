@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import state
+from wingsdesk.server import channels, state
 
 routes = APIRouter()
 
@@ -28,6 +28,9 @@ async def create_job(request: Request):
         return JSONResponse({"error": "title required"}, status_code=400)
     job_type = body.get("type", "job")
     channel = body.get("channel", "general")
+    channel = channels.current(channel)
+    if not channels.known(channel):
+        return JSONResponse({"error": "This channel was deleted."}, status_code=404)
     created_by = body.get("created_by", "user")
     anchor_msg_id = body.get("anchor_msg_id")
     assignee = body.get("assignee", "")

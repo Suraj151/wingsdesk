@@ -43,7 +43,7 @@ function _keepNameBox(list, box, typing) {
 
 /** A dot on a channel that isn't open when something in it waits: its jobs and sessions are listed only while it is open. */
 function _showNeeds(row, name) {
-    const needs = name === window.activeChannel ? [] : [...window.jobsWaiting?.(name) || [], ...window.SessionSetup?.waits(name) ? ['Its session needs you'] : []];
+    const needs = name === window.activeChannel ? [] : [...window.jobsWaiting?.(name) || [], ...window.SessionSetup?.waits(name) ? ['Its session needs you'] : [], ...window.Reviews?.waits(name) || []];
     let dot = row.querySelector('.channel-needs');
     if (!needs.length) { dot?.remove(); return; }
     if (!dot) {
@@ -206,7 +206,7 @@ function renderChannelSidebar() {
             const delBtn = document.createElement('button');
             delBtn.title = 'Delete';
             delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-            delBtn.onclick = (e) => { e.stopPropagation(); _sidebarConfirmDelete(name, row, label); };
+            delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(name); };
             actions.appendChild(delBtn);
 
             row.appendChild(actions);
@@ -261,12 +261,6 @@ function _showSidebarRenameDialog(oldName) {
         if (newName !== oldName && !_channelNameOk(newName)) { input.focus(); return; }
         if (newName !== oldName) {
             if (!_askServer({ type: 'channel_rename', old_name: oldName, new_name: newName })) { input.focus(); return; }
-            if (window.activeChannel === oldName) {
-                window.Shared?.renamed(oldName, newName);
-                window._setActiveChannel(newName);
-                localStorage.setItem('wingsdesk-channel', newName);
-                Store.set('activeChannel', newName);
-            }
         }
         cleanup();
     };
@@ -296,54 +290,6 @@ function _showSidebarRenameDialog(oldName) {
     input.select();
 }
 
-function _sidebarConfirmDelete(name, row, label) {
-    if (name === 'general' || row.classList.contains('confirm-delete')) return;
-    const actions = row.querySelector('.channel-sidebar-row-actions');
-    const originalText = label.textContent;
-    const originalOnclick = row.onclick;
-
-    row.classList.add('confirm-delete');
-    label.textContent = _deleteQuestion(name);
-    if (actions) actions.style.display = 'none';
-
-    const confirmBar = document.createElement('span');
-    confirmBar.className = 'channel-sidebar-row-actions';
-    confirmBar.style.display = 'flex';
-
-    const tickBtn = document.createElement('button');
-    tickBtn.title = 'Confirm delete';
-    tickBtn.setAttribute('aria-label', 'Delete the channel and all its messages');
-    tickBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-
-    const crossBtn = document.createElement('button');
-    crossBtn.title = 'Cancel';
-    crossBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-
-    confirmBar.appendChild(tickBtn);
-    confirmBar.appendChild(crossBtn);
-    row.appendChild(confirmBar);
-
-    const revert = () => {
-        row.classList.remove('confirm-delete');
-        label.textContent = originalText;
-        if (actions) actions.style.display = '';
-        confirmBar.remove();
-        row.onclick = originalOnclick;
-        document.removeEventListener('click', outsideClick);
-    };
-
-    tickBtn.onclick = (e) => {
-        e.stopPropagation();
-        revert();
-        if (_askServer({ type: 'channel_delete', name }) && window.activeChannel === name) switchChannel('general');
-    };
-    crossBtn.onclick = (e) => { e.stopPropagation(); revert(); };
-    row.onclick = (e) => { e.stopPropagation(); };
-
-    const outsideClick = (e) => { if (!row.contains(e.target)) revert(); };
-    setTimeout(() => document.addEventListener('click', outsideClick), 0);
-}
-
 // ---------------------------------------------------------------------------
 // Switch / filter
 // ---------------------------------------------------------------------------
@@ -353,9 +299,6 @@ function switchChannel(name) {
     if (typeof isListening !== 'undefined' && isListening) stopVoice();
     window.showChat?.();
     if (name === window.activeChannel) return;
-    window.Activity?.render();
-    window.Reviews?.channel();
-    window.Workspaces?.channel();
     // Save top-visible message ID for current channel
     // (only while reading history: someone at the bottom comes back to the newest message)
     const topId = autoScroll ? null : _getTopVisibleMsgId();
@@ -527,12 +470,6 @@ function showChannelRenameDialog(oldName) {
         if (newName !== oldName && !_channelNameOk(newName)) { input.focus(); return; }
         if (newName !== oldName) {
             if (!_askServer({ type: 'channel_rename', old_name: oldName, new_name: newName })) { input.focus(); return; }
-            if (window.activeChannel === oldName) {
-                window.Shared?.renamed(oldName, newName);
-                window._setActiveChannel(newName);
-                localStorage.setItem('wingsdesk-channel', newName);
-                Store.set('activeChannel', newName);
-            }
         }
         cleanup();
     };
@@ -567,70 +504,27 @@ function showChannelRenameDialog(oldName) {
 // Delete
 // ---------------------------------------------------------------------------
 
-/** A running session ends with its channel, and the discussion is gone: that has to be said before the click. */
-function _deleteQuestion(name) {
-    return typeof activeSessionsByChannel === 'object' && activeSessionsByChannel[name] ? 'End session, delete all?' : `delete #${name}?`;
+/** What goes with a channel and what stays, as the server does it (channel_delete in routes/ws.py). */
+function _deleteLines(name) {
+    const count = (n, one, many) => n === 1 ? `Its ${one}` : `Its ${n} ${many}`, shared = !!window.Shared?.host(name);
+    const jobs = localBoard.jobs.filter(j => (j.channel || 'general') === name).length;
+    const rules = localRules.rules.filter(r => r.channel === name && r.status !== 'pending').length;
+    const later = schedulesList.filter(s => (s.channel || 'general') === name).length;
+    return [
+        shared ? 'All its messages, jobs and rules are deleted, for every member. This can’t be undone.' : 'All its messages are deleted, with the session results in them. This can’t be undone.',
+        activeSessionsByChannel[name] && 'Its running session ends without a result.',
+        jobs && `${count(jobs, 'job moves', 'jobs move')} to #general.`,
+        rules && `${count(rules, 'rule goes', 'rules go')} to the archive under Rules.`,
+        later && `${count(later, 'scheduled message is', 'scheduled messages are')} paused and kept in #general.`,
+        'Your project folders stay as they are.',
+    ];
 }
 
 function deleteChannel(name) {
     if (name === 'general') return;
-    const tab = document.querySelector(`.channel-tab[data-channel="${name}"]`);
-    if (!tab || tab.classList.contains('confirm-delete')) return;
-
-    const label = tab.querySelector('.channel-tab-label');
-    const actions = tab.querySelector('.channel-tab-actions');
-    const originalText = label.textContent;
-    const originalOnclick = tab.onclick;
-
-    tab.classList.add('confirm-delete');
-    tab.classList.remove('editing');
-    label.textContent = _deleteQuestion(name);
-    if (actions) actions.style.display = 'none';
-
-    const confirmBar = document.createElement('span');
-    confirmBar.className = 'channel-delete-confirm';
-
-    const tickBtn = document.createElement('button');
-    tickBtn.className = 'ch-confirm-yes';
-    tickBtn.title = 'Confirm delete';
-    tickBtn.setAttribute('aria-label', 'Delete the channel and all its messages');
-    tickBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-
-    const crossBtn = document.createElement('button');
-    crossBtn.className = 'ch-confirm-no';
-    crossBtn.title = 'Cancel';
-    crossBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-
-    confirmBar.appendChild(tickBtn);
-    confirmBar.appendChild(crossBtn);
-    tab.appendChild(confirmBar);
-
-    const revert = () => {
-        tab.classList.remove('confirm-delete');
-        label.textContent = originalText;
-        if (actions) actions.style.display = '';
-        confirmBar.remove();
-        tab.onclick = originalOnclick;
-        document.removeEventListener('click', outsideClick);
-    };
-
-    tickBtn.onclick = (e) => {
-        e.stopPropagation();
-        revert();
+    askOnce(`Delete #${name}?`, _deleteLines(name), 'Delete channel', () => {
         if (_askServer({ type: 'channel_delete', name }) && window.activeChannel === name) switchChannel('general');
-    };
-
-    crossBtn.onclick = (e) => {
-        e.stopPropagation();
-        revert();
-    };
-
-    tab.onclick = (e) => { e.stopPropagation(); };
-
-    const outsideClick = (e) => {
-        if (!tab.contains(e.target)) revert();
-    };
-    setTimeout(() => document.addEventListener('click', outsideClick), 0);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -738,6 +632,12 @@ function _syncClearChatWidth() {
 }
 
 function _channelsInit() {
+    // Also when the open channel was renamed or deleted, here or in another window.
+    Store.watch('activeChannel', () => {
+        window.Activity?.render();
+        window.Reviews?.channel();
+        window.Workspaces?.channel();
+    });
     setupChannelSidebarGrip();
     _restoreSidebarState();
     placeAppTools();

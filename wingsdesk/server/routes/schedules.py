@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import state
+from wingsdesk.server import channels, state
 from wingsdesk.server.schedules import MAX_SEND_AT, compute_next_run, parse_schedule_spec
 
 routes = APIRouter()
@@ -27,6 +27,9 @@ async def create_schedule(request: Request):
     one_shot = bool(body.get("one_shot", False))
     send_at_date = body.get("send_at_date", "")  # "YYYY-MM-DD" for one-shot
     created_by = body.get("created_by", "user")
+    channel = channels.current(channel)
+    if not channels.known(channel):
+        return JSONResponse({"error": "This channel was deleted."}, status_code=404)
     if not prompt or not targets or not spec:
         return JSONResponse({"error": "prompt, targets, and spec are required"}, status_code=400)
     # A relative send ("in 2h 30m") is resolved by the client, which posts the

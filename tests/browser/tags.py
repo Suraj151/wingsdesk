@@ -91,7 +91,7 @@ def main():
         room.wait("document.querySelectorAll('.workspace').length === 2", "the panel")
         js("[...document.querySelectorAll('.workspace button')].find(b => b.textContent === 'Choose folder…').click()")
         room.wait("window.__native === '/api/workspaces/w2/link' && document.querySelector('#workspace-list').innerText.split('View changes').length === 3", "the app's folder dialog, by link id")
-        js("document.querySelector('.workspace button').click()")
+        js("document.querySelector('.workspace .workspace-row button').click()")
         room.wait("document.querySelector('.changes-listbox').innerText.includes('a.py')", "its changes")
         js("[...document.querySelectorAll('#workspace-list button')].find(b => b.textContent === 'New workspace…').click()")
         room.wait("!!document.querySelector('#workspace-name')", "the form")

@@ -43,6 +43,16 @@ class MentionWatch:
             if old in self._waiting:
                 self._waiting[new] = self._waiting.pop(old)
 
+    def rename_channel(self, old_name, new_name):
+        with self._lock:
+            for rows in self._waiting.values():
+                if old_name in rows:
+                    rows[new_name] = rows.pop(old_name)
+
+    def delete_channel(self, name):
+        for agent in list(self._waiting):
+            self.read(agent, name)
+
     def forget(self, agent):
         with self._lock:
             self._waiting.pop(agent, None)

@@ -177,6 +177,10 @@ def load_config(root: Path | None = None) -> dict:
         if room.is_dir() and not room.is_symlink():
             agents["gemini"] = dict(command="gemini", cwd=str(room.resolve()),
                                     label="Gemini", color="#4285f4")
+    from wingsdesk.former_name import agents_room
+    for agent in config.get("agents", {}).values():
+        if isinstance(agent, dict) and Path(str(agent.get("cwd", ""))).is_absolute():
+            agent["cwd"] = str(agents_room(agent["cwd"]))
     _apply_env_overrides(config)
     workspace = os.environ.get("WINGSDESK_WORKSPACE")
     if workspace:

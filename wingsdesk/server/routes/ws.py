@@ -8,7 +8,7 @@ import sys
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from wingsdesk.sharing import safe_db
-from wingsdesk.server import refs, state
+from wingsdesk.server import channels, refs, state
 from wingsdesk.server.store import reserved_channel
 from wingsdesk.server.broadcast import _broadcast, _progress, broadcast_clear, broadcast_settings, broadcast_status, broadcast_todo_update
 from wingsdesk.server.dispatch import _handle_new_message
@@ -229,6 +229,10 @@ async def _serve_page(websocket: WebSocket):
                         or not isinstance(channel, str) or not isinstance(attachments, list)
                         or not all(isinstance(item, dict) for item in attachments)):
                     continue
+                channel = channels.current(channel)
+                if not channels.known(channel):
+                    await websocket.send_json({"type": "error", "text": f"#{channel} was deleted. Your message was not sent."})
+                    continue
                 text = text.strip()
                 reply_to = event.get("reply_to")
                 if reply_to is not None:
@@ -251,7 +255,7 @@ async def _serve_page(websocket: WebSocket):
                         await broadcast_clear(channel=channel)
                         continue
                     if cmd == "/continue":
-                        state.router.continue_routing()
+                        state.router.continue_routing(channel)
                         state.store.add("system", "The agents can answer each other again.", msg_type="system", channel=channel)
                         await broadcast_status()
                         continue
@@ -545,15 +549,7 @@ async def _serve_page(websocket: WebSocket):
                     continue
                 idx = state.room_settings["channels"].index(old_name)
                 state.room_settings["channels"][idx] = new_name
-                if state.sharing:
-                    state.sharing.rename(old_name, new_name)
-                state.store.rename_channel(old_name, new_name)
-                state.jobs.rename_channel(old_name, new_name)
-                state.rules.rename_channel(old_name, new_name)
-                if state.session_store:
-                    state.session_store.rename_channel(old_name, new_name)
-                from wingsdesk.server import mcp_bridge
-                mcp_bridge.migrate_cursors_rename(old_name, new_name)
+                channels.rename(old_name, new_name)
                 _save_settings()
                 # Tell clients to migrate DOM elements, before the new list: a page that only sees the
                 # old name gone takes the channel for deleted and leaves it.
@@ -579,15 +575,10 @@ async def _serve_page(websocket: WebSocket):
                 if running:
                     state.session_engine.end_session(running["id"], "its channel was deleted")
                 state.room_settings["channels"].remove(name)
-                if state.sharing:
-                    state.sharing.delete(name)
-                state.store.delete_channel(name)
-                state.rules.delete_channel(name)
+                channels.delete(name)
                 from wingsdesk.server.session_setup import mark_deleted
                 for card in mark_deleted() if state.session_store else []:
                     await _broadcast(json.dumps({"type": "message_update", "message": card}))
-                from wingsdesk.server import mcp_bridge
-                mcp_bridge.migrate_cursors_delete(name)
                 _save_settings()
                 await broadcast_settings()
 

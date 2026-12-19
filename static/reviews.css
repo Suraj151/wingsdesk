@@ -89,6 +89,10 @@
 #changes-body:empty, #review-list[hidden] { display: none; }
 .workspace { display: grid; flex: none; gap: 10px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-subtle); }
 .workspace.active { border-color: var(--accent-text); }
+.workspace-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.workspace-x { flex: none; width: 28px; height: 28px; margin: -5px -5px -5px 0; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-muted); font: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.workspace-x:not(:disabled):hover { background: var(--bg-input); color: var(--text-strong); }
+.workspace-x:disabled { opacity: .45; cursor: default; }
 .workspace h3 { margin: 0; font-size: 15px; color: var(--text-strong); overflow-wrap: anywhere; }
 .workspace .review-dim { display: block; overflow-wrap: anywhere; }
 .workspace-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

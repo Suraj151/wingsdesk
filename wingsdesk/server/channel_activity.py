@@ -78,6 +78,15 @@ class Activity:
         if old and (channel is None or channel == old["channel"]):
             self._put(name, old["channel"], "idle")
 
+    def rename_channel(self, old_name, new_name):
+        for name, row in list(self.rows.items()):
+            if row["channel"] == old_name:
+                self._put(name, new_name, row["activity"])
+
+    def delete_channel(self, channel):
+        for name in list(self.rows):
+            self.finish(name, channel)
+
     def heartbeat(self, name, active, hint=None):
         old = self.rows.get(name)
         if not old:

@@ -215,6 +215,8 @@
         schedule();
     }
 
+    Hub.on('channel_renamed', e => { for (const a of state.values()) if (a.channel === e.old_name) a.channel = e.new_name; schedule(); });
+
     /** Other people and their agents in one shared channel. */
     function applyLive({ channel, typing: people, agents }) {
         if (typeof channel !== 'string') return;

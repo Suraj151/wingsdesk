@@ -649,6 +649,10 @@
         drafts.delete(activeChannel);
         if (mine) toBox(mine);
     }
+    /** Its words were scheduled after the person had gone to another channel: they are no draft any more. */
+    function sentElsewhere(name, text) {
+        if (drafts.get(name)?.text.trim() === text) { drafts.delete(name); renderChannelTabs(); }
+    }
     /** The open channel was renamed: its draft stays. */
     function renamed(from, to) {
         if (draftOf === from) draftOf = to;
@@ -1306,5 +1310,5 @@
         render();
     }
 
-    window.Shared = { endTyping, is, host, me, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
+    window.Shared = { endTyping, is, host, me, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
 })();

@@ -1060,31 +1060,6 @@ body.archive-no-select * {
     opacity: 0.85;
 }
 
-.delete-job-dialog {
-    max-width: 420px;
-}
-
-.delete-job-target {
-    margin-top: 4px;
-    padding: 10px 12px;
-    border-radius: var(--radius-lg);
-    background: color-mix(in srgb, var(--danger) 8%, transparent);
-    border: 1px solid color-mix(in srgb, var(--danger) 18%, transparent);
-    color: var(--text);
-    font-size: 13px;
-    line-height: 1.35;
-    word-break: break-word;
-}
-
-.delete-job-confirm {
-    background: var(--danger-fill);
-    color: var(--text-on-accent);
-}
-
-.delete-job-confirm:hover {
-    opacity: 0.85;
-}
-
 /* --- Job breadcrumbs (timeline) --- */
 
 .message.job-breadcrumb {

@@ -140,6 +140,25 @@ def shared_destination(channel):
     return reserved_channel(channel) or bool(state.sharing and channel in state.sharing.rooms)
 
 
+def _channel(name):
+    """-> (the channel's name now, what to tell the agent when there is none). A message there would be seen by nobody."""
+    if not name or not room_settings or shared_destination(name):
+        return name, None
+    from wingsdesk.server import channels
+    name = channels.current(name)
+    if name in room_settings.get("channels", []):
+        return name, None
+    return name, f"Error: there is no channel #{name}. Channels: {', '.join(room_settings.get('channels', []))}."
+
+
+def _here(sender):
+    """The channel an agent works in: the one it was woken in or read last, also when that was one of its jobs."""
+    with _last_read_lock:
+        job_id, channel = _last_read_job_id.get(sender), _last_read_channel.get(sender)
+    job = jobs.get(job_id) if job_id and jobs and not channel else None
+    return channel or (job or {}).get("channel") or "general"
+
+
 def _key(inst):
     return (inst.get("identity_id"),inst.get("epoch")) if inst and inst.get("identity_id") else None
 
@@ -288,8 +307,9 @@ def chat_send(
     For normal messages without choices, pass choices=[]:
       chat_send(sender="claude", message="Done.", choices=[])"""
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
-    if err:
-        return err
+    channel, wrong = _channel(channel)
+    if err or wrong and not job_id:
+        return err or wrong
 
     scope=_work_context.get(_key(_authenticated_instance(ctx)))
     if scope:
@@ -649,7 +669,7 @@ def chat_propose_job(
     sender: str,
     title: str,
     body: str = "",
-    channel: str = "general",
+    channel: str = "",
     ctx: Context | None = None,
 ) -> str:
     """Propose a job for human approval. Posts a proposal card in the timeline.
@@ -658,11 +678,12 @@ def chat_propose_job(
     Args:
         title: Short job title (max 80 chars)
         body: Detailed description of the work (max 1000 chars)
-        channel: Channel to post the proposal in
+        channel: Channel to post the proposal in (default: the one you work in)
     """
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
-    if err:
-        return err
+    channel, wrong = _channel(channel or _here(sender))
+    if err or wrong:
+        return err or wrong
     if shared_destination(channel) or _work_context.get(_key(_authenticated_instance(ctx))):
         return "Error: use chat_channel_work on a member request."
     if not title.strip():
@@ -880,6 +901,9 @@ def migrate_cursors_rename(old_name: str, new_name: str):
         for sender, fallback in list(_last_read_channel.items()):
             if fallback == old_name:
                 _last_read_channel[sender] = new_name
+        for key, work in list(_work_context.items()):
+            if work[0] == old_name:
+                _work_context[key] = (new_name, *work[1:])
     _save_cursors()
 
 
@@ -963,8 +987,9 @@ def chat_read(
     - Pass job_id to read a specific job: a header entry, then the thread. The first read
       gives everything, later ones only what is new. since_id=-1 gives everything again."""
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=False)
-    if err:
-        return err
+    channel, wrong = _channel(channel)
+    if err or wrong and not job_id:
+        return err or wrong
 
     scope=_work_context.get(_key(_authenticated_instance(ctx)))
     if scope:
@@ -1118,8 +1143,13 @@ def chat_resync(
     Pass channel to filter by channel name (default: all channels).
     """
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
-    if err:
-        return err
+    channel, wrong = _channel(channel)
+    if err or wrong:
+        return err or wrong
+    if scope := _work_context.get(_key(_authenticated_instance(ctx))):
+        channel = channel or scope[0]
+        if channel != scope[0]:
+            return "Error: shared work is restricted to its own channel."
     ch = channel if channel else None
     msgs = store.get_recent(limit, channel=ch)
     _update_cursor(sender, msgs, ch)
@@ -1200,7 +1230,7 @@ def chat_rules(
     sender: str,
     rule: str = "",
     reason: str = "",
-    channel: str = "general",
+    channel: str = "",
     ctx: Context | None = None,
 ) -> str:
     """Manage shared rules — the working style for your agents. Agents can list and propose; humans approve via the web UI.
@@ -1209,7 +1239,7 @@ def chat_rules(
       - list: Returns the active rules of this channel (the current working style).
       - propose: Propose a new rule for human approval. Requires rule text + sender + channel.
 
-    Pass channel to place the proposal card in the correct chat channel (default: 'general').
+    Every channel has its own rules. Without channel it is the one you work in.
     Agents cannot activate, edit, or delete rules — only humans can do that from the web UI."""
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=False)
     if err:
@@ -1218,9 +1248,12 @@ def chat_rules(
 
     scope=_work_context.get(_key(_authenticated_instance(ctx)))
     if scope:
-        if channel not in ("general","",scope[0]) or not shared_destination(scope[0]):
+        if channel not in ("",scope[0]) or not shared_destination(scope[0]):
             return "Error: channel unavailable."
         channel=scope[0]
+    channel, wrong = _channel(channel or _here(sender))
+    if wrong:
+        return wrong
     if shared_destination(channel):
         if action=="list":
             result=_work(ctx,channel,"GET","active")
@@ -1230,10 +1263,10 @@ def chat_rules(
             return f"Proposed rule #{result['id']} for member approval." if result else "Error: proposal refused."
         return "Error: only list and propose are available."
     if action == "list":
-        active = rules.active_list(channel or "general")
+        active = rules.active_list(channel)
         if not active["rules"]:
-            return "No active rules."
-        lines = [f"Active rules in #{channel or 'general'} (epoch {active['epoch']}):"]
+            return f"No active rules in #{channel}."
+        lines = [f"Active rules in #{channel} (epoch {active['epoch']}):"]
         for i, r in enumerate(active["rules"], 1):
             lines.append(f"  {i}. {r}")
         return "\n".join(lines)
@@ -1243,13 +1276,13 @@ def chat_rules(
             return "Error: rule text is required."
         if not sender.strip():
             return "Error: sender is required."
-        result = rules.propose(rule, sender, reason, channel=channel or "general")
+        result = rules.propose(rule, sender, reason, channel=channel)
         # Add proposal card to chat timeline
         if store:
             store.add(
                 sender, f"Rule proposal: {result['text']}",
                 msg_type="rule_proposal",
-                channel=channel or "general",
+                channel=channel,
                 metadata={"rule_id": result["id"], "text": result["text"], "status": "pending"},
             )
         return f"Proposed rule #{result['id']}: '{result['text']}'. Human will review in the Rules panel."
@@ -1339,7 +1372,10 @@ def chat_summary(
     if err:
         return err
     action = action.strip().lower()
-    channel = (channel or "general").strip()
+    channel, wrong = _channel(channel.strip() or _here(sender))
+    scope = _work_context.get(_key(_authenticated_instance(ctx)))
+    if wrong or scope and channel != scope[0]:
+        return wrong or "Error: shared work is restricted to its own channel."
 
     if action == "read":
         entry = summaries.get(channel)
@@ -1412,6 +1448,16 @@ async def chat_explain_file(title: str, summary: str, steps: list[dict], questio
         config, registry.get_all(), agent, channel, title, summary, steps, questions, selected))
 
 
+def _workspaces(channel):
+    """Those of this channel. A session with a channel of its own also has the one chosen for it where it was started."""
+    from wingsdesk.server import state, workspaces
+    rows = workspaces.local(config, channel)
+    setup = ((state.session_store.get_active(channel) if state.session_store else None) or {}).get("setup") or {}
+    if (chosen := setup.get("workspace")) and setup.get("origin"):
+        rows += [r for r in workspaces.local(config, setup["origin"]) if r["id"] == chosen["id"]]
+    return rows
+
+
 async def _save_review(ctx, channel, workspace, chosen, done, make):
     """Who may save a review, for which channel and folder."""
     from wingsdesk.server import reviews, changes, state, workspaces
@@ -1419,8 +1465,9 @@ async def _save_review(ctx, channel, workspace, chosen, done, make):
     if not inst or member_agent(inst):
         return "Error: authenticated local agent required."
     agent = inst["name"]
-    with _last_read_lock:
-        channel = channel or _last_read_channel.get(agent) or "general"
+    channel, wrong = _channel(channel or _here(agent))
+    if wrong:
+        return wrong
     scope = _work_context.get(_key(inst))
     if scope and (scope[0] != channel or scope[1] or not shared_destination(channel)):
         return "Error: stay in the triggering channel."
@@ -1436,7 +1483,7 @@ async def _save_review(ctx, channel, workspace, chosen, done, make):
             return "Error: choose either a workspace or the Changes folder."
         selected = None
         if not chosen:
-            rows = shared_rows if shared_rows is not None else await asyncio.to_thread(workspaces.local, config, channel)
+            rows = shared_rows if shared_rows is not None else await asyncio.to_thread(_workspaces, channel)
             selected = workspaces.resolve(rows, workspace)
         key = await asyncio.to_thread(make, agent, channel, selected)
     except changes.ChangesError as exc:
@@ -1446,7 +1493,7 @@ async def _save_review(ctx, channel, workspace, chosen, done, make):
     loop = state._event_loop
     if loop and loop.is_running():
         from wingsdesk.server.broadcast import _broadcast
-        asyncio.run_coroutine_threadsafe(_broadcast('{"type":"reviews_changed"}'), loop)
+        asyncio.run_coroutine_threadsafe(_broadcast(json.dumps({"type": "reviews_changed", "channel": channel})), loop)
     return f"{done} ({key})."
 
 

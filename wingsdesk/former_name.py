@@ -26,7 +26,8 @@ POLICY_HASHES = {"c95a4049bf27c5fa1a4ea70c6aeba260deffff70cb235cf5ac7a573c368333
 SHORTCUTS = (f"{NAME}-desktop.desktop", f"{NAME}.desktop")
 SHORTCUT_NAMES = (f"Name={TITLE}", f"Name={TITLE} Desktop")
 MARK = ".moved-to-wingsdesk"
-REMADE = re.compile(r"desktop-\d+\.key|\.moved-to-wingsdesk")
+# Made again at every start, or only shown for a moment. The newer one is used and the older one kept beside it.
+REMADE = re.compile(r"desktop-\d+\.key|owner-session\.key|\.moved-to-wingsdesk|claude-telemetry/[^/]+")
 log = logging.getLogger("wingsdesk.former_name")
 
 
@@ -54,9 +55,25 @@ def current_path(path, home=None):
     """Where a path written down by an earlier release is now."""
     old, new = _states(home or Path.home())
     try:
-        return new / Path(path).relative_to(old)
+        moved = new / Path(path).relative_to(old)
     except ValueError:
         return Path(path)
+    # The move can be refused (see _move). Then the old folder is still the one in use.
+    return Path(path) if old.is_dir() and not old.is_symlink() else moved
+
+
+def agents_room(path, home=None):
+    """The folder an agent starts in. If the settings name the app's own room where it isn't, use the one there is,
+    or make a new empty one. Any other folder is the owner's choice and is returned as it stands."""
+    old, new = (state / "room" for state in _states(home or Path.home()))
+    path = Path(path)
+    if path not in (old, new) or path.is_dir():
+        return path
+    other = old if path == new else new
+    if other.is_dir():
+        return other
+    new.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return new
 
 
 def _own(path):
@@ -68,6 +85,31 @@ def _link(old, new):
     # Windows may refuse links. The paths in the settings are updated, so only old records need it.
     with contextlib.suppress(OSError, NotImplementedError):
         old.symlink_to(new, target_is_directory=True)
+
+
+def _both(old, new, under=""):
+    """What to rename to bring old into new, and the names that are in the way."""
+    moves, clashes = [], []
+    for item in old.iterdir():
+        there, name = new / item.name, under + item.name
+        if not os.path.lexists(there):
+            moves.append((item, there))
+        elif REMADE.fullmatch(name):
+            moves.append((item, there.with_name(item.name + ".before-wingsdesk")))
+        elif item.is_dir() and there.is_dir() and not item.is_symlink() and not there.is_symlink():
+            more, wrong = _both(item, there, name + "/")
+            moves += more
+            clashes += wrong
+        else:
+            clashes.append(name)
+    return moves, clashes
+
+
+def _remove_empty(folder):
+    for item in list(folder.iterdir()):
+        if item.is_dir() and not item.is_symlink():
+            _remove_empty(item)
+    folder.rmdir()  # refuses a folder that still has something in it
 
 
 def _move(old, new):
@@ -86,17 +128,15 @@ def _move(old, new):
         (old / MARK).touch()
         old.rename(new)
     else:
-        items = list(old.iterdir())
-        both = [item for item in items if os.path.lexists(new / item.name)]
-        if any(not REMADE.fullmatch(item.name) for item in both):
+        moves, clashes = _both(old, new)
+        if clashes:
             log.warning("Nothing was moved: %s and %s have files with the same names: %s", old, new,
-                        ", ".join(sorted(item.name for item in both)))
+                        ", ".join(sorted(clashes)))
             return False
         mark.touch()
-        for item in items:
-            # The server writes a new key at every start, so an old one is only kept beside it.
-            item.rename(new / (item.name + ".before-wingsdesk" if item in both else item.name))
-        old.rmdir()
+        for item, there in moves:
+            item.rename(there)
+        _remove_empty(old)
     _finish(old, new, mark)
     return True
 
@@ -140,6 +180,12 @@ def _program_paths(text, root, home):
     return re.sub(re.escape(str(home)) + r"(?:/[\w.+@-]+)+", direct, text)
 
 
+def _chat_tools(text):
+    """The same chat tools under their new name. Nothing else is allowed or removed."""
+    text = text.replace(f"mcp__{NAME}__", f"mcp__{NEW}__")
+    return text.replace(f"mcp_servers.{NAME}.", f"mcp_servers.{NEW}.")
+
+
 def move_state(home=None, root=ROOT):
     """Before the settings are read: the app's private folder, the agents' room and its settings."""
     home = Path(home or Path.home())
@@ -158,13 +204,16 @@ def move_state(home=None, root=ROOT):
         room = new / "room"
         if room.is_dir() and not room.is_symlink():
             def room_settings(text):
-                # The same chat tools under their new name. Nothing else is allowed or removed.
-                text = text.replace(f"mcp__{NAME}__", f"mcp__{NEW}__")
-                text = text.replace(f"mcp_servers.{NAME}.", f"mcp_servers.{NEW}.")
-                return _program_paths(paths(text), root, home)
+                return _program_paths(paths(_chat_tools(text)), root, home)
             for name in (".claude/settings.local.json", ".codex/config.toml", ".codex/hooks.json"):
                 _rewrite(room / name, room_settings)
+            # Codex remembers by its path that the owner trusts this folder.
+            _rewrite(Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml", paths)
             _move_conversations(old / "room", room, home)
+    elif old.is_dir() and not (old / "room").is_symlink():
+        # The move was refused, so the agents stay in the old folder. Codex doesn't start with the old tool names.
+        for name in (".claude/settings.local.json", ".codex/config.toml"):
+            _rewrite(old / "room" / name, _chat_tools)
     return moved
 
 

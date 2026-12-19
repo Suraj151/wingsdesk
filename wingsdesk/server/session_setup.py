@@ -55,12 +55,12 @@ def resolve(tmpl, raw, channel):
         found["workspace"] = dict(id=str(row["id"]), name=row["name"])
     if raw.get("job"):
         job = state.jobs.get(raw["job"]) if state.jobs and type(raw["job"]) is int else None
-        if not job:
+        if not job or job.get("channel", "general") != channel:
             raise ValueError("This job is no longer there. Choose another one.")
         found["job"] = dict(id=job["id"], title=words(job["title"], 160))
     if raw.get("rules"):
         wanted = raw["rules"]
-        rules = {r["id"]: r["text"] for r in state.rules.list_all() if r["status"] == "active"} if state.rules else {}
+        rules = {r["id"]: r["text"] for r in state.rules.list_all() if r["status"] == "active" and r.get("channel", "") in ("", channel)} if state.rules else {}
         if not isinstance(wanted, list) or len(wanted) > MOST_RULES or any(type(i) is not int or i not in rules for i in wanted):
             raise ValueError("A chosen rule is no longer active. Choose again.")
         found["rules"] = [words(rules[i], 300) for i in wanted]
@@ -101,12 +101,13 @@ def give_back(session):
 def mark_deleted():
     """The cards whose session lost its channel, now marked. A new channel of the same name does not bring it back."""
     changed, channels = [], state.room_settings.get("channels", [])
+    gone = lambda s: s.get("channel_deleted") or s["channel"] not in channels  # noqa: E731
     for msg in state.store.get_recent(1_000_000):
         meta = msg.get("metadata") or {}
-        if msg.get("type") == "session_result" and not meta.get("deleted"):
+        if msg.get("type") == "session_result":
             session = state.session_store.get(meta.get("session_id"))
-            if session and session["channel"] not in channels:
-                changed.append(state.store.update_message(msg["id"], {"metadata": {**meta, "deleted": True}}))
+            if session and bool(gone(session)) != bool(meta.get("deleted")):  # earlier versions marked too many at a start
+                changed.append(state.store.update_message(msg["id"], {"metadata": {**meta, "deleted": bool(gone(session))}}))
     return changed
 
 

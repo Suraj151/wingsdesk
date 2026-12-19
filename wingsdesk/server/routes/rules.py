@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import state
+from wingsdesk.server import channels, state
 
 routes = APIRouter()
 
@@ -20,7 +20,7 @@ async def get_rules():
 @routes.get("/api/rules/active")
 async def get_active_rules(request: Request):
     """Get compact active rules for agent injection."""
-    channel=request.query_params.get("channel","")
+    channel=channels.current(request.query_params.get("channel",""))
     data = state.rules.active_list(channel)
     data["refresh_interval"] = state.room_settings.get("rules_refresh_interval", 1)
     if channel:
@@ -89,7 +89,7 @@ async def wake_delivered(request: Request):
         return JSONResponse({"error": "channel and last required"}, status_code=400)
     if not isinstance(channel, str) or type(last) is not int:
         return JSONResponse({"error": "channel and last required"}, status_code=400)
-    return JSONResponse({"ok": mcp_bridge.delivered(inst["name"], channel, last)})
+    return JSONResponse({"ok": mcp_bridge.delivered(inst["name"], channels.current(channel), last)})
 
 
 @routes.get("/api/rules/freshness")

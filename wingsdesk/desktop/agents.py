@@ -47,7 +47,8 @@ def plan(provider, data_dir, server_url):
         raise ValueError("Room settings changed. Restart WingsDesk first.")
     folder = (ROOT / cfg.get("cwd", ".")).resolve()
     if not folder.is_dir():
-        raise ValueError(f"Agent folder does not exist.\n{folder}")
+        raise ValueError(f"{provider.capitalize()} can’t start because its folder doesn’t exist:\n{folder}\n\n"
+                         f"Create that folder, or write another one as cwd under [agents.{provider}] in\n{ROOT / 'config.toml'}")
     if not (desktop_tools().get(cfg["command"]) or shutil.which(cfg["command"])):
         raise ValueError(f"{provider} was not found. Install it and sign in, then restart the desktop "
                          "from a terminal where the CLI is on PATH.")

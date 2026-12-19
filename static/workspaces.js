@@ -41,7 +41,9 @@
             const id = String(w.id), card = el('section', 'workspace' + (id === chosen ? ' active' : ''));
             const change = () => run(async () => { const got = await native(); if (got) await ask('PUT', `/${encodeURIComponent(id)}/link`, { folder: got.pick }); });
             card.setAttribute('aria-label', `Workspace ${w.name}`);
-            card.append(el('h3', '', w.name));
+            const head = el('div', 'workspace-head');
+            head.append(el('h3', '', w.name), removal(w, run, card));
+            card.append(head);
             const tools = el('div', 'workspace-row');
             if (w.linked) {
                 // Its changes already stand there: nothing to open.
@@ -99,14 +101,34 @@
     }
 
     const everyone = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
-    /** Rename… and Remove…: the question stands in the same place. The files are never touched. */
+    /** The cross in the card's corner takes the workspace out of the list. It asks first, below the name. */
+    function removal(w, run, card) {
+        const x = button('×', () => {
+            const yes = button('Remove', () => run(async () => {
+                await ask('DELETE', `/${encodeURIComponent(w.id)}`);
+                if (String(w.id) === chosen) { chosen = null; Changes.workspace(null); }
+            }), 'review-main');
+            const sure = el('div', 'workspace-row workspace-removal'), back = () => { sure.remove(); x.disabled = false; x.focus(); }, keep = button('Keep', back);
+            sure.append(el('span', 'workspace-sure', `Remove the workspace ${w.name} ${everyone() ? 'from this channel, for everyone' : 'from the list'}? The folder and all its files stay. An agent that is working in the folder goes on.`), yes, keep);
+            sure.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); back(); } };
+            x.disabled = true;
+            card.querySelector('.workspace-head').after(sure);
+            keep.focus();
+        }, 'workspace-x');
+        x.setAttribute('aria-label', `Remove workspace ${w.name}`);
+        x.title = w.kept ? 'Someone else still uses it. Only the channel’s host can remove it.' : 'Remove workspace. The folder and its files stay.';
+        x.disabled = !!w.kept;
+        return x;
+    }
+
+    /** Rename…: the question stands in the same place. The files are never touched. */
     function manage(w, run) {
         const part = el('span', 'workspace-manage'), put = (...parts) => { part.replaceChildren(...parts); };
         const path = `/${encodeURIComponent(w.id)}`;
         const start = () => {
-            const both = [button('Rename…', rename), button('Remove…', remove)];
-            for (const b of both) b.disabled = !!w.kept;
-            put(...both, ...(w.kept ? [el('span', 'review-dim', 'Someone else still uses it. Only the channel’s host can rename or remove it.')] : []));
+            const again = button('Rename…', rename);
+            again.disabled = !!w.kept;
+            put(again, ...(w.kept ? [el('span', 'review-dim', 'Someone else still uses it. Only the channel’s host can rename or remove it.')] : []));
         };
         const rename = () => {
             const name = el('input'), save = button('Save', () => run(() => ask('PATCH', path, { name: name.value.trim().replace(/\s+/g, '-') })), 'review-main');
@@ -119,15 +141,6 @@
             put(name, save, button('Cancel', start));
             name.focus();
             name.select();
-        };
-        const remove = () => {
-            const yes = button('Remove', () => run(async () => {
-                await ask('DELETE', path);
-                if (String(w.id) === chosen) { chosen = null; Changes.workspace(null); }
-            }), 'review-main');
-            const keep = button('Keep', start);
-            put(el('span', 'workspace-sure', `Remove ${w.name} ${everyone() ? 'from this channel, for everyone' : 'from the list'}? All files stay. An agent that is working in the folder goes on.`), yes, keep);
-            keep.focus();
         };
         start();
         return part;

@@ -223,6 +223,21 @@ class JobStore(Store):
             if moved:
                 self._save()
 
+    def delete_channel(self, name: str):
+        """Its jobs move to #general as they are, where they can still be read, finished or deleted."""
+        with self._lock:
+            moved = [a for a in self._jobs if a.get("channel") == name]
+            for a in moved:
+                a["channel"] = "general"
+                a["messages"].append(dict(id=len(a["messages"]), uid=str(uuid.uuid4()), sender="system", type="system", attachments=[],
+                                          text=f"#{name} was deleted. This job moved here.",
+                                          time=time.strftime("%H:%M:%S"), timestamp=time.time()))
+            if moved:
+                self._save()
+            moved = [dict(a) for a in moved]
+        for a in moved:
+            self._fire("update", a)
+
     def update_title(self, job_id: int, title: str) -> dict | None:
         return self.update_fields(job_id, title=title)
 

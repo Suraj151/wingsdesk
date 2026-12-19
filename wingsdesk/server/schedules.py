@@ -253,6 +253,23 @@ class ScheduleStore:
         self._fire("update", result)
         return result
 
+    def rename_channel(self, old_name: str, new_name: str):
+        self._move(old_name, channel=new_name)
+
+    def delete_channel(self, name: str):
+        """Paused and kept in #general: it must not go on in a channel that is gone."""
+        self._move(name, channel="general", active=False)
+
+    def _move(self, name, **values):
+        with self._lock:
+            moved = [s for s in self._schedules if s.get("channel", "general") == name]
+            for s in moved:
+                s.update(values)
+            if moved:
+                self._save()
+        for s in moved:
+            self._fire("update", dict(s))
+
     def delete(self, schedule_id: str) -> dict | None:
         with self._lock:
             for i, s in enumerate(self._schedules):

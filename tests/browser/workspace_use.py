@@ -115,6 +115,13 @@ with LiveRoom() as maya, LiveRoom() as ben:
         page.open_page()
         page.wait("typeof historyLoading !== 'undefined' && !historyLoading", "history")
         page.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    # The entry for hosting comes with the first answer about sharing.
+    maya.wait("""(() => {
+        document.querySelector('#channel-add-menu')?.remove();
+        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click();
+        const ready = document.querySelectorAll('#channel-add-menu button').length === 3;
+        document.querySelector('#channel-add-menu')?.remove();
+        return ready; })()""", "a shared channel can be made")
     maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(maya, "#new-shared-dialog input", "launch")
     maya.js("document.querySelector('#new-shared-dialog input[value=claude]').click(); document.querySelector('#new-shared-dialog .primary').click()")
@@ -322,7 +329,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
 
     # --- Long use: windows leave nothing behind ---
     api(maya, "workspace-use/answer", {"channel": "launch", "workspace": made["id"], "member": ben_id, "rights": dict(read=True, create=True, modify=True, delete=False, review="end", exceptions=[])})
-    says(ben, "#workspace-list", "Edit and review later", "allowed again", 600)
+    says(ben, "#workspace-list", "Edit and review later", "allowed again", 1300)  # the fast steps above use up the member's requests for one minute
     maya.js("Workspaces.show()")
     says(maya, "#workspace-list", "ben may use your copy", "maya sees it")
     # "Too many requests" must not leave an old answer on the screen.
@@ -397,7 +404,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     refused = api(ben, f"workspaces/{made['id']}?channel={key}", method="DELETE")
     check("ben can't remove what maya uses", refused["status"] == 409 and "still uses" in refused["body"]["detail"], refused)
     ben.js("Workspaces.show()")
-    ben.wait("[...document.querySelectorAll('.workspace-manage button')].filter(b => b.disabled).length === 2", "both are grey for ben")
+    ben.wait("[...document.querySelectorAll('.workspace-x, .workspace-manage button')].filter(b => b.disabled).length === 2", "both are grey for ben")
     check("the host renames", api(maya, f"workspaces/{made['id']}?channel=launch", {"name": "store"}, method="PATCH")["status"] == 200)
     ben.js("Workspaces.show()")
     says(ben, "#workspace-list", "maya/store", "ben reads the new name", 600)

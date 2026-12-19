@@ -1,9 +1,9 @@
-// Things to ask, beside the message box on a wide window: two at a time, the rest slide past.
+// Things to ask, beside the message box on a wide window: three at a time, the rest slide past.
 // A click writes the sentence into the message box with its real # tag. Nothing is sent.
 (function () {
     'use strict';
     const $ = id => document.getElementById(id);
-    const WIDE = 1180, EVERY = 6000, SHOWN = 2;
+    const WIDE = 1180, EVERY = 6000, SHOWN = 3;
     let items = [], at = 0, track = null, box = null, held = false, drawn = '';
     let resting = 0;
 
@@ -64,7 +64,7 @@
     function place(smooth) {
         track.classList.toggle('sliding', smooth);
         track.style.transform = `translateY(calc(${-at} * var(--suggestion-step)))`;
-        // Only the two in view can be reached. The others are hidden when the slide is over.
+        // Only the three in view can be reached. The others are hidden when the slide is over.
         const shown = i => i >= at && i < at + SHOWN, rest = () => [...track.children].forEach((b, i) => { b.style.visibility = shown(i) ? '' : 'hidden'; });
         [...track.children].forEach((b, i) => { b.tabIndex = shown(i) ? 0 : -1; if (shown(i)) b.style.visibility = ''; });
         clearTimeout(resting);
@@ -76,7 +76,7 @@
         if (by < 0 && at === 0) { at = items.length; place(false); track.getBoundingClientRect(); }
         at += by;
         place(true);
-        if (at >= items.length) {  // the first two stand once more at the end: go back to them unseen
+        if (at >= items.length) {  // the first three stand once more at the end: go back to them unseen
             at = 0;
             setTimeout(() => { if (at === 0) place(false); }, 320);
         }

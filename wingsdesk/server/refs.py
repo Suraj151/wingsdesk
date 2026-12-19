@@ -16,9 +16,9 @@ def _known(kind, channel, workspaces):
     if kind == "workspace":
         return {str(w["id"]): w["name"] for w in workspaces()}
     if kind == "job":
-        return {str(j["id"]): j["title"] for j in state.jobs.list_all()}
+        return {str(j["id"]): j["title"] for j in state.jobs.list_all() if j.get("channel", "general") == channel}
     if kind == "rule":
-        return {str(r["id"]): r["text"] for r in state.rules.list_all()}
+        return {str(r["id"]): r["text"] for r in state.rules.list_all() if r.get("channel", "") in ("", channel)}
     if kind == "commit":
         room = state.sharing.rooms.get(channel) if state.sharing else None
         return {c["id"]: f"{c['subject']} ({c['commit'][:12]})" for c in state.sharing.team.view(room)["commits"]} if room else {}

@@ -62,6 +62,7 @@ with LiveRoom() as room:
     click(room, "#schedule-btn")
     check("the window opens", room.js(f"!!{one('#schedule-popover')}"))
     check("seven days to choose, today first", room.js("[...document.querySelectorAll('#sched-date option')].map(o => o.textContent).slice(0, 2).concat(document.querySelectorAll('#sched-date option').length)") == ["Today", "Tomorrow", 7])
+    check("the suggested time is still to come, also late in the evening", room.js("getScheduleSendAtMs() > Date.now()"))
     click(room, ".sched-pop-submit")
     check("nothing typed is said in words", room.js(f"{ERROR}.textContent") == "Type a message first", room.js(f"{ERROR}.textContent"))
     click(room, ".sched-pop-close")
@@ -77,6 +78,7 @@ with LiveRoom() as room:
     # --- once, at a time ---
     text(room, "@codex check <b>the build</b> <img src=x onerror=window.__ran=1>")
     click(room, "#schedule-btn")
+    pick(room, "sched-date", room.js("document.getElementById('sched-date').options[0].value"))
     pick(room, "sched-hour", "12")
     pick(room, "sched-minute", "0")
     pick(room, "sched-ampm", "AM")

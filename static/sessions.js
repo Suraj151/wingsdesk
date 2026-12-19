@@ -217,6 +217,7 @@ async function fetchActiveSession(channelName) {
 
 function handleSessionEvent(action, session) {
     if (!session) return;
+    if (action === 'results') { SessionSetup.loadPast(); return; }  // one was renamed or taken out of the list
     const channel = session.channel || 'general';
 
     if (action === 'create' || action === 'update') {
@@ -596,6 +597,7 @@ Hub.on('channel_renamed', function (event) {
         activeSessionsByChannel[event.new_name].channel = event.new_name;
         updateSessionBar();
     }
+    SessionSetup.loadPast();  // its results name the channel they come from
 });
 
 // ---------------------------------------------------------------------------

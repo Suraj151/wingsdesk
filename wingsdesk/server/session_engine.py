@@ -182,6 +182,10 @@ class SessionEngine:
                 self._store.set_waiting(session_id, agent)  # its request went out before the pause
             return self._store.get(session_id)
 
+    def rename_channel(self, old_name: str, new_name: str):
+        for channel, agent in [key for key in self._owed if key[0] == old_name]:
+            self._owed[new_name, agent] = self._owed.pop((channel, agent))
+
     def get_active(self, channel: str) -> dict | None:
         """Get the active session for a channel, enriched with phase info."""
         session = self._store.get_active(channel)

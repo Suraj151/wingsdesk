@@ -132,3 +132,10 @@ class Router:
         """Replace the agent name set and rebuild the mention regex."""
         self.agent_names = set(n.lower() for n in names)
         self._build_pattern()
+
+    def rename_channel(self, old_name: str, new_name: str):
+        if old_name in self._channels:
+            self._channels[new_name] = self._channels.pop(old_name)
+
+    def delete_channel(self, name: str):
+        self._channels.pop(name, None)

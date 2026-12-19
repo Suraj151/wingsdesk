@@ -354,6 +354,7 @@ function renderRulesPanel() {
                     action(all ? `Only in #${here}` : 'Use in all channels', () => ruleBook.send('move', { id: d.id, channel: all ? here : '' }));
                 }
                 action('Edit', () => editRule(d.id));
+                if (!ruleBook.channel && displayStatus === 'archived') action('Delete…', () => askDeleteRule(d.id));
             } else if (displayStatus === 'pending' && d.creator_id === ruleBook.me) {
                 action('Take back', () => ruleBook.send('delete', { id: d.id }));
             }
@@ -374,11 +375,7 @@ function renderRulesPanel() {
                 trashZone.classList.remove('hover');
                 if (!_draggedRuleId) return;
                 const id = _draggedRuleId;
-                const d = rules.find(r => r.id === id);
-                if (!d) return;
-                trashZone.classList.add('chomping');
-                ruleBook.send('delete', { id });
-                setTimeout(() => trashZone.classList.remove('chomping'), 500);
+                askDeleteRule(id);
             });
 
             itemsInner.appendChild(trashZone);
@@ -498,7 +495,7 @@ function editRule(id) {
             <button class="save-btn" onclick="event.stopPropagation();saveRuleEdit(${id})">Save</button>
             <button class="cancel-btn" onclick="event.stopPropagation();cancelRuleEdit(${id})">Cancel</button>
             <span style="flex:1"></span>
-            <button class="delete-inline-btn" onclick="event.stopPropagation();deleteRule(${id})">${ruleBook.channel ? "Remove" : "Delete"}</button>
+            <button class="delete-inline-btn" onclick="event.stopPropagation();${ruleBook.channel ? 'deleteRule' : 'askDeleteRule'}(${id})">${ruleBook.channel ? "Remove" : "Delete…"}</button>
         </div>
     `;
     card.appendChild(editArea);
@@ -545,18 +542,14 @@ function cancelRuleEdit(id) {
     if (editArea) editArea.remove();
 }
 
-function startDeleteRule(id) {
-    const card = document.querySelector(`.rule-card[data-id="${id}"]`);
-    if (!card) return;
-    const actions = card.querySelector('.rule-actions');
-    if (!actions || actions.dataset.confirming) return;
-    actions.dataset.confirming = '1';
-    actions.style.opacity = '1';
-    actions.innerHTML = `
-        <span style="font-size:11px;color:var(--error-color);white-space:nowrap;margin-right:4px">Delete?</span>
-        <button class="confirm-yes" style="background:var(--danger-fill);color:var(--text-on-accent);border:none;border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit" onclick="deleteRule(${id})">Yes</button>
-        <button class="confirm-no" style="background:transparent;color:var(--text-dim);border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit" onclick="cancelDeleteRule(${id})">No</button>
-    `;
+/** Archiving can be taken back, so it comes first. A rule in the archive, or one that waits for an answer, can only be deleted. */
+function askDeleteRule(id) {
+    const d = ruleBook.rules.find(r => r.id === id);
+    if (!d) return;
+    const archive = !['archived', 'pending'].includes(d.status);
+    askOnce('Delete this rule?', [`“${d.text || d.decision || ''}”`,
+        archive ? 'In the archive, agents no longer follow it and you can use it again. A deleted rule can’t be brought back.' : 'A deleted rule can’t be brought back.'],
+        'Delete', () => deleteRule(id), archive && ['Archive instead', () => ruleBook.send('deactivate', { id }).then(ok => { if (ok) cancelRuleEdit(id); })]);
 }
 
 async function deleteRule(id) {
@@ -576,10 +569,6 @@ async function deleteRule(id) {
         input.selectionStart = input.selectionEnd = input.value.length;
         input.dispatchEvent(new Event('input'));
     }
-}
-
-function cancelDeleteRule(id) {
-    renderRulesPanel();
 }
 
 // ---------------------------------------------------------------------------
@@ -641,9 +630,8 @@ window.toggleRuleStatus = toggleRuleStatus;
 window.editRule = editRule;
 window.saveRuleEdit = saveRuleEdit;
 window.cancelRuleEdit = cancelRuleEdit;
-window.startDeleteRule = startDeleteRule;
+window.askDeleteRule = askDeleteRule;
 window.deleteRule = deleteRule;
-window.cancelDeleteRule = cancelDeleteRule;
 window.resolveRuleProposal = resolveRuleProposal;
 window.dismissRuleProposal = dismissRuleProposal;
 window.showRules = showRules;

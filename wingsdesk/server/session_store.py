@@ -197,6 +197,16 @@ class SessionStore:
             if moved:
                 self._save()
 
+    def delete_channel(self, name: str):
+        """A new channel of the same name does not get the results of the old one."""
+        with self._lock:
+            for s in self._sessions:
+                if s.get("channel") == name:
+                    s["channel_deleted"] = True
+                if (s.get("setup") or {}).get("origin") == name:
+                    s["setup"]["origin"] = ""
+            self._save()
+
     def get(self, session_id: int) -> dict | None:
         with self._lock:
             for s in self._sessions:
@@ -223,8 +233,19 @@ class SessionStore:
         """Finished sessions with a result, newest first: those of this channel and those started from it."""
         with self._lock:
             found = [dict(s) for s in self._sessions if s["state"] == "complete" and s.get("output_message_id") is not None
-                     and channel in (s.get("channel"), (s.get("setup") or {}).get("origin"))]
+                     and not s.get("removed")
+                     and (channel == s.get("channel") and not s.get("channel_deleted") or channel == (s.get("setup") or {}).get("origin"))]
         return sorted(found, key=lambda s: -s["updated_at"])[:most]
+
+    def change_result(self, session_id: int, **values) -> dict | None:
+        """A name of its own for a result, or `removed`: no longer listed. The messages in the chat stay."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] != "complete" or session.get("removed"):
+                return None
+            session.update(values)  # updated_at stays: it is the day of the result
+            self._save()
+            return dict(session)
 
     def go_to(self, session_id: int, phase: int, message_id: int | None = None, **values) -> dict | None:
         """The first turn of any step: the next round of a discussion, or back to it from the result."""

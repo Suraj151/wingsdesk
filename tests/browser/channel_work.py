@@ -133,7 +133,7 @@ with LiveRoom(1280, 800) as room:
     go("launch")
     room.js("openJobConversation(1)")
     room.wait("document.querySelectorAll('.job-msg').length === 3 && document.querySelector('#jobs-conv-input-text').value === 'half a thought'", "unsent text is kept with its job")
-    room.js("__work.refuse = 'Only asha or the host can delete this job.'; jobsBack(); pendingDeleteJobId = 1; confirmDeleteJobPermanent()")
+    room.js("__work.refuse = 'Only asha or the host can delete this job.'; jobsBack(); deleteJob(1)")
     room.wait("/Only asha or the host/.test(document.querySelector('#toasts').textContent)", "a refusal is said in the host's words")
     check("and the job is still there", "Check the list" in room.js(cards))
     room.js("__work.refuse = null; __work.boards.launch.jobs = __work.boards.launch.jobs.filter(j => j.id !== 1); __work.news('launch')")

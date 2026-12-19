@@ -22,6 +22,8 @@ You can also ask for one in the chat: “@claude start a Bug Hunt on the jobs li
 
 7. An accepted result is listed under **Sessions → Results**. Open it to read it again or click **Make it a job**.
 
+8. Opened, a result has **Rename…** and **Remove…**. Rename gives it a clearer name in the list. Remove takes it out of the list after one question. Its message stays in the chat.
+
 ## The discussion
 
 Every type has one. Each agent answers the others’ points one by one: the strongest benefit, a case where it fails, and keep, change or drop it. Objections go back to the one who raised them. At the end of each answer the agent says what is still open for it.
@@ -57,6 +59,8 @@ The discussion ends when nothing is open for anybody, after two rounds at the ea
 - **Skip turn** goes on without this answer.
 - **My answer is complete** ends your own turn, if you took a role. Until then you can send several messages.
 - **End Session** stops it without a result.
+
+The goal of a running session can’t be edited, because agents have already answered to it. Write what is different as a message: every agent reads it before its next answer. To start over, end the session and begin a new one.
 
 ## Design your own
 

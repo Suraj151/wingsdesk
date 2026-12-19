@@ -178,6 +178,29 @@ with LiveRoom() as room:
     check("it opens as text", "Final plan" in desk.text(f"{MODAL} .session-result") and desk.js("__hit") == 0)
     readable(desk, "a result")
 
+    # --- A name of its own ---
+    name = f"{MODAL} .session-manage input"
+    desk.click((f"{MODAL} button", "Rename…"))
+    check("the old name is there", desk.js(f"document.querySelector('{name}').value") == "Move the shop to SQLite")
+    desk.fill(name, "Never mind")
+    desk.key("Escape")
+    check("Escape takes it back and the window stays", desk.sees(f"{MODAL} .session-result") and not desk.sees(name) and desk.text("#session-title") == "Move the shop to SQLite")
+    for new in ("Online shop <b>move</b>", "Move the shop to SQLite"):
+        desk.click((f"{MODAL} button", "Rename…"))
+        desk.fill(name, new)
+        desk.click((f"{MODAL} button", "Save"))
+        desk.wait(f"document.querySelector('.session-dock-past strong').textContent === {json.dumps(new)} && document.querySelector('#session-title').textContent === {json.dumps(new)}", f"called {new}")
+    room.resize(360, 740)
+    time.sleep(.3)
+    desk.click((f"{MODAL} button", "Rename…"))
+    check("renaming fits a small phone", not desk.fits(f"{MODAL} .session-manage *"), desk.fits(f"{MODAL} .session-manage *"))
+    desk.click((f"{MODAL} .session-manage button", "Cancel"))
+    desk.click((f"{MODAL} button", "Remove…"))
+    check("the question fits too", not desk.fits(f"{MODAL} .session-manage *"), desk.fits(f"{MODAL} .session-manage *"))
+    desk.click((f"{MODAL} button", "Keep"))
+    room.resize(1280, 800)
+    time.sleep(.3)
+
     # --- Sending it on ---
     desk.js("window.calls = __net.calls.length")
     desk.key("Escape")
@@ -193,6 +216,16 @@ with LiveRoom() as room:
     check("its tags call nobody", f"@{codex.name}" not in text)
     check("nothing is sent by itself", "Final plan" not in json.dumps(desk.api("messages?channel=ideas&limit=50")))
     desk.js("document.querySelector('#input').value = ''")
+
+    # --- Out of the list ---
+    desk.js("switchChannel('general')")
+    desk.click(".session-dock-past")
+    desk.click((f"{MODAL} button", "Remove…"))
+    check("it asks once and says what stays", "stays in the chat" in desk.text(f"{MODAL} .session-sure"), desk.text(f"{MODAL} .session-manage"))
+    desk.click((f"{MODAL} button", "Remove"))
+    desk.wait("!document.querySelector('.session-dock-past')", "gone from the list")
+    check("also on the server, the card stays in the chat", desk.api("sessions/past?channel=general") == [] and
+          desk.js("[...document.querySelectorAll('.session-result-card')].some(c => c.checkVisibility() && c.innerText.includes('Final plan'))"))
 
     # --- Deleting the channel of a running session ---
     desk.js("switchChannel('ideas')")

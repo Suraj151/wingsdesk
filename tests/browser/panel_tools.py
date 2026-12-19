@@ -142,6 +142,14 @@ class Desk:
         self.key("Backspace")
         self.type(text)
 
+    def sure(self, label, *says):
+        """Answer the one question that is asked before something is deleted."""
+        self.wait("!!document.querySelector('#ask-once[open]')", "a question")
+        for words in says:
+            check(f"the question says: {words}", words in self.text("#ask-once"), self.text("#ask-once"))
+        self.click(("#ask-once button", label))
+        self.wait("!document.querySelector('#ask-once')", "answered")
+
     def drag(self, start, end, part=.5, over=None):
         """Pick a thing up, move it (past `over`) and let go on `end`, at `part` of its height."""
         x, y = self.spot(start)

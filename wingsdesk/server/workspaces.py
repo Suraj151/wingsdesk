@@ -294,6 +294,23 @@ def forget(folder, scope, ids):
                 db.execute("DELETE FROM link_names WHERE token=?", (token,))
 
 
+def rename_channel(config, old, new):
+    """A private channel keeps its workspaces and their folders under its new name. Shared ones have the room's ID."""
+    with closing(database(directory(config))) as db, db:
+        catalog(db, old)
+        db.execute("UPDATE OR IGNORE workspace_names SET scope=? WHERE scope=?", (new, old))
+        db.execute("UPDATE OR IGNORE links SET scope=? WHERE scope=?", ("local:" + new, "local:" + old))
+
+
+def delete_channel(config, name):
+    """The names go with the channel, the folders and files stay."""
+    folder = directory(config)
+    with closing(database(folder)) as db, db:
+        catalog(db, name)
+        db.execute("DELETE FROM workspace_names WHERE scope=?", (name,))
+    forget(folder, "local:" + name, [])
+
+
 def rename(db, scope, key, new):
     try:
         db.execute("UPDATE workspace_names SET name=? WHERE id=? AND scope=?", (name(new), key, scope))

@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import state
+from wingsdesk.server import channels, state
 from wingsdesk.server.store import reserved_channel
 
 routes = APIRouter()
@@ -43,6 +43,9 @@ async def api_send(request: Request):
 
     if not isinstance(channel, str) or reserved_channel(channel):
         return JSONResponse({"error": "invalid channel"}, status_code=400)
+    channel = channels.current(channel)
+    if not channels.known(channel):
+        return JSONResponse({"error": "This channel was deleted."}, status_code=404)
     room = state.sharing.rooms.get(channel) if state.sharing else None
     if room and not state.sharing.selection.includes(room, sender):
         return JSONResponse({"error": "This agent is not in the shared channel."}, status_code=403)

@@ -1,12 +1,14 @@
 """Sessions and their templates."""
+import json
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
 from wingsdesk.server import state
-from wingsdesk.server.broadcast import broadcast_settings
+from wingsdesk.server.broadcast import _broadcast, broadcast_settings
+from wingsdesk.server.routes.sharing import guard
 from wingsdesk.server.session_setup import begin_with
 from wingsdesk.server.settings import _save_settings
 
@@ -38,7 +40,8 @@ async def past_sessions(channel: str = "general"):
         if not result and s.get("result"):
             result = dict(sender=s.get("result_by", ""), id=None, text=s["result"])
         if result:
-            found.append(dict(id=s["id"], name=s["template_name"], goal=s.get("goal", ""), channel=s["channel"], at=s["updated_at"],
+            found.append(dict(id=s["id"], name=s["template_name"], title=s.get("result_name") or s.get("goal") or s["template_name"],
+                              channel=s["channel"], at=s["updated_at"],
                               by=result["sender"], message=result["id"] if there else None, text=result["text"]))
     return found
 
@@ -184,3 +187,27 @@ async def delete_session_template(template_id: str):
     if not deleted:
         return JSONResponse({"error": "template not found or not custom"}, status_code=404)
     return JSONResponse({"ok": True, "template_id": template_id})
+
+
+async def _change_result(session_id, **values):
+    """Only of sessions on this computer. Every open window reads its list again."""
+    if not state.session_store or not state.session_store.change_result(session_id, **values):
+        return JSONResponse({"error": "This result is no longer in the list."}, status_code=404)
+    await _broadcast(json.dumps({"type": "session", "action": "results", "data": {"id": session_id}}))
+    return JSONResponse({"ok": True})
+
+
+@routes.patch("/api/sessions/{session_id}/result", dependencies=[Depends(guard)])
+async def rename_result(session_id: int, request: Request):
+    body = await request.json()
+    name = body.get("name") if isinstance(body, dict) else None
+    name = " ".join(name.split())[:120] if isinstance(name, str) else ""
+    if not name:
+        return JSONResponse({"error": "Write a name."}, status_code=400)
+    return await _change_result(session_id, result_name=name)
+
+
+@routes.delete("/api/sessions/{session_id}/result", dependencies=[Depends(guard)])
+async def remove_result(session_id: int):
+    """Out of the list. The messages in the chat stay."""
+    return await _change_result(session_id, removed=True)

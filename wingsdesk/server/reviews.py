@@ -38,6 +38,17 @@ def keep(db, report):
     db.execute("DELETE FROM reviews WHERE rowid NOT IN (SELECT rowid FROM reviews ORDER BY rowid DESC LIMIT 100)")
 
 
+def rename_channel(config, old, new):
+    with closing(_database(config)) as db, db:
+        for key, body in db.execute("SELECT id,body FROM reviews WHERE channel=?", (old,)).fetchall():
+            db.execute("UPDATE reviews SET channel=?,body=? WHERE id=?", (new, json.dumps({**json.loads(body), "channel": new}), key))
+
+
+def delete_channel(config, name):
+    with closing(_database(config)) as db, db:
+        db.execute("DELETE FROM reviews WHERE channel=?", (name,))
+
+
 def _text(value, limit=1000):
     if not isinstance(value, str) or not value.strip() or len(value) > limit or "\0" in value:
         raise ChangesError(400, "Missing or oversized review field")

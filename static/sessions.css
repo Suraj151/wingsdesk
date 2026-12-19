@@ -469,6 +469,9 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 .session-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 16px 0 8px; background: var(--bg-elevated); }
 .session-head h2 { margin: 0; font-size: 19px; color: var(--text-strong); }
 .session-x { width: 34px; height: 34px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); font-size: 22px; line-height: 1; cursor: pointer; }
+.session-manage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.session-manage input { flex: 1 1 160px; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text); font: inherit; }
+.session-sure { flex: 1 1 100%; color: var(--text-strong); font-size: var(--fs-main); line-height: 1.5; }
 .session-hint { margin: 0 0 10px; font-size: 13px; line-height: 1.5; color: var(--text-dim); }
 .session-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; margin-bottom: 16px; }
 .session-tmpl-card { position: relative; display: flex; flex-direction: column; gap: 5px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }

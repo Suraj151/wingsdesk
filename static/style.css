@@ -1450,29 +1450,6 @@ main#timeline {
     margin-left: 4px;
 }
 
-.channel-tab.confirm-delete .channel-tab-label {
-    color: var(--error-color);
-}
-
-.channel-delete-confirm {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    margin-left: 4px;
-}
-
-.channel-delete-confirm button {
-    background: none;
-    border: none;
-    cursor: pointer;
-    padding: 2px;
-    border-radius: var(--radius-sm);
-    display: flex;
-    align-items: center;
-    transition: background 0.15s;
-}
-
-.channel-delete-confirm button:hover { background: var(--white-08); }
 .ch-confirm-yes { color: var(--error-color); }
 .ch-confirm-no { color: var(--text-dim); }
 
@@ -2143,6 +2120,7 @@ body.channels-in-sidebar #channel-bar {
 }
 
 .rule-edit-actions button {
+    min-height: 32px;
     font-family: inherit;
     font-size: 11px;
     font-weight: 600;
@@ -2169,8 +2147,8 @@ body.channels-in-sidebar #channel-bar {
 
 .rule-edit-actions .delete-inline-btn {
     background: transparent;
-    color: var(--text-dim);
-    opacity: 0.5;
+    color: var(--text);
+    border: 1px solid var(--border);
 }
 
 .rule-edit-actions .delete-inline-btn:hover {

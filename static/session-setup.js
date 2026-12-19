@@ -90,13 +90,13 @@
         if (!past.length || pastOf !== activeChannel) return [];
         return [el('p', 'session-dock-title', `Results in #${pastOf}`), ...past.map(s => {
             const b = button('', () => result(s), 'session-dock-row session-dock-past');
-            b.append(el('strong', '', s.goal || s.name), el('span', '', `${s.name} · ${new Date(s.at * 1000).toLocaleDateString()}`));
+            b.append(el('strong', '', s.title), el('span', '', `${s.name} · ${new Date(s.at * 1000).toLocaleDateString()}`));
             return b;
         })];
     }
     function result(s) {
         close();
-        const d = win = el('dialog'), head = el('div', 'session-head'), title = el('h2', '', s.goal || s.name), x = button('×', close, 'session-x'), text = el('div', 'session-result'), foot = el('div', 'session-foot');
+        const d = win = el('dialog'), head = el('div', 'session-head'), title = el('h2', '', s.title), x = button('×', close, 'session-x'), text = el('div', 'session-result'), foot = el('div', 'session-foot');
         d.id = 'session-launcher-modal';
         title.id = 'session-title';
         d.setAttribute('aria-labelledby', title.id);
@@ -105,17 +105,50 @@
         text.innerHTML = renderMarkdown(s.text);  // makes everything that isn't Markdown plain text, as in the chat
         const here = messageRow(Number(s.message));
         if (here) foot.append(button('Make it a job', () => { close(); showConvertToJobModal(s.message); }));
-        foot.append(button('Send to…', () => { close(); CardSend.open('Session result', s.goal || s.name, s.text); }));
+        foot.append(button('Send to…', () => { close(); CardSend.open('Session result', s.title, s.text); }));
         if (s.message == null) foot.append(el('span', 'session-hint', `#${s.channel} was deleted. The result stays here.`));
         else foot.append(button(s.channel === activeChannel ? 'Show in chat' : `Go to #${s.channel}`, () => {
             close();
             if (s.channel !== activeChannel) switchChannel(s.channel);
             requestAnimationFrame(() => window.scrollToMessage(s.message));
         }, 'review-main'));
-        d.append(head, el('p', 'session-hint', `${s.name} · by ${s.by} in #${s.channel} · ${new Date(s.at * 1000).toLocaleString()}`), text, foot);
+        d.append(head, manage(s, title), el('p', 'session-hint', `${s.name} · by ${s.by} in #${s.channel} · ${new Date(s.at * 1000).toLocaleString()}`), text, foot);
         d.addEventListener('close', () => { d.remove(); if (win === d) win = null; });
         document.body.append(d);
         d.showModal();
+    }
+
+    /** Rename… and Remove… of a result, as a workspace has them. Only the list changes. */
+    function manage(s, title) {
+        const part = el('div', 'session-manage'), wrong = el('span', 'review-warn-text');
+        wrong.setAttribute('role', 'alert');
+        const put = (...parts) => { wrong.textContent = ''; part.replaceChildren(...parts, wrong); };
+        const run = async (b, act) => { b.disabled = true; try { await act(); } catch (e) { wrong.textContent = e.message; b.disabled = false; } };
+        const start = () => put(button('Rename…', rename), button('Remove…', remove));
+        function rename() {
+            const name = el('input'), save = button('Save', () => run(save, async () => {
+                await ask(`${s.id}/result`, { name: name.value }, 'PATCH');
+                title.textContent = s.title = name.value.trim().replace(/\s+/g, ' ');
+                start();
+                loadPast();
+            }), 'review-main');
+            name.value = s.title;
+            name.maxLength = 120;
+            name.setAttribute('aria-label', 'New name for this result');
+            name.oninput = () => { save.disabled = !name.value.trim() || name.value.trim() === s.title; };
+            name.onkeydown = e => { if (e.key === 'Enter' && !save.disabled) save.click(); if (e.key === 'Escape') { e.preventDefault(); start(); } };
+            name.oninput();
+            put(name, save, button('Cancel', start));
+            name.focus();
+            name.select();
+        }
+        function remove() {
+            const yes = button('Remove', () => run(yes, async () => { await ask(`${s.id}/result`, null, 'DELETE'); close(); loadPast(); }), 'review-main'), keep = button('Keep', start);
+            put(el('span', 'session-sure', 'Remove this result from the list? You can’t put it back. ' + (s.message == null ? `#${s.channel} was deleted: copy the text first if you still need it.` : 'Its message stays in the chat.')), yes, keep);
+            keep.focus();
+        }
+        start();
+        return part;
     }
 
     // --- The window ---

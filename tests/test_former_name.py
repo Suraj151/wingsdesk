@@ -20,6 +20,7 @@ class FormerName(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        os.environ.pop("CODEX_HOME", None)
         self.home = Path(tmp.name).resolve()
         self.root = self.home / ".local/share/wingsdesk"
         self.root.mkdir(parents=True)
@@ -31,6 +32,7 @@ class FormerName(unittest.TestCase):
                    f'{{"c": "{self.root.parent}/{fn.NAME}/.venv/bin/python -B {self.root}/hook.py",'
                    f' "allow": ["mcp__{fn.NAME}__chat_read", "mcp__other__x"]}}', 0o600)
         self.write(self.old / "room/.codex/config.toml", f"[mcp_servers.{fn.NAME}.tools.chat_read]\n")
+        self.write(self.home / ".codex/config.toml", f'[projects."{self.old}/room"]\ntrust_level = "trusted"\n[projects."/other"]\n', 0o600)
         self.slug = lambda p: self.home / ".claude/projects" / str(p).translate(str.maketrans("/._", "---"))
         self.write(self.slug(self.old / "room") / "memory/MEMORY.md", "remember")
 
@@ -55,6 +57,8 @@ class FormerName(unittest.TestCase):
         self.assertIn("mcp__wingsdesk__chat_read", hooks)
         self.assertIn("mcp__other__x", hooks)
         self.assertIn("mcp_servers.wingsdesk.", (self.new / "room/.codex/config.toml").read_text())
+        self.assertEqual((self.home / ".codex/config.toml").read_text(),
+                         f'[projects."{self.new}/room"]\ntrust_level = "trusted"\n[projects."/other"]\n')
         for room in (self.old / "room", self.new / "room"):
             self.assertEqual((self.slug(room) / "memory/MEMORY.md").read_text(), "remember")
 
@@ -87,10 +91,17 @@ class FormerName(unittest.TestCase):
         self.assertEqual((self.new / "theme").read_text(), "light")
 
     def test_same_file_in_both_places_moves_nothing(self):
-        self.write(self.new / "owner-session.key", "newer")
-        before = {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+        self.write(self.old / "theme", "dark")
+        self.write(self.new / "theme", "light")
+        files = lambda: {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file() and "room" not in p.parts}
+        before = files()
         self.assertFalse(self.move())
-        self.assertEqual(before, {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
+        self.assertEqual(before, files())
+        # The agents go on in the old folder: their chat tools have the new name, and their sessions are found.
+        self.assertIn("mcp_servers.wingsdesk.", (self.old / "room/.codex/config.toml").read_text())
+        self.assertIn("mcp__wingsdesk__chat_read", (self.old / "room/.claude/settings.local.json").read_text())
+        self.assertTrue((self.old / "room/.codex/config.toml.before-wingsdesk").is_file())
+        self.assertEqual(fn.current_path(self.old / "room", self.home), self.old / "room")
         self.assertTrue((self.old / "room").is_dir(), "the folder named in the settings is still there")
 
     def test_a_key_the_server_made_again_is_no_obstacle(self):
@@ -99,6 +110,25 @@ class FormerName(unittest.TestCase):
         self.move()
         self.check()
         self.assertEqual((self.new / "desktop-8300.key").read_text(), "new")
+
+    def test_the_app_ran_before_its_folder_was_moved(self):
+        """Seen on the first computer: the program was updated while agents ran, and wrote in the new place."""
+        self.write(self.old / "claude-telemetry/a.json", "old")
+        self.write(self.old / "claude-telemetry/b.json", "only old")
+        self.write(self.new / "claude-telemetry/a.json", "new")
+        self.write(self.new / "owner-session.key", "new key")
+        self.write(self.old / "workspaces/one/data/log", "first project")
+        self.write(self.new / "workspaces/two/data/log", "second project")
+        self.write(self.old / "team-credentials/x.json", "sign-in", 0o600)
+        self.assertTrue(self.move())
+        self.assertTrue(self.old.is_symlink())
+        read = lambda name: (self.new / name).read_text()
+        self.assertEqual([read(n) for n in ("claude-telemetry/a.json", "claude-telemetry/a.json.before-wingsdesk", "claude-telemetry/b.json")],
+                         ["new", "old", "only old"])
+        self.assertEqual((read("owner-session.key"), read("owner-session.key.before-wingsdesk")), ("new key", "secret"))
+        self.assertEqual((read("workspaces/one/data/log"), read("workspaces/two/data/log")), ("first project", "second project"))
+        self.assertEqual(read("team-credentials/x.json"), "sign-in")
+        self.assertFalse(self.move())
 
     def test_new_installation_is_left_alone(self):
         with tempfile.TemporaryDirectory() as t:
@@ -172,7 +202,31 @@ class FormerName(unittest.TestCase):
         fn.environment(env)
         self.assertEqual((env["WINGSDESK_PORT"], env["WINGSDESK_DATA_DIR"]), ("9000", "new"))
 
+    def test_the_settings_name_the_room_where_it_is_not(self):
+        """The owner wrote the new name into config.toml before the folder was moved."""
+        room = lambda p: fn.agents_room(p, self.home)
+        self.assertEqual(room(self.new / "room"), self.old / "room")
+        self.assertFalse((self.new / "room").exists())
+        self.move()
+        self.assertEqual(room(self.new / "room"), self.new / "room")
+        self.assertTrue(room(self.old / "room").samefile(self.new / "room"))
+        self.assertEqual(room(self.home / "my-project"), self.home / "my-project")
+        self.assertFalse((self.home / "my-project").exists(), "never make up the owner's own folder")
+        with tempfile.TemporaryDirectory() as t:
+            made = fn.agents_room(Path(t) / ".local/state/wingsdesk/room", Path(t))
+            self.assertTrue(made.is_dir())
+            self.assertEqual(made.stat().st_mode & 0o777, 0o700)
+
+    def test_a_hand_edited_config_still_starts_and_moves(self):
+        from wingsdesk.server.config import load_config
+        (self.root / "config.toml").write_text(f'[agents.codex]\ncommand = "codex"\ncwd = "{self.new}/room"\n')
+        with patch.object(fn.Path, "home", return_value=self.home):
+            self.assertEqual(load_config(self.root)["agents"]["codex"]["cwd"], str(self.old / "room"))
+            self.move()
+            self.assertEqual(load_config(self.root)["agents"]["codex"]["cwd"], str(self.new / "room"))
+
     def test_old_paths_are_still_found(self):
+        self.move()
         self.assertEqual(fn.current_path(self.old / "room", self.home), self.new / "room")
         self.assertEqual(fn.earlier_path(self.new / "room", self.home), self.old / "room")
         self.assertIsNone(fn.earlier_path(self.root, self.home))

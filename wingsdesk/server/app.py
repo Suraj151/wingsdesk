@@ -11,7 +11,7 @@ import sqlite3
 from fastapi import FastAPI, HTTPException
 
 from wingsdesk import former_name
-from wingsdesk.server import background, search, state, workspaces
+from wingsdesk.server import background, channels, search, state, workspaces
 from wingsdesk.server.agents import AgentTrigger
 from wingsdesk.server.broadcast import _progress, _schedule_status
 from wingsdesk.server.events import (
@@ -156,7 +156,6 @@ def configure(cfg: dict, session_token: str = ""):
     )
     state.session_engine = SessionEngine(state.session_store, state.store, state.agents, state.registry)
     state.session_store.on_change(_on_session_change)
-    mark_deleted()  # results of versions that did not say that their channel is gone
 
     # Bridge: when ANY message is added to store (including via MCP),
     # broadcast to all WebSocket clients
@@ -164,6 +163,8 @@ def configure(cfg: dict, session_token: str = ""):
 
     _load_settings()
     _load_hats()
+    channels.tidy()
+    mark_deleted()  # results of versions that did not say that their channel is gone
 
     # Apply saved loop guard setting
     if "max_agent_hops" in state.room_settings:

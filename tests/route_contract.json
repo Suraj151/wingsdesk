@@ -804,6 +804,36 @@
    "status_code": null
   },
   {
+   "path": "/api/sessions/{session_id}/result",
+   "kind": "APIRoute",
+   "name": "remove_result",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "session_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/{session_id}/result",
+   "kind": "APIRoute",
+   "name": "rename_result",
+   "methods": [
+    "PATCH"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "session_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/sessions/{session_id}/{action}",
    "kind": "APIRoute",
    "name": "control_session",
