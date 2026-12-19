@@ -131,7 +131,26 @@ def terminal_question(pane):
     return bool(selected and len(lines) - i >= 2 and i and lines[i-1].endswith("?"))
 
 
+def _codex_access_question(pane):
+    """Display only. The overlay can leave bits of old output on either side."""
+    _, title, tail = pane[-3000:].rpartition("Enable full access?")
+    if not title:
+        return False
+    menu, footer, below = tail.partition("enter select · esc back")
+    if not footer:
+        return False
+    # A dim input placeholder and status bar may remain under the dialog.
+    rest = [line.strip() for line in below.splitlines() if line.strip()]
+    if rest and (len(rest) > 2 or not rest[0].startswith("› ")
+                 or (len(rest) == 2 and " · " not in rest[1])):
+        return False
+    return bool(re.search(r"1\. +Yes, continue anyway.*?2\. +Cancel", menu, re.S)
+                and re.search(r"[›❯>] *[12]\. ", menu))
+
+
 def visible_request(provider, pane):
+    if provider == "codex" and _codex_access_question(pane):
+        return QUESTION
     known = parse_prompt(provider, pane)
     if known is not None:
         return known

@@ -61,6 +61,7 @@
                 card.append(el('p', 'review-dim', native ? 'Choose the project’s folder on this computer.' : 'To choose its folder, open WingsDesk’s own window.'));
                 if (native) { tools.append(button('Choose folder…', change, 'review-main')); card.append(tools); }
             }
+            if (w.linked) card.append(questions(w));
             card.append(...(window.WorkspaceUse?.rows(id) || []), ...(window.TeamWork?.rows(w) || []));
             if (w.linked) {
                 const foot = el('div', 'workspace-row workspace-folder');
@@ -117,6 +118,20 @@
         return form;
     }
 
+    /** Ready questions for an agent. A click writes one into the message box, where it is read, changed and sent. */
+    function questions(w) {
+        const box = el('div', 'workspace-ask'), row = el('div', 'workspace-row');
+        const add = (text, words) => row.append(button(text, () => toChat(words, w)));
+        if (w.git) {
+            add('Show me the changes', 'show me the changes in {w} and explain them');
+            add('Review the changes', 'review the changes in {w} and tell me what could break');
+        }
+        add('Explain a file', 'explain the file [type its name] in {w}');
+        box.append(el('strong', '', 'Ask an agent'), row, el('span', 'review-dim', 'A click writes the question into the message box. You send it.'));
+        return box;
+    }
+    const toChat = (words, space) => Tags.compose(words, space);
+
     function view(id, name) {
         chosen = id;
         Changes.workspace({ id, channel, name });
@@ -143,5 +158,7 @@
         if (chosen) { chosen = null; Changes.workspace(null); }
         show();
     }
-    window.Workspaces = { show, open, hide, channel: switched };
+    /** The form for a new one, from the left panel. */
+    async function create() { making = true; await show(); $('workspace-name')?.focus(); }
+    window.Workspaces = { current: () => chosen, show, open, hide, toChat, create, channel: switched };
 })();

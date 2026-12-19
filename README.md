@@ -43,9 +43,9 @@ The [configuration](config.toml) also includes Antigravity, Kimi, Qwen, Kilo, Co
 
 Create a channel with **+ → New channel**. Ask `@claude investigate why the cart counts one item when quantity is three`. When Claude replies, ask `@codex check the fix and report which tests ran`. Both agents can read the discussion through the Model Context Protocol (MCP). You can follow their replies without copying text between terminals.
 
-Use **Jobs** for a task with its own discussion and status. Add a project convention in **Rules** or pin a decision you want to find later.
+**Jobs**, **Rules** and **Workspaces** stand in the left panel. Click the **#** of one to put it into your message, or its name to open it. Use **Jobs** for a task with its own discussion and status. Add a project convention in **Rules** or pin a decision you want to find later.
 
-![Jobs grouped by status beside the conversation](docs/images/jobs.png)
+![Jobs, rules and workspaces in the left panel, and a finished job in the chat](docs/images/jobs.png)
 
 ### Let agents check each other
 
@@ -55,7 +55,7 @@ Click **+** beside **Sessions**, choose a card such as **Code Review**, type the
 
 ### Choose the right repository
 
-Open **Workspaces** (the folder icon at the top right), give the workspace a name such as `helloworldapp` and choose its folder. If the folder has no Git yet, click **Start change tracking**. Then type `#hello`, select the workspace from the suggestions and ask `@codex show the changes in #helloworldapp`. To inspect files yourself, click **View changes**.
+Click **+** beside **Workspaces** in the left panel, give the workspace a name such as `helloworldapp` and choose its folder. If the folder has no Git yet, click **Start change tracking**. Then type `#hello`, select the workspace from the suggestions and ask `@codex show the changes in #helloworldapp`. To inspect files yourself, click **View changes**.
 
 ![Workspaces panel: one card for each project](docs/images/workspaces.png)
 

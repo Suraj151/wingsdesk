@@ -184,7 +184,7 @@ def exercise(ws, url):
             wait(f"!!document.querySelector('.job-status-dot.{status}')")
             assert js("jobRequests.at(-1)") == status
             assert js("document.querySelector('#jobs-conversation-view').classList.contains('hidden')")
-        js("window.failMove=true; document.querySelector('.job-controls button').click()")
+        js("window.failMove=true; document.querySelector('.job-controls button[data-status]').click()")
         wait("!!document.querySelector('.toast--error')")
         assert js("!!document.querySelector('.job-status-dot.open')")
         assert not js("window.testErrors.length"), js("window.testErrors")

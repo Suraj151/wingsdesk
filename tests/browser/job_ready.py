@@ -76,8 +76,8 @@ def main():
         check("the agent learns that a person closes it", "Only a person closes it" in answer, answer)
         desk.wait(f"!!document.querySelector('{card(job)} .job-ready')", "the list says Ready to check")
         check("it is first in the list", desk.js("document.querySelector('#jobs-list .job-card').dataset.id") == str(job))
-        lines = "[...document.querySelectorAll('#messages .job-ready-line')].map(e => e.textContent.replace(/\\s+/g, ' ').trim())"
-        check("one line in the chat says so", desk.js(lines) == ["Ready to check: Export the report as Excel"], desk.js(lines))
+        lines = "[...document.querySelectorAll('#messages .job-outcome .proposal-title')].map(e => e.textContent)"
+        check("one card in the chat says so", desk.js(lines) == ["Export the report as Excel"], desk.js(lines))
         shot(desk, "3-list")
         claude.tool("chat_send", job_id=job, message=REPORT, choices=[])
         check("the same report again makes no second line", len(desk.js(lines)) == 1)

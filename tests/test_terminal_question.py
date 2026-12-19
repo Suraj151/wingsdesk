@@ -19,6 +19,21 @@ enter to confirm · esc to cancel
 
 
 class Questions(unittest.TestCase):
+    def test_codex_access_overlay_is_a_question_only(self):
+        from wingsdesk.approvals.codex_live_permissions import _full_warning
+        from tests.test_live_permissions import FULL_WARNING
+        overlay = FULL_WARNING.replace("When Codex", "Po   When Codex").replace(
+            "approval.", "approval.     and")
+        self.assertFalse(_full_warning(overlay))
+        for screen in (FULL_WARNING, overlay, overlay + "\nGPT-6 · default",
+                       overlay.replace("› 1.", "1.").replace("2. Cancel", "› 2. Cancel")):
+            self.assertEqual(requests.visible_request("codex", screen), requests.QUESTION)
+            self.assertIsNone(requests.parse_prompt("codex", screen))
+        for screen in (overlay + "\nWorking", overlay.replace("2. Cancel", "other"),
+                       overlay.replace("› 1.", "1."), "Enable full access?"):
+            self.assertIsNone(requests.visible_request("codex", screen))
+        self.assertIsNone(requests.visible_request("claude", overlay))
+
     def test_live_controls_only(self):
         for screen in (MENU, MENU.replace(' · ', ' ·\n'), 'Proceed? [Y/n]', 'Your choice:',
                        'Which folder?\n 1. A\n❯ 2. B', 'Enter to select · Esc to cancel',

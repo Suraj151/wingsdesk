@@ -74,21 +74,10 @@ def main():
         room.js("document.querySelector('.changes-git summary').click()")
         assert "Shared folder" in text and "list is cut short" in text, text
 
-        # Pulled wider by its edge, and over the whole window.
-        width = lambda: room.js("document.querySelector('#changes-panel').offsetWidth")
-        grip = lambda: room.js("(r => [r.left + 3, r.top + r.height / 2])(document.querySelector('#changes-grip').getBoundingClientRect())")
-        before, (x, y) = width(), grip()
-        for kind, dx in (("mousePressed", 0), ("mouseMoved", -120), ("mouseReleased", -120)):
-            room.call("Input.dispatchMouseEvent", type=kind, x=x + dx, y=y, button="left", buttons=1, clickCount=1)
-        assert abs(width() - before - 120) < 3, (before, width())
-        room.js("document.querySelector('#changes-large').click()")
-        box = room.js("""(() => { const at = s => document.querySelector(s).getBoundingClientRect(), p = at('#changes-panel'), l = at('.changes-listbox'), d = at('.changes-diffbox');
-            return [p.left, p.top, p.right - innerWidth, p.bottom - innerHeight, l.right <= d.left, d.width > l.width * 2]; })()""")
+        # The files stand beside the code, over the whole middle.
+        box = room.js("""(() => { const at = s => document.querySelector(s).getBoundingClientRect(), p = at('#changes-panel'), m = at('#app-main'), l = at('.changes-listbox'), d = at('.changes-diffbox');
+            return [p.left - m.left, p.top - m.top, p.right - m.right, p.bottom - m.bottom, l.right <= d.left, d.width > l.width * 2]; })()""")
         assert box == [0, 0, 0, 0, True, True], box
-        room.js("document.querySelector('#changes-large').focus()")
-        for kind in ("keyDown", "keyUp"):
-            room.call("Input.dispatchKeyEvent", type=kind, key="Escape", code="Escape", windowsVirtualKeyCode=27)
-        assert abs(width() - before - 120) < 3 and room.js("document.querySelector('#changes-large').textContent") == "Open large", "Escape brings the chat back first"
 
         # Open a diff with the keyboard.
         room.js("document.querySelector('.changes-file').focus()")
@@ -113,7 +102,7 @@ def main():
         room.wait("document.querySelector('.changes-error')?.textContent.includes('doesn’t use Git')", "409 message")
 
         # Close the panel; phone layout covers the screen when open.
-        room.js("document.querySelector('#changes-panel .changes-x').click()")
+        room.js("document.querySelector('#changes-panel .page-back').click()")
         room.wait("document.querySelector('#changes-panel').classList.contains('hidden')", "panel hidden")
         assert not room.js("document.querySelector('#changes-toggle').classList.contains('active')")
         room.resize(375, 740)

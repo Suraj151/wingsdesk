@@ -55,7 +55,7 @@
         const list = $('session-dock-list');
         if (!list) return;
         const rows = sessions.map(s => {
-            const row = button('', () => { if (s.channel !== activeChannel) switchChannel(s.channel); }, 'session-dock-row');
+            const row = button('', () => switchChannel(s.channel), 'session-dock-row');
             row.dataset.session = s.id;
             row.classList.toggle('active', s.channel === activeChannel);
             row.append(el('strong', '', s.template_name), el('span', '', `#${s.channel} · step ${s.current_phase + 1} of ${s.total_phases || '?'}`), el('span', 'session-dock-state', state(s)));

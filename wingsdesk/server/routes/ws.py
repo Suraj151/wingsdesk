@@ -273,6 +273,10 @@ async def _serve_page(websocket: WebSocket):
                         continue
                 # Only the page's own tags: an agent's or guest's message never comes through here.
                 tags = refs.check(event.get("refs"), text, channel, lambda: refs.workspaces(channel), refs.SHARED if room else refs.KINDS)
+                if started := [int(t["id"]) for t in tags if t.get("start")]:  # before the agents can read the job
+                    asked = ask._running(state.router.get_targets(sender, text, channel))
+                    for job_id in started if asked else []:
+                        state.jobs.ask(job_id, sorted(asked))
                 msg = state.store.add(sender if not room else host.owner, text, attachments=attachments,
                                       reply_to=reply_to, channel=channel, sharing=shared,
                                       metadata={**(ask.mark(event, sender, text) or {}), **({"refs": tags} if tags else {})} or None)

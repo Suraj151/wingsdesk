@@ -89,6 +89,7 @@ class Files(unittest.TestCase):
     def test_agents_learn_how_to_use_it(self):
         told = refs.explain([dict(type="result", id="12", name="Plan", label="plan"), dict(type="job", id="4", name="J", label="j")])
         self.assertIn("since_id=11", told[0]["use"])
-        self.assertNotIn("use", told[1])
+        self.assertIn("chat_read(job_id=4)", told[1]["use"])
+        self.assertIn("does not start", told[1]["use"])
 
 

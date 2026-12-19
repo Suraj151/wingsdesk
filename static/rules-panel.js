@@ -38,44 +38,6 @@ function setupCharCounter(textareaId, counterId) {
 // Setup
 // ---------------------------------------------------------------------------
 
-function setupRulesGrip() {
-    const grip = document.getElementById('rules-grip');
-    const panel = document.getElementById('rules-panel');
-    if (!grip || !panel) return;
-
-    let dragging = false;
-    let startX = 0;
-    let startWidth = 0;
-
-    grip.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        dragging = true;
-        startX = e.clientX;
-        startWidth = panel.offsetWidth;
-        grip.classList.add('dragging');
-        panel.style.transition = 'none';
-        document.body.style.cursor = 'col-resize';
-        document.body.style.userSelect = 'none';
-    });
-
-    document.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
-        const delta = startX - e.clientX;
-        const newWidth = Math.min(Math.max(startWidth + delta, 220), window.innerWidth * 0.5);
-        panel.style.setProperty('--panel-w', newWidth + 'px');
-        panel.style.width = newWidth + 'px';
-    });
-
-    document.addEventListener('mouseup', () => {
-        if (!dragging) return;
-        dragging = false;
-        grip.classList.remove('dragging');
-        panel.style.transition = '';
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-    });
-}
-
 function setupRuleForm() {
     // Form is now inline via showCreateRule(), no persistent elements to set up
 }
@@ -175,12 +137,15 @@ function updateRuleControls(activeCount) {
         guide.textContent = `All agents in this channel follow its active rules. Each person’s own rules come first. ${ruleBook.mayApprove ? 'Any member can approve' : `${window.Shared.host(ruleBook.channel)} approves`} new rules.`;
         return;
     }
-    guide.textContent = activeCount
-        ? 'Remind agents resends active rules on their next turn.'
-        : 'Save a draft, then choose Activate to send it on the next agent turn.';
-    if (ruleBook.rules.some(r => r.status !== 'pending')) {
-        guide.textContent += ' Use the buttons or drag a rule onto a section heading.';
-    }
+    const waiting = ruleBook.rules.filter(r => r.status === 'pending').length;
+    const drafts = ruleBook.rules.some(r => ['draft', 'proposed'].includes(r.status));
+    btn.hidden ||= !activeCount;
+    guide.textContent = [
+        activeCount ? 'Your agents follow the active rules. Remind agents sends the rules to them again.'
+            : drafts ? 'Agents don’t follow a draft yet. Click Activate to use it.' : '',
+        waiting ? `${waiting === 1 ? 'One suggested rule waits' : `${waiting} suggested rules wait`} for your answer in the chat.` : '',
+    ].filter(Boolean).join(' ');
+    guide.hidden = !guide.textContent;
 }
 
 async function remindAgents() {
@@ -239,6 +204,7 @@ function renderRulesPanel() {
     const activeCount = panelRules.filter(r => normalize(r.status) === 'active').length;
 
     updateRuleControls(activeCount);
+    window.SideLists?.draw();
     // Update header counter
     const counter = document.getElementById('rules-counter');
     if (counter) counter.textContent = `${activeCount} active`;
@@ -247,8 +213,8 @@ function renderRulesPanel() {
         const ghost = document.createElement('div');
         ghost.className = 'sb-ghost-card';
         ghost.innerHTML = `
-            <div class="sb-ghost-title">No rules yet</div>
-            <div class="sb-ghost-meta">Tell your agents how to work</div>
+            <div class="sb-ghost-title">Write your first rule</div>
+            <div class="sb-ghost-meta">A rule is something your agents must follow in every task. For example: “Run the tests before you say it is done.”</div>
         `;
         ghost.onclick = () => showCreateRule();
         list.appendChild(ghost);
@@ -448,6 +414,7 @@ function updateRulesBadge() {
     const count = rules.filter(r => (r.status === 'proposed' || r.status === 'draft' || (ruleBook.mayApprove && r.status === 'pending' && ruleBook.channel)) && !seenRules().has(r.id)).length;
     badge.textContent = count;
     badge.classList.toggle('hidden', count === 0);
+    window.SideLists?.draw();
 }
 
 // ---------------------------------------------------------------------------
@@ -650,7 +617,6 @@ async function dismissRuleProposal(msgId) {
 
 function _rulesPanelInit() {
     setupRuleForm();
-    setupRulesGrip();
 }
 
 // ---------------------------------------------------------------------------

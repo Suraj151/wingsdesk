@@ -18,4 +18,6 @@ def shape(raw):
             name = r.get("name")
             name = " ".join(name.split())[:300] if isinstance(name, str) else ""
             found.append(dict(type=r["type"], id=r["id"], name=name or r["label"], label=r["label"]))
+            if r["type"] == "job" and r.get("start") is True:  # the message asks an agent to work on it
+                found[-1]["start"] = True
     return found

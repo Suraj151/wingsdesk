@@ -193,7 +193,7 @@ function renderChannelSidebar() {
 
         row.onclick = (e) => {
             if (e.target.closest('.channel-sidebar-row-actions')) return;
-            if (name !== window.activeChannel) switchChannel(name);
+            switchChannel(name);  // also the open one: from a job or workspace it leads back to the chat
         };
 
         list.appendChild(row);
@@ -330,6 +330,7 @@ function _sidebarConfirmDelete(name, row, label) {
 function switchChannel(name) {
     window.HostVoice?.cancel();
     if (typeof isListening !== 'undefined' && isListening) stopVoice();
+    window.showChat?.();
     if (name === window.activeChannel) return;
     window.Activity?.render();
     window.Reviews?.channel();

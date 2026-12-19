@@ -4,12 +4,15 @@ A channel can discuss several repositories. A workspace gives one project a stab
 
 ## How to use it
 
-1. Open **Workspaces** at the top right (the folder icon). Fill in both fields of **New workspace**:
+1. In the left panel click **+** beside **Workspaces**. Fill in both fields of **New workspace**:
    - **Name**, such as `helloworldapp`. Start with a letter and use up to 40 letters, digits, underscores or hyphens.
    - **Folder**. Click **Choose folder…** and select your project. **New folder…** in that window asks for a name and creates an empty one. For a folder whose name starts with a dot, tick **Show hidden folders** or type its path.
-2. Click **Create**. Each workspace has its own card. If the folder already uses Git, click **View changes**. If not, the buttons stay grey and the missing step stands beside them: **Start change tracking**. This turns on Git in the folder. Your files stay as they are and nothing is committed. To read code with more room, click **Open large**: the files stand on the left and the code on the right. **Make smaller** or Esc brings the chat back. You can also pull the left edge of the panel.
-3. In chat type `@codex show the changes in #hello`. Pick **Workspace · helloworldapp** from the filtered list. The label distinguishes a workspace from a job, rule or channel with the same name.
-4. Send the request and open the [review](reviews.md). On a teammate’s computer, link their own copy to the same workspace name.
+2. Click **Create**. Each workspace has its own card. If the folder already uses Git, click **View changes**. If not, the buttons stay grey and the missing step stands beside them: **Start change tracking**. This turns on Git in the folder. Your files stay as they are and nothing is committed. The files stand on the left and the code on the right. **← Back to chat** or Esc brings the chat back. **Beside the chat** shows both at once; pull the line between them to share the room as you like.
+3. Not sure what to write? Under **Ask an agent** click **Show me the changes**, **Review the changes** or **Explain a file**. The question appears in the message box with the right # tag. Change it if you like and press **Send**. With a file open, **Explain this file** stands beside its name.
+4. Or write it yourself: in chat type `@codex show the changes in #hello`. Pick **Workspace · helloworldapp** from the filtered list. The label distinguishes a workspace from a job, rule or channel with the same name.
+5. Send the request and open the [review](reviews.md). On a teammate’s computer, link their own copy to the same workspace name.
+
+![A workspace card with ready questions, and an opened file](../images/workspace-ask.png)
 
 ![The picker distinguishes a workspace and channel with the same name](../images/tag-picker.png)
 

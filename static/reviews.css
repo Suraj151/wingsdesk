@@ -103,6 +103,9 @@
 .workspace-picked { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; color: var(--text-strong); }
 .workspace-new .workspace-row:last-child { justify-content: flex-end; margin-top: 4px; }
 .workspace-add { align-self: flex-start; }
+.workspace-ask { display: grid; gap: 6px; }
+.workspace-ask strong { font-size: 12px; color: var(--text-strong); }
+.workspace-ask .review-plain { min-height: 28px; padding: 2px 10px; font-size: 12px; }
 #workspace-list .workspace-off { font-size: 12px; color: var(--text-muted); }
 .workspace-start { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
 #workspace-list > .review-warn-text:empty { display: none; }

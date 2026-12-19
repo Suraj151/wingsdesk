@@ -59,7 +59,7 @@ def clean(desk):
 
 def creating(desk):
     desk.click("#rules-toggle")
-    check("an empty panel invites to a first rule", desk.text("#rules-list .sb-ghost-title") == "No rules yet" and desk.text("#rules-counter") == "0 active")
+    check("an empty panel invites to a first rule", desk.text("#rules-list .sb-ghost-title") == "Write your first rule" and desk.text("#rules-counter") == "0 active")
     check("there is nothing to remind of", desk.js("document.querySelector('.rules-remind-btn').disabled"))
     desk.click("#rules-list .sb-ghost-card")
     check("the form opens with the cursor in it", desk.js("document.activeElement.className") == "rule-create-text")
@@ -111,7 +111,7 @@ def creating(desk):
     check("a double click makes one rule", len(rules) == 2, len(rules))
     check("the server has what was typed, as a draft", rules[-1]["text"] == HTML and rules[-1]["status"] == "draft" and rules[-1]["author"] == desk.js("username"), rules[-1])
     check("a rule shows as it was typed", HTML in desk.texts(TEXTS))
-    check("the panel explains drafts", "choose Activate" in desk.text("#rules-guide") and desk.text(heading("draft")) == "DRAFTS (2)")
+    check("the panel explains drafts", "Click Activate" in desk.text("#rules-guide") and desk.text(heading("draft")) == "DRAFTS (2)")
     return rules[-1]["id"]
 
 
@@ -119,7 +119,7 @@ def moving(desk, rule):
     desk.click(button(rule, "Activate"))
     desk.until(lambda: stored(desk, rule)["status"] == "active", "activated")
     desk.wait("document.querySelector('#rules-counter').textContent === '1 active'", "counted")
-    check("and shown there", group_of(desk, rule) == "active" and "resends active rules" in desk.text("#rules-guide"))
+    check("and shown there", group_of(desk, rule) == "active" and "follow the active rules" in desk.text("#rules-guide"))
     desk.click(button(rule, "Move to drafts"))
     desk.until(lambda: stored(desk, rule)["status"] == "draft", "back to drafts")
     desk.wait("document.querySelector('#rules-counter').textContent === '0 active'", "not counted")
@@ -305,17 +305,6 @@ def proposals(desk, claude):
 
 
 def edges(desk):
-    width = "document.querySelector('#rules-panel').offsetWidth"
-    desk.spot("#rules-grip")
-    before = desk.js(width)
-    desk.pull("#rules-grip", -80)
-    check("the panel gets wider", abs(desk.js(width) - before - 80) < 12, (before, desk.js(width)))
-    desk.pull("#rules-grip", 600)
-    check("but never too small", desk.js(width) >= 215, desk.js(width))
-    desk.pull("#rules-grip", -900)
-    check("nor more than half", desk.js(width) <= 645, desk.js(width))
-    desk.room.resize(800, 800)
-    check("also when the window gets smaller", desk.js(width) <= 405, desk.js(width))
     long = make(desk, "W" * 160, "activate")
     desk.room.resize(375, 740)
     time.sleep(.4)
@@ -361,7 +350,7 @@ def shared(desk, claude):
 
     desk.click("#rules-toggle")
     claude.tool("chat_channel_work", channel="launch", kind="rule", action="add", text="Agent's " + HTML)
-    desk.wait("document.querySelector('#rules-badge').checkVisibility()", "a proposal is counted on the button")
+    desk.wait("document.querySelector('#side-rule-count.hot')?.checkVisibility()", "a proposal is counted on the button")
     desk.click("#rules-toggle")
     check("it waits for approval", desk.text(heading("pending")) == "WAITING FOR APPROVAL (1)" and texts()[0] == "Agent's " + HTML)
     new = rows()[1]["id"]
@@ -384,19 +373,21 @@ def shared(desk, claude):
     desk.clear_notices()
     desk.click(("#rules-panel .rules-remind-btn", "Remind agents"))
     desk.told("Agents get the active rules")
-    desk.js("switchChannel('general')")
+    desk.go('general')
     check("own rules again", desk.text("#rules-title") == "Rules" and "Better" not in desk.texts(TEXTS))
     clean(desk)
     own = make(desk, "Own")
     desk.click(button(own, "Edit"))
-    desk.js("switchChannel('launch')")
+    desk.go('launch')
     check("an edit never moves to a rule of another channel", not desk.sees("#rules-list .rule-edit-area"))
-    desk.js("switchChannel('general')")
+    desk.go('general')
 
 
 def main():
     with LiveRoom() as room:
         desk = Desk(room)
+        # The chat stays in reach beside the page here. Pages over the chat: side_lists.py.
+        room.call("Page.addScriptToEvaluateOnNewDocument", source="localStorage.setItem('wingsdesk-page-beside', '1')")
         desk.open()
         rule = creating(desk)
         moving(desk, rule)

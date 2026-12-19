@@ -590,10 +590,10 @@ def timeline(desk, claude):
     desk.js(open_groups)
     check("another channel's jobs are not among this one's", "Here 1" in " ".join(desk.texts(crumb)) and not any("added" in t for t in desk.texts("#messages .job-group-summary")[-1:] if t.startswith("3")),
           desk.texts("#messages .job-group-summary") + desk.texts(crumb))
-    desk.js("switchChannel('side')")
+    desk.go('side')
     desk.js(open_groups)
     check("they are in their own channel", desk.texts("#messages .job-group-summary") == ["3 jobs were added"] and len(desk.texts(crumb)) == 3, desk.texts("#messages .job-group-summary") + desk.texts(crumb))
-    desk.js("switchChannel('general')")
+    desk.go('general')
     check("a line of a deleted job never comes back", not any(t.strip().endswith(("Two", "Three")) for t in desk.texts(crumb)), desk.texts(crumb))
     desk.click("#jobs-toggle")
     return first
@@ -639,31 +639,18 @@ def proposals(desk, claude):
 
 def edges(desk):
     desk.click("#jobs-toggle")
-    width = "document.querySelector('#jobs-panel').offsetWidth"
-    time.sleep(.4)
-    before = desk.js(width)
-    desk.pull("#jobs-grip", -80)
-    check("the panel gets wider", abs(desk.js(width) - before - 80) < 12, (before, desk.js(width)))
-    desk.pull("#jobs-grip", 700)
-    check("but never too small", desk.js(width) >= 255, desk.js(width))
-    desk.pull("#jobs-grip", -900)
-    check("nor more than half", desk.js(width) <= 645, desk.js(width))
-    desk.room.resize(800, 800)
-    check("also when the window gets smaller", desk.js(width) <= 405, desk.js(width))
-    desk.room.resize(1280, 800)
-
     # --- Channels ---
     here, there = make(desk, "Here"), make(desk, "There", channel="side")
-    desk.js("switchChannel('side')")
+    desk.go('side')
     check("a channel shows its own jobs", desk.texts(TITLES)[0] == "There" and "Here" not in desk.texts(TITLES), desk.texts(TITLES))
     desk.click("#jobs-all input")
     check("or all", {"Here", "There"} <= set(desk.texts(TITLES)))
     desk.click("#jobs-all input")
     desk.js("ws.send(JSON.stringify({type: 'channel_rename', old_name: 'side', new_name: 'aside'}))")
     desk.wait("channelList.includes('aside')", "renamed")
-    desk.js("switchChannel('aside')")
+    desk.go('aside')
     desk.wait("[...document.querySelectorAll('.job-title')].some(t => t.textContent === 'There')", "a renamed channel keeps its jobs")
-    desk.js("switchChannel('general')")
+    desk.go('general')
 
     # --- A phone ---
     desk.api(f"jobs/{here}", "PATCH", {"title": "W" * 120})
@@ -724,24 +711,26 @@ def shared(desk, claude):
     desk.api(f"channel-work/launch/jobs/{job}/messages/0", "DELETE")
     desk.wait("!document.querySelector('#jobs-conv-messages .job-msg')", "a message deleted elsewhere goes")
     back(desk)
-    js("switchChannel('general')")
+    desk.go('general')
     check("own jobs again", desk.text("#jobs-title") == "Jobs")
     low, high = make(desk, "Low"), make(desk, "High")
     time.sleep(.3)
     desk.net("(m, p) => p.endsWith('/reorder') ? new Promise(done => setTimeout(() => done([500, {}]), 500)) : null")
     desk.drag(card(high) + " .job-title", card(low), part=.8)
-    js("switchChannel('launch')")
+    desk.go('launch')
     desk.told("Could not save the order. Please try again.")
     time.sleep(.5)
     desk.net(None)
     check("a late answer never puts own jobs into a shared channel", desk.texts(TITLES) == ["Renamed by the agent"], desk.texts(TITLES))
-    js("switchChannel('general')")
+    desk.go('general')
     check("and the own ones are right", desk.texts(TITLES)[:2] == ["High", "Low"], desk.texts(TITLES))
 
 
 def main():
     with LiveRoom() as room:
         desk = Desk(room)
+        # The chat stays in reach beside the page here. Pages over the chat: side_lists.py.
+        room.call("Page.addScriptToEvaluateOnNewDocument", source="localStorage.setItem('wingsdesk-page-beside', '1')")
         desk.open()
         job = creating(desk)
         editing(desk, job)

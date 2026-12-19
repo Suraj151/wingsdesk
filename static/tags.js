@@ -31,6 +31,7 @@
         if (turn !== turns) return;
         workspaces = found;
         window.FirstSteps?.draw();
+        window.SideLists?.draw();
         update();  // a # typed before the list arrived opens it now
     }
 
@@ -135,6 +136,41 @@
         input.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
+    /** Writes a ready question about a workspace or job into the message box. What was typed before stays; the person sends it.
+        {w} becomes the tag. Words in [ ] are selected, so typing replaces them. */
+    function compose(words, space, type = 'workspace', start = false, agent = null) {
+        window.showChat?.();
+        const input = $('input'), label = word(space.name);
+        const id = String(space.id), taken = picked.some(p => p.label === label && (p.type !== type || p.id !== id));
+        const tag = taken ? `${label}-${type}` : label, who = agent || window.Recipients?.current('').names?.[0] || window.Recipients?.running()[0];
+        picked = picked.filter(p => p.label !== tag).concat({ type, id, name: space.name, label: tag, ...(start && { start }) });
+        const text = `${who ? `@${who} ` : ''}${words.replace('{w}', '#' + tag)}`, old = input.value.trimEnd();
+        const from = old ? old.length + 1 : 0, gap = text.indexOf('[');
+        input.value = (old ? old + '\n' : '') + text;
+        input.focus();
+        if (gap >= 0) input.setSelectionRange(from + gap, from + text.indexOf(']') + 1);
+        else input.setSelectionRange(input.value.length, input.value.length);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        hide();
+    }
+
+    /** Puts one thing at the cursor, or in place of the # word being typed. What stands in the box stays. */
+    function insert(t) {
+        window.showChat?.();
+        const input = $('input'), here = document.activeElement === input || input.selectionStart !== 0 || input.selectionEnd !== 0;
+        const at = here ? input.selectionStart : input.value.length;
+        const before = input.value.slice(0, at).replace(/(^|[\s(])#[\p{L}\p{N}_-]*$/u, '$1'), after = input.value.slice(here ? input.selectionEnd : at);
+        const name = word(['rule'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) || `${t.type}-${t.id}`;
+        const label = picked.some(p => p.label === name && (p.type !== t.type || p.id !== t.id)) ? `${name}-${t.type}-${t.id}` : name;
+        const put = `${before && !/[\s(]$/.test(before) ? ' ' : ''}#${label} `;
+        picked = picked.filter(p => p.label !== label).concat({ ...t, label });
+        input.value = before + put + after.replace(/^ /, '');
+        input.focus();
+        input.setSelectionRange(before.length + put.length, before.length + put.length);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        hide();
+    }
+
     /** True when the key belonged to the list. Enter sends as always until the arrows moved into the list. */
     function key(e) {
         if (!shown.length) return false;
@@ -151,7 +187,8 @@
 
     const has = (text, label) => new RegExp(`(^|[\\s(])#${label}(?![\\p{L}\\p{N}_-])`, 'u').test(text);
     /** The tags that are still in the text. */
-    const refs = text => picked.filter(p => has(text, p.label)).slice(0, 10);
+    const refs = text => picked.filter(p => has(text, p.label)).slice(0, 10)
+        .map(p => p.start && !new RegExp(`\\bstart #${p.label}(?![\\p{L}\\p{N}_-])`, 'u').test(text) ? { ...p, start: undefined } : p);  // reworded: then it is a question
     const restore = list => { for (const r of list || []) if (!picked.some(p => p.label === r.label)) picked.push(r); };
     const clear = () => { picked = []; hide(); };
 
@@ -171,7 +208,8 @@
                 const b = el('button', 'msg-tag');
                 b.type = 'button';
                 b.title = `${KINDS[r.type]}: ${r.name}`;
-                b.append(el('span', 'tag-kind', KINDS[r.type]), r.type === 'file' ? base(r.name) : p.slice(1));
+                b.append(el('span', 'tag-kind', KINDS[r.type]), r.type === 'file' ? base(r.name) : r.type === 'job' ? r.name : p.slice(1));
+                if (r.type === 'job') { const s = el('span', 'msg-tag-state'); s.dataset.job = r.id; b.append(s); window.showJobState?.(s); }
                 b.onclick = () => open(r);
                 frag.append(b);
             }
@@ -195,5 +233,5 @@
     }
 
     window.tagWorkspaces = () => workspaces;
-    window.Tags = { update, key, refs, clear, hide, restore, decorate, load };
+    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, compose, insert };
 })();

@@ -391,7 +391,7 @@ def chat_send(
         if done and outcome == "ready":
             job = jobs.get(job_id)
             store.add("system", f"Ready to check: {job['title']}", msg_type="job_created",
-                      channel=job.get("channel", "general"), metadata={"job_id": job_id, "ready": True})
+                      channel=job.get("channel", "general"), metadata={"job_id": job_id, "ready": True, "at": job.get("ready"), "by": sender, "report": text[:4000]})
 
         # Route @mentions in job messages to trigger other agents
         from wingsdesk.server import state

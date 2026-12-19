@@ -26,27 +26,22 @@
 /* .jobs-grip, .jobs-header, .jobs-empty — shared in style.css */
 
 .jobs-create-btn {
+    flex: none;
     margin-left: auto;
-    background: none;
-    border: var(--sb-card-border-width) solid var(--border);
-    color: var(--text-dim);
-    width: 22px;
-    height: 22px;
-    border-radius: var(--sb-card-radius);
-    font-size: 16px;
-    line-height: 1;
-    padding: 0 0 1px 0;
+    min-height: 28px;
+    padding: 2px 10px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: color 0.1s, border-color 0.1s;
 }
 
-.jobs-create-btn:hover {
-    color: var(--text);
-    border-color: var(--text-dim);
-}
+.jobs-create-btn:hover { filter: brightness(1.12); }
 
 #jobs-list-view,
 #jobs-conversation-view {
@@ -1165,3 +1160,10 @@ body.archive-no-select * {
 .job-group.expanded .job-group-list {
     display: block;
 }
+.job-outcome .proposal-card { max-width: min(760px, 100%); }
+.job-outcome .proposal-body { color: var(--text); }
+.job-outcome .proposal-actions { flex-wrap: wrap; align-items: center; }
+.job-outcome textarea { flex: 1 1 100%; box-sizing: border-box; min-width: 0; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+.job-outcome-old .proposal-pill { background: var(--bg-subtle); color: var(--text-muted); }
+.msg-tag-state { color: var(--text-muted); font-size: 11px; }
+.msg-tag-state::before { content: '· '; }

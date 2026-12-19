@@ -51,11 +51,11 @@ def put(page, selector, text):
 
 
 def says(page, selector, text, what, tries=900):
-    page.wait(f"document.querySelector({json.dumps(selector)})?.innerText.includes({json.dumps(text)})", what, tries)
+    page.wait(f"document.querySelector({json.dumps(selector)})?.textContent.includes({json.dumps(text)})", what, tries)
 
 
 def silent(page, selector, text, what, tries=900):
-    page.wait(f"!document.querySelector({json.dumps(selector)})?.innerText.includes({json.dumps(text)})", what, tries)
+    page.wait(f"!document.querySelector({json.dumps(selector)})?.textContent.includes({json.dumps(text)})", what, tries)
 
 
 def git(root, *args):
@@ -117,7 +117,7 @@ def joined(maya, ben):
 
 
 def grey(page):
-    return page.js("[...document.querySelectorAll('#messages .system-msg')].map(m => m.innerText).join('\\n')")
+    return page.js("[...document.querySelectorAll('#messages .system-msg')].map(m => m.textContent).join('\\n')")
 
 
 with LiveRoom() as maya, LiveRoom() as ben:

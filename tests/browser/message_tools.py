@@ -71,8 +71,8 @@ with LiveRoom() as room:
 
     # --- pins ---
     click(room, "#pins-toggle")
-    check("no pins says so", room.js("document.querySelector('#pins-list').innerText") == "No pinned messages")
-    click(room, "#pins-toggle")
+    check("no pins says so", room.js("document.querySelector('#pins-list strong').innerText") == "No pinned messages")
+    click(room, "#pins-panel .page-back")
     first = say(room, "first " + NASTY)
     far = say(room, "in the side channel", "side")
     more = [say(room, f"line {n}") for n in range(30)]
@@ -93,7 +93,7 @@ with LiveRoom() as room:
     soon(room, f"todos[{first}] === 'todo'", "and open again")
     click(room, ".todo-item:nth-child(3) .msg-text")
     soon(room, f"(() => {{ const r = document.querySelector('#message-{more[-1]}').getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight && document.querySelector('#message-{more[-1]}').classList.contains('highlight'); }})()", "a pin leads to its message")
-    soon(room, "!document.querySelector('#pins-panel').clientHeight", "and the list closes")
+    check("and the list closes", room.js("document.querySelector('#pins-panel').classList.contains('hidden')"))
     click(room, "#pins-toggle")
     click(room, ".todo-item:nth-child(2) .msg-text")
     soon(room, f"activeChannel === 'side' && document.querySelector('#message-{far}').classList.contains('highlight')", "also in another channel")
@@ -101,7 +101,6 @@ with LiveRoom() as room:
     click(room, ".todo-item:nth-child(2) .dismiss-btn")
     soon(room, "document.querySelectorAll('.todo-item').length === 2", "unpinned")
     room.js("switchChannel('general')")
-    click(room, "#pins-toggle")
     room.js(f"scrollToMessage({first}, true)")
     tool(room, first, ".todo-hint")
     soon(room, f"todos[{first}] === 'done'", "the button on the message ticks it off")
@@ -213,10 +212,12 @@ with LiveRoom() as room:
     check("the mouse marks one", room.js("document.querySelector('.slash-item.active .slash-cmd').textContent") == "/poetry sonnet")
     click(room, ".slash-item:nth-child(2)")
     check("a click writes it and sends nothing", room.js("[document.querySelector('#input').value, document.activeElement.id]") == ["/poetry limerick", "input"] and menu() == [])
+    mouse(room, "mouseMoved", 5, 5)  # a resting mouse would mark the row under it
     write(room, "/c", over=True)
     key(room, "ArrowUp")
     key(room, "Tab")
     check("Up goes round to the last, Tab writes it", room.js("document.querySelector('#input').value") == "/clear", room.js("document.querySelector('#input').value"))
+    mouse(room, "mouseMoved", 5, 5)  # a resting mouse would mark the row under it
     write(room, "/c", over=True)
     key(room, "Escape")
     check("Escape closes the list and keeps the text", menu() == [] and room.js("document.querySelector('#input').value") == "/c")

@@ -43,6 +43,10 @@ def check(name, ok, detail=""):
     print("ok:", name, flush=True)
 
 
+GO = """(name => { const open = document.querySelector('#app-main > aside:not(.hidden)')?.id; switchChannel(name);
+    if (open && document.getElementById(open).classList.contains('hidden')) ({'jobs-panel': toggleJobsPanel, 'rules-panel': toggleRulesPanel}[open] || (() => {}))(); })"""
+
+
 class Desk:
     """One open page and the person in front of it."""
 
@@ -99,13 +103,27 @@ class Desk:
     def mouse(self, kind, x, y, **more):
         self.room.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, **more)
 
+    # Jobs, rules and workspaces open from the left panel and close with "Back to chat".
+    PAGES = {"#jobs-toggle": ("jobs", "job"), "#rules-toggle": ("rules", "rule"), "#changes-toggle": ("changes", "workspace")}
+
     def click(self, target, times=1, shift=False, part=.5):
+        if target in self.PAGES and self.js("document.body.classList.contains('channels-in-sidebar')"):
+            panel, kind = self.PAGES[target]
+            if self.js(f"!document.querySelector('#{panel}-panel').classList.contains('hidden')"):
+                target = "#app-main > aside:not(.hidden) .page-back"
+            else:
+                target = f"#side-{kind} .side-more"
+                self.wait(f"!!document.querySelector('{target}')", "the list in the left panel")
         x, y = self.spot(target, part)
         more = dict(button="left", modifiers=8 if shift else 0)
         self.mouse("mouseMoved", x, y)
         for n in range(1, times + 1):
             self.mouse("mousePressed", x, y, clickCount=n, **more)
             self.mouse("mouseReleased", x, y, clickCount=n, **more)
+
+    def go(self, channel):
+        """Another channel, with the same page open as before."""
+        self.js(GO + f"({json.dumps(channel)})")
 
     def type(self, text):
         self.room.call("Input.insertText", text=text)

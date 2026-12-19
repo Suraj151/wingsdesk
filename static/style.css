@@ -105,7 +105,7 @@
     --sb-label-fs: 11px;
     --sb-meta-fw: 400;
     --sb-meta-lh: 1.35;
-    --sb-ghost-opacity: 0.5;
+    --sb-ghost-opacity: 1;
     --sb-motion-fast: 160ms;
 }
 
@@ -156,7 +156,8 @@ html[data-theme] body.high-contrast {
 }
 
 /* Under the top bar: the left panel over the full height, and beside it the open channel with its message box. */
-#app-body { display: flex; flex: 1; min-height: 0; }
+/* clip, not hidden: focusing a field in a panel that is still sliding in would scroll everything sideways */
+#app-body { position: relative; display: flex; flex: 1; min-height: 0; overflow: clip; }
 #app-main { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 
 /* Approvals, Agents and Settings: at the bottom of the left panel, or in the top bar while there is no such panel (channels.js). */
@@ -1194,23 +1195,32 @@ main#timeline {
 /* --- Todos panel --- */
 
 #pins-panel {
-    background: var(--bg-header);
-    border-bottom: 1px solid var(--border);
-    max-height: min(300px, 40vh);
-    overflow-y: auto;
+    --panel-w: 360px;
+    width: var(--panel-w);
+    max-width: 50vw;
     flex-shrink: 0;
-    opacity: 1;
-    transition: max-height 0.25s ease, opacity 0.2s ease;
+    box-sizing: border-box;
+    overflow-y: auto;
+    background: var(--bg-header);
+    border-left: 1px solid var(--border);
+    transition: margin-right 0.25s ease, opacity 0.2s ease;
 }
 
 #pins-panel.hidden {
-    max-height: 0;
+    margin-right: calc(-1 * var(--panel-w));
     opacity: 0;
-    border-bottom: none;
     pointer-events: none;
-    overflow: hidden;
     visibility: hidden;  /* keep Tab out of it */
 }
+
+/* One head for every side panel: the title on the left, the close button always in the same corner. */
+:is(.jobs-header, .rules-header, .changes-header, .pins-header) { box-sizing: border-box; min-height: 47px; padding: 8px 10px 8px 16px; gap: 8px; }
+:is(.jobs-header, .rules-header, .changes-header, .pins-header) > span:nth-child(2) { color: var(--text-strong); font-size: 14px; font-weight: 600; line-height: 1.3; }
+.changes-header .changes-x { font-size: 16px; }
+#rules-panel > .rules-remind-btn { align-self: flex-start; margin: 8px 14px 4px; }
+:is(#rules-guide, #jobs-guide, #rules-panel > .rules-remind-btn)[hidden] { display: none; }
+
+#app-main .page-back { flex: none; border: 1px solid; min-height: 30px; padding: 3px 12px; border-color: var(--border-strong); font-size: 13px; white-space: nowrap; }
 
 .pins-header {
     display: flex;
@@ -1269,12 +1279,8 @@ main#timeline {
 .todo-check:hover { opacity: 0.7; }
 
 
-.pins-empty {
-    padding: 12px 16px;
-    color: var(--text-dim);
-    font-size: 13px;
-    font-style: italic;
-}
+.pins-empty { display: grid; gap: 4px; padding: 12px 16px; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.pins-empty strong { color: var(--text-strong); }
 
 /* --- Channel bar --- */
 
@@ -1553,7 +1559,7 @@ main#timeline {
 /* --- Sidebar panels (rules + jobs shared) --- */
 
 #rules-panel {
-    --panel-w: 320px;
+    --panel-w: 360px;
     width: var(--panel-w);
     min-width: 220px;
     max-width: 50vw;
@@ -1932,7 +1938,7 @@ body.channels-in-sidebar #channel-bar {
 .jobs-group-items .job-card:last-child { border-bottom: none; }
 
 #rules-guide, #jobs-guide {
-    padding: 8px var(--sb-padding);
+    padding: 8px 14px 8px 16px;
     color: var(--text-dim);
     font-size: 12px;
     line-height: 1.5;
@@ -2515,7 +2521,7 @@ body.channels-in-sidebar #channel-bar {
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 
-#unread-notice {
+#terminal-questions, #unread-notice {
     margin: 4px 10px;
     padding: 6px 10px;
     border-left: 3px solid var(--warning, #e0a030);
@@ -4547,20 +4553,12 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 /* --- Narrow and short windows: keep room for the chat itself --- */
 
-/* A closed side panel is pulled out of the way by its full width. Capped at part of a narrow
-   window it was narrower than that, so the chat grew wider than the window. */
-#content-area > :is(#jobs-panel, #changes-panel, #rules-panel).hidden { max-width: none; }
-
 @media (max-width: 620px) {
     header { gap: 6px; padding: 0 8px; }
     .header-right { gap: 6px; }
     header h1, .subtitle, header .discord-pill { display: none; }
     /* The Agents button shows the same states. */
     #agent-status { display: none; }
-}
-@media (max-width: 900px) {
-    /* No room for channels, chat and a side panel together: the channels come back when the panel closes. */
-    #app-body:has(> #app-main > #content-area > :is(#jobs-panel, #changes-panel, #rules-panel):not(.hidden)) > #channel-sidebar { display: none; }
 }
 @media (max-width: 620px), (max-height: 680px) {
     .input-hint { display: none; }
@@ -4574,18 +4572,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     #input-row .send-group { margin-left: auto; }
 }
 @media (max-width: 600px) {
-    /* Side panels cover the chat instead of squeezing it; the header button closes them. */
-    #app :is(#jobs-panel, #rules-panel):not(.hidden) {
-        position: absolute;
-        inset: 0;
-        width: 100% !important;
-        max-width: none;
-        z-index: 8;
-    }
-    :is(.jobs-grip, .rules-grip) { display: none; }
-    /* :has() looks at direct children only. "#app:has(...)" made the browser search the whole chat
-       again after every new message, tab or row (about 10 ms each with 5,000 messages). */
-    #content-area:has(> :is(#jobs-panel, #rules-panel):not(.hidden)) ~ :is(footer, .ov-strip) { display: none; }
+    #app-body:has(> #app-main > aside:not(.hidden)) > #channel-sidebar { display: none; }
     #channel-sidebar { max-width: 40vw; }
 }
 
@@ -4612,3 +4599,26 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
 .choice:has(input:checked) { border-color: var(--accent-text); background: var(--accent-soft); color: var(--text-strong); }
 .choice:has(input:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 1px; }
 .choice input:focus-visible { outline: none; }
+
+/* --- Details in the middle (jobs, rules, workspaces, pins) --- */
+/* They lie over the chat. Nothing in the chat moves, so its place and the message being written stay. */
+#app-main > aside { position: absolute; inset: 0; z-index: 30; width: auto; min-width: 0; max-width: none; margin: 0; border: 0; transition: none; }
+#app-main > aside.hidden { margin: 0; }
+#app-main:not(.beside):has(> aside:not(.hidden)) > :not(aside) { visibility: hidden; }
+#app-main:not(.beside):has(> aside:not(.hidden)) > :not(aside) * { visibility: hidden; }
+/* Or beside the chat, which then keeps the rest of the width. */
+#app-main { --page-w: 40vw; }
+#app-main.beside > aside { left: auto; width: var(--page-w); border-left: 1px solid var(--border); }
+#app-main.beside:has(> aside:not(.hidden)) { padding-right: var(--page-w); }
+#page-grip { display: none; }
+#app-main.beside:has(> aside:not(.hidden)) > #page-grip { display: block; position: absolute; top: 0; bottom: 0; right: calc(var(--page-w) - 4px); width: 8px; z-index: 31; cursor: col-resize; touch-action: none; }
+#page-grip:hover, #page-grip.dragging { background: var(--accent); }
+#app-main .page-mode { flex: none; order: 2; min-height: 30px; padding: 3px 12px; border: 1px solid var(--border-strong); font-size: 13px; white-space: nowrap; }
+.page-mode[hidden] { display: none; }
+#app-main > aside :is(.jobs-header, .rules-header, .changes-header, .pins-header) { flex-wrap: wrap; }
+.pins-header .page-mode { margin-left: auto; }
+/* Text and buttons stay in reach of each other on a wide window. */
+:is(#jobs-list, #rules-list, #pins-list) > *, #jobs-conv-messages, .jobs-conv-input, .jobs-conv-header > div, #rules-guide, #jobs-guide { box-sizing: border-box; width: 100%; max-width: 900px; }
+:is(#jobs-list, #rules-list, #pins-list) > .sb-ghost-card { width: auto; max-width: 560px; align-self: flex-start; }
+/* What stands in the left panel needs no second button at the top. */
+body.channels-in-sidebar :is(#jobs-toggle, #rules-toggle, #changes-toggle) { display: none; }

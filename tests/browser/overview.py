@@ -466,6 +466,12 @@ def exercise(ws, url):
         Fixture.activity = 'question'
         evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         wait_for("document.querySelector('#status-codex .ov-answer')?.textContent === 'Needs your answer'")
+        wait_for("!!document.querySelector('#terminal-questions button')")
+        evaluate("updateUnreadNotice({codex:{available:true, unread:{seconds:90,id:4}}})")
+        assert evaluate("document.querySelector('#unread-notice').textContent === ''")
+        click('#terminal-questions button')
+        wait_for("window.answerTarget === 'codex'")
+        evaluate("window.answerTarget = null")
         if width < 500:
             evaluate("window.AgentsPanel.focus('codex')")
             wait_for("!!document.querySelector('#overview-list .ov-agent[data-agent=codex] button[aria-label^=Open]')")
@@ -477,6 +483,8 @@ def exercise(ws, url):
         evaluate("delete window.pywebview")
         check_activity('idle', 'Ready')
         assert evaluate("!document.querySelector('#status-codex .ov-answer')")
+        assert evaluate("document.querySelector('#terminal-questions').hidden")
+        evaluate("updateUnreadNotice({})")
         Fixture.activity = "model_choice"
         evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         wait_for("document.querySelector('.ov-row[data-agent=codex]').textContent.includes('Choose model in terminal')")

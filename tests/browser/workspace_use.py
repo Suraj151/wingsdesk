@@ -51,7 +51,7 @@ def put(page, selector, text):
 
 
 def says(page, selector, text, what, tries=400):
-    page.wait(f"document.querySelector({json.dumps(selector)})?.innerText.includes({json.dumps(text)})", what, tries)
+    page.wait(f"document.querySelector({json.dumps(selector)})?.textContent.includes({json.dumps(text)})", what, tries)
 
 
 async def tool(url, token, args):
@@ -251,7 +251,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     theirs = "[...document.querySelectorAll('.member-row')].find(r => r.querySelector('.member-name')?.textContent === 'ben/codex')"
     maya.wait(f"!!{theirs}?.querySelector('button')", "maya sees ben's agent", 400)
     maya.js(f"{theirs}.querySelector('button').click()")
-    ben.wait("/maya wants to use codex/i.test(document.querySelector('#agent-requests').innerText)", "ben is asked", 600)
+    ben.wait("/maya wants to use codex/i.test(document.querySelector('#agent-requests').textContent)", "ben is asked", 600)
     ben.js("document.querySelector('#agent-requests .accept').click()")
     maya.js("document.querySelector('#members-dialog').close()")
     for _ in range(50):
@@ -374,7 +374,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     got = api(maya, "workspace-use/read", {**back, "path": "README.md"})["body"]
     api(maya, "workspace-use/change", {**back, "files": [dict(path="README.md", op="modify", version=got["version"], text="From maya\n")], "note": ""})
     check("only ben's copy changed", (bens / "README.md").read_text() == "From maya\n" and (shop / "README.md").read_text() == "Shop\n")
-    lines = maya.js("[...document.querySelectorAll('#messages .system-msg, #messages .message')].map(e => e.innerText).join('\\n')")
+    lines = maya.js("[...document.querySelectorAll('#messages .system-msg, #messages .message')].map(e => e.textContent).join('\\n')")
     for line in ("ben asked to use maya/shop.", "maya lets ben use maya/shop: Read only.", "ben suggested a change to 1 file in maya/shop.", "maya accepted 1 file from ben in maya/shop.",
                  "ben’s agent codex changed 2 files in maya/shop.", "maya does not let ben use maya/shop.", "ben lets maya use ben/shop: Edit and review later."):
         check("everyone reads: " + line, line in lines, lines)

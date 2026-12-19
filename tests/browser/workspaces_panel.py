@@ -103,7 +103,7 @@ def main():
 
         # A folder without Git: one small option, and the other buttons wait for it.
         room.wait("!!document.querySelector('.workspace')", "its card")
-        assert buttons(room) == ["View changes", "Start change tracking", "Change folder…", "Unlink", "New workspace…"], buttons(room)
+        assert buttons(room) == ["View changes", "Start change tracking", "Explain a file", "Change folder…", "Unlink", "New workspace…"], buttons(room)
         assert room.js("document.querySelector('.workspace button').disabled"), "grey until tracking is on"
         assert not room.js("!!document.querySelector('#changes-panel .changes-error')")
         assert room.js("document.querySelector('.workspace-folder strong').textContent") == "plain", "which folder it is"
@@ -138,7 +138,7 @@ def main():
         click(room, "View changes")
         room.wait("document.querySelector('.changes-listbox').textContent.includes('Add or edit a file to see changes here')", "an empty new project")
         assert "last commit" not in room.js("document.querySelector('#changes-body').textContent")
-        click(room, "All workspaces")
+        click(room, "All workspaces", PANEL)
 
         room.wait("!!document.querySelector('#workspace-name')?.checkVisibility()", "the form again")
         choose(room, project)
@@ -157,6 +157,24 @@ def main():
         assert room.js("document.querySelector('.workspace.active h3').textContent") == "shop"
         assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility()).length") == 1, "only the chosen workspace"
         shot(room, "changes")
+        # Ready questions go into the message box with a real tag. What was typed before stays, and nothing is sent.
+        box = "document.querySelector('#input')"
+        room.js(f"{box}.value = 'Good morning'; 1")
+        click(room, "Show me the changes", "document.querySelector('[aria-label=\"Workspace shop\"]')")
+        assert room.js(f"{box}.value") == "Good morning\n@claude show me the changes in #shop and explain them", room.js(f"{box}.value")
+        tags = room.js(f"Tags.refs({box}.value).map(r => [r.type, r.name])")
+        assert tags == [["workspace", "shop"]], tags
+        room.js(f"{box}.value = ''; 1")
+        click(room, "Explain a file", "document.querySelector('[aria-label=\"Workspace shop\"]')")
+        assert room.js(f"{box}.value.slice({box}.selectionStart, {box}.selectionEnd)") == "[type its name]"
+        room.js(f"{box}.value = ''; document.querySelector('.changes-file').click()")
+        room.wait("!!document.querySelector('.changes-ask')", "a question beside the file")
+        click(room, "Explain this file")
+        assert room.js(f"{box}.value") == "@claude explain the file hello.py in #shop" and room.js(f"document.activeElement === {box}")
+        assert room.js(PANEL + ".classList.contains('hidden')"), "the message box is in sight"
+        assert not room.js("document.querySelectorAll('#messages .chat-bubble').length"), "nothing was sent"
+        shot(room, "ask")
+        room.js(f"{box}.value = ''; {box}.dispatchEvent(new Event('input', {{bubbles: true}}))")
         # Every button lies inside the card it belongs to, and cards don't touch.
         assert room.js("""(() => { const c = [...document.querySelectorAll('.workspace')].map(e => e.getBoundingClientRect());
             return c.every((r, i) => !i || r.top - c[i - 1].bottom >= 8) && [...document.querySelectorAll('.workspace')].every(e => {

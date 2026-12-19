@@ -4,12 +4,14 @@ Use a job for a deliverable, a rule for a recurring instruction and a pin for a 
 
 ## How to use it
 
-1. In **Jobs**, create a task or choose **Convert to job** on a message. Review an agent’s proposal before accepting it.
-2. Open the job. For example, give “Fix cart totals” the acceptance check “Three units at $4 should total $12.” Then click **Ask Claude to start**. A job waits until you do this: creating it starts no agent.
-3. When the agent has finished, the job says **Ready to check**. It moves to the top of the list, the number on the **Jobs** button counts it, and a notification tells you once. Read what the agent did, tested and did not test.
-4. Choose **Close job** if you are satisfied, or **Not finished…** to write what is missing. The agent then goes on. **Open again** takes a closed job back, and **← Back to jobs** leads to the list, where you can drag a card to change its place.
-5. In **Rules** choose **+** to add a convention such as “Include the exact test command and result in each review.” For an agent proposal, choose **Activate**, **Add to drafts** or **Dismiss**.
-6. Hover a message and click the pin button. Click again to mark it done and once more to remove the pin. Open **Pins** and click the message text to jump to the original, even in another channel.
+1. In the left panel click **+** beside **Jobs**, or choose **Convert to job** on a message. Review an agent’s proposal before accepting it.
+2. Talk about the job in the channel. Click the **#** beside its name and the job stands in your message, for example `@claude what is left on #Fix-cart-totals`. The tag shows the job’s state. A question starts no work.
+3. To start it, click the job’s name and then **Ask Claude to start**, or **Ask to start** in **All jobs**. A job waits until you do this: creating it starts no agent.
+4. When the agent has finished, its report comes into the channel as a card that says **Ready to check**. The left panel says **1 to check** beside **Jobs**. Read what the agent did, tested and did not test.
+5. Choose **Close job** if you are satisfied, or **Not finished…** to write what is missing. The agent then goes on. **All jobs** also has the closed ones; **Open again** takes one back.
+6. Click a name to read the details in the middle. **← Back to chat** brings you back to where you were. **Beside the chat** shows both at once.
+7. Click **+** beside **Rules** to add a convention such as “Include the exact test command and result in each review.” For an agent proposal, choose **Activate**, **Add to drafts** or **Dismiss**.
+8. Hover a message and click the pin button. Click again to mark it done and once more to remove the pin. Open **Pins** at the top right and click the message text to jump to the original, even in another channel.
 
 ![A job that is ready to check: Close job, Not finished, the agent's report and the message box](../images/job-ready.png)
 

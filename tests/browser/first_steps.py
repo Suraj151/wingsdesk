@@ -102,7 +102,7 @@ with LiveRoom() as room, tempfile.TemporaryDirectory() as tmp:
         ? new Response(JSON.stringify({workspaces: [{id: 'x', name: 'helloworldapp', linked: true, folder: 'helloworldapp', git: window.__git, commits: window.__commits, link_id: 'x'}]}), {headers: {'Content-Type': 'application/json'}}) : real(url, o);
         const tools = TeamWork.tools; TeamWork.tools = w => { const b = document.createElement('button'), c = document.createElement('button'); b.textContent = 'Show what I’m working on…'; c.textContent = 'Share a commit…'; c.dataset.needs = 'commit'; return [b, c]; }; })()""")
     card = "document.querySelector('.workspace')"
-    off = lambda: room.js(f"[...{card}.querySelectorAll('.workspace-row:not(.workspace-folder) button')].map(b => [b.textContent, b.disabled])")
+    off = lambda: room.js(f"[...{card}.querySelectorAll(':scope > .workspace-row:not(.workspace-folder) button')].map(b => [b.textContent, b.disabled])")
     room.js("window.__git = false; Changes.toggle(true)")
     room.wait(f"!!{card}", "the card")
     check("two grey buttons at most", off() == [["View changes", True], ["Share a commit…", True]], off())

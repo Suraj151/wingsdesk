@@ -120,9 +120,9 @@ def exercise(ws, url):
     assert js("document.querySelectorAll('.message[data-id]').length") == 1000
     print('PASS channel switch fills from parked rows', flush=True)
 
-    # Closing Pins must not restore the old bottom over an explicit jump.
+    # A jump from the pin list goes to its message. The list closes.
     for target, channel in [(151, "general"), (10, "side"), (811, "general")]:
-        js(f"todos = {{{target}: 'todo'}}; togglePinsPanel()")
+        js(f"todos = {{{target}: 'todo'}}; " + "togglePinsPanel()")
         if target == 151:
             time.sleep(.45)
         js("document.querySelector('#pins-list .todo-item .msg-text').click()")

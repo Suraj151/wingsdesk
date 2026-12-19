@@ -57,7 +57,7 @@ with LiveRoom() as room:
     desk.wait("tagJobs().length === 1", "the job is known")
 
     # --- The panel ---
-    check("both parts have their name", desk.texts("#channel-sidebar .side-fold") == ["CHANNELS", "SESSIONS"] or [t.title() for t in desk.texts("#channel-sidebar .side-fold")] == ["Channels", "Sessions"], desk.texts("#channel-sidebar .side-fold"))
+    check("both parts have their name", [t.split("\n")[0].title() for t in desk.texts("#channel-sidebar .side-fold")] == ["Channels", "Sessions", "Jobs", "Rules", "Workspaces"], desk.texts("#channel-sidebar .side-fold"))
     check("and say when there is nothing", "No session is running." in desk.text("#session-dock-list"))
     for part, name in (("#channel-sidebar-list", "channel-sidebar-list"), ("#session-dock-list", "session-dock-list")):
         desk.click(f".side-fold[aria-controls='{name}']")

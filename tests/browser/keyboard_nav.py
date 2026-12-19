@@ -131,7 +131,7 @@ PANELS = [
     ("Settings", "#settings-toggle", "key", "[...document.querySelectorAll('dialog[open]')].some(d => d.querySelector('#settings-search'))"),
     ("Help menu", "#help-btn", "key", "!!document.querySelector('#help-menu:not([hidden])')"),
     ("Help guide", "#help-btn", "toggleHelp()", "!!document.querySelector('#help-guide')"),
-    ("Changes", "#changes-toggle", "Changes.toggle(true)", "!!document.querySelector('#changes-panel:not(.hidden)')"),
+    ("Changes", "#side-workspace .side-more", "key", "!!document.querySelector('#changes-panel:not(.hidden)')"),
     ("Members", "#members-btn", "key", "!!document.querySelector('#members-dialog[open]')"),
 ]
 CLOSE_CONTROL = r"""
@@ -187,7 +187,7 @@ def panels(room, width):
         if still:
             problems.append("still open after Escape and close control")
         opener_id = opener.lstrip("#")
-        sensible = after in ("textarea#input", "input#input") or after.split(".")[0].endswith("#" + opener_id)
+        sensible = after in ("textarea#input", "input#input") or after.split(".")[0].endswith("#" + opener_id) or room.js(f"!!document.activeElement.closest({json.dumps(opener)})")
         if opened and not still and not sensible:
             problems.append(f"focus went to {after} after close (expected {opener} or the composer)")
         if errors:

@@ -1286,6 +1286,7 @@ function appendMessage(msg, options = {}) {
         loadPictures(el);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
         window.Recipients?.addLine(el, msg, !options.history);
+        if (!options.history && !isSelf && (msg.channel || 'general') === activeChannel) window.pageNews?.();
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');
 
@@ -2287,13 +2288,41 @@ function updateStatus(data) {
     }
 }
 
+// Keep a terminal question visible even before a mention becomes overdue.
+let lastUnreadStatus = {};
+let terminalQuestions = new Map();
+document.addEventListener('agents-overview', event => {
+    const box = document.getElementById('terminal-questions');
+    if (!box) return;
+    const next = new Map(event.detail.filter(a => a.state === 'question').map(a => [a.name, a.label || a.name]));
+    if (next.size === terminalQuestions.size && [...next].every(([n, label]) => terminalQuestions.get(n) === label)) return;
+    terminalQuestions = next;
+    box.replaceChildren();
+    for (const [name, label] of next) {
+        const row = document.createElement('div');
+        row.textContent = label + ' needs your answer in the terminal. ';
+        if (window.pywebview?.api?.open_terminal) {
+            const open = document.createElement('button');
+            open.type = 'button';
+            open.className = 'review-plain';
+            open.textContent = 'Open terminal';
+            open.onclick = () => window.AgentsPanel.answer(name);
+            row.append(open);
+        }
+        box.append(row);
+    }
+    box.hidden = !next.size;
+    updateUnreadNotice(lastUnreadStatus);
+});
+
 /** One line per agent that has not read the owner's mention yet. */
 function updateUnreadNotice(data) {
+    lastUnreadStatus = data;
     const box = document.getElementById('unread-notice');
     if (!box) return;
     const lines = [];
     for (const [name, info] of Object.entries(data)) {
-        if (name === 'paused' || !info.unread) continue;
+        if (name === 'paused' || !info.unread || terminalQuestions.has(name)) continue;
         const mins = Math.floor(info.unread.seconds / 60);
         const label = info.label || name;
         const wait = mins < 1 ? 'yet' : `for ${mins} min`;
@@ -3229,21 +3258,73 @@ function updateEmptyChat() {
     window.FirstSteps?.draw();
 }
 
-// Two side panels side by side can leave no room for the chat: opening one then closes the others.
+// Jobs, rules, workspaces and pins open in the middle, over the chat. One at a time.
 function setupPanelRoom() {
     const close = {
         'jobs-panel': () => toggleJobsPanel(),
         'rules-panel': () => toggleRulesPanel(),
         'changes-panel': () => window.Changes?.toggle(false),
+        'pins-panel': () => togglePinsPanel(),
     };
+    const panels = Object.keys(close).map(id => document.getElementById(id)).filter(Boolean), isOpen = p => !p.classList.contains('hidden');
+    let news = 0, opener = null, last = null;
+    document.addEventListener('focusin', e => { if (!panels.some(p => p.contains(e.target))) last = e.target; });
+    const asks = ['terminal-questions', 'agent-requests', 'workspace-asks'].map(id => document.getElementById(id));
+    const main = document.getElementById('app-main'), narrow = matchMedia('(max-width: 900px)');
+    // Beside the chat or over its whole width: one choice for all pages, remembered. A narrow window has no room for both.
+    let wish = localStorage.getItem('wingsdesk-page-beside') === '1';
+    const beside = () => wish && !narrow.matches;
+    const back = () => {
+        document.querySelectorAll('.page-back').forEach(b => { b.textContent = beside() ? 'Close' : asks.some(a => a && !a.hidden && a.childElementCount) ? '← Back to chat (a request waits)' : news ? `← Back to chat (${news} new)` : '← Back to chat'; });
+        document.querySelectorAll('.page-mode').forEach(b => { b.textContent = beside() ? 'Full width' : 'Beside the chat'; b.hidden = narrow.matches; });
+        const both = beside() && panels.some(isOpen);  // two message boxes: each says where it sends
+        document.getElementById('send').textContent = both ? 'Send to chat' : 'Send';
+        document.getElementById('job-send').textContent = both ? 'Send to job' : 'Send';
+    };
+    const place = () => _preserveScroll(() => { main.classList.toggle('beside', beside()); news = 0; back(); });
+    for (const b of document.querySelectorAll('.page-back')) {
+        const mode = document.createElement('button');
+        mode.type = 'button';
+        mode.className = 'page-mode review-plain';
+        mode.onclick = () => { wish = !wish; localStorage.setItem('wingsdesk-page-beside', wish ? '1' : '0'); place(); };
+        b.parentElement.append(mode);
+    }
+    const grip = document.createElement('div');
+    grip.id = 'page-grip';
+    main.append(grip);
+    const width = w => main.style.setProperty('--page-w', Math.round(Math.min(Math.max(w, 340), main.clientWidth - 360)) + 'px');
+    const saved = Number(localStorage.getItem('wingsdesk-page-width'));
+    if (saved) main.style.setProperty('--page-w', `min(${saved}px, 100vw - 620px)`);
+    grip.onpointerdown = e => { e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add('dragging'); };
+    grip.onpointermove = e => { if (grip.hasPointerCapture(e.pointerId)) width(main.getBoundingClientRect().right - e.clientX); };
+    grip.onpointerup = () => { grip.classList.remove('dragging'); localStorage.setItem('wingsdesk-page-width', parseInt(main.style.getPropertyValue('--page-w'))); };
+    narrow.onchange = place;
+    for (const a of asks) if (a) new MutationObserver(back).observe(a, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+    place();
+    /** Back to the chat, where nothing has moved. */
+    window.showChat = () => { if (!beside()) window.closePages(); };
+    window.closePages = () => panels.filter(isOpen).forEach(p => close[p.id]());
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.target.matches?.('input, textarea, select') || document.querySelector('dialog[open]')) return;
+        if (panels.some(isOpen)) { e.preventDefault(); window.closePages(); }
+    });
+    window.pageNews = () => { if (!beside() && panels.some(isOpen)) { news++; back(); } };
     const watcher = new MutationObserver((records) => {
         for (const { target, oldValue } of records) {
-            if (!/\bhidden\b/.test(oldValue || '') || target.classList.contains('hidden')) continue;
-            const open = Object.keys(close).map(id => document.getElementById(id))
-                .filter(p => p && p !== target && !p.classList.contains('hidden'));
-            const used = open.reduce((sum, p) => sum + p.offsetWidth, target.offsetWidth);
-            if (open.length && window.innerWidth - used < 340) open.forEach(p => close[p.id]());
+            if (!/\bhidden\b/.test(oldValue || '') || !isOpen(target)) continue;
+            if (!target.contains(document.activeElement)) {  // the keyboard goes on in what has opened
+                opener = last;
+                [...target.querySelectorAll('.page-back')].find(b => b.checkVisibility())?.focus({ preventScroll: true });
+            }
+            panels.filter(p => p !== target && isOpen(p)).forEach(p => close[p.id]());
         }
+        back();
+        if (!panels.some(isOpen)) {
+            if (news) { news = 0; back(); }
+            if (opener && (document.activeElement === document.body || panels.some(p => p.contains(document.activeElement)))) opener.focus({ preventScroll: true });
+            opener = null;
+        }
+        window.SideLists?.draw();
     });
     for (const id of Object.keys(close)) {
         const panel = document.getElementById(id);
@@ -3362,6 +3443,7 @@ function cancelReply() {
 function scrollToMessage(msgId, instant = false) {
     const el = document.querySelector(`.message[data-id="${msgId}"]`);
     if (!el) return;
+    window.showChat?.();
     cancelScrollRestore?.();
     autoScroll = false;
     revealMessage(el);
@@ -3647,7 +3729,7 @@ function renderTodosPanel() {
 
     const todoIds = Object.keys(todos);
     if (todoIds.length === 0) {
-        list.innerHTML = '<div class="pins-empty">No pinned messages</div>';
+        list.innerHTML = '<div class="pins-empty"><strong>No pinned messages</strong><span>Pin a message to find it again quickly: point at the message and click <b>pin</b>. Here you can open it, tick it as done or unpin it.</span></div>';
         return;
     }
 
@@ -3680,10 +3762,6 @@ function renderTodosPanel() {
             if (msgChannel !== activeChannel) {
                 switchChannel(msgChannel);
             }
-            // A pin selects a new reading position. Normal panel closing would
-            // restore the previous one on every frame of the transition.
-            document.getElementById('pins-panel').classList.add('hidden');
-            document.getElementById('pins-toggle').classList.remove('active');
             scrollToMessage(id, true);
         });
         list.appendChild(item);
@@ -4764,10 +4842,10 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-jobs',
-            anchor: '#jobs-toggle',
+            anchor: '#side-head-job',
             row: 'top',
             html:
-            '<div class="hg-module-title">Jobs <span class="hg-loc">hover any message + sidebar</span></div>' +
+            '<div class="hg-module-title">Jobs <span class="hg-loc">left panel, or point at a message</span></div>' +
             '<p class="hg-module-desc">Jobs turn conversation into tracked work. Any message can become a job.</p>' +
             '<div class="hg-mock-message">' +
                 '<div class="hg-mock-avatar" style="background:#f97316"></div>' +
@@ -4777,10 +4855,10 @@ function _helpCardDefs() {
                 '</div>' +
                 '<span class="hg-mock-convert-pill">convert to job</span>' +
             '</div>' +
-            '<p class="hg-module-tip">Hover any message to see <strong>convert to job</strong>. This opens the Jobs sidebar.</p>' +
+            '<p class="hg-module-tip">Hover any message to see <strong>convert to job</strong>. This opens the form for a new job.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
-                    '<span>Jobs sidebar</span>' +
+                    '<span>Jobs</span>' +
                     '<span class="hg-mock-panel-add">+</span>' +
                 '</div>' +
                 '<div class="hg-mock-job-card">' +
@@ -4793,14 +4871,14 @@ function _helpCardDefs() {
                     '</div>' +
                 '</div>' +
             '</div>' +
-            '<p class="hg-module-tip">Jobs live in the sidebar. Each one opens its own thread, and shows whether it is to do, active or closed.</p>'
+            '<p class="hg-module-tip">Jobs stand in the left panel with their state. Click the # to put a job into your message, or its name to open it.</p>'
         },
         {
             id: 'hg-rules',
-            anchor: '#rules-toggle',
+            anchor: '#side-head-rule',
             row: 'top',
             html:
-            '<div class="hg-module-title">Rules <span class="hg-loc">the open channel’s bar</span></div>' +
+            '<div class="hg-module-title">Rules <span class="hg-loc">left panel</span></div>' +
             '<p class="hg-module-desc">Rules tell agents how to work in this room. Active rules are followed automatically.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +

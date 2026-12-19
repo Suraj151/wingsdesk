@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 
+from panel_tools import GO
 from live_harness import LiveRoom
 
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
@@ -68,7 +69,7 @@ with LiveRoom(1280, 800) as room:
             (SHOTS / f"work-{name}.png").write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
 
     def go(channel):
-        room.js(f"switchChannel({json.dumps(channel)})")
+        room.js(GO + f"({json.dumps(channel)})")
 
     def put(selector, text):
         room.js(f"(() => {{ const i = document.querySelector({json.dumps(selector)}); i.focus(); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")

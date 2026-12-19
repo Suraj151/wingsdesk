@@ -95,6 +95,8 @@ def search(channel, q, most=8):
 def explain(tags):
     """For agents: what to do with a tag whose name doesn't say it. Reading only."""
     use = {"result": lambda r: f"chat_read(since_id={int(r['id']) - 1}, limit=1) gives the text", "commit": lambda r: "git show with the number in the name",
+           "job": lambda r: (f"chat_read(job_id={r['id']}) first. " + ("Do the work, then report in the job as its header says. The person sees your report here."
+                             if r.get("start") else "Answer about it here. Asking about a job does not start or repeat its work.")),
            "file": lambda r: f"a path in workspace {r['id'].partition(':')[0]}"}
     return [dict(r, use=use[r["type"]](r)) if r["type"] in use else r for r in tags]
 

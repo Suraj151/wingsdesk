@@ -129,6 +129,7 @@ if (!window._messageRenderers) window._messageRenderers = {};
 
 window._messageRenderers['job_created'] = function (el, msg) {
     const actId = msg.metadata?.job_id, ready = msg.metadata?.ready === true;
+    if (actId && ready && msg.metadata.report) return drawResult(el, msg);
     el.classList.add('system-msg', ready ? 'job-ready-line' : 'job-breadcrumb');
     if (actId && !ready && !localBoard.jobs.some(a => a.id === actId)) {
         el.dataset.hiddenReason = 'no-job-data';
@@ -141,6 +142,81 @@ window._messageRenderers['job_created'] = function (el, msg) {
         el.innerHTML = `<span class="msg-text">${window.escapeHtml(msg.text)}</span>`;
     }
 };
+
+/** The result of a job, in the channel: what the agent did, and the person's decision. */
+function drawResult(el, msg) {
+    const { job_id: id, by, report } = msg.metadata, esc = window.escapeHtml;
+    el.classList.add('proposal-msg', 'job-outcome');
+    el.dataset.job = id;
+    el.dataset.at = msg.metadata.at || 0;
+    el.innerHTML = `<div class="proposal-card">
+        <div class="proposal-header"><span class="proposal-pill"></span><span class="proposal-author" style="color: ${window.getColor(by)}">${esc(window.agentConfig[by]?.label || by)}</span></div>
+        <div class="proposal-title">${esc(msg.text.replace(/^Ready to check: /, ''))}</div>
+        <div class="proposal-body msg-text">${window.renderMarkdown(report)}</div>
+        <div class="proposal-actions"></div></div>`;
+    showResult(el);
+}
+
+/** Only the newest report of an open job can be answered. An older card says what became of it. */
+function showResult(el) {
+    const id = Number(el.dataset.job), job = localBoard.jobs.find(j => j.id === id), row = el.querySelector('.proposal-actions');
+    const open = job?.status === 'done' && job.ready && Math.abs(job.ready - el.dataset.at) < .001;
+    const state = open ? 'Ready to check' : !job ? 'Job deleted' : job.status === 'archived' ? 'Closed' : 'Continued';
+    el.querySelector('.proposal-pill').textContent = state;
+    el.querySelector('.proposal-card').classList.toggle('job-outcome-old', !open);
+    if (row.dataset.state === state) return;  // what is being typed here stays
+    row.dataset.state = state;
+    const look = jobButton('Open job', () => openJobFromBreadcrumb(id), 'proposal-dismiss');
+    if (!open) return row.replaceChildren(...(job ? [look] : []));
+    const buttons = () => row.replaceChildren(
+        jobButton('Close job', async () => { await setJobState(id, 'archived'); }, 'proposal-accept'),
+        jobButton('Not finished…', missing, 'proposal-request-changes'), look);
+    const missing = () => {
+        const live = window.Recipients?.running() || [], to = (job.finished || []).findLast(n => live.includes(n)) || live[0];
+        if (!to) return showToast('No agent is running. Start one first.', 'error');
+        const box = document.createElement('textarea');
+        box.rows = 2;
+        box.placeholder = 'What is missing?';
+        box.setAttribute('aria-label', 'What is missing?');
+        const send = jobButton(`Send to ${window.agentConfig[to]?.label || to}`, async () => {
+            const text = box.value.trim();
+            if (!text) return box.focus();
+            send.disabled = true;
+            try {
+                const r = await localBoard.request(`/${id}/messages`, 'POST', { text: `@${to} ${text}`, sender: localBoard.self, ask: true });
+                if (!r.ok) throw r;
+            } catch (e) {
+                send.disabled = false;
+                jobFailed(e, 'The message was not sent. Please try again.');
+            }
+        }, 'proposal-accept');
+        box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); } else if (e.key === 'Escape') buttons(); };
+        row.replaceChildren(box, send, jobButton('Cancel', buttons, 'proposal-dismiss'));
+        box.focus();
+    };
+    buttons();
+}
+async function setJobState(id, status) {
+    try {
+        const r = await localBoard.request(`/${id}`, 'PATCH', { status });
+        if (!r.ok) throw r;
+    } catch (e) { jobFailed(e, 'The job was not changed. Please try again.'); }
+}
+
+/** The word that stands in a job's tag in a message. */
+function jobState(job) {
+    if (!job) return 'deleted';
+    if (job.status === 'archived') return 'closed';
+    if (job.ready) return 'ready to check';
+    return job.asked?.length ? 'being worked on' : job.status === 'open' ? 'to do' : 'active';
+}
+window.jobState = jobState;
+window.showJobState = el => { el.textContent = jobState(localBoard.jobs.find(j => String(j.id) === el.dataset.job)); };
+function refreshJobMessages() {
+    document.querySelectorAll('.msg-tag-state').forEach(window.showJobState);
+    document.querySelectorAll('.job-outcome').forEach(showResult);
+    window.SideLists?.draw();
+}
 
 // ---------------------------------------------------------------------------
 // Job breadcrumb helpers
@@ -161,6 +237,7 @@ function _unhideResolvedBreadcrumbs() {
         if (m && validIds.has(Number(m[1]))) delete el.dataset.hiddenReason;
     });
     document.querySelectorAll('.job-group').forEach(_countJobGroup);
+    refreshJobMessages();
 }
 
 /** Says how many of the jobs in a group still exist. */
@@ -247,49 +324,9 @@ function _repairJobGroup(group) {
 // ---------------------------------------------------------------------------
 
 function setupJobsGrip() {
-    setupGrip('jobs-grip', 'jobs-panel', 0.5);
-    setupGrip('changes-grip', 'changes-panel', 0.6);
 }
 
 /** Pulling the left edge of a side panel sets its width, at most a part of the window. */
-function setupGrip(gripId, panelId, most) {
-    const grip = document.getElementById(gripId);
-    const panel = document.getElementById(panelId);
-    if (!grip || !panel) return;
-
-    let dragging = false;
-    let startX = 0;
-    let startWidth = 0;
-
-    grip.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        dragging = true;
-        startX = e.clientX;
-        startWidth = panel.offsetWidth;
-        grip.classList.add('dragging');
-        panel.style.transition = 'none';
-        document.body.style.cursor = 'col-resize';
-        document.body.style.userSelect = 'none';
-    });
-
-    document.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
-        const delta = startX - e.clientX;
-        const newWidth = Math.min(Math.max(startWidth + delta, 260), window.innerWidth * most);
-        panel.style.setProperty('--panel-w', newWidth + 'px');
-        panel.style.width = newWidth + 'px';
-    });
-
-    document.addEventListener('mouseup', () => {
-        if (!dragging) return;
-        dragging = false;
-        grip.classList.remove('dragging');
-        panel.style.transition = '';
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-    });
-}
-
 // ---------------------------------------------------------------------------
 // Jobs input setup
 // ---------------------------------------------------------------------------
@@ -692,7 +729,7 @@ function renderJobsList() {
         ghost.className = 'sb-ghost-card';
         ghost.innerHTML = `
             <div class="sb-ghost-title">Create your first job</div>
-            <div class="sb-ghost-meta">Track work items with threaded conversations. Use @mentions to loop in agents.</div>
+            <div class="sb-ghost-meta">A job is one piece of work. Write what should be done and choose an agent. The agent answers inside the job and marks it Ready to check when it is finished.</div>
         `;
         ghost.onclick = () => {
             const btn = document.querySelector('.jobs-create-btn');
@@ -701,7 +738,8 @@ function renderJobsList() {
         list.appendChild(ghost);
     }
 
-    for (const group of groups) {
+    document.getElementById('jobs-guide').hidden = !channelJobs.length;
+    for (const group of channelJobs.length ? groups : []) {
         // Sort by explicit manual order first; fallback to recency.
         group.items.sort((a, b) => !!b.ready - !!a.ready || _compareJobsForList(a, b));  // what waits for you comes first
 
@@ -781,6 +819,14 @@ function renderJobsList() {
 
             const controls = document.createElement('div');
             controls.className = 'job-controls';
+            // Asking happens in the channel: a click writes the message there, the person sends it.
+            if (!board.channel && group.key !== 'archived' && !a.ready) {
+                const begun = a.asked?.length, to = a.asked?.[0] || null;
+                controls.appendChild(jobButton(begun ? 'Ask for the status' : 'Ask to start', () => {
+                    if (begun) window.Tags.compose('what is the status of {w}?', { id: a.id, name: a.title }, 'job', false, to);
+                    else window.Tags.compose('please start {w}', { id: a.id, name: a.title }, 'job', true);
+                }, 'job-ask'));
+            }
             for (const kind of ['pointerdown', 'click']) controls.addEventListener(kind, e => { if (e.target.closest('button')) e.stopPropagation(); });  // beside the buttons the card opens
             for (const [status, label] of [['done', 'Make active'], ['open', 'Move to To do'], ['archived', 'Close job']]) {
                 if (status === group.key) continue;
@@ -1653,6 +1699,8 @@ function handleJobEvent(action, data, b = localBoard) {
         }
         delete b.drafts[data.id];
     }
+    if (b === localBoard && action !== 'message') refreshJobMessages();
+    if (here) window.SideLists?.draw();
     if (!here) return;
     updateJobsBadge();
     // Re-render list if visible
