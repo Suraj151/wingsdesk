@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -148,7 +149,18 @@ FACE = """(async () => { const c = document.createElement('canvas'); c.width = c
 
 with LiveRoom() as maya, LiveRoom() as ben:
     agent, token = maya.register("claude")
-    ben.register("codex")
+    own_agent, own_token = ben.register("codex")
+
+    def alive():
+        """What the agents' wrappers do: without it an agent counts as crashed after 15 seconds."""
+        while True:
+            for room, name, key in ((maya, agent, token), (ben, own_agent, own_token)):
+                try:
+                    room.post(f"/api/heartbeat/{name}", {}, key)
+                except Exception:
+                    pass  # the host restarts in this test
+            time.sleep(4)
+    threading.Thread(target=alive, daemon=True).start()
     for page in (maya, ben):
         page.call("Runtime.enable")
         page.call("Log.enable")
@@ -168,7 +180,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     key = join(invite(), "ben", "Maya")
     listed = ben.js("[document.querySelector('#members-btn').click(), document.querySelector('#members-dialog').innerText][1]")
     check("the guest sees two people and the host's agent with the host's name", "maya" in listed and "ben" in listed
-          and "maya/claude" in listed and "codex" not in listed, listed)
+          and "maya/claude" in listed and "ben/codex" in listed and "Not in this channel" in listed, listed)
     check("no warning after joining", ben.js("!document.querySelector('#shared-note').classList.contains('problem')"))
     ben.js("document.querySelector('#members-dialog').close()")
 
@@ -261,6 +273,71 @@ with LiveRoom() as maya, LiveRoom() as ben:
     time.sleep(1)
     check("a person tagged, or permission taken back: nothing starts", asked() == before, asked())
 
+    # --- ben brings an own agent: maya asks ben, not the other way round ---
+    ben_queue = ben.tmp / "data" / f"{own_agent}_queue.jsonl"
+    woken = lambda: ben_queue.read_text().count("member_ticket") if ben_queue.exists() else 0
+    def wait_woken(count, name):
+        for _ in range(60):
+            if woken() >= count:
+                break
+            time.sleep(.1)
+        check(name, woken() == count, woken())
+    of = lambda page, who: f"[...{page}.querySelectorAll('.member-row')].find(r => r.querySelector('.member-name')?.textContent === '{who}')"
+    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click()")
+    check("ben is told that the host is trusted", "only if you trust the host" in ben.js("document.querySelector('#members-dialog').innerText"))
+    ben.js("document.querySelector('#members-dialog .member-ask + button').click()")
+    ben.wait("!!document.querySelector('#members-dialog [data-manage=codex]')", "ben's agent is in", 400)
+    ben.js("document.querySelector('#members-dialog').close()")
+    for page in (maya, ben):
+        page.wait(f"{ROWS}.some(e => e.classList.contains('system-msg') && /ben added ben.codex/.test(e.textContent))", "grey line", 600)
+    send(maya, "@ben/codex not allowed yet")
+    sees(ben, "@ben/codex not allowed yet")
+    time.sleep(1.5)
+    check("the host can't start ben's agent without asking", woken() == 0, woken())
+    maya.js("document.querySelector('#members-btn').click()")
+    theirs = of("document", "ben/codex")
+    maya.wait(f"!!{theirs}?.querySelector('button')", "maya sees ben's agent", 400)
+    maya.js(f"{theirs}.querySelector('button').click()")
+    maya.wait(f"/Waiting for approval/.test({theirs}.innerText)", "maya waits", 400)
+    maya.js("document.querySelector('#members-dialog').close()")
+    ben.wait("/maya wants to use codex in #launch/i.test(document.querySelector('#agent-requests').innerText)", "ben is asked", 600)
+    ben.js("document.querySelector('#agent-requests .accept').click()")
+    maya.wait("/ben allowed you to use ben.codex/.test(document.querySelector('#toasts')?.textContent)", "maya is told", 600)
+    send(maya, "@ben/codex please look")
+    wait_woken(1, "maya's message starts ben's agent, once")
+    check("and no question who to ask", maya.js(f"(e => !/No agent was asked/.test(e.innerText))({ROWS}.find(e => e.dataset.rawText === '@ben/codex please look'))"))
+    send(ben, "@codex mine")
+    wait_woken(2, "ben's own short tag starts ben's agent")
+    asyncio.run(agent_says(ben.mcp_url, own_token, {"sender": own_agent, "message": "Looked, @all fine", "channel": key, "choices": []}))
+    for page in (maya, ben):
+        sees(page, "Looked, @all fine", "e.querySelector('.msg-owner')?.textContent === 'ben/' && e.querySelector('.msg-sender').textContent.toLowerCase() === 'codex'")
+    before = asked()
+    time.sleep(1.5)
+    check("an agent's message starts no agent on either computer", woken() == 2 and asked() == before, [woken(), asked()])
+
+    maya.wait("/ben.codex/.test(document.querySelector('#activity-bar').innerText)", "maya sees what ben's agent does", 200)
+
+    # --- typing, both ways, seen only by the other ---
+    for writer, reader, name in ((ben, maya, "ben"), (maya, ben, "maya")):
+        writer.js("switchChannel(activeChannel)")
+        put(writer, "#input", "half a thought nobody may see")
+        reader.wait(f"document.querySelector('.activity-typing')?.textContent === '{name} is typing…'", f"{name} types", 200)
+        check(f"{name} does not see the own typing", writer.js("!document.querySelector('.activity-typing')"))
+        check("and never what is typed", "half a thought" not in reader.js("document.body.innerText"))
+        put(writer, "#input", "")
+        reader.wait("!document.querySelector('.activity-typing')", f"{name} stopped", 200)
+    print("ok: typing is seen both ways")
+    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [data-manage=codex]').click(); [...document.querySelectorAll('#members-dialog .agent-users button')].find(b => b.textContent === 'Stop').click()")
+    maya.wait("/You can no longer use ben.codex/.test(document.querySelector('#toasts')?.textContent)", "maya is told", 600)
+    ben.js("document.querySelector('#members-dialog').close()")
+    send(maya, "@ben/codex after it was taken back")
+    sees(ben, "@ben/codex after it was taken back")
+    time.sleep(1.5)
+    check("taken back: the host can't start it any more", woken() == 2, woken())
+    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [data-manage=codex]').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove from channel').click(); document.querySelector('#members-dialog .danger').click()")
+    ben.wait("!!document.querySelector('#members-dialog .add-agent')", "ben's agent is out", 400)
+    ben.js("document.querySelector('#members-dialog').close()")
+
     # --- the agent is taken out of the channel and put back ---
     click = lambda text: maya.js(f"[...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === {text!r}).click()")
     ben.js(f"document.querySelector('#members-btn').click(); {row}.querySelector('button').click(); document.querySelector('#members-dialog').close()")
@@ -331,8 +408,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
     send(maya, "Back again")
     sees(ben, "Back again")
     # Pictures load when they come near the screen, and this one is further up by now.
-    ben.js(f"autoScroll = false; {ROWS}.find(e => e.dataset.rawText?.endsWith('from-maya')).scrollIntoView()")
-    sees(ben, "from-maya", "e.querySelector('.msg-attachments img')?.naturalWidth === 40")
+    ben.js("autoScroll = false")
+    ben.wait(f"(e => {{ e?.scrollIntoView({{block: 'center', behavior: 'instant'}}); return e?.querySelector('.msg-attachments img')?.naturalWidth === 40; }})({ROWS}.find(e => e.dataset.rawText?.endsWith('from-maya')))", "the picture after the restart", 400)
     check("after the restart everything goes both ways, once", True)
     shots("restarted")
     ben.js("document.querySelector('#members-btn').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Leave channel').click(); document.querySelector('#members-dialog .danger').click()")

@@ -52,6 +52,9 @@ def _resolve_draft_lineage(text: str, channel: str) -> tuple[str, int]:
 
 async def _handle_new_message(msg: dict):
     """Broadcast message to web clients + check for @mention triggers."""
+    if msg.get("origin") == "agent" and msg.get("owner_member_id") not in (None,"owner"):
+        await broadcast(msg)
+        return
     if msg.get("origin") == "guest":
         await broadcast(msg)
         if state.sharing:

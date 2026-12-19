@@ -218,6 +218,18 @@ def dedicated_room():
     return True
 
 
+def check_sharing_files(root):
+    """Catch incomplete ZIP replacements before touching user settings or launching."""
+    files = ["wingsdesk/sharing/" + name + ".py" for name in
+             ("channel_agents", "host", "guest", "member_agents", "relay", "live")]
+    files += ["static/shared.js", "static/activity.js", "static/activity.css"]
+    missing = [path for path in files if not (root / path).is_file()]
+    if missing:
+        raise SystemExit("Incomplete WingsDesk installation. Missing " + ", ".join(missing)
+                         + ". Restore the complete application in the same folder and rerun setup. "
+                         "Keep config.toml, data/ and uploads/.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shortcut-only", action="store_true", help="Use the existing desktop environment")
@@ -229,6 +241,7 @@ def main():
     if args.user_services and (not sys.platform.startswith("linux") or
                                not (Path.home() / ".local/bin/agentchattr").is_file()):
         parser.error("--user-services requires the existing Linux agentchattr service launcher")
+    check_sharing_files(ROOT)
     python = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not args.shortcut_only:
         from wingsdesk.desktop.sandbox import check_codex

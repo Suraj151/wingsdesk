@@ -790,8 +790,8 @@ function handleServerEvent(event) {
         updateTodoState(d.id, d.status);
     } else if (event.type === 'status') {
         updateStatus(event.data);
-    } else if (event.type === 'typing') {
-        updateTyping(event.agent, event.active);
+    } else if (event.type === 'channel_live') {
+        window.Activity?.applyLive(event);
     } else if (event.type === 'activity') {
         window.Activity?.apply(event.data, event.snapshot === true);
     } else if (event.type === 'settings') {
@@ -2252,17 +2252,6 @@ function updateUnreadNotice(data) {
     if (text && autoScroll) scrollToBottom();
 }
 
-function updateTyping(agent, active) {
-    const indicator = document.getElementById('typing-indicator');
-    if (active) {
-        indicator.querySelector('.typing-name').textContent = agent;
-        indicator.classList.remove('hidden');
-        if (autoScroll) scrollToBottom();
-    } else {
-        indicator.classList.add('hidden');
-    }
-}
-
 // --- Settings ---
 
 let pendingChannelSwitch = null;
@@ -3256,7 +3245,9 @@ function startReply(msgId, event) {
     renderReplyPreview();
 
     // The reply goes to its author; the channel's own choice stays as it is.
-    if (window.Shared?.agentsHere()?.some(a => a.name === sender)) window.Recipients?.replyTo(sender);  // the host's agent
+    const other = window.Shared?.offers().find(a => a.tag.toLowerCase() === shown.toLowerCase());
+    if (other) window.Recipients?.replyTo(other.tag);  // another person's agent
+    else if (window.Shared?.is(activeChannel) && Shared.agentsIn().some(n => Shared.agentName(n) === shown)) window.Recipients?.replyTo(sender);
     else if (el.dataset.external) window.Recipients?.replyTo(null, sender);  // a person on another computer
     else window.Recipients?.replyTo(resolveAgent(sender.toLowerCase()));
 

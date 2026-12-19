@@ -123,6 +123,29 @@ def _extract_agent_token(ctx: Context | None) -> str:
     return headers.get("x-agent-token", "").strip()
 
 
+def _member_tool(ctx,key,since=0,limit=20,text=None,reply_to=None):
+    import asyncio
+    from wingsdesk.server.routes import shared
+    from wingsdesk.server import state
+    inst = _authenticated_instance(ctx)
+    guest = shared.guest
+    if not inst or not guest or not guest.local or not state._event_loop:
+        return "Error: authenticated shared agent required."
+    future = asyncio.run_coroutine_threadsafe(
+        guest.local.tool(inst,key,since,limit,text,reply_to),state._event_loop)
+    try:
+        result = future.result(timeout=15)
+    except Exception:
+        future.cancel()
+        return "Error: shared channel or agent unavailable."
+    if text is not None:
+        return f"Sent to #{key} (msg_id={result['message']['id']})"
+    with _last_read_lock:
+        _last_read_channel[inst["name"]] = key
+        _last_read_job_id.pop(inst["name"],None)
+    return json.dumps(result,ensure_ascii=False)
+
+
 def _authenticated_instance(ctx: Context | None) -> dict | None:
     if not registry:
         return None
@@ -212,7 +235,9 @@ def chat_send(
     if not channel and not job_id:
         channel = "general"
     if reserved_channel(channel):
-        return "Error: use the shared channel connection for this destination."
+        if choices or image_path or job_id:
+            return "Error: shared agent replies support text only."
+        return _member_tool(ctx,channel,text=message,reply_to=reply_to if reply_to>0 else None)
     # Block pending instances (identity not yet confirmed)
     if registry and registry.is_pending(sender):
         return "Error: identity not confirmed. Call chat_claim(sender=your_base_name) to get your identity."
@@ -626,6 +651,8 @@ def chat_read(
     if err:
         return err
 
+    if reserved_channel(channel):
+        return _member_tool(ctx,channel,since_id,limit)
     # Job-scoped read: return job metadata plus the thread messages
     if job_id and jobs:
         job = jobs.get(job_id)

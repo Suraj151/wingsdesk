@@ -31,7 +31,7 @@ FAKE = r"""
   F.messages.push(F.make(301, 'asha', 'MARKER hello from the host'), F.make(302, 'Codex', 'The build is green', {kind: 'agent', owner_member_id: 'owner'}),
       F.make(303, 'Claude', 'I am a person, not an agent', {member_id: 'm-claude'}));
   F.channel = () => ({key: KEY, channel: 'general', owner: 'asha', me: {...F.me}, members: [...F.members, {...F.me, role: 'member', agents: []}],
-      allow_agents: false, agent_tags: F.tags !== false, agent_access: F.access?.map(a => ({...a})), status: F.status || 'live'});
+      allow_agents: false, agent_tags: F.tags !== false, live: !!F.live, agent_access: F.access?.map(a => ({...a})), agents: F.mine?.map(a => ({...a})), access: F.users, requests: F.asks, status: F.status || 'live'});
   F.joined = sessionStorage.fakeJoined === '1';
   F.push = e => handleServerEvent(e);
   F.list = () => F.push({type: 'shared_channels', channels: F.joined ? [F.channel()] : []});
@@ -49,6 +49,7 @@ FAKE = r"""
     await new Promise(r => setTimeout(r, 5));
     if (path === '/api/shared' && F.late) { const old = {...F.channel(), status: 'offline'}; F.late = false; F.list(); return reply({channels: [old]}); }
     if (path === '/api/shared') return reply({channels: F.joined ? [F.channel()] : []});
+    if (path === '/api/shared/agents') return F.oldServer ? reply({detail: 'Not Found'}, 404) : reply({agents: [{name: 'claude', label: 'Claude'}, {name: 'codex', label: 'Codex'}]});
     if (path === '/api/shared/preview') {
       if (!body.invite.includes('#')) return reply({error: 'This is not a complete invite. Copy the whole invite and paste it again.'}, 400);
       if (body.invite.endsWith('old')) return reply({error: 'This invite has expired, was cancelled or was already used. Ask for a new one.'}, 410);
@@ -61,6 +62,13 @@ FAKE = r"""
       F.list();  // the server's news (connected) comes before its older answer to this request
       return reply({channel: {...F.channel(), members: [], status: 'offline'}});
     }
+    if (path === `/api/shared/${KEY}/agents/add` || path === `/api/shared/${KEY}/agents/drop`) {
+      F.mine.find(a => a.name === body.agent).added = path.endsWith('add');
+      if (path.endsWith('drop')) F.users = [];
+      F.list(); return reply({ok: true});
+    }
+    if (path === `/api/shared/${KEY}/agents/decide`) { const q = F.asks[0]; F.asks = []; if (body.allow) F.users = [{member_id: q.member_id, agent_id: q.agent_id, agent: q.agent, agent_name: 'claude'}]; F.list(); return reply({ok: true}); }
+    if (path === `/api/shared/${KEY}/agents/remove`) { F.users = []; F.list(); return reply({ok: true}); }
     if (path.startsWith(`/api/shared/${KEY}/agents/`)) { F.access[0].state = 'waiting'; F.list(); return reply({state: 'waiting'}); }
     if (path === `/api/shared/${KEY}/messages` && method === 'GET') {
       const before = +(u.searchParams.get('before') || 1e9), limit = +u.searchParams.get('limit');
@@ -99,6 +107,7 @@ FAKE = r"""
     }
     if (what === 'agents') {
       const h = F.hosted[name];
+      if (path.endsWith('/request')) { h.agent_access.find(a => a.id === id).state = 'waiting'; return reply({state: 'waiting'}); }
       if (id === 'add' || id === 'drop') {
         h.agents.find(a => a.name === body.agent).added = id === 'add';
         if (id === 'drop') h.access = h.access.filter(a => a.agent_name !== body.agent);
@@ -227,6 +236,9 @@ with LiveRoom() as room:
     put(room, name, "asha")
     room.wait("/asha is already used in this channel/.test(document.querySelector('#join-dialog').textContent)", "taken while typing")
     shot(room, "join-taken-1280")
+    ticks = "[...document.querySelectorAll('#join-dialog .choose-agents input')]"
+    check("joining asks which of my agents may work there, none ticked", room.js(f"{ticks}.map(t => t.value + t.checked).join()") == "claudefalse,codexfalse"
+          and "only if you trust the host" in room.js("document.querySelector('#join-dialog').innerText"))
     room.js("document.querySelector('#join-dialog .shared-error .shared-link').click()")
     check("one click takes the suggestion", room.js(f"document.querySelector('{name}').value") == "asha2")
     for bad in ("two words", "-dash", "a.b", "@ben"):
@@ -396,24 +408,127 @@ with LiveRoom() as room:
     room.wait(f"document.querySelector('#message-{KEY}-390')?.classList.contains('system-msg')", "grey line")
     check("a grey line has no name, reply or copy", room.js(f"(e => !e.querySelector('button, .msg-sender, .avatar') && e.textContent.trim())(document.querySelector('#message-{KEY}-390'))") == "asha removed asha/codex from this channel")
     to_text = lambda text: room.js(f"(w => [Recipients.address({json.dumps(text)}, w), w.names.join()])(Recipients.current({json.dumps(text)}))")
-    check("no name: everyone, with the allowed agent", to() == "Everyone" and to_text("hi") == ["@all hi", "codex"], [to(), to_text("hi")])
+    check("no name: everyone, with the allowed agent", to() == "Everyone" and to_text("hi") == ["@all hi", "asha/codex"], [to(), to_text("hi")])
     check("a person tagged: no agent", to_text("@asha hi") == ["@asha hi", ""], to_text("@asha hi"))
-    check("the agent tagged", to_text("@codex hi") == ["@codex hi", "codex"], to_text("@codex hi"))
-    check("the agent tagged with its owner", to_text("@Asha/codex hi") == ["@Asha/codex hi", "codex"], to_text("@Asha/codex hi"))
+    check("the agent tagged", to_text("@codex hi") == ["@codex hi", "asha/codex"], to_text("@codex hi"))
+    check("the agent tagged with its owner", to_text("@Asha/codex hi") == ["@Asha/codex hi", "asha/codex"], to_text("@Asha/codex hi"))
     check("my own Codex is not the host's", to_text("@ben/codex hi") == ["@ben/codex hi", ""], to_text("@ben/codex hi"))
-    picked = "(Recipients.address('hi', {kind: 'picked', names: ['codex'], missing: []}))"
+    picked = "(Recipients.address('hi', {kind: 'picked', names: ['asha/codex'], missing: []}))"
     check("a picked agent is tagged with its owner", room.js(picked) == "@asha/codex hi", room.js(picked))
     room.js("__fake.tags = false; __fake.list()")
     check("an older host gets the short tag", room.js(picked) == "@codex hi", room.js(picked))
     room.js("__fake.tags = true; __fake.list()")
-    check("an agent not allowed here", "not allowed" in room.js("(document.querySelector('#input').value = '@claude hi', Recipients.render(), document.querySelector('#recipients-names').textContent)"))
+    check("an agent not in this channel", "not here" in room.js("(document.querySelector('#input').value = '@claude hi', Recipients.render(), document.querySelector('#recipients-names').textContent)"))
     put(room, "#input", "@")
     check("@ lists the allowed agent", "asha/codex" in room.js("document.querySelector('#mention-menu').innerText"))
     send(room, "everyone please look")
     room.wait(f"{ACTIVE}.at(-1).dataset.rawText === '@all everyone please look'", "sent to everyone")
     room.js(f"document.querySelector('#message-{KEY}-301 .reply-btn').click()")
     check("a reply to a person is for that person", to() == "asha", to())
-    room.js("cancelReply(); __fake.access = undefined; __fake.list()")
+    room.js("cancelReply()")
+    put(room, "#input", "")
+
+    # --- The line below the newest message: who types, what agents do ---
+    line = "document.querySelector('#activity-bar')"
+    live = lambda typing, agents=(): room.js(f"__fake.push({{type: 'channel_live', channel: '{KEY}', typing: {json.dumps([{'member_id': n, 'name': n} for n in typing])}, agents: {json.dumps(list(agents))}}}); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))")
+    for names, text in ((["asha"], "asha is typing…"), (["asha", "rohit"], "asha and rohit are typing…"), (["a1", "a2", "a3", "a4", "a5"], "5 people are typing…")):
+        live(names)
+        check(text, room.js(f"{line}.innerText.trim()") == text, room.js(f"{line}.innerText"))
+    codex_at_work = {"owner_id": "owner", "owner": "asha", "name": "codex", "tag": "asha/codex", "activity": "tool:command", "since": time.time()}
+    live(["asha"], [codex_at_work])
+    check("an agent's work in the same line", "asha/codex" in room.js(f"{line}.innerText") and "Running a command" in room.js(f"{line}.innerText"), room.js(f"{line}.innerText"))
+    room.js("document.querySelector('#timeline').scrollTo({top: 1e9, behavior: 'instant'})")
+    place = room.js("(b => { const m = [...document.querySelectorAll('#messages > *')].at(-1).getBoundingClientRect(); return [b.top - m.bottom, document.querySelector('#timeline').getBoundingClientRect().bottom - b.bottom]; })(document.querySelector('#activity-bar').getBoundingClientRect())")
+    check("right below the newest message", 0 <= place[0] < 24 and -1 <= place[1] <= 1, place)
+    for width in (360, 1280):
+        room.resize(width, 800)
+        room.js("document.querySelector('#toasts')?.replaceChildren()")
+        shot(room, f"live-line-{width}")
+    room.js("document.querySelector('#timeline').scrollTo({top: 0, behavior: 'instant'})")
+    check("in view while older messages are read", room.js(f"(b => !!document.elementFromPoint(b.left + 40, b.top + 15)?.closest('#activity-bar'))({line}.getBoundingClientRect())"))
+    room.js("document.querySelector('#timeline').scrollTo({top: 1e9, behavior: 'instant'})")
+    room.js("switchChannel('general')")
+    time.sleep(.1)
+    check("only in its own channel", room.js(f"{line}.hidden"))
+    room.js(f"switchChannel('{KEY}')")
+    height = "document.querySelector('#timeline').scrollHeight"
+    time.sleep(.3)
+    live(["asha"])
+    before = room.js(height)
+    live([])
+    check("empty, and nothing moved", room.js(f"{line}.hidden") and room.js(height) == before)
+    room.js("window.__said = []; (send => { ws.send = d => { const e = JSON.parse(d); if (e.type === 'typing') __said.push([e.channel, e.active]); else send.call(ws, d); }; })(ws.send)")
+    put(room, "#input", "x")
+    check("an older server is not told about typing", room.js("__said.length") == 0)
+    put(room, "#input", "")
+    room.js("__fake.live = true; __fake.list()")
+    for text in ("h", "he", "hel"):
+        put(room, "#input", text)
+    check("typing is said once, not at every key", room.js("__said") == [[KEY, True]], room.js("__said"))
+    put(room, "#input", "")
+    check("and ends with an empty box", room.js("__said") == [[KEY, True], [KEY, False]], room.js("__said"))
+    put(room, "#input", "/stop")
+    check("a command is not typing", len(room.js("__said")) == 2)
+    put(room, "#input", "hello")
+    room.js("switchChannel('general')")
+    time.sleep(.1)
+    check("and ends in another channel", len(room.js("__said")) == 4 and room.js("__said")[-1] == [KEY, False], room.js("__said"))
+    put(room, "#input", "private")
+    check("a private channel says nothing", len(room.js("__said")) == 4)
+    put(room, "#input", "")
+    room.js(f"switchChannel('{KEY}')")
+    put(room, "#input", "")
+    room.js("delete ws.send; __fake.live = false; __fake.list()")
+
+    # --- My own agents in a channel somebody else hosts ---
+    room.js("""(() => { for (const n of ['claude', 'codex']) agentConfig[n] = {...agentConfig[n], state: 'active', label: n};
+        __fake.mine = [{name: 'claude', label: 'Claude', added: false}, {name: 'codex', label: 'Codex', added: false}]; __fake.users = []; __fake.asks = []; __fake.list(); })()""")
+    words = "document.querySelector('#members-dialog').innerText.replace(/\\s+/g, ' ')"
+    press_in = lambda text: room.js(f"[...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === {text!r}).click()")
+    room.js("document.querySelector('#members-btn').click()")
+    check("my agents are listed, and not in the channel", "Your agents" in room.js(words) and room.js("document.querySelectorAll('#members-dialog .add-agent').length") == 2, room.js(words))
+    check("then other people's agents, then people", room.js("[...document.querySelectorAll('#members-dialog h3')].map(h => h.textContent).join()") == "Your agents,Other people’s agents,People")
+    room.js("document.querySelector('#members-dialog .add-agent').click()")
+    check("adding one first says that the host is trusted", "only if you trust the host" in room.js(words) and not room.js("__fake.mine[0].added"))
+    shot(room, "guest-add-1280")
+    press_in("Add")
+    room.wait("!!document.querySelector('#members-dialog [data-manage=claude]')", "my agent added")
+    check("nobody else can use it yet", "ben/claude Only you can use it" in room.js(words), room.js(words))
+    room.js("document.querySelector('#members-dialog').close(); __fake.asks = [{id: 'q1', member_id: 'owner', member: 'asha', agent_id: 'b1', agent: 'ben/claude'}]; __fake.list()")
+    bar = "document.querySelector('#agent-requests')"
+    check("the host asks me for my agent", "asha wants to use ben/claude in #general" in room.js(f"{bar}.innerText"), room.js(f"{bar}.innerText"))
+    shot(room, "guest-asked-1280")
+    room.js(f"{bar}.querySelector('.accept').click()")
+    room.wait(f"{bar}.hidden", "answered")
+    both = lambda text: room.js(f"(w => [Recipients.address({json.dumps(text)}, w), w.names.join()])(Recipients.current({json.dumps(text)}))")
+    check("everyone: my agent and the allowed one", both("hi") == ["@all hi", "claude,asha/codex"], both("hi"))
+    for text, names in (("@claude hi", "claude"), ("@ben/claude hi", "claude"), ("@codex hi", "asha/codex"), ("@asha/codex and @ben/claude", "asha/codex,claude"), ("@asha/claude hi", "")):
+        check(f"who gets {text}", both(text) == [text, names], both(text))
+    check("my agent is tagged with my name", room.js("Recipients.address('hi', {kind: 'picked', names: ['claude'], missing: []})") == "@ben/claude hi")
+    put(room, "#input", "@")
+    menu = room.js("document.querySelector('#mention-menu').innerText")
+    check("@ lists both", "ben/claude" in menu and "asha/codex" in menu, menu)
+    put(room, "#input", "")
+    room.js("__fake.say(__fake.make(391, 'claude', 'Done', {kind: 'agent', member_id: 'm-me', owner_member_id: 'm-me', owner: 'ben'})); __fake.say(__fake.make(392, 'claude', 'Old one', {kind: 'agent', member_id: 'm-gone', owner_member_id: 'm-gone', owner: 'rohit'}))")
+    names = [room.js(f"document.querySelector('#message-{KEY}-{n} .bubble-header').textContent.trim().split(/\\s|\\d/)[0]") for n in (391, 392)]
+    check("each agent has its owner's name, also after the owner left", names == ["ben/claude", "rohit/claude"], names)
+    room.js(f"document.querySelector('#message-{KEY}-391 .reply-btn').click()")
+    check("a reply to my agent is for my agent", to() == "ben/claude", to())
+    room.js("cancelReply(); __fake.access = __fake.access.map(a => ({...a, online: false})); __fake.list()")
+    check("offline: not asked, and said", both("hi")[1] == "claude" and "asha/codex is offline" in room.js("(w => Recipients.describe(w).more)(Recipients.current('@asha/codex hi'))"))
+    room.js("document.querySelector('#members-btn').click()")
+    check("offline in the members list", "asha/codex Offline" in room.js(words), room.js(words))
+    check("the host can use my agent", "1 person can use it" in room.js(words) and "Can use your agents (1)" in room.js(words), room.js(words))
+    for width in (360, 1280):
+        room.resize(width, 800)
+        shot(room, f"guest-members-{width}")
+    room.js("document.querySelector('#members-dialog [data-manage=claude]').click()")
+    press_in("Remove from channel")
+    room.js("document.querySelector('#members-dialog .danger').click()")
+    room.wait("document.querySelectorAll('#members-dialog .add-agent').length === 2", "my agent is out")
+    room.js("document.querySelector('#members-dialog').close()")
+    check("and not asked any more", both("hi")[1] == "", both("hi"))
+    room.js("__fake.mine = __fake.users = __fake.asks = undefined; __fake.access = undefined; delete agentConfig.codex; __fake.list()")
 
     # --- Files ---
     room.js("""(() => { const pick = document.querySelector('#attach-file'); pick.click = () => { const d = new DataTransfer();

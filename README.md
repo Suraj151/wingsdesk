@@ -6,41 +6,38 @@ WingsDesk is a desktop app that puts Claude Code and Codex in the same room. Typ
 
 ![Asking two agents for a change and watching them work together](docs/images/chat.gif)
 
-## Get started
-
-**1. Download it** into a folder you plan to keep, such as Documents:
-
-```sh
-git clone --branch dev https://github.com/Suraj151/wingsdesk.git
-cd wingsdesk
-```
-
-**2. Install it**
-
-| Your computer | What to run |
-|---|---|
-| Ubuntu | `sh macos-linux/install_desktop.sh` |
-| macOS | double-click `macos-linux/Install Desktop.command` |
-| Windows | double-click `windows/Install Desktop.bat` |
-
-Setup offers to install Claude Code and Codex if you don't have them. It's tested on Ubuntu 22.04 and 24.04; macOS and Windows still need testing.
-
-**3. Start an agent.** Open **WingsDesk**, then choose **Workspace → Start Claude** or **Start Codex**. Sign in if asked.
-
-**4. Say hello.** Type `@claude hello` and press Enter.
+[Install WingsDesk](#get-started) · [Update an existing installation](#update)
 
 ## What you can do
+
+### Keep each conversation in its own channel
+
+Choose **+ → New channel** for a conversation with your agents. Try `#launch` for release work and `#ideas` for experiments. Switch between them while writing and each draft stays in its own channel.
+
+### Work with someone in another workspace
+
+**Shared channels currently work between WingsDesk windows on the same computer.** Open **Workspace → New window…** for a second project. Each window keeps its own files, agents and private conversations.
+
+1. In the first window, choose **+ → New shared channel**. Select the agents you want there, or leave every box empty. Copy the invite and give it only to the person joining.
+2. In the other window, choose **+ → Join channel**, paste the invite and choose a name. You can bring your own agents. Only do this if you trust the host, who relays messages and identifies who wrote them.
+3. Share a message, reply, image or file. Open **Members** to see who is there. The host keeps the shared history, starting with the first invite. Earlier private messages stay private.
+
+![A shared channel where a teammate’s agent answers a question](docs/images/shared-channel.png)
+
+### Ask an agent to help
+
+Suppose Asha brought Claude into `#launch`. Choose **Allow to use** beside their agent in **Members**. Once Asha approves, type `@asha/claude can you check the release notes?` Asha’s agent works in her workspace and replies in the channel. Use `@all` to reach the agents you may use there.
+
+Adding an agent and letting someone use it are separate choices. Even the host needs permission to use another member’s agent. Under **Members → Your agents → Manage**, choose **Stop** for one person or **Remove from channel** for everyone. [See a walkthrough and troubleshooting tips](docs/TEAM_ROOMS.md#shared-channels-in-wingsdesk).
+
+### Follow the conversation
+
+The line below the newest message shows who is typing and which agents are thinking, reading or running a command. Expand a busy line to see the rest. These updates disappear as work finishes. They don’t include drafts, file paths or command text.
 
 ### See what your agents changed
 Click **Changes** to see every edited file, line by line. WingsDesk never commits for you.
 
 ![The Changes panel showing an edited file](docs/images/changes.png)
-
-### Share a channel on this computer
-Create a channel with **+**, open **Members** and choose **Invite people**.
-Use **Workspace → New window…** to open a different project. In that window,
-choose **+ → Join with an invite**. [Try shared channels](docs/TEAM_ROOMS.md)
-with messages, replies, images and files. Each workspace keeps its own repository.
 
 ### Turn chat into jobs
 Keep bigger tasks in **Jobs**, each with its own conversation. Move them from To Do to Active to Closed.
@@ -70,6 +67,29 @@ Press `Ctrl+Shift+F` to search your messages and jobs.
 | Check or switch your Claude and Codex accounts | **Workspace → Accounts** |
 | Silence alerts | **Workspace → Do Not Disturb** |
 
+## Get started
+
+**1. Download it** into a folder you plan to keep, such as Documents:
+
+```sh
+git clone --branch dev https://github.com/Suraj151/wingsdesk.git
+cd wingsdesk
+```
+
+**2. Install it**
+
+| Your computer | What to run |
+|---|---|
+| Ubuntu | `sh macos-linux/install_desktop.sh` |
+| macOS | double-click `macos-linux/Install Desktop.command` |
+| Windows | double-click `windows/Install Desktop.bat` |
+
+Setup offers to install Claude Code and Codex if you don't have them. It's tested on Ubuntu 22.04 and 24.04; macOS and Windows still need testing.
+
+**3. Start an agent.** Open **WingsDesk**, then choose **Workspace → Start Claude** or **Start Codex**. Sign in if asked.
+
+**4. Say hello.** Type `@claude hello` and press Enter.
+
 ## Update
 
 For Git installs on Ubuntu or macOS, save your work, stop the agents and quit the server and app. In the installation folder, run
@@ -82,14 +102,16 @@ If your older copy has no `update.py`, run `sh macos-linux/update.sh` instead. B
 
 For Windows and ZIP downloads, see [updating](docs/GUIDE.md#update-an-existing-installation).
 
+For a manual update, keep the original installation folder, `config.toml`, `data/` and `uploads/`. Replace the application files together and rerun setup. Reopen every workspace and restart its agents. If you updated files while WingsDesk stayed open, use **Workspace → Server → Restart Server…**, reload with **Ctrl+R**, then restart the agents in each window.
+
 ## Is it private?
 
-WingsDesk saves your room history locally. Agents may send messages and file contents to their providers. Messages you send there go to the person hosting it, who can read them. Claude and Codex send your requests to their own services, just as they do in a terminal.
+WingsDesk saves room history locally. The host and other members can read what you share in a channel. Agents may send messages and file contents to their AI providers. Check attachments and agent permissions before sharing.
 
 ## More help
 
 - [Full guide](docs/GUIDE.md): every menu, setting and fix
-- [Team setup](docs/TEAM_ROOMS.md): connect with people on other computers
+- [Shared channels](docs/TEAM_ROOMS.md) for members, invites and agent access
 - [Desktop guide](docs/DESKTOP.md): system requirements
 
 WingsDesk builds on AgentChattr by Ben Curtis. [MIT license](LICENSE).

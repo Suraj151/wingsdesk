@@ -24,7 +24,11 @@ from wingsdesk.sharing.channel_agents import ChannelAgents
 from wingsdesk.sharing.avatars import clean_png, picture, revision
 
 
+from wingsdesk.sharing.live import Signal,clean
+from wingsdesk.sharing.relay import Relay, Publish, Answer, targeted
+
 class Message(Body):
+    agent_id: str | None = None
     client_id: str = Field(min_length=1, max_length=128)
     text: str = Field(default="", max_length=16384)
     reply_to: int | None = Field(default=None, ge=1, le=2**63-1)
@@ -92,6 +96,7 @@ class Host:
                 png BLOB NOT NULL, rev TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS listener(port INTEGER);
         """)
+        self.relay = Relay(self)
         self.policy = AgentPolicy(self, instances, changed)
         self.files = Files(directory, self.db, config or {})
         self.rates = {}
@@ -194,12 +199,14 @@ class Host:
                       for m in self.db.execute("SELECT id,name FROM members WHERE room=?", (room,)))
         revisions = dict(self.db.execute("SELECT member,rev FROM avatars JOIN members ON member=id WHERE room=?", (room,)))
         revisions["owner"] = revision(self.owner_image())
+        for person in people[1:]:
+            person["agents"] = [r[0] for r in self.db.execute("SELECT name FROM offers WHERE member=?", (person["member_id"],))]
         for person in people:
             if value := revisions.get(person["member_id"]):
                 person["avatar_rev"] = value
         row = self.one("SELECT shared_from FROM rooms WHERE id=?", room)
         return dict(channel=channel, channel_id=room, shared_from=row[0] if row else None, shared=bool(room), owner=self.owner,
-                    members=people, allow_agents=False, agent_tags=True)
+                    members=people, live=True, allow_agents=False, agent_tags=True)
 
     def invite(self, channel, options):
         self.info(channel)
@@ -307,6 +314,17 @@ class Host:
         room = self.rooms.get(msg.get("channel"))
         if not room or msg.get("shared_channel_id") != room or msg.get("type") not in ("chat", "system"):
             return
+        if msg.get("origin") == "agent":
+            msg.update(kind="agent",owner_member_id=msg["member_id"],owner=msg.get("owner",self.owner))
+        elif msg["type"] == "chat":
+            tags = [a["tag"] for a in self.relay.access(room,msg["member_id"])
+                    if a["online"] and a["state"] == "allowed" and targeted(msg["text"],a["owner"],a["name"])]
+            if msg.get("origin") == "guest":
+                tags.extend(msg["sender"]+"/"+r[0] for r in self.db.execute("SELECT name FROM offers WHERE member=?", (msg["member_id"],))
+                            if targeted(msg["text"],msg["sender"],r[0],True))
+            if tags:
+                meta = msg.setdefault("metadata", {})
+                meta["asked"] = list(dict.fromkeys([*meta.get("asked", []), *tags]))
         uid = msg["uid"]
         with self.db:
             added = self.db.execute("""INSERT OR IGNORE INTO feed(room,uid,member,client)
@@ -342,7 +360,7 @@ class Host:
         agent = msg.get("origin") == "agent"
         result = dict(id=row["id"], channel=channel, sender=msg["sender"], time=msg["time"],
                       timestamp=msg["timestamp"], member_id=row["member"], client_id=row["client"],
-                      kind="system" if msg["type"] == "system" else "agent" if agent else "person", owner_member_id="owner" if agent else None,
+                      kind="system" if msg["type"] == "system" else "agent" if agent else "person", owner_member_id=row["member"] if agent else None, owner=msg.get("owner",self.owner) if agent else None,
                       type="chat", text=msg["text"], attachments=[])
         if msg.get("attachments"):
             result["attachments"] = [self.files.describe(f) for f in self.db.execute(
@@ -378,6 +396,15 @@ class Host:
                                   member["room"], data.reply_to)
                 if target:
                     reply = self.messages[target[0]]["id"]
+            if data.agent_id:
+                offer = self.one("SELECT * FROM offers WHERE member=? AND id=?", member["id"], data.agent_id)
+                if not offer or data.file_ids:
+                    raise HTTPException(409, "Agent unavailable")
+                msg = self.store.add(offer["name"], data.text, channel=member["channel"], reply_to=reply,
+                    sharing=dict(origin="agent",kind="agent",owner=member["name"],owner_member_id=member["id"],
+                                 member_id=member["id"],shared_channel_id=member["room"],client_id=data.client_id))
+                self.record(msg)
+                return {"message":self.public(self.one(sql,*key),member["channel"])}
             msg = self.store.add(member["name"], data.text, channel=member["channel"], attachments=files, reply_to=reply,
                                  sharing=dict(origin="guest", member_id=member["id"],
                                               shared_channel_id=member["room"], client_id=data.client_id))
@@ -404,7 +431,15 @@ class Host:
         removed = [r[0] for r in self.db.execute("SELECT id FROM feed WHERE room=? AND removed>?",
                                                  (room, revision or 0))]
         info = self.info(member["channel"])
-        info["agent_access"] = self.policy.guest(member)
+        self.relay.seen[member["id"]] = time.monotonic()
+        info["agent_access"] = [dict(a,owner_id="owner",owner=self.owner,tag=self.owner+"/"+a["name"],online=True)
+                                for a in self.policy.guest(member)] + self.relay.access(room,member["id"])
+        # Activity uses registration names. The members panel may use display labels.
+        info["live_names"] = [a["name"] for a in self.policy.added(room).values()]
+        signals=self.relay.signals.get(room,{})
+        info["signals"] = {mid:data for mid,(when,data) in signals.items()
+                           if mid!=member["id"] and time.monotonic()-when<6}
+        info["inbox"] = self.relay.inbox(member["id"])
         info["allow_agents"] = any(a["state"] == "allowed" for a in info["agent_access"])
         return dict(info, revision=member["revision"], removed=removed,
                     messages=[self.public(r, member["channel"]) for r in rows[:100]], more=len(rows)>100)
@@ -517,7 +552,28 @@ def guest_app(host):
 
     @app.post("/agents/{agent_id}/request")
     async def request_agent(request: Request, agent_id: str):
-        return host.policy.request(host.auth(request), agent_id)
+        m = host.auth(request)
+        if agent_id.startswith("m_"):
+            host.rate(m,"agent_request",20)
+            return host.relay.ask(m["channel"],m["id"],agent_id)
+        return host.policy.request(m, agent_id)
+
+    @app.post("/live")
+    async def live(request: Request,data: Signal):
+        m=host.auth(request)
+        host.rate(m,"live",120)
+        host.relay.signals.setdefault(m["room"],{})[m["id"]]=(time.monotonic(),dict(typing=data.typing,agents=clean(data.agents)))
+        return {"ok":True}
+
+    @app.post("/offers")
+    async def offers(request: Request, data: Publish):
+        m = host.auth(request)
+        host.rate(m,"publish",60)
+        return host.relay.publish(m,data)
+
+    @app.post("/answers")
+    async def answers(request: Request, data: Answer):
+        return host.relay.answer(host.auth(request),data)
 
     @app.post("/messages")
     async def send(request: Request, data: Message):

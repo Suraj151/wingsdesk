@@ -672,6 +672,17 @@
    "status_code": null
   },
   {
+   "path": "/api/shared/agents",
+   "kind": "APIRoute",
+   "name": "available_agents",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/shared/join",
    "kind": "APIRoute",
    "name": "join_shared_channel",
@@ -702,6 +713,58 @@
    ],
    "guards": [],
    "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/add",
+   "kind": "APIRoute",
+   "name": "manage_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/decide",
+   "kind": "APIRoute",
+   "name": "manage_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/drop",
+   "kind": "APIRoute",
+   "name": "manage_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/remove",
+   "kind": "APIRoute",
+   "name": "manage_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
    "status_code": null
   },
   {
@@ -893,6 +956,23 @@
    "params": {
     "channel": "path <class 'str'> Path(PydanticUndefined)",
     "data": "body <class 'wingsdesk.server.routes.sharing.RemoveAccess'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/{agent_id}/request",
+   "kind": "APIRoute",
+   "name": "request_member_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "agent_id": "path <class 'str'> Path(PydanticUndefined)"
    },
    "status_code": null
   },

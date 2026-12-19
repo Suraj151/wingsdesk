@@ -8,6 +8,9 @@ from fastapi.requests import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import ClientDisconnect
 
+from wingsdesk.sharing.member_agents import MemberAgents
+from wingsdesk.sharing.guest import Offline, Refused
+from wingsdesk.server.routes.sharing import owner_window
 from wingsdesk.server import state
 from wingsdesk.server.broadcast import _broadcast
 from wingsdesk.server.security import _overview_local
@@ -39,17 +42,28 @@ async def _guest():
     global guest
     if guest is None:
         guest = Guest(_data(), _send, picture=_own_picture)
+        guest.local = MemberAgents(guest,lambda: state.registry.get_all() if state.registry else {},
+                                   lambda *a,**kw: state.agents.trigger(*a,**kw))
     opened = guest
     await opened.open()
     return opened
 
 
+live = None
+
 async def open_shared_channels():
-    await _guest()
+    global live
+    from wingsdesk.sharing.live import Live
+    from wingsdesk.server.broadcast import _progress
+    if live is None:
+        live=Live(await _guest(),lambda:state.sharing,_progress)
 
 
 async def close_shared_channels():
-    global guest
+    global guest,live
+    if live:
+        await live.close()
+        live=None
     closing, guest = guest, None
     if closing:
         await closing.close()
@@ -75,6 +89,8 @@ async def _answer(request, work, *fields):
                 raise SharedError(400, "Invalid request")
         result = await work(await _guest(), *(body.get(f) for f in fields))
         return result if isinstance(result, Response) else JSONResponse(result, headers=headers)
+    except (Offline,Refused):
+        return JSONResponse({"error":"Channel unavailable. Refresh and try again."},status_code=409,headers=headers)
     except ClientDisconnect:
         return JSONResponse({"error": "Stopped"}, status_code=400, headers=headers)
     except SharedError as error:
@@ -101,7 +117,31 @@ async def check_shared_username(request: Request):
 
 @routes.post("/api/shared/join")
 async def join_shared_channel(request: Request):
-    return await _answer(request, lambda g, invite, name: g.join(invite, name), "invite", "name")
+    async def join(g,invite,name,agents):
+        if agents:
+            owner_window(request)
+        return await g.join(invite,name,agents)
+    return await _answer(request,join,"invite","name","agents")
+
+
+@routes.get("/api/shared/agents")
+async def available_agents(request: Request):
+    owner_window(request)
+    async def choices(g):
+        return {"agents":list(g.local.running().values())}
+    return await _answer(request,choices)
+
+
+@routes.post("/api/shared/{key}/agents/add")
+@routes.post("/api/shared/{key}/agents/drop")
+@routes.post("/api/shared/{key}/agents/decide")
+@routes.post("/api/shared/{key}/agents/remove")
+async def manage_agents(request: Request,key: str):
+    owner_window(request)
+    action = request.url.path.split("/")[-1]
+    async def change(g,*args):
+        return await g.local.change(g.current(key),action,*args)
+    return await _answer(request,change,"agent","id","allow","member_id","agent_id")
 
 
 @routes.get("/api/shared/{key}/messages")

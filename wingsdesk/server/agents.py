@@ -51,6 +51,8 @@ class AgentTrigger:
             "time": time.strftime("%H:%M:%S"),
             "channel": channel,
         }
+        if kwargs.get("member_ticket"):
+            entry["member_ticket"] = kwargs["member_ticket"]
         if version:
             entry["selection_version"] = version
         custom_prompt = kwargs.get("prompt", "")

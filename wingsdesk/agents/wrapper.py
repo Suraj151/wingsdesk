@@ -472,6 +472,17 @@ def _report_rule_sync(server_port: int, agent_name: str, epoch: int, token: str 
 
 def _selected_entry(queue_file, entry):
     """A removal invalidates already queued work, including after re-adding."""
+    if isinstance(entry,dict) and "member_ticket" in entry:
+        import sqlite3
+        from contextlib import closing
+        path = queue_file.parent / "member-agents.sqlite3"
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                return bool(db.execute("""SELECT 1 FROM delivery JOIN chosen USING(token)
+                    WHERE ticket=? AND channel=? AND name=? AND expires>?""",
+                    (entry["member_ticket"],entry.get("channel"),queue_file.name.removesuffix("_queue.jsonl"),time.time())).fetchone())
+        except sqlite3.Error:
+            return False
     if not isinstance(entry, dict) or "selection_version" not in entry:
         return True
     import sqlite3

@@ -141,6 +141,8 @@ def _message(raw, channel):
                "channel": channel, "member_id": _id(raw.get("member_id")), "client_id": _id(raw.get("client_id")),
                "kind": kind if kind in ("person", "agent", "system") else "person",
                "owner_member_id": _id(raw.get("owner_member_id"))}
+    if kind == "agent":
+        message["owner"] = _line(raw.get("owner"))
     # Seconds since 1970, from 2000 to a day ahead (clocks differ). Left out when unusable, never made up.
     if type(when) in (int, float) and 946_684_800 <= when <= time.time() + 86400:
         message["timestamp"] = when
@@ -172,17 +174,20 @@ def _members(raw):
 _AGENT = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
-def _access(raw):
+def _access(raw,maximum=AGENTS):
     """The host's agents and whether this person may use them. None from a host that cannot share agents."""
     if raw is None:
         return None
-    if not isinstance(raw, list) or len(raw) > AGENTS:
+    if not isinstance(raw, list) or len(raw) > maximum:
         raise Offline
     rows = []
     for a in raw:
         if (isinstance(a, dict) and isinstance(a.get("id"), str) and _AGENT.fullmatch(a["id"]) and _line(a.get("name"))
                 and a.get("state") in ("none", "waiting", "allowed", "declined")):
             rows.append({"id": a["id"], "name": a["name"], "label": _line(a.get("label")) or a["name"], "state": a["state"]})
+            if _id(a.get("owner_id")) and _line(a.get("owner")):
+                rows[-1].update(owner_id=a["owner_id"],owner=a["owner"],tag=a["owner"]+"/"+a["name"],
+                                online=a.get("online") is True)
     return rows
 
 
@@ -272,6 +277,7 @@ class Membership:
         self.guest, self.key, self.link, self.saved = guest, key, link, saved
         self.member_id, self.name = row["member_id"], row["name"]
         self.channel, self.owner, self.channel_id = row["channel"], row["owner"], row.get("channel_id")
+        self.live_supported = False
         self.agent_tags = False            # The host knows agents as owner/agent
         self.members, self.allow_agents, self.status = [], False, "connecting"  # then live, offline or removed
         self.agent_access = None           # The host's agents and whether this person may use them
@@ -285,7 +291,7 @@ class Membership:
         self.task = None
 
     def public(self):
-        return {"key": self.key, "channel": self.channel, "owner": self.owner,
+        return {**(self.guest.local.public(self) if self.guest.local else {}), "live":self.live_supported,"key": self.key, "channel": self.channel, "owner": self.owner,
                 "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
                 "allow_agents": self.allow_agents, "agent_tags": self.agent_tags, "agent_access": self.agent_access, "status": self.status}
 
@@ -314,10 +320,13 @@ class Membership:
         if raw["more"] and not numbers:
             raise Offline  # Asking again would never end.
         found = {m["id"]: m for m in (_message(r, channel) for r in rows) if m and m["id"] > since}
+        for r in rows:
+            if isinstance(r,dict) and r.get("kind")!="person" and _number(r.get("id")) in found:
+                found[r["id"]]["no_trigger"] = True
         for number in (*self.gone, *removed):
             found.pop(number, None)
-        return {"channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
-                "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access")),
+        return {"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
+                "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access"),MEMBERS*AGENTS if raw.get("live") is True else AGENTS),
                 "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
                 "end": max(numbers, default=since)}
@@ -406,10 +415,17 @@ class Membership:
     async def take(self, reply):
         """Applies one checked reply and tells the open pages what is new."""
         was = self.public()
+        continuous = self.status == "live" and not getattr(self,"catching_up",False)
+        self.catching_up = reply.get("more",False) and not continuous
         self.channel, self.owner, self.members = reply["channel"], reply["owner"], reply["members"]
         self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
         self.allow_agents, self.agent_access, self.status = reply["allow_agents"], reply["agent_access"], "live"
         self.agent_tags = reply["agent_tags"]
+        self.live_supported = reply.get("live",False)
+        self.live_names = reply.get("live_names")
+        signals = reply.get("signals")
+        self.signals = {mid:(time.monotonic(),dict(typing=data.get("typing") is True,agents=data.get("agents")))
+                        for mid,data in signals.items() if isinstance(data,dict)} if isinstance(signals,dict) else {}
         removed = [i for i in reply["removed"] if i not in self.gone]
         for number in removed:
             self.gone[number] = True
@@ -422,6 +438,8 @@ class Membership:
         self.last = max(self.last or 0, reply["end"])
         self.revision = reply["revision"]
         self.keep(rows)
+        if self.guest.local:
+            await self.guest.local.receive(self,reply,rows if continuous else [])
         self.ready.set()
         if was != self.public():
             if (was["channel"], was["owner"]) != (self.channel, self.owner):
@@ -458,6 +476,8 @@ class Membership:
             # The credential stays until the person removes the channel: another program that answers on
             # this port for a while must not be able to end a membership.
             self.status = "removed"
+            if self.guest.local:
+                self.guest.local.reset(self.key,True)
             self.messages.clear()
             self.members, self.chars, self.allow_agents, self.agent_access = [], 0, False, None
             self.ready.set()
@@ -491,6 +511,8 @@ class Membership:
                 log.warning("Shared channel stopped for a moment: %s", type(error).__name__)
             if self.status in ("live", "connecting"):
                 self.status = "offline"
+                if self.guest.local:
+                    self.guest.local.reset(self.key)
                 await self.guest.announce()
             try:
                 # A random part, so many guests do not return in the same instant.
@@ -527,6 +549,7 @@ class Guest:
         self.index = self.data / "shared_channels.json"
         self.send, self.transport, self.vault = send, transport, vault
         self.picture = picture        # Returns this person's own picture, or None
+        self.local = None
         self.all = {}
         self.unread = []              # Saved memberships whose credential could not be read this time
         self.change = asyncio.Lock()  # Join, leave, opening and closing happen one at a time.
@@ -598,6 +621,9 @@ class Guest:
     async def close(self):
         async with self.change:
             self.closed = True
+            if self.local:
+                for key in self.all:
+                    self.local.reset(key)
             members, self.all = list(self.all.values()), {}
             await asyncio.gather(*(m.close() for m in members), return_exceptions=True)
 
@@ -671,7 +697,8 @@ class Guest:
             return {"available": False, "reason": "invalid"}
         return await self.with_invite(invite, ask)
 
-    async def join(self, invite, name):
+    async def join(self, invite, name, agents=None):
+        selected = self.local.check([] if agents is None else agents) if self.local else {}
         url, secret = parse_invite(invite)
         if not isinstance(name, str) or not _USERNAME.fullmatch(name):
             raise SharedError(422, self.USERNAME, reason="name")
@@ -717,6 +744,8 @@ class Guest:
                 if member is None:
                     await link.client.aclose()
             await self.save_index()
+            if selected:
+                self.local.add(member.key,selected)
             member.start()
         await self.announce()
         return {"channel": member.public()}
@@ -727,13 +756,15 @@ class Guest:
             raise SharedError(403, self.REMOVED)
         return member
 
-    async def post(self, key, text, client_id, files=None, reply_to=None):
+    async def post(self, key, text, client_id, files=None, reply_to=None, agent_id=None):
         member, text, files = self.current(key), "" if text is None else text, files or []
         if (not isinstance(text, str) or len(text) > 16384 or not _id(client_id) or not isinstance(files, list)
                 or len(files) > FILES or not all(isinstance(f, str) and _FILE.fullmatch(f) for f in files)
                 or not (text.strip() or files) or reply_to is not None and not _number(reply_to)):
             raise SharedError(422, "This message cannot be sent. Shorten it or send it in parts.")
         body = {"text": text, "client_id": client_id}
+        if agent_id:
+            body["agent_id"] = agent_id
         if files:
             body["file_ids"] = files
         if reply_to:
@@ -864,6 +895,8 @@ class Guest:
                 if not forget and member.status != "removed":
                     member.start()
                     raise SharedError(502, self.UNREACHABLE, unreachable=True) from None
+            if self.local:
+                self.local.reset(key,True)
             del self.all[key]
             await member.link.client.aclose()
             await self.save_index()

@@ -78,7 +78,7 @@ def current(*, create=False):
 @routes.get("")
 async def channels():
     host = state.sharing
-    return {"channels": [dict(host.info(c), agents=host.selection.choices(host.rooms[c]), **host.policy.owner(c)) for c in host.rooms] if host else []}
+    return {"channels": [dict(host.info(c), agent_access=host.relay.access(host.rooms[c],"owner"), agents=host.selection.choices(host.rooms[c]), **host.policy.owner(c)) for c in host.rooms] if host else []}
 
 
 @routes.get("/{channel}")
@@ -110,6 +110,11 @@ def owner_window(request: Request):
     if not (gate.is_desktop(request.headers, state.desktop_key)
             or gate.has_cookie(request.cookies, state.desktop_key)):
         raise HTTPException(403, "Owner window required")
+
+
+@routes.post("/{channel}/agents/{agent_id}/request", dependencies=[Depends(owner_window)])
+async def request_member_agent(channel: str, agent_id: str):
+    return current().relay.ask(channel,"owner",agent_id)
 
 
 @routes.post("/{channel}/agents/add", dependencies=[Depends(owner_window)])

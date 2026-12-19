@@ -176,3 +176,17 @@ class Update(unittest.TestCase):
             shutil.copytree(clone / "macos-linux", archive / "macos-linux")
             self.assertNotEqual(subprocess.run(cmd, cwd=archive, capture_output=True).returncode, 0)
             self.assertFalse((archive / "ran").exists())
+
+
+class SharedChannelInstall(unittest.TestCase):
+    def test_complete_install_and_partial_update(self):
+        from wingsdesk.desktop.installer import check_sharing_files, ROOT
+        check_sharing_files(ROOT)
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "data"
+            data.mkdir()
+            saved = data / "shared_channels.json"
+            saved.write_text("keep")
+            with self.assertRaisesRegex(SystemExit, "member_agents"):
+                check_sharing_files(Path(folder))
+            self.assertEqual(saved.read_text(), "keep")

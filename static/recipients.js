@@ -30,7 +30,8 @@
     }
     // Choices for a channel someone else hosts name that person's agents: kept only while the page is open.
     const away = { channels: {}, last: {}, lastAny: [] };
-    const hostsAgents = () => window.Shared?.agentsHere() || null;
+    const offers = () => window.Shared?.offers() || [];  // other people's agents, known as owner/agent
+    const guest = () => !!window.Shared?.is(activeChannel);
     function load() {
         if (window.Shared?.is(activeChannel)) return away;
         let saved = null;
@@ -72,11 +73,11 @@
     // --- Agents ---
 
     function running() {
-        if (window.Shared?.is(activeChannel)) return (hostsAgents() || []).filter(a => a.state === 'allowed').map(a => a.name);
-        return window.Shared ? Shared.agentsIn(activeChannel) : Object.keys(agentConfig).filter(name => agentConfig[name].state !== 'pending');
+        return window.Shared ? Shared.usable(activeChannel) : Object.keys(agentConfig).filter(name => agentConfig[name].state !== 'pending');
     }
     function label(name) {
-        if (window.Shared?.host() && (hostsAgents() || Object.keys(agentConfig).map(n => ({ name: n }))).some(a => a.name.toLowerCase() === name.toLowerCase())) return Shared.agentName(name);
+        if (name.includes('/')) return name;
+        if (window.Shared?.me() && Object.keys(agentConfig).some(n => n.toLowerCase() === name.toLowerCase())) return Shared.agentName(name);
         const config = own(agentConfig, name) || own(baseColors, name);
         return (config && config.label) || name;
     }
@@ -102,19 +103,25 @@
     function typed(text) {
         if (!text.includes('@')) return null;
         const live = running();
-        const known = [...new Set([...live, ...(hostsAgents() || []).map(a => a.name), ...Object.keys(baseColors).map(n => n.toLowerCase())])]
+        const others = offers(), host = window.Shared?.host()?.toLowerCase();
+        const known = [...new Set([...live.filter(n => !n.includes('/')), ...others.map(a => a.name), ...Object.keys(baseColors).map(n => n.toLowerCase())])]
             .sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-        const here = window.Shared?.host()?.toLowerCase();
-        // In a shared channel owner/agent: an agent of somebody else is never one of these.
-        const foreign = [];
+        const here = window.Shared?.me()?.toLowerCase();
+        // In a shared channel owner/agent. A short name is the writer's own agent, or else the host's.
+        const foreign = [], asked = [];
+        const theirs = (owner, name) => others.find(a => a.owner.toLowerCase() === owner && a.name.toLowerCase() === name)?.tag;
         const tags = [...text.matchAll(new RegExp(`@(?:([\\w-]+)/)?(${[...known, 'both', 'all'].join('|')})(?![\\w-])`, 'gi'))].filter(m => {
-            if (!m[1] || (here && m[1].toLowerCase() === here)) return true;
-            if (here) foreign.push(m[0].slice(1));
+            const name = m[2].toLowerCase(), own = !m[1] || (here && m[1].toLowerCase() === here);
+            if (own && (['all', 'both'].includes(name) || !here || here === host || live.includes(name))) return true;
+            const tag = here && theirs(m[1] ? m[1].toLowerCase() : host, name);
+            if (tag) asked.push(tag);
+            else if (own) return true;
+            else if (here) foreign.push(m[0].slice(1));
             return false;
         }).map(m => m[2].toLowerCase());
-        if (!tags.length) return foreign.length ? { kind: 'typed', note: true, people: foreign, names: [], missing: [] } : null;
+        if (!tags.length && !asked.length) return foreign.length ? { kind: 'typed', note: true, people: foreign, names: [], missing: [] } : null;
         if (tags.includes('all') || tags.includes('both')) return { kind: 'typed', all: true, names: live, missing: [] };
-        const found = [], missing = [];
+        const found = asked.filter(t => live.includes(t)), missing = [...new Set(asked.filter(t => !live.includes(t)))];
         for (const name of new Set(tags)) {
             const match = live.includes(name) ? [name] : live.filter(n => own(agentConfig, n)?.base === name);
             if (match.length) found.push(...match); else missing.push(name);
@@ -169,7 +176,9 @@
         if (!who.all && who.names.length) remember(activeChannel, who.names);
     }
     function remember(channel, list) {
-        change(state => { state.last[channel] = list; state.lastAny = list; });
+        // Another person's agent is there in this channel only.
+        const own = list.filter(n => !n.includes('/'));
+        change(state => { state.last[channel] = list; if (own.length) state.lastAny = own; });
     }
 
     // --- The button ---
@@ -179,16 +188,13 @@
         return shown.map(label).join(', ') + (all.length > shown.length ? ` +${all.length - shown.length}` : '');
     }
     function describe(who) {
-        const gone = who.missing.map(label).join(', ');
-        const guest = !!hostsAgents();
-        const off = !gone ? '' : guest ? `You are not allowed to use ${gone} yet. Ask in the members list.`
-            : `${gone} ${who.missing.length > 1 ? 'are' : 'is'} not running.`;
+        const off = who.missing.map(n => why(n, true)).join(' ');
         if (who.kind === 'command') return { text: 'Command', more: 'This is a command, not a message to agents.' };
         if (who.people?.length) return { text: list(who.people), more: `${who.kind === 'reply' ? 'Your reply is for a person' : 'Only people are tagged'}, so no agent is asked.` };
         if (who.note) return { text: 'Nobody, just a note', more: 'No agent will be asked.' };
         if (who.all) {
-            if (guest && !who.names.length) return { text: 'People only', more: 'You are not allowed to use an agent here yet. Ask in the members list.' };
-            if (guest) return { text: 'Everyone', more: `All people here, and the agents you may use: ${who.names.map(label).join(', ')}.` };
+            if (guest() && !who.names.length) return { text: 'People only', more: 'You are not allowed to use an agent here yet. Ask in the members list.' };
+            if (window.Shared?.me() && (guest() || offers().length)) return { text: 'Everyone', more: `All people here, and the agents you may use: ${who.names.map(label).join(', ')}.` };
             if (!who.names.length) return { text: 'Everyone (none running)', more: 'No agent is running now.' };
             return { text: 'Everyone', more: `All running agents: ${who.names.map(label).join(', ')}.` };
         }
@@ -197,16 +203,26 @@
                 : who.kind === 'reply' ? 'For this reply only.' : '';
             return { text: list(who.names), more: [who.names.map(label).join(', ') + '.', only, off].filter(Boolean).join(' ') };
         }
-        if (who.missing.length) return { text: guest ? `People only (${list(who.missing)} not allowed)` : `Nobody (${list(who.missing)} not running)`, more: off };
+        if (who.missing.length) return { text: `${guest() ? 'People only' : 'Nobody'} (${list(who.missing)} ${why(who.missing[0])})`, more: off };
         return { text: 'Nobody yet', more: who.session
             ? 'A session is running here, so agents take turns. Pick or tag an agent to ask one.'
             : 'You can pick an agent here, or ask one after sending.' };
+    }
+
+    /** Why a chosen agent can't be asked now. */
+    function why(name, sentence) {
+        const a = offers().find(o => o.tag === name);
+        if (!name.includes('/') && window.Shared && !Shared.isIn(name)) return sentence ? `${label(name)} is not in this channel.` : 'not here';
+        if (!name.includes('/')) return sentence ? `${label(name)} is not running.` : 'not running';
+        if (a?.state === 'allowed') return sentence ? `${name} is offline, so it can’t be asked now.` : 'offline';
+        return sentence ? `You are not allowed to use ${name} yet. Ask in the members list.` : 'not allowed';
     }
 
     let announced = null;
     function render() {
         const button = $('recipients-btn');
         if (!button) return;
+        window.Shared?.endTyping();
         const who = current($('input').value.trim());
         const { text, more } = describe(who);
         const state = who.kind === 'command' ? 'command' : who.people?.length ? 'some' : who.names.length ? (who.all ? 'all' : 'some') : 'none';
@@ -258,9 +274,9 @@
         title.className = 'recipients-title';
         title.id = 'recipients-title';
         title.textContent = reply ? 'Who should answer this reply?' : `Who should answer in #${activeChannel}?`;
-        const rows = [option('all', 'Everyone', !!who.all, hostsAgents() ? (live.length ? `people and ${live.length} agent${live.length > 1 ? 's' : ''}` : 'people only') : live.length ? `all ${live.length} running` : 'none running')];
+        const rows = [option('all', 'Everyone', !!who.all, window.Shared?.me() && (guest() || offers().length) ? (live.length ? `people and ${live.length} agent${live.length > 1 ? 's' : ''}` : 'people only') : live.length ? `all ${live.length} running` : 'none running')];
         for (const name of live) rows.push(option('agent:' + name, label(name), picked.names.includes(name)));
-        for (const name of picked.missing) rows.push(option('agent:' + name, label(name), true, hostsAgents() ? 'not allowed' : 'not running'));
+        for (const name of picked.missing) rows.push(option('agent:' + name, label(name), true, why(name)));
         rows.push(option('note', who.people?.length ? `Only ${list(who.people)}, no agent` : 'Nobody, just a note', !!who.note));
         const foot = document.createElement('div');
         foot.className = 'recipients-foot';
@@ -320,7 +336,7 @@
         if (live && !asked.length) $('recipients-status').textContent = 'No agent was asked. Ask buttons are under your message.';
     }
     function renderLine(line) {
-        const left = running().filter(n => !line._asked.includes(n));
+        const left = running().filter(n => !n.includes('/') && !line._asked.includes(n));
         const key = JSON.stringify([line._asked.map(label), left.map(n => [n, label(n)])]);
         if (line._key === key) return;
         line._key = key;
@@ -435,7 +451,7 @@
     }
 
     window.Recipients = {
-        init, render, agentsChanged, current, address, sent, rename, renameChannel, addLine,
+        init, render, agentsChanged, current, describe, address, sent, rename, renameChannel, addLine,
         replyTo(name, person) { reply = person ? { note: true, people: [person] } : name ? { names: [name] } : null; render(); },
     };
 })();

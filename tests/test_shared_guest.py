@@ -90,7 +90,7 @@ class Channels(Case):
         key = channel["key"]
         self.assertRegex(key, r"^shared-[0-9a-f]{16}$")
         self.assertIn(channel["status"], ("connecting", "live"))  # not "offline": nothing has failed
-        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_tags", "agent_access", "status"})
+        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_tags", "agent_access", "status", "live"})
         self.assertEqual([m["text"] for m in (await self.guest.history(key, None, 100))["messages"]], ["Welcome"])
         sent = (await self.guest.post(key, "Hello <b>all</b>", "c1"))["message"]
         self.assertEqual((sent["sender"], sent["text"]), ("Ravi", "Hello <b>all</b>"))
@@ -602,7 +602,7 @@ class Server(Case):
                                    base_url="http://127.0.0.1:8300", headers={"x-session-token": "page"})
         self.addAsyncCleanup(remote.aclose)
         calls = [(m, r.path) for r in self.shared.routes.routes for m in r.methods]
-        self.assertEqual(len(calls), 11)
+        self.assertEqual(len(calls), 16)
         for method, path in calls:
             for client, headers in ((self.client, {"x-session-token": "no"}), (self.client, {"origin": "http://evil.example"}),
                                     (remote, {})):

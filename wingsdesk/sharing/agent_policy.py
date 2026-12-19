@@ -114,7 +114,10 @@ class AgentPolicy:
         if "@" not in msg["text"]:
             return
         running = self.added(member["room"])
-        text = local_tags(msg["text"], self.host.owner, {a["name"].lower() for a in running.values()})
+        own = {row[0].lower() for row in self.host.db.execute("SELECT name FROM offers WHERE member=?", (member["id"],))}
+        plain = re.sub(r"(?<![\w.-])@([\w-]+)(?![\w/-])",
+                       lambda m: " " if m[1].lower() in own else m[0], msg["text"])
+        text = local_tags(plain, self.host.owner, {a["name"].lower() for a in running.values()})
         tags = {m.lower() for m in re.findall(r"(?<![\w.-])@([\w-]+)", text)}
         if not tags:
             return

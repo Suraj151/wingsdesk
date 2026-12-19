@@ -47,6 +47,108 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.guest.headers["Authorization"] = "Bearer " + res.json()["token"]
         return res.json()["member_id"]
 
+    async def test_member_owned_agent(self):
+        from wingsdesk.sharing.guest import Guest, SharedError
+        from wingsdesk.sharing.member_agents import MemberAgents
+        from wingsdesk.agents.wrapper import _selected_entry
+        from wingsdesk.server.routes import shared
+        from wingsdesk.sharing.live import clean, snapshot
+        import time
+        secret = await self.invite(uses=2)
+        invite = str(self.guest.base_url)+"#"+secret
+        calls = AsyncMock()
+        inst = dict(name="bot",identity_id="own",epoch=1,label="Bot",state="active")
+        local = Guest(self.home/"guest",AsyncMock(),vault=Mock())
+        self.addAsyncCleanup(local.close)
+        local.local = MemberAgents(local,lambda:{"bot":inst},calls)
+        await local.open()
+        key = (await local.join(invite,"Asha",["bot"]))["channel"]["key"]
+        m = local.get(key)
+        async def until(check):
+            async with asyncio.timeout(5):
+                while not check():
+                    await asyncio.sleep(.02)
+        await until(lambda: local.local.rows(key)[0]["offer"])
+        host = state.sharing
+        room = host.rooms["one"]
+        offer = host.relay.access(room,"owner")[0]
+        self.assertEqual(offer["tag"],"Asha/bot")
+        self.assertFalse(host.relay.access(room,m.member_id))
+        await self.join(secret,"Bob")
+        self.assertEqual((await self.guest.post("/messages",json=dict(agent_id=offer["id"],client_id="x",text="fake"))).status_code,409)
+        async def post(text):
+            msg=self.store.add("Maya",text,channel="one",sharing=dict(shared_channel_id=room,member_id="owner"))
+            host.record(msg)
+            await until(lambda:any(a["text"]==text for a in m.messages.values()))
+        await post("@all denied")
+        calls.assert_not_called()
+        host.relay.ask("one","owner",offer["id"])
+        await until(lambda:m.public()["requests"])
+        req=m.public()["requests"][0]
+        await local.local.change(m,"decide",id=req["id"],allow=False)
+        await post("@Asha/bot still denied")
+        calls.assert_not_called()
+        host.relay.ask("one","owner",offer["id"])
+        await until(lambda:m.public()["requests"] and m.public()["requests"][0]["id"]!=req["id"])
+        await local.local.change(m,"decide",id=m.public()["requests"][0]["id"],allow=True)
+        await post("@Asha/bot hello")
+        calls.assert_awaited_once()
+        entry = calls.call_args.kwargs
+        queue = local.data/"bot_queue.jsonl"
+        self.assertTrue(_selected_entry(queue,entry))
+        with patch.object(shared,"guest",local), patch.object(state,"_event_loop",asyncio.get_running_loop()), patch.object(
+                mcp_bridge,"_authenticated_instance",return_value=inst):
+            answer = await asyncio.to_thread(mcp_bridge._member_tool,None,key)
+            self.assertTrue(json.loads(answer)[-1]["allowed"])
+            self.assertIn("Sent to",await asyncio.to_thread(mcp_bridge._member_tool,None,key,text="@all agent reply"))
+        await until(lambda:any(a["kind"]=="agent" for a in m.messages.values()))
+        calls.assert_awaited_once()
+        self.assertEqual(list(m.messages.values())[-1]["owner"],"Asha")
+        from wingsdesk.sharing.live import Live
+        progress = Mock(rows={"bot":dict(channel=key,activity="waiting:approval",since=time.time())})
+        feed = Live(local,lambda:host,progress)
+        self.addAsyncCleanup(feed.close)
+        feed.type("window",key,True)
+        await until(lambda: m.member_id in host.relay.signals.get(room,{}))
+        signal = host.relay.signals[room][m.member_id][1]
+        self.assertTrue(signal["typing"])
+        self.assertEqual(signal["agents"][0]["activity"],"waiting")
+        feed.type("window",key,False)
+        await until(lambda: not host.relay.signals[room][m.member_id][1]["typing"])
+        await feed.close()
+        await local.local.change(m,"remove",agent_id=offer["id"],member_id="owner")
+        self.assertFalse(_selected_entry(queue,entry))
+        await post("@all revoked")
+        calls.assert_awaited_once()
+        await local.post(key,"@bot own","myself")
+        await until(lambda:calls.await_count==2)
+        # Stopped for a while: offline, and nothing else changes. Started again as a new one: ask again.
+        host.relay.ask("one","owner",offer["id"])
+        await until(lambda:m.public()["requests"])
+        await local.local.change(m,"decide",id=m.public()["requests"][0]["id"],allow=True)
+        lines = lambda: sum(a["type"]=="system" for a in self.store.get_recent(200,channel="one"))
+        seen = lambda: [(a["state"],a["online"]) for a in host.relay.access(room,"owner")]
+        before = lines()
+        inst["state"] = "pending"
+        await local.local.publish(m)
+        self.assertEqual(seen(),[("allowed",False)])
+        inst["state"] = "active"
+        await local.local.publish(m)
+        self.assertEqual(seen(),[("allowed",True)])
+        inst["identity_id"] = "started again"
+        await local.local.publish(m)
+        self.assertEqual(seen(),[("none",True)])
+        self.assertFalse(local.local.db.execute("SELECT * FROM approved").fetchall())
+        self.assertEqual(lines(),before)
+        await local.local.change(m,"drop",agent="bot")
+        self.assertFalse(host.relay.access(room,"owner"))
+        with self.assertRaises(SharedError):
+            await local.local.tool(inst,key,0,20)
+        data = dict(typing=True,agents=clean([dict(name="bot",activity="waiting:secret",since=2,path="secret")]))
+        person = dict(member_id="x",name="Asha",agents=["bot"])
+        self.assertEqual(data["agents"],[dict(name="bot",activity="waiting",since=2)])
+        self.assertFalse(snapshot([person],{"x":(time.monotonic()-8,data)},None)["typing"])
+
     async def test_guests_see_running_agents_but_get_no_access(self):
         self.agents = {"claude": {"label": "Claude", "state": "active"}, "bot": {"label": "Bot", "state": "pending"}}
         await self.join(await self.invite())

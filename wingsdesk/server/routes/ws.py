@@ -203,6 +203,11 @@ async def _serve_page(websocket: WebSocket):
             if not isinstance(event, dict):
                 continue
 
+            if event.get("type")=="typing":
+                from wingsdesk.server.routes import shared
+                if shared.live:
+                    shared.live.type(websocket,event.get("channel"),event.get("active"))
+                continue
             if reserved_channel(event.get("channel")):
                 await websocket.send_json({"type": "error", "text": "Use the shared channel connection."})
                 continue
@@ -565,3 +570,7 @@ async def _serve_page(websocket: WebSocket):
     except Exception:
         state.ws_clients.discard(websocket)
         log.exception("WebSocket error")
+    finally:
+        from wingsdesk.server.routes import shared
+        if shared.live:
+            shared.live.typing.pop(websocket,None)
