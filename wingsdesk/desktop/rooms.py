@@ -181,4 +181,6 @@ def add_controls(menu, ui):
         threading.Thread(target=work, name="room-control", daemon=False).start()
 
     sub.addAction("Restart Server…", lambda: request(True))
-    sub.addAction("Stop Server and Quit…", lambda: request(False))
+    # A server that this app started stops with Quit anyway: one way out is enough.
+    if not owned:
+        sub.addAction("Stop Server and Quit…", lambda: request(False))

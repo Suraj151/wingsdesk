@@ -41,10 +41,31 @@ function _keepNameBox(list, box, typing) {
     if (typing) box.querySelector('input').focus({ preventScroll: true });
 }
 
+/** A dot on a channel that isn't open when something in it waits: its jobs and sessions are listed only while it is open. */
+function _showNeeds(row, name) {
+    const needs = name === window.activeChannel ? [] : [...window.jobsWaiting?.(name) || [], ...window.SessionSetup?.waits(name) ? ['Its session needs you'] : []];
+    let dot = row.querySelector('.channel-needs');
+    if (!needs.length) { dot?.remove(); return; }
+    if (!dot) {
+        dot = document.createElement('span');
+        dot.className = 'channel-needs';
+        dot.setAttribute('role', 'img');
+        row.insertBefore(dot, row.querySelector('.channel-tab-actions, .channel-sidebar-row-actions'));
+    }
+    dot.title = needs.join('\n');
+    dot.setAttribute('aria-label', needs.join('. '));
+}
+function updateNeeds() {
+    for (const id of ['channel-tabs', 'channel-sidebar-list']) {
+        for (const row of document.getElementById(id)?.children || []) if (row.dataset.channel) _showNeeds(row, row.dataset.channel);
+    }
+}
+
 /** The unread count of one tab or sidebar row, in front of its Rename and Delete buttons. */
 function _showUnread(row, cls) {
     const name = row.dataset.channel;
     const unread = name === window.activeChannel ? 0 : window.channelUnread[name] || 0;
+    _showNeeds(row, name);
     let dot = row.querySelector('.' + cls);
     if (!unread) { dot?.remove(); return; }
     if (!dot) {

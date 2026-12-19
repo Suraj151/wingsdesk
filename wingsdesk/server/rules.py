@@ -87,10 +87,10 @@ class RuleStore(Store):
                     return dict(r)
             return None
 
-    def active_list(self) -> dict:
-        """Return compact active rules for agent injection."""
+    def active_list(self, channel: str | None = None) -> dict:
+        """Compact active rules for agents: those for all channels, and with `channel` also that channel's own."""
         with self._lock:
-            rules = [r["text"] for r in self._rules if r.get("status") == "active"]
+            rules = [r["text"] for r in self._rules if r.get("status") == "active" and r.get("channel") in (None, "", channel)]
             return {
                 "epoch": self._epoch,
                 "rules": rules,
@@ -102,7 +102,7 @@ class RuleStore(Store):
 
     # --- Writes ---
 
-    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None, change=None, active=False) -> dict | None:
+    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None, change=None, active=False, channel="") -> dict | None:
         with self._lock:
             r = {
                 "id": self._next_id,
@@ -113,6 +113,8 @@ class RuleStore(Store):
                 "status": "pending",
                 "created_at": time.time(),
             }
+            if channel:  # without one it holds in every channel of this computer
+                r["channel"] = channel
             if creator_id is not None:
                 r["creator_id"] = creator_id
             self._next_id += 1
@@ -228,6 +230,40 @@ class RuleStore(Store):
                 return None
         self._fire("edit", result)
         return result
+
+    def move(self, rule_id: int, channel: str) -> dict | None:
+        """The rule holds in this channel only, or with "" in every channel."""
+        with self._lock:
+            r = next((r for r in self._rules if r["id"] == rule_id), None)
+            if not r:
+                return None
+            if r.get("channel", "") != channel:
+                r["channel"] = channel
+                if r.get("status") == "active":
+                    self._bump_epoch()
+                self._save()
+            result = dict(r)
+        self._fire("edit", result)
+        return result
+
+    def rename_channel(self, old_name: str, new_name: str):
+        with self._lock:
+            moved = [r for r in self._rules if r.get("channel") == old_name]
+            for r in moved:
+                r["channel"] = new_name
+            if moved:
+                self._save()
+        for r in moved:
+            self._fire("edit", dict(r))
+
+    def delete_channel(self, name: str):
+        """Its rules go to the archive, where they can still be read and used again."""
+        for r in [r for r in self.list_all() if r.get("channel") == name]:
+            if r["status"] == "pending":  # its card went with the channel
+                self.delete(r["id"])
+                continue
+            self.deactivate(r["id"])  # before it holds everywhere
+            self.move(r["id"], "")
 
     def delete(self, rule_id: int) -> dict | None:
         with self._lock:

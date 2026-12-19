@@ -23,6 +23,8 @@ A person closes a job. You can also tell an agent to do it: write “@codex clos
 
 An agent working inside a job receives its title, status and discussion. Its proposal through `chat_propose_job` needs a human decision. The [local test runner](../GUIDE.md#working-with-project-files-and-tests) is separate.
 
+Jobs and rules belong to the channel they were made in, and the left panel shows only those of the open channel. A new rule applies in this channel; **Applies in** or **Use in all channels** makes it hold everywhere, and **Only in #channel** takes that back. Agents are told only the rules of the channel they are asked in. Rules written before this update hold in all channels. Shared channels have their own jobs and rules. A dot on a channel in the list means a job or session there needs you.
+
 Rules have a 160-character limit. Active rules reach agents on their next trigger and refresh when changed or according to **Remind agents of the rules**. Drag a rule between **Active**, **Drafts** and **Archive**. Archive a rule before deleting it. Rules guide work without changing system permissions.
 
 ### In a shared channel

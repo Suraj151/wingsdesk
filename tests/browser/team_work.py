@@ -97,6 +97,13 @@ def started(page):
 
 
 def joined(maya, ben):
+    # The entry for hosting comes with the first answer about sharing.
+    maya.wait("""(() => {
+        document.querySelector('#channel-add-menu')?.remove();
+        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click();
+        const ready = document.querySelectorAll('#channel-add-menu button').length === 3;
+        document.querySelector('#channel-add-menu')?.remove();
+        return ready; })()""", "a shared channel can be made")
     maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(maya, "#new-shared-dialog input", "launch")
     maya.js("document.querySelector('#new-shared-dialog .primary').click()")

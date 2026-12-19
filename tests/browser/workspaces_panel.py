@@ -103,7 +103,7 @@ def main():
 
         # A folder without Git: one small option, and the other buttons wait for it.
         room.wait("!!document.querySelector('.workspace')", "its card")
-        assert buttons(room) == ["View changes", "Start change tracking", "Explain a file", "Change folder…", "Unlink", "New workspace…"], buttons(room)
+        assert buttons(room) == ["View changes", "Start change tracking", "Explain a file", "Change folder…", "Unlink", "Rename…", "Remove…", "New workspace…"], buttons(room)
         assert room.js("document.querySelector('.workspace button').disabled"), "grey until tracking is on"
         assert not room.js("!!document.querySelector('#changes-panel .changes-error')")
         assert room.js("document.querySelector('.workspace-folder strong').textContent") == "plain", "which folder it is"
@@ -204,6 +204,19 @@ def main():
         room.js("document.querySelector('.changes-title button').click()")
         room.wait("!document.querySelector('#changes-body').firstChild && !document.querySelector('.workspace.active')", "put away")
         assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility()).length") == 3
+        # Another name, then out of the list. Its folder stays.
+        shop = "[...document.querySelectorAll('.workspace')].find(e => e.querySelector('h3').textContent === '%s')"
+        click(room, "Rename…", shop % "shop")
+        room.js("(() => { const i = document.querySelector('.workspace-manage input'); i.value = 'my store'; i.dispatchEvent(new Event('input')); })()")
+        click(room, "Save", shop % "shop")
+        room.wait("!!(" + shop % "my-store" + ")", "the new name")
+        click(room, "Remove…", shop % "my-store")
+        shot(room, "remove")
+        click(room, "Keep", shop % "my-store")
+        click(room, "Remove…", shop % "my-store")
+        click(room, "Remove", shop % "my-store")
+        room.wait("document.querySelectorAll('.workspace').length === 1", "removed")
+        room.wait("document.querySelectorAll('#side-workspace .side-item').length === 1", "also on the left")
         print("Workspaces panel passed (agents' names, first look, folder, no Git, changes)", flush=True)
 
 

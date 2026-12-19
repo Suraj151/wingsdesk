@@ -549,6 +549,7 @@ async def _serve_page(websocket: WebSocket):
                     state.sharing.rename(old_name, new_name)
                 state.store.rename_channel(old_name, new_name)
                 state.jobs.rename_channel(old_name, new_name)
+                state.rules.rename_channel(old_name, new_name)
                 if state.session_store:
                     state.session_store.rename_channel(old_name, new_name)
                 from wingsdesk.server import mcp_bridge
@@ -581,6 +582,7 @@ async def _serve_page(websocket: WebSocket):
                 if state.sharing:
                     state.sharing.delete(name)
                 state.store.delete_channel(name)
+                state.rules.delete_channel(name)
                 from wingsdesk.server.session_setup import mark_deleted
                 for card in mark_deleted() if state.session_store else []:
                     await _broadcast(json.dumps({"type": "message_update", "message": card}))

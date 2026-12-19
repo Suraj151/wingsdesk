@@ -74,6 +74,11 @@
                 foot.append(where);
                 if (native) foot.append(button('Change folder…', change));
                 foot.append(button('Unlink', () => run(async () => { await ask('DELETE', `/${encodeURIComponent(id)}/link`); if (id === chosen) { chosen = null; Changes.workspace(null); } })));
+                foot.append(manage(w, run));
+                card.append(foot);
+            } else {
+                const foot = el('div', 'workspace-row workspace-folder');
+                foot.append(manage(w, run));
                 card.append(foot);
             }
             return card;
@@ -91,6 +96,41 @@
         wrong.setAttribute('role', 'status');
         const add = !cards.length || making ? form(native, run) : button('New workspace…', () => { making = true; show().then(() => $('workspace-name').focus()); }, 'review-plain workspace-add');
         box.replaceChildren(...cards, ...(cards.length ? [] : [el('p', 'workspace-about', 'A workspace is a project. Give it a name and a folder, then ask in the chat: “@claude show the changes in #helloworldapp”.')]), add, wrong);
+    }
+
+    const everyone = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
+    /** Rename… and Remove…: the question stands in the same place. The files are never touched. */
+    function manage(w, run) {
+        const part = el('span', 'workspace-manage'), put = (...parts) => { part.replaceChildren(...parts); };
+        const path = `/${encodeURIComponent(w.id)}`;
+        const start = () => {
+            const both = [button('Rename…', rename), button('Remove…', remove)];
+            for (const b of both) b.disabled = !!w.kept;
+            put(...both, ...(w.kept ? [el('span', 'review-dim', 'Someone else still uses it. Only the channel’s host can rename or remove it.')] : []));
+        };
+        const rename = () => {
+            const name = el('input'), save = button('Save', () => run(() => ask('PATCH', path, { name: name.value.trim().replace(/\s+/g, '-') })), 'review-main');
+            name.value = w.name;
+            name.maxLength = 40;
+            name.setAttribute('aria-label', `New name for ${w.name}`);
+            name.oninput = () => { save.disabled = !name.value.trim() || name.value.trim() === w.name; };
+            name.onkeydown = e => { if (e.key === 'Enter' && !save.disabled) save.click(); if (e.key === 'Escape') { e.stopPropagation(); start(); } };
+            name.oninput();
+            put(name, save, button('Cancel', start));
+            name.focus();
+            name.select();
+        };
+        const remove = () => {
+            const yes = button('Remove', () => run(async () => {
+                await ask('DELETE', path);
+                if (String(w.id) === chosen) { chosen = null; Changes.workspace(null); }
+            }), 'review-main');
+            const keep = button('Keep', start);
+            put(el('span', 'workspace-sure', `Remove ${w.name} ${everyone() ? 'from this channel, for everyone' : 'from the list'}? All files stay. An agent that is working in the folder goes on.`), yes, keep);
+            keep.focus();
+        };
+        start();
+        return part;
     }
 
     // A new workspace needs both: a name, and a folder of this computer. What was filled in stays until it is created.

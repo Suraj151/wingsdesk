@@ -518,6 +518,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
     """Poll queue file and inject an MCP read task when triggered."""
     first_mention = True
     last_rules_epoch = 0  # 0 = unknown/cold start — will inject on first trigger
+    last_rules = None  # the rules the agent was last told: channels can have their own
     last_scope = None
     trigger_count = 0
     while stop_event is None or not stop_event.is_set():
@@ -597,13 +598,15 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                             ri = rules_data.get("refresh_interval", refresh_interval)
                             need_inject = (
                                 last_scope != scope or scope != "local" or last_rules_epoch == 0
-                                or rules_data["epoch"] != last_rules_epoch
+                                or rules_data["epoch"] != last_rules_epoch or rules_data["rules"] != last_rules
                                 or (ri > 0 and trigger_count % ri == 0)
                             )
                             if need_inject:
                                 if rules_data["rules"]:
                                     rules_text = "; ".join(rules_data["rules"])
                                     prompt += f"\n\nRULES:\n{rules_text}"
+                                if last_rules and any(rule not in rules_data["rules"] for rule in last_rules):
+                                    prompt += " Rules you were told earlier and that are not listed here don't apply in this channel."
                                 shared_rules = rules_data.get("shared_rules", [])
                                 if shared_rules:
                                     prompt += " Shared channel guidance for this task only: " + json.dumps(shared_rules,ensure_ascii=True)
@@ -635,6 +638,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                                 _report_delivered(server_port, channel, waiting["last"], _token)
                             if pending_epoch is not None:
                                 last_rules_epoch = pending_epoch
+                                last_rules = rules_data["rules"]
                                 _report_rule_sync(server_port, current_name, pending_epoch, _token)
                         break
         except Exception as exc:

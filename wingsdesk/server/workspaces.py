@@ -276,4 +276,54 @@ async def entries(channel, new=None):
         raise HTTPException(409, "Channel unavailable")
     result = await channel_work.execute(channel, "POST" if new is not None else "GET", "workspaces",
                                         {"name": name(new)} if new is not None else {}, expected=room)
-    return decorate(directory(state.config), scope, [result] if new is not None else result)
+    rows = decorate(directory(state.config), scope, [result] if new is not None else result)
+    if new is None:
+        forget(directory(state.config), scope, [r["id"] for r in rows])
+    me = scope.rsplit(":", 1)[1] if scope.startswith("guest:") else None  # the host may always remove one
+    for row in rows:
+        row["kept"] = bool(me and set(row["copies"]) - {me})
+    return rows
+
+
+def forget(folder, scope, ids):
+    """Somebody removed the others from the channel: their folders are free again. Files stay."""
+    with closing(database(folder)) as db, db:
+        for token, key in db.execute("SELECT token,workspace FROM links WHERE scope=?", (scope,)).fetchall():
+            if key not in ids:
+                db.execute("DELETE FROM links WHERE token=?", (token,))
+                db.execute("DELETE FROM link_names WHERE token=?", (token,))
+
+
+def rename(db, scope, key, new):
+    try:
+        db.execute("UPDATE workspace_names SET name=? WHERE id=? AND scope=?", (name(new), key, scope))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "This channel already has a workspace with this name.") from None
+
+
+async def edit(channel, key, new=None):
+    """Another name for a workspace, or without one: out of the list. The folder and its files stay as they are."""
+    from . import state
+    from .routes import channel_work
+    from .store import reserved_channel
+    row = next((r for r in await entries(channel) if r["id"] == key), None)
+    if not row:
+        raise HTTPException(404, "Unknown workspace")
+    if row.get("kept"):
+        raise HTTPException(409, "Someone else still uses this workspace. Ask the channel’s host to change it.")
+    if new is not None:
+        await unique(directory(state.config), None, name(new), but=row["link_id"])
+    if reserved_channel(channel) or state.sharing and channel in state.sharing.rooms:
+        if new is None:
+            await channel_work.execute(channel, "DELETE", "workspaces/" + key)
+        else:
+            await channel_work.execute(channel, "PATCH", "workspaces/" + key, {"name": new})
+        await entries(channel)
+        return
+    folder = directory(state.config)
+    with closing(database(folder)) as db, db:
+        if new is None:
+            db.execute("DELETE FROM workspace_names WHERE id=? AND scope=?", (key, channel))
+        else:
+            rename(db, channel, key, new)
+    forget(folder, "local:" + channel, [r["id"] for r in local(state.config, channel)])

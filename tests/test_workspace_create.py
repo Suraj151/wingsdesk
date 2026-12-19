@@ -38,6 +38,24 @@ class Create(unittest.TestCase):
         workspaces.first(self.config, str(project))
         self.assertEqual(workspaces.local(self.config, "general"), [], "removed stays removed")
 
+    def test_rename_and_remove(self):
+        made = self.create("general", "shop", self.folder("a"))
+        self.create("general", "blog", self.folder("b"))
+        edit = lambda *a: asyncio.run(workspaces.edit("general", *a))
+        self.refused("named blog", edit, made["id"], "Blog")
+        edit(made["id"], "store")
+        row = next(r for r in workspaces.local(self.config, "general") if r["id"] == made["id"])
+        self.assertEqual((row["name"], row["folder"], row["link_id"]), ("store", "a", made["link_id"]))
+        (self.base / "a" / "note.txt").write_text("kept")
+        edit(made["id"])
+        self.assertEqual([r["name"] for r in workspaces.local(self.config, "general")], ["blog"])
+        self.assertEqual((self.base / "a" / "note.txt").read_text(), "kept")
+        with self.assertRaises(ChangesError):
+            workspaces.root(self.config, made["link_id"])
+        again = self.create("other", "store", self.folder("a"))
+        self.assertNotIn(again["id"], (made["id"],), "what was approved for the old one can't reach the new one")
+        self.assertNotEqual(again["link_id"], made["link_id"])
+
     def folder(self, name):
         (self.base / name).mkdir(exist_ok=True)
         return workspaces.pick(self.data, self.base / name)["pick"]

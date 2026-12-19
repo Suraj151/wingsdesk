@@ -163,6 +163,22 @@ async def workspace_unlink(channel: str, key: str):
     raise HTTPException(404, "Unknown workspace")
 
 
+@routes.delete("/api/workspaces/{key}", dependencies=[Depends(guard)])
+async def workspace_remove(channel: str, key: str):
+    await workspaces.edit(channel, key)
+    return {"ok": True}
+
+
+@routes.patch("/api/workspaces/{key}", dependencies=[Depends(guard)])
+async def workspace_rename(channel: str, key: str, request: Request):
+    body = await request.json()
+    new = body.get("name") if isinstance(body, dict) else None
+    if not isinstance(new, str):
+        raise HTTPException(422, "Write a name.")
+    await workspaces.edit(channel, key, new)
+    return {"ok": True}
+
+
 @routes.get("/api/reviews/{key}/export", dependencies=[Depends(guard)])
 async def export_review(key: str, path: list[str] = Query(default=[])):
     from wingsdesk.server import review_share, changes

@@ -48,10 +48,14 @@ def access():
 def letters(channel):
     """Letters are waiting for this app."""
     async def collect():
-        try:
-            await access().collect(channel)
-        except Exception as error:  # offline, or an older host without letters
-            log.debug("No letters: %s", type(error).__name__)
+        for wait in (5, 15, 45, 0):
+            try:
+                return await access().collect(channel)
+            except Exception as error:  # offline, or an older host without letters
+                log.debug("No letters: %s", type(error).__name__)
+                if getattr(error, "status_code", None) != 429 or not wait:
+                    return
+                await asyncio.sleep(wait)  # too many requests this minute: the letter still waits
     asyncio.create_task(collect())
 
 

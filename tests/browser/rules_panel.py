@@ -33,7 +33,7 @@ def stored(desk, rule):
 
 def make(desk, text, *moves):
     """A rule somebody else wrote: a draft, then moved by `moves`."""
-    rule = desk.api("rules", "POST", {"action": "propose", "text": text})["id"]
+    rule = desk.api("rules", "POST", {"action": "propose", "text": text, "channel": "general"})["id"]
     for action in moves:
         desk.api("rules", "POST", {"action": action, "id": rule})
     want = stored(desk, rule)["status"]
@@ -119,7 +119,7 @@ def moving(desk, rule):
     desk.click(button(rule, "Activate"))
     desk.until(lambda: stored(desk, rule)["status"] == "active", "activated")
     desk.wait("document.querySelector('#rules-counter').textContent === '1 active'", "counted")
-    check("and shown there", group_of(desk, rule) == "active" and "follow the active rules" in desk.text("#rules-guide"))
+    check("and shown there", group_of(desk, rule) == "active" and "Agents follow these rules" in desk.text("#rules-guide"))
     desk.click(button(rule, "Move to drafts"))
     desk.until(lambda: stored(desk, rule)["status"] == "draft", "back to drafts")
     desk.wait("document.querySelector('#rules-counter').textContent === '0 active'", "not counted")
@@ -260,7 +260,7 @@ def proposals(desk, claude):
     buttons = "#messages .rule-proposal-card .proposal-actions"
     desk.wait(f"document.querySelectorAll('{buttons}').length === 3", "three proposals in the chat")
     check("as text", desk.texts("#messages .rule-proposal-text")[0] == "First " + HTML)
-    check("not in the panel yet", desk.texts(TEXTS) == ["Seen later"])
+    check("not in the panel yet", desk.texts(TEXTS) == ["Seen later"], desk.texts(TEXTS))
     for answer, words in (("[409, {error: 'Rule no longer exists.'}]", "Rule no longer exists."), ("[500, '<html>']", "Please try again."), ("'offline'", "Failed to fetch")):
         for label, text in (("Activate", "Could not update rule"), ("Dismiss", "Could not dismiss rule")):
             desk.clear_notices()
@@ -374,7 +374,7 @@ def shared(desk, claude):
     desk.click(("#rules-panel .rules-remind-btn", "Remind agents"))
     desk.told("Agents get the active rules")
     desk.go('general')
-    check("own rules again", desk.text("#rules-title") == "Rules" and "Better" not in desk.texts(TEXTS))
+    check("own rules again", desk.text("#rules-title") == "Rules in #general" and "Better" not in desk.texts(TEXTS))
     clean(desk)
     own = make(desk, "Own")
     desk.click(button(own, "Edit"))

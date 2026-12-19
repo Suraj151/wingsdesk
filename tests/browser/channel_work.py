@@ -158,7 +158,7 @@ with LiveRoom(1280, 800) as room:
     press("Approve")
     room.wait("document.querySelector('#rules-counter').textContent === '1 active'", "approved")
     go("general")
-    check("own rules stay separate", room.js("document.querySelector('#rules-title').textContent") == "Rules" and "short sentences" not in room.js(rules))
+    check("own rules stay separate", room.js("document.querySelector('#rules-title').textContent") == "Rules in #general" and "short sentences" not in room.js(rules))
     room.js("Object.assign(__work.boards.design, {can_approve: false, me: 'm2'}); __work.boards.design.rules.push({id: 1, text: 'Dark colours', status: 'active', author: 'asha', creator_id: 'm1'}, {id: 2, text: 'Old', status: 'archived', author: 'asha'}); 0")
     go("design")
     room.wait(f"{rules} === 'Dark colours'", "a member sees the active rules")

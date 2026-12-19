@@ -15,7 +15,7 @@
         job: {
             none: 'No open jobs.', all: 'All jobs', kind: 'job',
             show: () => { if (!open('jobs-panel')) toggleJobsPanel(); },
-            items: () => board.jobs.filter(j => j.status !== 'archived')
+            items: () => board.jobs.filter(j => j.status !== 'archived' && (board.channel || (j.channel || 'general') === window.activeChannel))
                 .sort((a, b) => !!b.ready - !!a.ready || (b.status === 'done') - (a.status === 'done') || (b.updated_at || 0) - (a.updated_at || 0))
                 .map(j => ({ id: String(j.id), name: j.title, note: board.channel ? '' : window.jobState(j), unread: board.unread[j.id] || 0, hot: !!j.ready, on: open('jobs-panel') && board.openId === j.id, act: () => openJobConversation(j.id) })),
             tag: () => !board.channel,
@@ -26,8 +26,9 @@
             items: () => {
                 // A rule that waits for a decision stands first. A draft counts until its page was opened, as on the Rules button.
                 const asks = r => r.status === 'pending' || ['draft', 'proposed'].includes(r.status) && !ruleBook.channel && !ruleBook.seen?.has(r.id);
-                return [...ruleBook.rules.filter(asks).map(r => ({ id: String(r.id), name: r.text, note: 'Needs you', hot: true, act: () => {} })),
-                    ...ruleBook.rules.filter(r => ['active', 'approved'].includes(r.status)).map(r => ({ id: String(r.id), name: r.text, act: () => {} }))];
+                const rules = ruleBook.here();
+                return [...rules.filter(asks).map(r => ({ id: String(r.id), name: r.text, note: 'Needs you', hot: true, act: () => {} })),
+                    ...rules.filter(r => ['active', 'approved'].includes(r.status)).map(r => ({ id: String(r.id), name: r.text, act: () => {} }))];
             },
             tag: () => !ruleBook.channel,
         },
@@ -92,6 +93,7 @@
         waiting ||= requestAnimationFrame(() => {
             waiting = 0;
             window.Tags?.suggest();
+            updateNeeds();
             if ($('channel-sidebar').classList.contains('hidden')) return;
             for (const kind of Object.keys(LISTS)) try { draw(kind); } catch (e) { console.error(e); }
         });

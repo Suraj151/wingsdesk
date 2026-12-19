@@ -31,7 +31,12 @@ class JobBoard extends ChannelData {
     }
 }
 const localBoard = new JobBoard();
-window.tagJobs = () => localBoard.jobs.filter(j => j.status !== 'archived');
+// The Jobs page's All channels option never expands the picker or session setup.
+window.tagJobs = () => board.channel ? [] : localBoard.jobs.filter(j =>
+    j.status !== 'archived' && (j.channel || 'general') === window.activeChannel);
+/** What waits in the jobs of another channel of this computer, in words. */
+window.jobsWaiting = name => localBoard.jobs.filter(j => j.status !== 'archived' && (j.channel || 'general') === name).flatMap(j =>
+    j.ready ? [`Job ready to check: ${j.title}`] : localBoard.unread[j.id] ? [`New in the job: ${j.title}`] : []);
 let board = localBoard;
 let allJobs = false;       // own channels: the open channel's jobs, or those of every own channel
 

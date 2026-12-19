@@ -35,6 +35,12 @@ def rows(page):
     return page.js("[...document.querySelectorAll('.schedule-row')].map(r => r.querySelector('.schedule-interval').textContent)")
 
 
+def press(button):
+    click(room, button)
+    if "delete" in button:  # it asks first
+        click(room, ".schedule-dialog .review-main")
+
+
 def schedules(page):
     return api(page, "/api/schedules")
 
@@ -94,6 +100,7 @@ with LiveRoom() as room:
     click(room, ".schedule-toggle-inline[title=Resume]")
     soon(room, "document.querySelector('#schedules-next').textContent.includes('next in')", "goes on")
     click(room, ".schedule-delete-inline")
+    click(room, ".schedule-dialog .review-main")
     soon(room, "!document.querySelector('#schedules-bar').checkVisibility()", "deleted, and the bar is gone")
     check("the server deleted it", schedules(room) == [])
 
@@ -191,9 +198,11 @@ with LiveRoom() as room:
     fits(room, "#schedules-bar, .schedule-row, .schedule-row button", "the list fits a phone")
     room.resize(1280, 800)
     click(room, ".schedule-row:nth-child(2) .schedule-delete")
+    click(room, ".schedule-dialog .review-main")
     soon(room, "schedulesList.length === 2", "one deleted")
     check("the right one", [s["interval_seconds"] for s in schedules(room)] == [5400, 172800])
     click(room, ".schedule-row:nth-child(1) .schedule-delete")
+    click(room, ".schedule-dialog .review-main")
     soon(room, "schedulesList.length === 1 && !document.querySelector('#schedules-list').offsetHeight", "with one left the list closes")
     clear(room)
 
@@ -228,16 +237,42 @@ with LiveRoom() as room:
     click(room, ".sched-pop-cancel")
     for button, what in ((".schedule-toggle-inline", "pausing"), (".schedule-delete-inline", "deleting")):
         with Answer(room, "*/api/schedules/*", 500, {"error": "no"}) as server:
-            click(room, button)
+            press(button)
             server.serve()
-            soon(room, "!!document.querySelector('.toast--error')", f"{what} that fails is said")
-            room.wait("!document.querySelector('.toast')", "notice gone")
+            soon(room, "!!document.querySelector('.toast--error, .schedule-dialog .review-warn-text:not(:empty)')", f"{what} that fails is said")
+            if "delete" in button:
+                key(room, "Escape")
+            room.wait("!document.querySelector('.toast, .schedule-dialog')", "notice gone")
         with Answer(room, "*/api/schedules/*") as server:
-            click(room, button)
+            press(button)
             server.serve()
-            soon(room, "!!document.querySelector('.toast--error')", f"{what} without an answer is said")
-            room.wait("!document.querySelector('.toast')", "notice gone")
+            soon(room, "!!document.querySelector('.toast--error, .schedule-dialog .review-warn-text:not(:empty)')", f"{what} without an answer is said")
+            if "delete" in button:
+                key(room, "Escape")
+            room.wait("!document.querySelector('.toast, .schedule-dialog')", "notice gone")
     check("it is still there and active", schedules(room)[0]["active"] is True and bar(room).startswith('@codex "morning"'))
+
+    # --- edit: other words keep the time, a paused one stays paused, Cancel changes nothing ---
+    before = schedules(room)[0]
+    click(room, ".schedule-edit-inline")
+    room.js("(() => { const t = document.querySelector('.schedule-dialog textarea'); t.value = 'evening'; t.dispatchEvent(new Event('input')); })()")
+    key(room, "Escape")
+    check("Cancel changes nothing", schedules(room)[0] == before)
+    click(room, ".schedule-toggle-inline")
+    soon(room, "schedulesList[0].active === false", "paused")
+    click(room, ".schedule-edit-inline")
+    room.js("(() => { const t = document.querySelector('.schedule-dialog textarea'); t.value = 'evening'; t.dispatchEvent(new Event('input')); })()")
+    click(room, ".schedule-dialog .review-main")
+    soon(room, "schedulesList[0].prompt === 'evening'", "other words")
+    now = schedules(room)[0]
+    check("same time, still paused", (now["next_run"], now["active"], now["id"]) == (before["next_run"], False, before["id"]), now)
+    click(room, ".schedule-edit-inline")
+    room.js("(() => { const d = document.querySelector('.schedule-dialog'), k = d.querySelector('select'); k.value = 'every'; k.dispatchEvent(new Event('change')); d.querySelector('input[type=number]').value = 3; d.querySelectorAll('select')[1].value = '3600'; })()")
+    click(room, ".schedule-dialog .review-main")
+    soon(room, "schedulesList[0].interval_seconds === 10800", "another time")
+    check("one schedule as before", len(schedules(room)) == 1 and schedules(room)[0]["daily_at"] is None)
+    click(room, ".schedule-toggle-inline")
+    soon(room, "schedulesList[0].active === true", "goes on")
 
     # --- a phone, the keyboard ---
     room.resize(375, 740)

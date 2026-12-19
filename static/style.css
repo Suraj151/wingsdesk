@@ -3815,6 +3815,7 @@ body:has(#empty-chat:not([hidden])) :is(#question-example.about-chat, #clear-cha
 }
 .schedule-toggle:hover { opacity: 1; }
 .schedule-row.paused .schedule-toggle { color: var(--warning); opacity: 1; }
+.schedule-edit,
 .schedule-delete {
     flex-shrink: 0;
     background: none;
@@ -3827,8 +3828,10 @@ body:has(#empty-chat:not([hidden])) :is(#question-example.about-chat, #clear-cha
     opacity: 0.5;
     transition: opacity 0.15s, color 0.15s;
 }
+.schedule-edit:hover { opacity: 1; color: var(--text); }
 .schedule-delete:hover { opacity: 1; color: var(--danger); }
 
+.schedule-edit-inline,
 .schedule-toggle-inline,
 .schedule-delete-inline {
     flex-shrink: 0;
@@ -3843,8 +3846,10 @@ body:has(#empty-chat:not([hidden])) :is(#question-example.about-chat, #clear-cha
     opacity: 0.5;
     transition: opacity 0.15s, color 0.15s;
 }
-.schedule-toggle-inline { margin-left: auto; }
+.schedule-edit-inline { margin-left: auto; }
+.schedule-toggle-inline { margin-left: 4px; }
 .schedule-delete-inline { margin-left: 4px; }
+.schedule-edit-inline:hover,
 .schedule-toggle-inline:hover,
 .schedule-delete-inline:hover { opacity: 1; }
 .schedule-toggle-inline.paused { color: var(--warning); opacity: 1; }
@@ -4646,3 +4651,13 @@ body.channels-in-sidebar :is(#jobs-toggle, #rules-toggle, #changes-toggle) { dis
 body :is(.channel-sidebar-header, .side-name small, .side-more, .session-dock-none, .session-dock-row, .session-dock-title, .input-hint, .input-hint *, .recipient-quick) { font-size: var(--fs-detail); }
 .msg-sender { font-size: calc(var(--fs-main) - 1px); }
 .msg-time, .msg-num { font-size: calc(var(--fs-main) - 3px); }
+
+.schedule-dialog textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.schedule-when { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.schedule-dialog :is(textarea, input, select) { min-height: 32px; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text); font: inherit; color-scheme: inherit; }
+.schedule-when input[type=number] { width: 5em; }
+.channel-needs { flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--accent-text); }
+.channel-needs + :is(.channel-sidebar-row-unread, .channel-unread-dot) { margin-left: 6px; }
+.rule-all { display: block; margin-top: 3px; color: var(--text-muted); font-size: var(--fs-detail); }
+.rule-where { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: var(--fs-detail); color: var(--text-muted); }
+.rule-where select { min-height: 30px; padding: 3px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text); font: inherit; }

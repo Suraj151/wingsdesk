@@ -50,7 +50,7 @@ If setup stops, check your connection and choose **Retry** or run the installer 
 
 #### Update an existing installation
 
-Save drafts and let active tasks finish. For a complete update, choose **WingsDesk → Server → Stop Server and Quit…** before replacing files. This disconnects everyone in the room. If the server is managed externally, stop it where you started it and choose **WingsDesk → Quit WingsDesk…**.
+Save drafts and let active tasks finish. For a complete update, choose **WingsDesk → Quit WingsDesk…** before replacing files (with a background service: **Server → Stop Server and Quit…**). This disconnects everyone in the room. If the server is managed externally, stop it where you started it and choose **WingsDesk → Quit WingsDesk…**.
 
 **Git clone on Ubuntu or macOS**
 
@@ -105,8 +105,8 @@ If you already stopped the server and reopened the app after updating, skip thes
 | | Start agent → Claude, Codex or Gemini | Start that agent in a terminal for the room's project folder (asks first) |
 | | Stop agent → name… | Confirm stopping one connected session |
 | | Server → Restart Server… | Restart the chat server. Use after server-side updates. Everyone briefly disconnects. Pair again afterwards |
-| | Server → Stop Server and Quit… | Stop the chat server and close the app. Agents lose the chat until you open the app again |
-| | Quit WingsDesk… | Close the app. Lists agents still working and asks first |
+| | Server → Stop Server and Quit… | Only when the server runs as a background service: stop it too. Otherwise **Quit WingsDesk…** stops it |
+| | Quit WingsDesk… | Close the app and the chat server it started. Lists agents still working and asks first. To keep everything running, only close the window |
 | **View** | Zoom in / Zoom out / Actual size | Text size of the chat (`Ctrl++`, `Ctrl+-`, `Ctrl+0`) |
 | | Reload page (`Ctrl+R`, `F5`) | Load updated chat files without restarting anything |
 | **Help** (menu bar and `?` button in the chat) | Guide / Keyboard shortcuts | Open the in-app guide or the shortcut list |
@@ -455,7 +455,7 @@ Schedule one-shot or recurring messages from the split send button. Click the cl
 
 Instead of a fixed date and time, check **In a while from now** and give it hours and minutes to send relative to the moment you schedule it, which helps when you are waiting on something rather than aiming at a clock time. A one-shot time that has already passed is refused with a reason instead of firing straight away.
 
-A schedule strip above the composer shows active and paused schedules. For a single schedule, inline pause and delete controls appear directly in the strip. For multiple schedules, expand the strip to manage them. Schedules persist across server restarts (stored in `data/schedules.json`).
+A schedule strip above the composer shows active and paused schedules. For a single schedule, inline pause, edit and delete controls appear directly in the strip. **Edit** changes the text and the time; deleting asks first. For multiple schedules, expand the strip to manage them. Schedules persist across server restarts (stored in `data/schedules.json`).
 
 The schedule popover validates that at least one agent is toggled before enabling the Schedule button — a yellow warning tells you what's needed.
 

@@ -1206,7 +1206,7 @@ def chat_rules(
     """Manage shared rules — the working style for your agents. Agents can list and propose; humans approve via the web UI.
 
     Actions:
-      - list: Returns active rules (the current working style).
+      - list: Returns the active rules of this channel (the current working style).
       - propose: Propose a new rule for human approval. Requires rule text + sender + channel.
 
     Pass channel to place the proposal card in the correct chat channel (default: 'general').
@@ -1230,10 +1230,10 @@ def chat_rules(
             return f"Proposed rule #{result['id']} for member approval." if result else "Error: proposal refused."
         return "Error: only list and propose are available."
     if action == "list":
-        active = rules.active_list()
+        active = rules.active_list(channel or "general")
         if not active["rules"]:
             return "No active rules."
-        lines = [f"Active rules (epoch {active['epoch']}):"]
+        lines = [f"Active rules in #{channel or 'general'} (epoch {active['epoch']}):"]
         for i, r in enumerate(active["rules"], 1):
             lines.append(f"  {i}. {r}")
         return "\n".join(lines)
@@ -1243,7 +1243,7 @@ def chat_rules(
             return "Error: rule text is required."
         if not sender.strip():
             return "Error: sender is required."
-        result = rules.propose(rule, sender, reason)
+        result = rules.propose(rule, sender, reason, channel=channel or "general")
         # Add proposal card to chat timeline
         if store:
             store.add(

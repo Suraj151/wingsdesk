@@ -111,7 +111,7 @@ with LiveRoom() as room:
     own = desk.js("activeChannel")
     s = desk.api("sessions/active?channel=" + own)
     check("the server keeps what was chosen", s["setup"]["origin"] == "general" and s["setup"]["channels"] == ["launch"] and s["setup"]["job"]["id"] == job["id"], s["setup"])
-    desk.wait(f"document.querySelector('#session-dock-list').innerText.includes('#{own}')", "listed at the left")
+    desk.wait(f"[...document.querySelectorAll('#session-dock-list [data-session]')].map(e => e.dataset.session).join() === '{s['id']}'", "only this session is listed at the left")
     check("the goal and place are told to the first agent", desk.text(f"{BAR} .session-waiting") == f"Waiting for {claude.name}")
 
     # --- Writing, pausing, skipping ---

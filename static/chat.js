@@ -4188,6 +4188,7 @@ function renderSchedulesBar() {
     const summaryDiv = bar.querySelector('.schedules-bar-summary');
     summaryDiv.querySelector('.schedule-toggle-inline')?.remove();
     summaryDiv.querySelector('.schedule-delete-inline')?.remove();
+    summaryDiv.querySelector('.schedule-edit-inline')?.remove();
 
     if (schedulesList.length === 1) {
         const s = schedulesList[0];
@@ -4230,9 +4231,15 @@ function renderSchedulesBar() {
         trashBtn.className = 'schedule-delete-inline';
         trashBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M5.5 4V3a1 1 0 011-1h3a1 1 0 011 1v1M6 7v5M10 7v5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M4 4l.5 9a1 1 0 001 1h5a1 1 0 001-1L12 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         trashBtn.title = 'Delete';
-        trashBtn.onclick = () => deleteSchedule(s.id);
+        trashBtn.onclick = () => ScheduleEdit.remove(s);
 
-        summaryDiv.append(pauseBtn, trashBtn);
+        const editBtn = document.createElement('button');
+        editBtn.className = 'schedule-edit-inline';
+        editBtn.innerHTML = ScheduleEdit.PEN;
+        editBtn.title = 'Edit';
+        editBtn.onclick = () => ScheduleEdit.open(s);
+
+        summaryDiv.append(editBtn, pauseBtn, trashBtn);
         if (seeAllLink) seeAllLink.style.display = 'none';
         // Collapse expanded list — summary has everything
         bar.classList.remove('expanded');
@@ -4275,9 +4282,15 @@ function renderSchedulesBar() {
         deleteBtn.className = 'schedule-delete';
         deleteBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M5.5 4V3a1 1 0 011-1h3a1 1 0 011 1v1M6 7v5M10 7v5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M4 4l.5 9a1 1 0 001 1h5a1 1 0 001-1L12 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         deleteBtn.title = 'Delete';
-        deleteBtn.onclick = () => deleteSchedule(s.id);
+        deleteBtn.onclick = () => ScheduleEdit.remove(s);
 
-        row.append(targets, prompt, interval, toggleBtn, deleteBtn);
+        const editBtn = document.createElement('button');
+        editBtn.className = 'schedule-edit';
+        editBtn.innerHTML = ScheduleEdit.PEN;
+        editBtn.title = 'Edit';
+        editBtn.onclick = () => ScheduleEdit.open(s);
+
+        row.append(targets, prompt, interval, editBtn, toggleBtn, deleteBtn);
         list.appendChild(row);
     }
 }
@@ -4342,19 +4355,6 @@ async function toggleSchedule(id) {
     } catch (e) {
         console.error('Failed to toggle schedule:', e);
         showToast('The schedule was not changed. Try again.', 'error');
-    }
-}
-
-async function deleteSchedule(id) {
-    try {
-        const resp = await fetch(`/api/schedules/${id}`, {
-            method: 'DELETE',
-            headers: { 'X-Session-Token': SESSION_TOKEN },
-        });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    } catch (e) {
-        console.error('Failed to delete schedule:', e);
-        showToast('The schedule was not deleted. Try again.', 'error');
     }
 }
 

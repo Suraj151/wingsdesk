@@ -640,6 +640,19 @@
    "status_code": null
   },
   {
+   "path": "/api/schedules/{schedule_id}",
+   "kind": "APIRoute",
+   "name": "edit_schedule",
+   "methods": [
+    "PATCH"
+   ],
+   "guards": [],
+   "params": {
+    "schedule_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/schedules/{schedule_id}/toggle",
    "kind": "APIRoute",
    "name": "toggle_schedule",
@@ -1790,6 +1803,38 @@
    "params": {
     "channel": "query <class 'str'> Query(PydanticUndefined)",
     "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/{key}",
+   "kind": "APIRoute",
+   "name": "workspace_remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/{key}",
+   "kind": "APIRoute",
+   "name": "workspace_rename",
+   "methods": [
+    "PATCH"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
    },
    "status_code": null
   },

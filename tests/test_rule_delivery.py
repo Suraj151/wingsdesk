@@ -63,6 +63,28 @@ class RuleDelivery(unittest.TestCase):
     def test_periodic_failure_retries_next_trigger(self):
         self.assertEqual(self.exercise(3, [True, True, False, True]), ([True, False, True, True], [1, 4]))
 
+    def test_another_channel_brings_its_own_rules_at_the_same_epoch(self):
+        stop, prompts, own = threading.Event(), [], {"general": ["everywhere", "in general"], "shop": ["everywhere", "in shop"], "empty": ["everywhere"]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "queue"
+            queue = iter(["shop", "general", "general", "empty"])
+            path.write_text('{"channel":"general"}\n')
+            def delay(seconds):
+                if seconds == 1:
+                    nxt = next(queue, None)
+                    if nxt is None:
+                        stop.set()
+                    else:
+                        path.write_text('{"channel":"%s"}\n' % nxt)
+            with patch.object(wrapper, "_fetch_role", return_value=""), patch.object(
+                    wrapper, "_fetch_active_rules", side_effect=lambda p, t, channel, j: dict(epoch=7, rules=own[channel], refresh_interval=0)), patch.object(
+                    wrapper, "_report_rule_sync"), patch.object(wrapper.time, "sleep", side_effect=delay):
+                wrapper._queue_watcher(lambda: ("claude", path), lambda p: prompts.append(p) or True, stop_event=stop)
+        self.assertEqual(len(prompts), 5)
+        self.assertEqual([("in general" in p, "in shop" in p) for p in prompts], [(True, False), (False, True), (True, False), (False, False), (False, False)])
+        self.assertEqual(["don't apply in this channel" in p for p in prompts], [False, True, True, False, True])
+        self.assertNotIn("RULES", prompts[3], "nothing new, so nothing is repeated")
+
     def test_separate_prompts_even_at_same_epoch(self):
         stop = threading.Event()
         prompts = []

@@ -217,16 +217,24 @@ class Access:
                             (ref, self.who(channel)[0], body["workspace"], owner, json.dumps([f.get("path") for f in body["files"]]),
                              body["note"], state, "", time.time()))
 
+    async def copy(self, channel, workspace, owner):
+        """Said at once, without waiting for the other app: the workspace was removed, or this member has none."""
+        if owner not in (await self.row(channel, workspace)).get("copies", []):
+            raise HTTPException(404, "This member has no copy of the workspace")
+
     async def files(self, channel, workspace, owner, folder=""):
+        await self.copy(channel, workspace, owner)
         return (await self.call(channel, owner, "files", workspace=workspace, folder=folder))[1]
 
     async def read(self, channel, workspace, owner, path):
+        await self.copy(channel, workspace, owner)
         return (await self.call(channel, owner, "read", workspace=workspace, path=text(path, 1024, "path", True)))[1]
 
     async def change(self, channel, workspace, owner, files, note="", agent=""):
         if not isinstance(files, list) or not 0 < len(files) <= 20 or any(not isinstance(f, dict) for f in files):
             raise HTTPException(422, "Send 1 to 20 files")
         note = text(note, NOTE, "note")
+        await self.copy(channel, workspace, owner)
         ref, data = await self.call(channel, owner, "change", workspace=workspace, files=files, note=note, agent=agent)
         if data["status"] == "sent":
             return data

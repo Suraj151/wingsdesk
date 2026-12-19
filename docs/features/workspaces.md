@@ -29,7 +29,7 @@ A selected reference carries an ID. An exact workspace name also works. If sever
 
 **Git status and commit draft** shows counts, locally known tracking status and an editable draft based on staged file names. Copy it into your Git tool if useful. Viewing changes does not fetch, stage or commit. The folder can contain edits by several people and agents.
 
-**Unlink** removes the local association and leaves the files intact. **WingsDesk → New window…** creates a separate project room with its own history and terminals.
+**Unlink** removes the local association and leaves the files intact. **Rename…** changes the name and **Remove…** takes the workspace out of the list; both ask first and never touch your files. In a private channel you can do this with every workspace. In a shared channel the host can always do it, a member only while nobody else has linked a copy. A removed workspace can’t be opened any more, and a new one with the same name starts fresh. **WingsDesk → New window…** creates a separate project room with its own history and terminals.
 
 ## Troubleshooting
 

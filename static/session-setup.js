@@ -54,15 +54,19 @@
         return 'Write at any time. Every agent answers you when its turn comes.';
     }
 
-    function dock(sessions) {
-        const list = $('session-dock-list');
+    let running = [];
+    /** The open channel's session and results. Other channels that need you get a dot on their row. */
+    function dock(all) {
+        const list = $('session-dock-list'), sessions = all.filter(s => s.channel === activeChannel);
+        running = all;
+        window.SideLists?.draw();
         if (!list) return;
         const rows = sessions.map(s => {
             const row = button('', () => switchChannel(s.channel), 'session-dock-row');
             row.dataset.session = s.id;
             row.classList.toggle('active', s.channel === activeChannel);
             row.classList.toggle('needs-you', needsYou(s));
-            row.append(el('strong', '', s.template_name), el('span', '', `#${s.channel} · step ${s.current_phase + 1} of ${s.total_phases || '?'}`), el('span', 'session-dock-state', state(s)));
+            row.append(el('strong', '', s.template_name), el('span', '', `Step ${s.current_phase + 1} of ${s.total_phases || '?'}`), el('span', 'session-dock-state', state(s)));
             row.title = s.goal || s.template_name;
             return row;
         });
@@ -357,6 +361,6 @@
         try { await ask(`${s.id}/${action}`, {}); } catch (e) { showToast(e.message, 'error'); } finally { if (b) b.disabled = false; }
     }
 
-    window.SessionSetup = { show, dock, state, help, control, folds, loadPast };
+    window.SessionSetup = { show, dock, waits: name => running.some(s => s.channel === name && needsYou(s)), state, help, control, folds, loadPast };
     window.showSessionLauncher = () => show();
 })();

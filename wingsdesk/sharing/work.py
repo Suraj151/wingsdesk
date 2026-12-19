@@ -42,11 +42,21 @@ def exists(value):
     return value
 
 
+def private_channel(data):
+    """The channel of this computer that a rule is for; "" is every one."""
+    from wingsdesk.server import state
+    name = field(data, "channel", 40)
+    if name and name not in state.room_settings["channels"]:
+        raise HTTPException(404, "Unknown channel")
+    return name
+
+
 def rule_action(rules, actor, data, *, shared=False):
     action = field(data, "action", 20, True)
     if action == "propose":
         return rules.propose(
-            field(data, "text", 160, True), actor.sender, field(data, "reason", 240), creator_id=actor.id
+            field(data, "text", 160, True), actor.sender, field(data, "reason", 240), creator_id=actor.id,
+            channel="" if shared else private_channel(data)
         )
     if not actor.owner and not (shared and not actor.agent):
         rid = data.get("id")
@@ -87,6 +97,8 @@ def rule_action(rules, actor, data, *, shared=False):
                 field(data, "reason", 240) if "reason" in data else None,
             )
         )
+    if action == "move" and not shared:
+        return exists(rules.move(rid, private_channel(data)))
     methods = {
         "activate": rules.activate,
         "draft": rules.make_draft,
@@ -334,6 +346,33 @@ class HostedChannel(SharedChannel):
             return f"{by} {'changed' if body['data']['status'] == 'applied' else 'suggested a change to'} {files(count)} in {actor.name}/{what}."
         return None
 
+    def edit_workspace(self, channel, actor, key, new, remove):
+        """Gives it another name, or takes it out of the channel with what the host knows about it. Nobody's files are
+        touched. The host may always; a member only when nobody else has a copy."""
+        from wingsdesk.server import workspaces
+        h = self.host
+        row = h.one("SELECT name FROM workspace_names WHERE id=? AND scope=?", key, self.room)
+        if not row:
+            raise HTTPException(404, "Unknown workspace")
+        if actor.id != "owner" and set(h.letters.copies(self.room).get(key, [])) - {actor.id}:
+            raise HTTPException(409, "Someone else still uses this workspace")
+        if not remove:
+            with h.db:
+                workspaces.rename(h.db, self.room, key, new)
+            if new != row[0]:
+                h.notice(channel, f"{actor.name} renamed the workspace {row[0]} to {new}.")
+            self.change(channel)
+            return {"ok": True}
+        with h.db:
+            h.db.execute("DELETE FROM workspace_names WHERE id=? AND scope=?", (key, self.room))
+            for table in ("workspace_copies", "team_work", "team_met", "team_commits"):
+                h.db.execute(f"DELETE FROM {table} WHERE room=? AND workspace=?", (self.room, key))
+            h.team.moved(self.room)
+        h.notice(channel, f"{actor.name} removed the workspace {row[0]} from this channel. Everyone’s files stay as they are.")
+        self.change(channel)
+        h.team_changed(channel)
+        return {"ok": True}
+
     def team(self, channel, actor, method, path, data):
         """Who is working on what (sharing/teamwork.py). Agents may look, people share."""
         team, h = self.host.team, self.host
@@ -383,6 +422,9 @@ class HostedChannel(SharedChannel):
                 return result
             copies = self.host.letters.copies(self.room)
             return [dict(w, copies=copies.get(w["id"], [])) for w in result]
+        if method in ("DELETE", "PATCH") and path.startswith("workspaces/"):
+            new = data.get("name") if method == "PATCH" else None
+            return self.edit_workspace(channel, actor, path.removeprefix("workspaces/"), new, method == "DELETE")
         if path in ("letters", "copies"):
             if actor.agent:
                 raise HTTPException(403, "Members only")

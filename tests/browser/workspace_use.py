@@ -31,8 +31,8 @@ def check(name, ok, detail=""):
     print("ok:", name, flush=True)
 
 
-def api(page, path, body=None):
-    return page.js(API % (path, "'POST'" if body is not None else "'GET'", f"JSON.stringify({json.dumps(body)})" if body is not None else "undefined"))
+def api(page, path, body=None, method=None):
+    return page.js(API % (path, repr(method or ("POST" if body is not None else "GET")), f"JSON.stringify({json.dumps(body)})" if body is not None else "undefined"))
 
 
 def shot(page, name):
@@ -325,6 +325,13 @@ with LiveRoom() as maya, LiveRoom() as ben:
     says(ben, "#workspace-list", "Edit and review later", "allowed again", 600)
     maya.js("Workspaces.show()")
     says(maya, "#workspace-list", "ben may use your copy", "maya sees it")
+    # "Too many requests" must not leave an old answer on the screen.
+    ben.js("""(() => { const real = window.fetch; let refuse = 1;
+        window.fetch = (u, o) => refuse && String(u).startsWith('/api/workspace-use?') ? (refuse--, Promise.resolve(new Response('{"detail":"Wait"}', {status: 429}))) : real(u, o); })()""")
+    api(maya, "workspace-use/answer", {"channel": "launch", "workspace": made["id"], "member": ben_id, "rights": dict(read=True, create=False, modify=False, delete=False, review="before", exceptions=[])})
+    says(ben, "#workspace-list", "Read only", "asked again after a refusal", 400)
+    api(maya, "workspace-use/answer", {"channel": "launch", "workspace": made["id"], "member": ben_id, "rights": dict(read=True, create=True, modify=True, delete=False, review="end", exceptions=[])})
+    says(ben, "#workspace-list", "Edit and review later", "and back", 400)
     def used(page):
         page.wait("!document.querySelector('.toast')", "notices gone")
         page.call("HeapProfiler.collectGarbage")
@@ -385,4 +392,22 @@ with LiveRoom() as maya, LiveRoom() as ben:
             time.sleep(.3)
             check(f"{name}'s page fits at {width}", page.js("document.documentElement.scrollWidth <= innerWidth"))
     shot(ben, "phone")
+    # --- Removing: a member not while others use it, the host always; also for someone who was away ---
+    ben.resize(1280, 800)
+    refused = api(ben, f"workspaces/{made['id']}?channel={key}", method="DELETE")
+    check("ben can't remove what maya uses", refused["status"] == 409 and "still uses" in refused["body"]["detail"], refused)
+    ben.js("Workspaces.show()")
+    ben.wait("[...document.querySelectorAll('.workspace-manage button')].filter(b => b.disabled).length === 2", "both are grey for ben")
+    check("the host renames", api(maya, f"workspaces/{made['id']}?channel=launch", {"name": "store"}, method="PATCH")["status"] == 200)
+    ben.js("Workspaces.show()")
+    says(ben, "#workspace-list", "maya/store", "ben reads the new name", 600)
+    check("the host removes", api(maya, f"workspaces/{made['id']}?channel=launch", method="DELETE")["status"] == 200)
+    again = api(maya, "workspaces?channel=launch", {"name": "shop"})["body"]
+    rows = api(ben, f"workspaces?channel={key}")["body"]["workspaces"]
+    check("the new one is another one, without ben's folder", [r["id"] for r in rows] == [again["id"]] and again["id"] != made["id"] and not rows[0]["linked"], rows)
+    check("old rights don't reach it", api(maya, "workspace-use/read", {**back, "path": "README.md"})["status"] != 200
+          and api(maya, "workspace-use/read", {**back, "workspace": again["id"], "path": "README.md"})["status"] != 200)
+    check("all files are still there", (bens / "README.md").read_text() == "From maya\n" and (shop / "README.md").exists())
+    check("ben may remove it now", api(ben, f"workspaces/{again['id']}?channel={key}", method="DELETE")["status"] == 200
+          and not api(maya, "workspaces?channel=launch")["body"]["workspaces"])
     print("workspace_use: all passed")

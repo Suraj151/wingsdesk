@@ -20,9 +20,9 @@ async def get_rules():
 @routes.get("/api/rules/active")
 async def get_active_rules(request: Request):
     """Get compact active rules for agent injection."""
-    data = state.rules.active_list()
-    data["refresh_interval"] = state.room_settings.get("rules_refresh_interval", 1)
     channel=request.query_params.get("channel","")
+    data = state.rules.active_list(channel)
+    data["refresh_interval"] = state.room_settings.get("rules_refresh_interval", 1)
     if channel:
         from wingsdesk.server.security import _resolve_authenticated_agent
         from wingsdesk.server import mcp_bridge
@@ -39,6 +39,7 @@ async def get_active_rules(request: Request):
                 room=active.get("room")
                 if not isinstance(room,str) or not room:
                     raise HTTPException(502,"Invalid channel identity")
+                data["rules"] = state.rules.active_list()["rules"]
                 data.update(room=room,shared_rules=[x for x in active["rules"] if isinstance(x,str) and len(x)<=160])
             mcp_bridge.bind_work(inst,channel,job,data.get("room"))
             if not job and not data.get("room") and (waiting := mcp_bridge.waiting_for(inst["name"], channel)):

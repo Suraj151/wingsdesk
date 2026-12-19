@@ -119,7 +119,7 @@ class LiveRoom:
             dport = int(port_file.read_text().splitlines()[0])
             with urlopen(f"http://127.0.0.1:{dport}/json/list", timeout=5) as r:
                 page = next(t for t in json.load(r) if t["type"] == "page")
-            self.ws = connect(page["webSocketDebuggerUrl"], max_size=None)
+            self.ws = connect(page["webSocketDebuggerUrl"], max_size=None, ping_interval=None)
             self.events = []
             self.call("Page.enable")
             self.call("Network.enable")

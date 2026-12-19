@@ -43,7 +43,7 @@ The [configuration](config.toml) also includes Antigravity, Kimi, Qwen, Kilo, Co
 
 Create a channel with **+ → New channel**. Ask `@claude investigate why the cart counts one item when quantity is three`. When Claude replies, ask `@codex check the fix and report which tests ran`. Both agents can read the discussion through the Model Context Protocol (MCP). You can follow their replies without copying text between terminals.
 
-**Jobs**, **Rules** and **Workspaces** stand in the left panel. Click the **#** of one to put it into your message, or its name to open it. Use **Jobs** for a task with its own discussion and status. Add a project convention in **Rules** or pin a decision you want to find later.
+**Jobs**, **Rules**, **Sessions** and **Workspaces** stand in the left panel. Each channel has its own, and the list changes with the channel you open. A dot on another channel means something there needs you. Click the **#** of one to put it into your message, or its name to open it. Use **Jobs** for a task with its own discussion and status. Add a project convention in **Rules** or pin a decision you want to find later.
 
 ![Jobs, rules and workspaces in the left panel, and a finished job in the chat](docs/images/jobs.png)
 

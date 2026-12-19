@@ -234,6 +234,25 @@ class ScheduleStore:
         self._fire("update", result)
         return result
 
+    def update(self, schedule_id: str, prompt: str, when: dict | None = None) -> dict | None:
+        """Change the words, and the time when `when` is given: {interval_seconds, daily_at, one_shot, next_run}.
+        A paused schedule stays paused. Without a new time the next run stays where it was."""
+        with self._lock:
+            s = next((s for s in self._schedules if s.get("id") == schedule_id), None)
+            if not s:
+                return None
+            before = dict(s)
+            s.update(when or {}, prompt=prompt.strip()[:500])
+            try:
+                self._save()
+            except OSError:
+                s.clear()
+                s.update(before)
+                raise
+            result = dict(s)
+        self._fire("update", result)
+        return result
+
     def delete(self, schedule_id: str) -> dict | None:
         with self._lock:
             for i, s in enumerate(self._schedules):

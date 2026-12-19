@@ -94,6 +94,9 @@
 .workspace-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workspace-folder { padding-top: 10px; border-top: 1px solid var(--border); }
 .workspace-folder .review-dim { flex: 0 0 100%; min-width: 0; }
+.workspace-manage { display: contents; }
+.workspace-manage input { flex: 1 1 160px; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text); font: inherit; }
+.workspace-sure { flex: 1 1 100%; color: var(--text-strong); }
 .workspace-folder strong { color: var(--text-strong); overflow-wrap: anywhere; }
 .workspace-local-path { display: block; margin-top: 4px; overflow-wrap: anywhere; user-select: text; }
 .workspace .workspace-use { margin: 0; }

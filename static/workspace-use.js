@@ -22,11 +22,12 @@
         const r = await fetch('/api/workspace-use' + path, { method: body ? 'POST' : 'GET', cache: 'no-store', body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } }).catch(() => { throw new Error('WingsDesk can’t be reached. Check that it is running, then try again.'); });
         const got = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error((typeof got.detail === 'string' && got.detail) || 'Not possible now. Try again.');
+        if (!r.ok) throw Object.assign(new Error((typeof got.detail === 'string' && got.detail) || 'Not possible now. Try again.'), { status: r.status });
         return got;
     }
     const shared = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
 
+    let soon = 0, again = 0;
     /** What waits for this person, and everyone's copies. Asked for when something changed, never on a timer. */
     async function load() {
         const mine = activeChannel;
@@ -36,10 +37,13 @@
             if (mine !== activeChannel) return;
             data = got;
             channel = mine;
-        } catch { if (channel !== mine) data = { workspaces: [] }; }
+        } catch (e) {
+            if (channel !== mine) data = { workspaces: [] };
+            // Too many requests this minute: look again soon, or an old answer would stay on the screen.
+            if (e.status === 429) { clearTimeout(again); again = setTimeout(() => changed(mine), 8000); }
+        }
         bar();
     }
-    let soon = 0;
     /** Several changes at once are one look. */
     function came(which) {
         if (which !== activeChannel) return;

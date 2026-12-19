@@ -74,6 +74,37 @@ class Work(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, code, response.text[:300])
         return response.json()
 
+    async def test_member_and_agent_see_only_shared_work(self):
+        from wingsdesk.server import mcp_bridge as bridge
+        from wingsdesk.server.session_store import SessionStore
+
+        sessions = SessionStore(str(self.root / "private_sessions.json"))
+        self.enterContext(patch.object(state, "session_store", sessions))
+        sessions.create("plan", "general", {}, "Alice", goal="private goal", plan={"name": "Private", "phases": []})
+        self.assertEqual(sessions.get_active("general")["goal"], "private goal")
+        state.jobs.create("private job", "task", "general", "Alice")
+        state.rules.propose("private rule", "Alice", active=True, channel="general")
+        await self.call("alpha", "POST", "/jobs", title="shared job")
+        member = await self.call(self.key)
+        self.assertEqual([j["title"] for j in member["jobs"]], ["shared job"])
+        self.assertEqual(member["rules"], [])
+        self.assertNotIn("private goal", str(member))
+        await self.call(self.key, "GET", "/sessions", 404)
+
+        inst = self.instances["codex"]
+        self.enterContext(patch.object(state, "_event_loop", asyncio.get_running_loop()))
+        self.enterContext(patch.object(bridge, "_authenticated_instance", return_value=inst))
+        self.enterContext(patch.multiple(bridge, _work_context={}, _last_read_channel={}, _last_read_job_id={}))
+        run = asyncio.to_thread
+        jobs = await run(bridge._work, None, self.key, "GET", "jobs")
+        self.assertEqual([j["title"] for j in jobs], ["shared job"])
+        self.assertEqual(await run(bridge._work, None, self.key, "GET", "rules"), [])
+        self.assertIsNone(await run(bridge._work, None, self.key, "GET", "sessions"))
+        shared = await run(bridge._work, None, self.key, "GET", "active")
+        bridge.bind_work(inst, self.key, 0, shared["room"])
+        for path in ("jobs", "rules", "sessions"):
+            self.assertIsNone(await run(bridge._work, None, "general", "GET", path))
+
     async def test_separate(self):
         state.jobs.create("private", "job", "alpha", "owner")
         state.rules.propose("private", "owner")

@@ -1,11 +1,13 @@
 """Scheduled prompts."""
 
+import time
+
 from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
 from wingsdesk.server import state
-from wingsdesk.server.schedules import parse_schedule_spec
+from wingsdesk.server.schedules import MAX_SEND_AT, compute_next_run, parse_schedule_spec
 
 routes = APIRouter()
 
@@ -71,6 +73,33 @@ async def delete_schedule(schedule_id: str):
     if not removed:
         return JSONResponse({"error": "not found"}, status_code=404)
     return JSONResponse({"ok": True})
+
+
+@routes.patch("/api/schedules/{schedule_id}")
+async def edit_schedule(schedule_id: str, request: Request):
+    """{prompt, and for another time either spec ("every 2h", "daily at 09:00") or send_at for once}"""
+    body = await request.json()
+    prompt = body.get("prompt") if isinstance(body, dict) else None
+    if not isinstance(prompt, str) or not prompt.strip():
+        return JSONResponse({"error": "Write a message."}, status_code=400)
+    when = None
+    if body.get("send_at") is not None:
+        at = body["send_at"]
+        if type(at) not in (int, float) or not time.time() < at <= MAX_SEND_AT:
+            return JSONResponse({"error": "That time has already passed. Choose a later one."}, status_code=400)
+        when = dict(one_shot=True, daily_at=None, next_run=float(at))
+    elif body.get("spec") is not None:
+        interval, daily = parse_schedule_spec(str(body["spec"]))
+        if interval is None:
+            return JSONResponse({"error": "Choose a time."}, status_code=400)
+        when = dict(one_shot=False, interval_seconds=interval, daily_at=daily, next_run=compute_next_run(interval, None, daily))
+    try:
+        result = state.schedules.update(schedule_id, prompt, when)
+    except OSError:
+        return JSONResponse({"error": "Could not save. Nothing was changed."}, status_code=507)
+    if not result:
+        return JSONResponse({"error": "This schedule is gone. It was sent or deleted."}, status_code=404)
+    return JSONResponse(result)
 
 
 @routes.patch("/api/schedules/{schedule_id}/toggle")

@@ -31,7 +31,7 @@
         let found = [];
         try {
             const r = await fetch('/api/workspaces?channel=' + encodeURIComponent(channel), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
-            if (r.ok) found = (await r.json()).workspaces;
+            if (r.ok) found = (await r.json()).workspaces || [];
         } catch { /* the other kinds still work */ }
         if (turn !== turns) return;
         workspaces = found;
