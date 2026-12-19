@@ -6,7 +6,7 @@ import sqlite3
 import time
 import uuid
 
-from . import changes
+from . import changes, workspaces
 from .changes import ChangesError
 
 MAX_FILES = 40
@@ -23,7 +23,7 @@ def _database(config):
 
 
 def _card(report):
-    return {k: report[k] for k in ("id", "channel", "agent", "created", "title")}
+    return {k: report[k] for k in ("id", "channel", "agent", "created", "title", "workspace") if k in report}
 
 
 def cards(config, channel):
@@ -92,10 +92,10 @@ def _scan(root, source, priority):
         file.update(edits=preview["edits"], fingerprint=preview["_version"],
                     truncated=preview["edits_truncated"], binary=preview["binary"])
         partial |= file["truncated"]
-    return files, view["head"], partial
+    return files, view["head"], partial, view["branch"]
 
 
-def create(config, instances, agent, channel, title, problem, fix, steps, tests, questions, chosen=False, include_reviews=()):
+def create(config, instances, agent, channel, title, problem, fix, steps, tests, questions, chosen=False, include_reviews=(), workspace=None):
     source = changes.CHOSEN if chosen else agent
     report = dict(id=uuid.uuid4().hex, channel=_text(channel, 128), agent=agent, source=source,
                   created=int(time.time()), title=_text(title, 160),
@@ -120,11 +120,16 @@ def create(config, instances, agent, channel, title, problem, fix, steps, tests,
     if (not isinstance(include_reviews, (list, tuple)) or len(include_reviews) > 5
             or any(not isinstance(k, str) or len(k) != 32 for k in include_reviews)):
         raise ChangesError(400, "Use up to five local review IDs")
-    root = _root(config, instances, source)
-    files, head, partial = _scan(root, source, {s["path"] for s in report["steps"]})
+    if workspace:
+        report["workspace"] = {k: workspace[k] for k in ("id", "name")}
+        report["link_token"] = workspace["link_id"]
+        root = workspaces.root(config, report["link_token"])
+    else:
+        root = _root(config, instances, source)
+    files, head, partial, branch = _scan(root, source, {s["path"] for s in report["steps"]})
     if not files:
         raise ChangesError(409, "No changes to review")
-    report.update(root=str(root), head=head, truncated=partial,
+    report.update(root=str(root), branch=branch, head=head, truncated=partial,
                   versions={f["path"]: f.get("fingerprint") for f in files})
     with closing(_database(config)) as db, db:
         # Combine only explicit references to the same snapshot. Do not merge
@@ -177,7 +182,11 @@ def get(config, instances, key, path=None, *, full=False):
         raise ChangesError(404, "Review not found")
     report = json.loads(row[0])
     source = report.pop("source")
-    root = _known(config, report.pop("root"))
+    saved = report.pop("root")
+    token = report.pop("link_token", None)
+    root = workspaces.root(config, token) if token else _known(config, saved)
+    if str(root) != saved:
+        raise ChangesError(409, "Workspace folder changed. Create a fresh review.")
     versions = report.pop("versions")
     steps = report["steps"]
     if path is not None:
@@ -187,12 +196,12 @@ def get(config, instances, key, path=None, *, full=False):
         if full:
             preview["steps"] = steps
         return preview
-    files, head, partial = _scan(root, source, versions)
+    files, head, partial, branch = _scan(root, source, versions)
     for step in steps:
         step.update(rows=[], state="outdated" if step["path"] in versions else "unmatched")
     for file in files:
         _match(file, steps, versions)
     report.update(files=files, folder=root.name, truncated=partial or report["truncated"],
-                  outdated=head != report["head"] or set(versions) != {f["path"] for f in files}
+                  outdated=branch != report.get("branch", branch) or head != report["head"] or set(versions) != {f["path"] for f in files}
                   or any(f["outdated"] for f in files))
     return report

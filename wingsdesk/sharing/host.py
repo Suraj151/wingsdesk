@@ -19,6 +19,7 @@ from typing import Annotated
 from pydantic import Field
 import uvicorn
 
+from wingsdesk.server import refs
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
 from wingsdesk.sharing.lan import Lan
@@ -38,6 +39,7 @@ class Message(Body):
     text: str = Field(default="", max_length=16384)
     reply_to: int | None = Field(default=None, ge=1, le=2**63-1)
     file_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(default_factory=list, max_length=20)
+    refs: list[dict] = Field(default_factory=list, max_length=refs.MOST)
 
 
 class InviteOptions(Body):
@@ -437,6 +439,8 @@ class Host:
         target = self.ids.get((row["room"], msg.get("reply_to")))
         if target is not None:
             result["reply_to"] = target
+        if tags := [r for r in refs.of(msg) if r["type"] in refs.SHARED]:
+            result["refs"] = tags
         return result
 
     def rate(self, member, action, limit):
@@ -472,7 +476,9 @@ class Host:
                                  member_id=member["id"],shared_channel_id=member["room"],client_id=data.client_id))
                 self.record(msg)
                 return {"message":self.public(self.one(sql,*key),member["channel"])}
+            tags = refs.check(data.refs, data.text, member["channel"], lambda: refs.workspaces(member["channel"]), refs.SHARED)
             msg = self.store.add(member["name"], data.text, channel=member["channel"], attachments=files, reply_to=reply,
+                                 metadata={"refs": tags} if tags else None,
                                  sharing=dict(origin="guest", member_id=member["id"],
                                               shared_channel_id=member["room"], client_id=data.client_id))
             self.record(msg)

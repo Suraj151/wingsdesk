@@ -230,6 +230,14 @@ class HostedChannel(SharedChannel):
         if not isinstance(data, dict):
             raise HTTPException(422, "Invalid request")
         self.check(actor, method, path, data)
+        if path == "workspaces" and method in ("GET", "POST"):
+            from wingsdesk.server import workspaces
+            new = workspaces.name(data.get("name")) if method == "POST" else None
+            with self.host.db:
+                result = workspaces.catalog(self.host.db, self.room, new)
+            if new:
+                self.change(channel)
+            return result
         if method == "GET":
             if not path:
                 return self.snapshot(actor)

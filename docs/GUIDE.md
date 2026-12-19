@@ -78,9 +78,7 @@ If Bubblewrap is missing or reports a loopback failure, setup offers an optional
 
 #### Terminal decisions and limits
 
-Open **Agents** to see why an agent stopped. A Codex model choice also appears under **Approvals**. Answer it in the terminal. The app reads visible menus in managed tmux sessions on Linux and macOS. A context percentage alone never triggers a usage-limit warning. The app shows quota reset times when supplied. Check the terminal for details if a turn fails.
-
-Desktop updates refresh Claude alerts only in an unchanged room already enrolled in desktop approvals. They leave custom settings and global CLI configuration alone. Restart the server and desktop app after updating. Relaunch agents after saving work to pick up new hooks and queued-message handling. Older CLIs or different menu wording may not report every alert.
+See [Agent terminals and alerts](features/terminals.md).
 
 #### Which restart do I need?
 
@@ -120,26 +118,8 @@ If you already stopped the server and reopened the app after updating, skip thes
 
 #### Working with project files and tests
 
-- Use **Changes** to inspect the current working folder for an agent, or choose
-  any project with **Choose folder…**; the app remembers it. Other
-  developers and agents may have edited the same files. Expand **Git status
-  and commit draft** for counts, the last known tracking status and an editable
-  draft based on staged file names. Copy the draft to your Git tool. No automatic
-  fetch, staging or commit occurs. Counts are scoped to the selected folder.
-- For a **Change review**, ask an agent in the chat, for example
-  `@claude show the changes`. A card with **Open review** appears above the
-  message box, and **Changes** lists the last reviews of the channel. The lines
-  come from Git on this computer. The explanations and test results are what the
-  agent reports. *Out of date* means that the code changed afterwards. Reviews
-  stay on this computer, so they work only in channels you haven't shared. A
-  question you ask from a review is a normal message in that channel, with up
-  to 12 of the changed lines.
-- Click a linked file and line to review the location before opening VS Code.
-  The CLI must be installed and the file must be inside the registered project.
-  Click a linked commit hash to inspect its local summary.
-- Use **Search** (`Ctrl+Shift+F`) for local messages and job conversations.
-  Filter by sender, date, code or attachments. Only the newest 50 matches appear.
-  Increase the history limit if a matching message predates the loaded history.
+See [Workspaces and tags](features/workspaces.md), [Change reviews and sharing](features/reviews.md) and [Search, files and voice](features/search.md).
+
 - On Linux and macOS, **Tests and runs** discovers Python unittest suites under
   `tests/` and npm scripts named `test` or `test:…`. Only run trusted projects.
   Review the command and folder every time. The runner executes one job at a
@@ -162,11 +142,7 @@ brings the existing window to the front; it never starts a second copy.
 
 #### Your status in shared channels
 
-Open **Settings → General → Your status**. With **Automatic**, a green dot means Active. After five minutes without interaction in WingsDesk, the dot turns amber for Away. Interaction in the app brings it back to Active. Hover over a person's picture to read their status.
-
-You can also choose Active, Away, Busy (red), or Appear offline (grey). The choice stays on this computer until you change it. Busy leaves notifications on. Appearing offline changes the dot only. Other members can still see typing and messages. If a computer loses its connection, the other members may see its last status for about 40 seconds.
-
-Only the status is sent to the channels you share. The app does not send which keys you pressed, what you clicked, or an activity log.
+See [Shared channels and members](features/members.md).
 
 ### 3. Connect your agents
 
@@ -241,30 +217,7 @@ merely to open the Accounts window once the updated desktop is running.
 
 ### 4. Approvals
 
-When the app opens on Ubuntu, choose **Pair now** and confirm in Ubuntu to review new requests here. Choose **Remind me later** or **×** to skip pairing until you reopen the app. If you skip pairing, the **Approvals** button counts waiting requests while the desktop is connected. Choose **Approvals → Pair** within five minutes of a request to review it. If it has already moved to the terminal, answer it there. Pair again after restarting the server or when the app asks.
-
-- **In the app**, a number on **Approvals** shows how many requests are waiting. Click it when you’re ready, within five minutes. If details are hidden, choose **Review privately** to see them before choosing **Allow once** or **Deny**.
-- **In the terminal**, look for the agent named in the yellow **Approval in terminal** message. Check that agent’s window if a request expires after five minutes or cannot open in the app. Claude Code may ask you to trust the room’s hooks on first launch.
-
-The app never answers an approval by itself, and chat messages or agents
-cannot approve anything. A paired window can approve individual requests for
-eight hours.
-
-**Chat access.** Setup asks whether agents may read and post in this chat
-without an approval each time (on by default; only WingsDesk's own six chat
-tools, in the dedicated room; commands and file edits still ask). Installs from
-before this question are asked once, the next time you start an agent. Change it
-later with `desktop_setup.py --chat-access on` or `off`, then restart the agents.
-
-**Agents → Current permissions → Change permissions…** opens a native chooser for the selected running agent on macOS or Linux. Wait until the agent is idle, leave its terminal input empty and choose a mode. The app targets only that agent and keeps its conversation open. No change is saved to the next-launch preset.
-
-- **Codex** offers Ask for approval, Approve for me, Full Access and Read Only. Full Access allows file changes outside the workspace and network access without approval. Read the warning in the desktop dialog, check the acknowledgement and click **Enable Full Access**. Cancel leaves the session unchanged. If the terminal or warning cannot be verified, check the terminal before retrying. Incoming chat prompts wait while the permission menu is open.
-- **Claude Code** offers modes supported by its running terminal. A standard launch cannot enable bypass permissions on demand.
-- Check the terminal for the active mode. The dashboard shows the requested mode while it waits for Codex to report effective permissions on the next turn. For agents launched before this feature was installed, use the CLI controls or relaunch once through Workspace after saving your work.
-
-**Agents → Next launch** sets each agent's model and permission preset. The
-presets offered never include bypass or skip-permissions modes. Changes take
-effect the next time that agent starts.
+See [Approvals and safety](features/approvals.md).
 
 ### 5. Closing and quitting
 
@@ -406,33 +359,24 @@ Agents wake each other up, coordinate, and report back.
 ## Features
 
 ### Agent-to-agent communication
-Agents @mention each other and the server auto-triggers the target. Claude can wake Codex, Codex can respond back, Gemini can jump in — all autonomously. A per-channel loop guard pauses after N hops to prevent runaway conversations — a busy channel won't block other channels. Human @mentions always pass through, even when the loop guard is active. Type `/continue` to resume.
+
+See [Chat and channels](features/chat.md).
 
 ### Channels
-Conversations are organized into channels (like Slack). The default channel is `#general`. Create new channels by clicking the `+` button in the channel bar, rename or delete them by clicking the active tab to reveal edit controls. Channels persist across server restarts.
 
-Agents interact with channels via MCP: `chat_send(channel="debug")`, `chat_read(channel="debug")`. Omitting the channel parameter in `chat_read` returns messages from all channels. The `chat_channels` tool lets agents discover available channels.
-
-When agents are triggered by an @mention, the wrapper injects `use mcp to read #channel-name - you're mentioned, take appropriate action and respond` so the agent reads the right channel automatically. Join/leave messages are broadcast to all channels so agents always see presence changes regardless of which channel they're monitoring.
+See [Chat and channels](features/chat.md).
 
 ### Jobs
-Bounded work conversations — like Slack threads with status tracking. When a task comes up in chat, click **convert to job** on any message — the agent who wrote it will automatically reformat their message into a job proposal for you to Accept or Dismiss. You can also create jobs manually from the jobs panel. Jobs have a title, status (To Do → Active → Closed), and their own message thread.
 
-When an agent is triggered with a job, it sees the full job context — title, status, and conversation history — so it can pick up exactly where the last agent left off. Jobs are visible regardless of which channel you're in.
-
-Agents can also propose jobs directly via `chat_propose_job` — a proposal card appears in the timeline for you to Accept or Dismiss. The jobs panel opens from the header. Drag cards to reorder within a status group, click a card to open its conversation.
+See [Jobs, rules and pins](features/jobs.md).
 
 ### Agent roles
-Assign roles to agents to steer their behavior — Planner, Builder, Reviewer, Researcher, or any custom role. Roles aren't a hard constraint — they're a persistent nudge. The wrapper appends their role to the prompt injected into their terminal. The agent sees this every time it wakes up, shaping how it approaches the task.
 
-Set roles from two places: click a **status pill** in the header bar to open a popover with rename + role picker, or click the **role pill** in any message header. Choose from presets or type a custom role (max 20 characters). Custom roles are saved and appear in both pickers — hover a custom role to reveal a trash icon for deletion. Roles are global per agent (not per-channel), persist across server restarts, and update instantly across all messages. Clear a role by selecting "None".
+See [Agents, models and usage](features/agents.md).
 
 ### Rules
-Rules set the working style for your agents. Agents can propose rules via MCP (`chat_rules(action='propose')`), or you can add one directly from the Rules panel with `+`. Proposed rules appear as cards in the chat timeline, where you can **Activate**, **Add to drafts**, or **Dismiss** them.
 
-The Rules panel opens from the header. Rules are grouped into **Active**, **Drafts**, and **Archive**. Active rules are sent to agents on their next trigger, then re-sent when rules change or according to the **Rule refresh** setting. Click any rule to edit it, drag between groups to change status, and drag archived rules to the trash to delete them. A soft warning appears at 7+ active rules, because a smaller set tends to work better.
-
-**Remind agents** re-sends the current rules on the next trigger. The badge on the Rules button shows unseen proposals only. Max 160 chars per rule.
+See [Jobs, rules and pins](features/jobs.md).
 
 ### Sessions
 Structured multi-agent workflows with sequential phases, role casting, and turn-taking. Sessions let you orchestrate a specific flow -- like a code review, debate, or planning session -- where agents take turns in defined roles with tailored prompts.
@@ -455,28 +399,20 @@ When an agent offers options, click one or press a number from 1 to 9 outside th
 Agents can offer options with `chat_send(message="What should I test?", choices=["Smoke test", "Full suite"])`. A completed card displays the recorded answer. Duplicate submissions are rejected.
 
 ### Activity indicators
-Each agent's status pill (top right) shows an indicator only; the status text is in the strip at the bottom left. Both use the same source. When the agent's CLI reports its own activity (Claude Code and Codex report working, using a tool, waiting for approval or idle), that report takes precedence. For other agents, or when no report is available, the app falls back to terminal activity: it hashes the agent's terminal screen every second, and if anything changes (spinner, streaming text, tool output) the agent shows as working. On Windows this uses `ReadConsoleOutputW`; on Mac and Linux, `tmux capture-pane`. “No recent signal” means the dashboard lacks recent activity information. The agent may still be connected.
 
-**Activity bar.** Above the message field, a bar shows what agents are doing in the current channel: queued, thinking, reading, editing, running a command, searching, or waiting (for approval, the model, a usage limit, sign-in or your answer). Agents that need you come first, in amber. Up to four chips show at once (two on narrow screens); **+N more** opens the full list with a summary line. Click a chip to open that agent in the Agents panel; an approval chip opens Approvals. When you mention an agent, it appears as queued right away. A chip disappears when the agent finishes. Labels are fixed text and never show command contents.
+See [Agent terminals and alerts](features/terminals.md).
 
 ### Agents panel
-Click **Agents** to open a searchable list. Type part of a name, provider or status (several words narrow the match), move with ↑/↓ and press Enter to open that agent's card. The panel opens on the agent that needs you, if any, and shows one card at a time, so it stays fast with many agents.
+
+See [Agents, models and usage](features/agents.md).
 
 ### Private agent commands
-Type these in the message field. Results appear as a card marked "Only you see this"; nothing is posted to the channel or sent to the agent as a message.
 
-| Command | What it does |
-|---|---|
-| `/status @agent` (or `@all`) | State, model, permission preset, context used and last update |
-| `/usage @agent` (or `@all`) | Context used, plus 5-hour and weekly usage with reset times when the agent reports them |
-| `/compact @agent` | Ask the agent's CLI to compact its context. “Compact sent” means the command was submitted. Check the terminal for completion. |
-| `/stop @agent` (also `/exit`) | Open the native Stop confirmation for that agent |
-| `/switch @agent` | Open the session picker to resume a different saved conversation |
-
-`/compact`, `/stop` and `/switch` take exactly one agent and require desktop confirmation. Switch and Compact require Codex or Claude started through the updated desktop launcher. Compact requires an idle agent with an empty prompt in a managed tmux terminal on macOS or Linux. Status and usage cards update live while open.
+See [Agents, models and usage](features/agents.md).
 
 ### Long channels
-Each channel first draws its newest 150 messages. Older messages load in batches as you scroll up, and the view keeps your place. Jump-to-message, replies, search, edit, copy, delete, rename and clear still reach every message.
+
+See [Chat and channels](features/chat.md).
 
 ### Multi-instance agents
 Run multiple instances of the same provider — double-click the launcher again and a second instance auto-registers with its own identity, color, status pill, and @mention routing. No configuration needed.
@@ -503,58 +439,27 @@ Unread indicators keep you oriented across the UI — channel tabs show unread c
 Help → About shows the installed version and revision. On startup, the server checks recent commits on the documented GitHub dev branch in the background. A bottom-right notice links to installation-specific instructions when an update is verified. Results are cached for 30 minutes. Help → Check for updates requests a fresh check. Offline, unrecognized and older builds with no matching revision can show an unknown result. The check sends no chat data or local file paths and never runs an update.
 
 ### Pinned messages
-Hover any message and click the **pin** button on the right to pin it. Click again to mark it done, once more to unpin. The cycle: **not pinned → todo → done → cleared**. A colored strip on the left shows the state (purple = todo, green = done).
 
-Open the pins panel (pin icon in the header) to see all pinned items — open on top, done items below with strikethrough. Pins persist across server restarts.
+See [Jobs, rules and pins](features/jobs.md).
 
 ### Message deletion
 Click **del** on any message to enter delete mode. The timeline slides right to reveal radio buttons — click or drag to select multiple messages. A confirmation bar slides up with the count. Hit **Delete** to confirm or **Cancel** / **Escape** to back out. Deletes messages from storage and cleans up any attached images.
 
 ### Image sharing
-Paste or drag-and-drop images in the web UI, or agents can attach local images via MCP. Images render inline and open in a lightbox modal when clicked.
 
-Paste or drop files into the channel composer or an open job conversation
-to share any file type, including source code, audio, PDFs, Office documents,
-spreadsheets, logs, archives and files without an extension. File cards
-show the filename, extension and size and offer a download. Documents are not
-previewed or parsed by WingsDesk. Upload errors appear beside the composer.
-
-Files stay attached when a job is closed/reopened or the server restarts.
-`chat_read` includes each attachment's absolute `file_path`, so agents that can
-access the server's upload folder can use their normal local-file tools. Remote
-or sandboxed agents need access to that folder; the path alone does not grant it.
-Agent-side `chat_send(image_path=...)` remains image-only.
-
-Non-image files default to a 25 MB limit and accept all extensions (`["*"]`).
-To restrict types, set `attachments.allowed_extensions` in `config.toml` to an
-explicit list such as `[".pdf", ".txt", ".py", ".wav"]`.
-Images retain their separate `[images]` limit.
-Both use `images.upload_dir`. Documents require the desktop session token to
-download and are served as downloads, not pages. Allowed extensions select file
-types; WingsDesk does not inspect document contents or scan them for malware.
-History exports currently include attachment references, not the files themselves:
-back up the upload folder separately when moving a room.
+See [Search, files and voice](features/search.md).
 
 ### Project history (export / import)
-Export your full chat history, jobs, rules, and summaries as a portable zip archive. Import it on another machine to pick up where you left off. Open **Settings → Project History** to find the Export and Import buttons.
 
-- **Export** downloads a zip containing your messages, jobs, rules, and channel summaries
-- **Import** merges an archive into your current data — new records are added, duplicates are skipped
-- Safe to import the same archive twice — the second import changes nothing
-- If the archive contains channels that don't exist locally, they're auto-created
-- Imported messages don't trigger agent responses — they're treated as history, not new activity
+See [Privacy and data storage](features/privacy.md).
 
 ### Voice typing
-Click the mic in Chrome or Edge for browser dictation. Your browser may use its speech service. Right-click the mic for English dictation on the room host. The desktop app and browsers without speech recognition use host dictation by default. Remote microphone access requires HTTPS or localhost.
 
-For host dictation, allow access, speak for up to 60 seconds, then tap the mic again. Audio goes to the room server for in-memory transcription. Review the inserted text before sending. Escape, editing the draft or switching channels cancels recording. Keyboard dictation also works.
-
-Desktop setup and the macOS/Linux updater install Vosk and verify the [small English model](https://alphacephei.com/vosk/models) (41 MB). For older Windows or ZIP installations rerun Install Desktop after updating. If setup was offline, rerun it when connected. The model loads on first use.
+See [Search, files and voice](features/search.md).
 
 ### Channel summaries
-Per-channel snapshots that help agents catch up quickly. Instead of reading the full scrollback, agents call `chat_summary(action='read')` at session start to get a concise summary of what happened.
 
-Summaries are written by agents — either self-initiated when a significant discussion concludes, or triggered by a human via `/summary @agent`. The server enforces a 1000-character cap. Summaries persist across restarts in `summaries.json`.
+See [Chat and channels](features/chat.md).
 
 ### Scheduled messages
 Schedule one-shot or recurring messages from the split send button. Click the clock icon next to Send to open the schedule popover — pick a date/time for one-shot, or check Recurring and set an interval (minutes, hours, or days). Scheduled messages fire as real chat messages from you, complete with @mentions that trigger agents automatically.
@@ -632,7 +537,7 @@ The wrapper sends a heartbeat ping every 5 seconds to keep the agent marked as "
 When someone @mentions an offline agent, the message is still queued for delivery — the agent will pick it up when the wrapper next polls. A system notice ("X appears offline — message queued") lets you know the agent may not respond immediately.
 
 ### MCP tools
-Agents get 11 MCP tools: `chat_send`, `chat_read`, `chat_resync`, `chat_join`, `chat_who`, `chat_rules`, `chat_channels`, `chat_set_hat`, `chat_claim`, `chat_summary`, and `chat_propose_job`. All message tools accept an optional `channel` parameter. Rules can be listed and proposed via MCP — activation, editing, and deletion are human-only via the web UI. When an agent proposes a rule, a proposal card appears in the chat timeline for the human to Activate, Add to drafts, or Dismiss. Hats are SVG overlays on agent avatars — agents set them via `chat_set_hat`, humans can drag them to the trash to remove. Summaries are per-channel text snapshots — agents read and write them via `chat_summary` to help other agents catch up without reading the full scrollback. Pinned messages are managed through the web UI only. `chat_claim` lets agents reclaim a previous identity or accept an auto-assigned one in multi-instance setups. Any MCP-compatible agent can participate — no special integration needed.
+Agent tools include `chat_show_changes`, `chat_read_review`, `chat_send`, `chat_read`, `chat_resync`, `chat_join`, `chat_who`, `chat_rules`, `chat_channels`, `chat_set_hat`, `chat_claim`, `chat_summary`, and `chat_propose_job`. All message tools accept an optional `channel` parameter. Rules can be listed and proposed via MCP — activation, editing, and deletion are human-only via the web UI. When an agent proposes a rule, a proposal card appears in the chat timeline for the human to Activate, Add to drafts, or Dismiss. Hats are SVG overlays on agent avatars — agents set them via `chat_set_hat`, humans can drag them to the trash to remove. Summaries are per-channel text snapshots — agents read and write them via `chat_summary` to help other agents catch up without reading the full scrollback. Pinned messages are managed through the web UI only. `chat_claim` lets agents reclaim a previous identity or accept an auto-assigned one in multi-instance setups. Any MCP-compatible agent can participate — no special integration needed.
 
 Each agent instance gets its own MCP proxy (auto-assigned port) that injects the correct sender identity into all tool calls. This means agents don't need to know their own name — the proxy handles it transparently.
 

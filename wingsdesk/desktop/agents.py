@@ -346,8 +346,13 @@ def add_stop_menu(menu, ui):
             from wingsdesk.desktop.theme import FileDialog
             from wingsdesk.server.changes import choose
             try:
-                folder = "" if ui.quitting else FileDialog.getExistingDirectory(ui.window.native, "Show the changes of a project")
-                if folder:
+                token = getattr(future, "workspace_link", None)
+                title = "Link this folder to the workspace" if token else "Show the changes of a project"
+                folder = "" if ui.quitting else FileDialog.getExistingDirectory(ui.window.native, title)
+                if folder and token:
+                    from wingsdesk.server.workspaces import link
+                    link(ui.data_dir, token, folder)
+                elif folder:
                     choose(ui.data_dir, folder)
                 future.set_result(Path(folder).name if folder else None)
             except OSError as exc:

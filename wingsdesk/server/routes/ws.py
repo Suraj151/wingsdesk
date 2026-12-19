@@ -7,7 +7,7 @@ import sys
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from wingsdesk.server import state
+from wingsdesk.server import refs, state
 from wingsdesk.server.store import reserved_channel
 from wingsdesk.server.broadcast import _broadcast, _progress, broadcast_clear, broadcast_settings, broadcast_status, broadcast_todo_update
 from wingsdesk.server.dispatch import _handle_new_message
@@ -268,9 +268,11 @@ async def _serve_page(websocket: WebSocket):
                     except HTTPException:
                         await websocket.send_json({"type": "error", "text": "Upload these files again in this channel."})
                         continue
+                # Only the page's own tags: an agent's or guest's message never comes through here.
+                tags = refs.check(event.get("refs"), text, channel, lambda: refs.workspaces(channel), refs.SHARED if room else refs.KINDS)
                 msg = state.store.add(sender if not room else host.owner, text, attachments=attachments,
                                       reply_to=reply_to, channel=channel, sharing=shared,
-                                      metadata=ask.mark(event, sender, text))
+                                      metadata={**(ask.mark(event, sender, text) or {}), **({"refs": tags} if tags else {})} or None)
                 if room:
                     host.record(msg)
 

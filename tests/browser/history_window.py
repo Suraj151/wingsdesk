@@ -120,6 +120,22 @@ def exercise(ws, url):
     assert js("document.querySelectorAll('.message[data-id]').length") == 1000
     print('PASS channel switch fills from parked rows', flush=True)
 
+    # Closing Pins must not restore the old bottom over an explicit jump.
+    for target, channel in [(151, "general"), (10, "side"), (811, "general")]:
+        js(f"todos = {{{target}: 'todo'}}; togglePinsPanel()")
+        if target == 151:
+            time.sleep(.45)
+        js("document.querySelector('#pins-list .todo-item .msg-text').click()")
+        time.sleep(.8)
+        seen = js(f"""(() => {{
+            const r=document.getElementById('message-{target}').getBoundingClientRect(),
+                  t=document.getElementById('timeline').getBoundingClientRect();
+            return [activeChannel, r.bottom > t.top && r.top < t.bottom, autoScroll,
+                    document.getElementById('pins-panel').classList.contains('hidden')];
+        }})()""")
+        assert seen == [channel, True, False, True], (target, seen)
+    print('PASS distant and cross-channel Pins jumps stay on target', flush=True)
+
     # Re-park state for rename and clear: reload once more.
     call('Page.reload', ignoreCache=True)
     wait("!!window.testWS?.onmessage && typeof deliver === 'function'")

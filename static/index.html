@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=270">
+    <link rel="stylesheet" href="/static/style.css?v=271">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
     <link rel="stylesheet" href="/static/jobs.css?v=229">
     <link rel="icon" href="/static/wingsdesk.ico">
@@ -17,7 +17,7 @@
     <link rel="stylesheet" href="/static/recipients.css?v=2">
     <script src="/static/desktop.js?v=5"></script>
     <link rel="stylesheet" href="/static/changes.css?v=5">
-    <link rel="stylesheet" href="/static/reviews.css?v=1">
+    <link rel="stylesheet" href="/static/reviews.css?v=2">
     <link rel="stylesheet" href="/static/shared.css?v=6">
     <link rel="stylesheet" href="/static/search.css?v=5">
 </head>
@@ -194,9 +194,9 @@
                     </svg>
                     <span class="jobs-badge hidden" id="jobs-badge">0</span>
                 </button>
-                <button class="settings-btn" id="changes-toggle" onclick="Changes.toggle()" title="Changes: agents' working folder edits" aria-controls="changes-panel">
+                <button class="settings-btn" id="changes-toggle" onclick="Changes.toggle()" title="Workspaces: your projects and their changes" aria-label="Workspaces" aria-controls="changes-panel">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                        <path d="M5 2v8M5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11 5.5c0 4-6 3-6 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                        <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.5 1.8h4.7A1.5 1.5 0 0 1 14 6.3v5.2a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
                     </svg>
                 </button>
                 <button class="settings-btn" id="rules-toggle" onclick="toggleRulesPanel()" title="Rules">
@@ -280,12 +280,13 @@
                     </div>
                 </div>
             </aside>
-            <aside id="changes-panel" class="hidden" aria-label="Changes">
+            <aside id="changes-panel" class="hidden" aria-label="Workspaces">
                 <div class="changes-header">
-                    <span>Changes</span>
+                    <span>Workspaces</span>
                     <button type="button" class="changes-refresh" onclick="Changes.show()" title="Refresh">↻</button>
-                    <button type="button" class="changes-x" onclick="Changes.toggle(false)" aria-label="Close changes">×</button>
+                    <button type="button" class="changes-x" onclick="Changes.toggle(false)" aria-label="Close workspaces">×</button>
                 </div>
+                <div id="workspace-list"></div>
                 <div id="review-list"></div>
                 <div id="changes-body"></div>
             </aside>
@@ -328,6 +329,7 @@
             </div>
             <div id="slash-menu" class="hidden"></div>
             <div id="mention-menu" class="hidden"></div>
+            <div id="tag-menu" class="hidden" role="listbox" aria-label="Workspaces, jobs, rules and channels"></div>
             <div id="attachments"></div>
             <div id="attachment-status" class="attachment-status" role="status"></div>
             <div id="input-row">
@@ -451,23 +453,26 @@
     <script src="/static/core.js?v=225"></script>
     <script src="/static/store.js?v=223"></script>
     <script src="/static/sessions.js?v=229"></script>
-    <script src="/static/attachments.js?v=9"></script>
+    <script src="/static/attachments.js?v=10"></script>
     <script src="/static/channel-data.js?v=1"></script>
-    <script src="/static/jobs.js?v=232"></script>
-    <script src="/static/channels.js?v=236"></script>
-    <script src="/static/rules-panel.js?v=228"></script>
+    <script src="/static/jobs.js?v=233"></script>
+    <script src="/static/channels.js?v=237"></script>
+    <script src="/static/rules-panel.js?v=229"></script>
     <script src="/static/activity.js?v=3"></script>
     <script src="/static/help.js?v=4"></script>
     <script src="/static/agent-commands.js?v=2"></script>
     <script src="/static/voice.js?v=2"></script>
-    <script src="/static/changes.js?v=7"></script>
+    <script src="/static/changes.js?v=8"></script>
+    <script src="/static/tags.js?v=1"></script>
+    <script src="/static/workspaces.js?v=1"></script>
     <script src="/static/code-colors.js?v=1"></script>
-    <script src="/static/reviews.js?v=1"></script>
+    <script src="/static/reviews.js?v=2"></script>
+    <script src="/static/review-share.js?v=1"></script>
     <script src="/static/people.js?v=2"></script>
-    <script src="/static/shared.js?v=6"></script>
+    <script src="/static/shared.js?v=7"></script>
     <script src="/static/channel-work.js?v=1"></script>
     <script src="/static/recipients.js?v=2"></script>
-    <script src="/static/chat.js?v=306"></script>
+    <script src="/static/chat.js?v=307"></script>
     <script src="/static/editor-links.js?v=1"></script>
     <script src="/static/search.js?v=6"></script>
     <script src="/static/settings-dialog.js?v=6"></script>

@@ -2,11 +2,12 @@
 
 import asyncio
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse, Response
 
-from wingsdesk.server import state
+from wingsdesk.server import state, workspaces
+from wingsdesk.server.routes.sharing import guard
 from wingsdesk.server.broadcast import _progress
 from wingsdesk.server.security import _overview_local
 
@@ -14,13 +15,23 @@ routes = APIRouter()
 
 
 @routes.get("/api/changes")
-async def folder_changes(request: Request, agent: str, path: str | None = None, status: bool = False, scope: str = "all"):
+async def folder_changes(request: Request, agent: str = "", path: str | None = None,
+                         status: bool = False, scope: str = "all", workspace: str = "", channel: str = ""):
     from wingsdesk.server import changes
     headers = {"Cache-Control": "no-store"}
     if not _overview_local(request):
         return JSONResponse({"error": "Local desktop required"}, status_code=403, headers=headers)
     try:
-        result = await asyncio.to_thread(changes.collect, state.config, state.registry.get_all(), agent, path, status=status, scope=scope)
+        token = None
+        if workspace:
+            if agent or not channel:
+                raise changes.ChangesError(400, "Specify a workspace and its channel only")
+            rows = await workspaces.entries(channel)
+            token = next((row["link_id"] for row in rows if row["id"] == workspace), None)
+            if not token:
+                raise changes.ChangesError(404, "Unknown workspace")
+        result = await asyncio.to_thread(changes.collect, state.config, state.registry.get_all(),
+                                         workspace or agent, path, status=status, scope=scope, link_token=token)
     except changes.ChangesError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status, headers=headers)
     return JSONResponse(result, headers=headers)
@@ -75,3 +86,32 @@ async def review_detail(request: Request, key: str):
 @routes.get("/api/reviews/{key}/file")
 async def review_file(request: Request, key: str, path: str, full: bool = False):
     return await _review_response(request, key, path, full=full)
+
+
+@routes.get("/api/workspaces", dependencies=[Depends(guard)])
+async def workspace_list(channel: str):
+    return {"workspaces": await workspaces.entries(channel)}
+
+
+@routes.post("/api/workspaces", dependencies=[Depends(guard)])
+async def workspace_add(channel: str, body: dict):
+    return (await workspaces.entries(channel, workspaces.name(body.get("name"))))[0]
+
+
+@routes.delete("/api/workspaces/{key}/link", dependencies=[Depends(guard)])
+async def workspace_unlink(channel: str, key: str):
+    for row in await workspaces.entries(channel):
+        if row["id"] == key:
+            workspaces.link(workspaces.directory(state.config), row["link_id"], None)
+            return {"linked": False}
+    raise HTTPException(404, "Unknown workspace")
+
+
+@routes.get("/api/reviews/{key}/export", dependencies=[Depends(guard)])
+async def export_review(key: str, path: list[str] = Query(default=[])):
+    from wingsdesk.server import review_share, changes
+    try:
+        raw = await asyncio.to_thread(review_share.export, state.config, state.registry.get_all(), key, path)
+    except changes.ChangesError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return Response(raw, media_type="application/json", headers={"Cache-Control": "no-store"})

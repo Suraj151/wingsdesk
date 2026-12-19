@@ -22,6 +22,9 @@ from mcp.client.streamable_http import streamablehttp_client
 
 from live_harness import ROOT, LiveRoom, free_port
 
+sys.path.insert(0, str(ROOT))
+from wingsdesk.server import workspaces  # noqa: E402
+
 ROWS = "[...document.querySelectorAll('#messages > .message')].filter(e => e.dataset.channel === activeChannel)"
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
 MARKER = "marker-7f3a-launch-plan"
@@ -39,6 +42,13 @@ async def agent_says(url, token, message):
             await session.call_tool("chat_send", message)
 
 
+async def tool(url, token, name, args):
+    async with streamablehttp_client(url, headers={"Authorization": "Bearer " + token}) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            return (await session.call_tool(name, args)).content[0].text
+
+
 def ready(page):
     page.open_page()
     page.wait("typeof historyLoading !== 'undefined' && !historyLoading", "history")
@@ -51,6 +61,59 @@ def send(page, text):
 
 def put(page, selector, text):
     page.js(f"(() => {{ const i = document.querySelector({json.dumps(selector)}); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
+
+
+def share_review(maya, ben, key, host_token, own_token):
+    """Ben's agent explains a change in ben's folder. Maya gets it only after ben shared it, with only the chosen code."""
+    repo = (ben.tmp / "shop").resolve()
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+    git("init", "-q")
+    (repo / "shop.py").write_text("price = 1\n")
+    (repo / "private.py").write_text("key = 'old'\n")
+    git("add", "."), git("commit", "-qm", "base")
+    (repo / "shop.py").write_text("price = 2\n")
+    (repo / "private.py").write_text("key = 'not for maya'\n")
+    api = "fetch('/api/workspaces?channel=%s', {method: '%s', headers: {'X-Session-Token': SESSION_TOKEN, 'Content-Type': 'application/json'}, body: %s}).then(r => r.json())"
+    made = ben.js(api % (key, "POST", "JSON.stringify({name: 'shop'})"))
+    workspaces.link(ben.tmp / "data", made["link_id"], repo)
+    theirs = maya.js(api % ("launch", "GET", "undefined"))["workspaces"]
+    check("a workspace name reaches the host, its folder doesn't", [(w["name"], w["linked"]) for w in theirs] == [("shop", False)], theirs)
+    put(maya, "#input", "@ben look at #sho")
+    maya.js("document.querySelector('#input').focus(); Tags.load()")
+    maya.js("(i => { i.setSelectionRange(99, 99); i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector('#input'))")
+    maya.wait("!!document.querySelector('#tag-menu .tag-item')", "the tag list")
+    maya.js("document.querySelector('#tag-menu .tag-item').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true})); void sendMessage()")
+    for page in (maya, ben):
+        page.wait("document.querySelector('#messages .msg-tag')?.title === 'Workspace: shop'", "the tag on both sides", 400)
+    said = asyncio.run(tool(ben.mcp_url, own_token, "chat_show_changes", dict(title="New price", problem="The price was old.", fix="The price is 2 now.",
+        steps=[dict(title="Raise the price", path="shop.py", start=1, end=1, note="It was 1 before.")], channel=key, workspace="shop")))
+    check("an agent makes a review in a shared channel", "saved" in said, said)
+    ben.wait("!document.querySelector('#review-card').hidden", "ben's card", 200)
+    time.sleep(1)
+    check("maya has nothing before ben shares", maya.js("document.querySelector('#review-card').hidden && !document.querySelector('.review-file-card')"))
+    ben.js("document.querySelector('#review-card .review-main').click()")
+    ben.wait("document.querySelector('.review-head')?.innerText.includes('Share…')", "the review")
+    ben.js("[...document.querySelectorAll('.review-head button')].find(b => b.textContent === 'Share…').click()")
+    ben.js("document.querySelector('.review-share input[value=\"shop.py\"]').click(); document.querySelector('.review-share .review-main').click()")
+    ben.wait("document.querySelector('.review-from')?.innerText.includes('Not sent yet')", "the preview " + ben.js("document.querySelector('.review-share .review-warn-text')?.textContent || ''"), 200)
+    check("the preview names who can read it", "maya" in ben.js("document.querySelector('.review-from').innerText"), ben.js("document.querySelector('.review-from').innerText"))
+    ben.js("document.querySelector('.review-head .review-main').click()")
+    maya.wait("!!document.querySelector('#messages .review-file-card')", "maya gets the card", 600)
+    ben.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    maya.js("document.querySelector('#messages .review-file-card').click()")
+    maya.wait("document.querySelector('.review-from')?.innerText.includes('Shared by ben')", "maya opens it", 200)
+    window = maya.js("document.querySelector('.review-dialog').innerText")
+    check("with the explanation and the chosen code", "It was 1 before." in window and "price = 2" in window, window)
+    maya.js("[...document.querySelectorAll('.review-dialog .review-item')].find(b => b.innerText.includes('private.py')).click()")
+    maya.wait("document.querySelector('.review-file-view').innerText.includes('was not shared')", "the other file's code stayed with ben")
+    maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    number = int(maya.js("document.querySelector('#messages .review-file-card').closest('.message').dataset.id"))
+    read = lambda path: asyncio.run(tool(maya.mcp_url, host_token, "chat_read_review", dict(message_id=number, channel="launch", path=path)))
+    check("the host's agent reads the explanations", "It was 1 before." in read("") and "not for maya" not in read(""), read(""))
+    check("and only the shared lines", "+price = 2" in read("shop.py") and "Error" in read("private.py"), read("private.py"))
+    number = int(ben.js("document.querySelector('#messages .review-file-card').closest('.message').dataset.id").split("-")[-1])
+    check("ben's agent reads it as well", "It was 1 before." in asyncio.run(tool(ben.mcp_url, own_token, "chat_read_review", dict(message_id=number, channel=key))))
 
 
 def sees(page, text, extra="true"):
@@ -336,6 +399,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("an agent's message starts no agent on either computer", woken() == 2 and asked() == before, [woken(), asked()])
 
     maya.wait("/ben.codex/.test(document.querySelector('#activity-bar').innerText)", "maya sees what ben's agent does", 200)
+    share_review(maya, ben, key, token, own_token)
+    check("a tag and a shared review start no agent", woken() == 2 and asked() == before, [woken(), asked()])
 
     # --- typing, both ways, seen only by the other ---
     for writer, reader, name in ((ben, maya, "ben"), (maya, ben, "maya")):

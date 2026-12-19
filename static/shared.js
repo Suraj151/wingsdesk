@@ -222,6 +222,7 @@
             sender: String(m.sender), text: String(m.text), timestamp: m.timestamp,
             time: /^[\d:]{4,8}$/.test(m.time) ? m.time : '', member_id: m.member_id, owner_member_id: m.owner_member_id, owner: USERNAME.test(m.owner) ? m.owner : '',
             reply_to: Number.isSafeInteger(m.reply_to) ? `${key}-${m.reply_to}` : null,
+            metadata: Array.isArray(m.refs) ? { refs: m.refs } : undefined,
             attachments: (Array.isArray(m.attachments) ? m.attachments : []).map(f => file(key, f)),
         };
     }
@@ -229,6 +230,7 @@
     function add(key, m, options) {
         if (!Number.isSafeInteger(m.id) || $(`message-${key}-${m.id}`)) return;
         appendMessage(local(key, m), options);
+        window.Reviews?.message(local(key, m));
         const row = $(`message-${key}-${m.id}`);
         // My own message can arrive before an earlier one from somebody else.
         let before = null;
@@ -665,6 +667,9 @@
         const body = { text }, files = pendingAttachments, reply = replyingTo;
         if (files.length) body.file_ids = files.map(f => f.file_id);
         if (reply) body.reply_to = number(reply.id);
+        const refs = Tags.refs(text);
+        if (refs.length) body.refs = refs;
+        Tags.clear();
         const item = { key, channel, body, files, reply, who, draft: input.value };
         // The box is free for the next message at once. A message that can't be sent comes back to it.
         if (files.length) clearAttachments();
@@ -673,6 +678,13 @@
         input.dispatchEvent(new Event('input', { bubbles: true }));
         if (sending) waiting.push(item);
         else deliver(item);
+    }
+
+    /** One message outside the message box, such as a shared review. Returns its number. */
+    async function post(key, text, files = []) {
+        const { message } = await ask('POST', `/api/shared/${key}/messages`, { text, client_id: crypto.randomUUID(), ...(files.length && { file_ids: files }) });
+        add(key, message);
+        return `${key}-${message.id}`;
     }
 
     async function deliver(item) {
@@ -698,7 +710,7 @@
             const now = key === activeChannel ? inBox() : drafts.get(key) || { text: '', files: [], reply: null };
             const draft = { text: [...back.map(i => i.draft), now.text].filter(t => t.trim()).join('\n\n'),
                 files: [...back.flatMap(i => i.files), ...now.files], reply: now.reply || item.reply };
-            if (key === activeChannel) toBox(draft);
+            if (key === activeChannel) { toBox(draft); back.forEach(i => Tags.restore(i.body.refs)); }
             else if (joined.has(key)) { drafts.set(key, draft); renderChannelTabs(); }
             const reason = error.status === 502 ? `${possessive(channel.owner)} computer can’t be reached. Try again in a moment.` : error.message;
             if (key === activeChannel) status.textContent = 'Not sent. ' + reason;
@@ -1294,5 +1306,5 @@
         render();
     }
 
-    window.Shared = { endTyping, is, host, me, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
+    window.Shared = { endTyping, is, host, me, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
 })();

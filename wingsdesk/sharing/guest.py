@@ -18,6 +18,7 @@ import time
 from urllib.parse import quote, urlsplit
 
 import wingsdesk.sharing.network as network
+import wingsdesk.sharing.tags as tagging
 from wingsdesk.team.credentials import CredentialStore
 
 log = logging.getLogger(__name__)
@@ -160,6 +161,8 @@ def _message(raw, channel):
         message["timestamp"] = when
     if _number(raw.get("reply_to")) is not None:
         message["reply_to"] = raw["reply_to"]
+    if tags := [r for r in tagging.shape(raw.get("refs")) if r["type"] in tagging.SHARED]:
+        message["refs"] = tags
     files = raw.get("attachments")
     if isinstance(files, list) and (files := [f for f in map(_file, files[:FILES]) if f]):
         message["attachments"] = files
@@ -864,7 +867,7 @@ class Guest:
                 await (old if member.link is link else link).client.aclose()
             return {"ok":True}
 
-    async def post(self, key, text, client_id, files=None, reply_to=None, agent_id=None):
+    async def post(self, key, text, client_id, files=None, reply_to=None, agent_id=None, tags=None):
         member, text, files = self.current(key), "" if text is None else text, files or []
         if (not isinstance(text, str) or len(text) > 16384 or not _id(client_id) or not isinstance(files, list)
                 or len(files) > FILES or not all(isinstance(f, str) and _FILE.fullmatch(f) for f in files)
@@ -877,8 +880,15 @@ class Guest:
             body["file_ids"] = files
         if reply_to:
             body["reply_to"] = reply_to
+        if tags := tagging.shape(tags):
+            body["refs"] = tags
         try:
-            raw = await member.link.call("POST", "/messages", body)
+            try:
+                raw = await member.link.call("POST", "/messages", body)
+            except Refused as refused:
+                if refused.status != 422 or not body.pop("refs", None):
+                    raise
+                raw = await member.link.call("POST", "/messages", body)  # a host before tags: send the text alone
             # Only returned to the sender. The long poll delivers it in order with everyone else's.
             return {"message": _need(_message(raw.get("message"), member.channel))}
         except Refused as refused:

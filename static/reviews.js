@@ -40,9 +40,7 @@
     async function refresh() {
         const channel = activeChannel, mine = ++ticket;
         let found = [];
-        if (!window.Shared?.is(channel)) {
-            try { found = (await read('?channel=' + encodeURIComponent(channel))).reviews || []; } catch { /* none to show */ }
-        }
+        try { found = (await read('?channel=' + encodeURIComponent(channel))).reviews || []; } catch { /* none to show */ }
         if (mine !== ticket || channel !== activeChannel) return;
         list = found;
         card();
@@ -51,10 +49,10 @@
     /** In the Changes panel: every review of this channel, also the hidden ones. */
     function panel() {
         const box = $('review-list');
-        box.replaceChildren(el('h3', '', 'Change reviews'));
+        box.replaceChildren(el('h3', '', 'Past reviews'));
         for (const r of list) {
             const b = button('', () => show(r.id), 'review-item');
-            b.append(el('span', 'review-item-title', r.title), el('span', 'review-dim', `@${r.agent} · ${ago(r.created)}`));
+            b.append(el('span', 'review-item-title', r.title), el('span', 'review-dim', [r.workspace?.name, `@${r.agent}`, ago(r.created)].filter(Boolean).join(' · ')));
             box.append(b);
         }
         if (!list.length) box.append(el('p', 'review-dim', 'None yet. Ask an agent, for example “@claude show the changes”. It explains what it changed and why, at the lines themselves.'));
@@ -76,8 +74,13 @@
     // --- The window: the changed files, and one whole file with its changes ---
 
     async function show(id) {
-        let data;
-        try { data = await read('/' + encodeURIComponent(id)); } catch (e) { showToast(e.message, 'error'); return; }
+        try { display(await read('/' + encodeURIComponent(id)), {
+            file: (path, signal) => read(`/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}&full=1`, signal),
+            action: ['Share…', () => ReviewShare.choose(open.data, open.dialog)] }); } catch (e) { showToast(e.message, 'error'); }
+    }
+
+    /** One window for a review of this computer and for a shared one. `from`: {file(path, signal), action, note, owner, shared}. */
+    function display(data, from) {
         open?.dialog.close();
         const d = el('dialog', 'review-dialog');
         d.setAttribute('aria-labelledby', 'review-title');
@@ -88,7 +91,7 @@
         const body = el('div', 'review-body');
         body.append(parts.side, parts.main);
         d.append(parts.head, parts.details, body);
-        const mine = open = { data, dialog: d, parts, path: null, at: -1, asked: [] };
+        const mine = open = { data, from, dialog: d, parts, path: null, at: -1, asked: [] };
         d.addEventListener('close', () => { mine.load?.abort(); mine.watch?.disconnect(); d.remove(); if (open === mine) open = null; });
         document.body.append(d);
         head();
@@ -100,7 +103,7 @@
     }
 
     function head() {
-        const { data, parts, dialog } = open;
+        const { data, parts, dialog, from } = open;
         const h = el('h2', '', data.title), words = el('div', 'review-words');
         h.id = 'review-title';
         words.append(h, el('p', 'review-sentence', data.fix));
@@ -117,7 +120,9 @@
         old.title = `The code changed after @${data.agent} explained it. Ask for the changes again.`;
         old.hidden = !data.outdated;
         parts.head.append(old);
+        if (from.action && !data.outdated) parts.head.append(button(from.action[0], from.action[1], from.main ? 'review-main' : 'review-plain'));
         parts.head.append(more, x);
+        if (from.note) parts.head.after(el('p', 'review-from', from.note));
     }
 
     function details() {
@@ -193,12 +198,12 @@
         const wait = el('p', 'review-empty', 'Opening the file…');
         parts.main.replaceChildren(bar, wait);
         let got;
-        try { got = await read(`/${encodeURIComponent(data.id)}/file?path=${encodeURIComponent(path)}&full=1`, load.signal); }
+        try { got = await now.from.file(path, load.signal); }
         catch (e) { if (!load.signal.aborted) wait.textContent = e.message; return; }
         if (load.signal.aborted || open !== now) return;
         if (got.outdated) parts.warn.hidden = false;
         if (got.images?.old || got.images?.new) { wait.replaceWith(pictures(got.images)); return; }
-        if (got.binary || !got.diff) { wait.textContent = got.binary ? 'This is not a text file, so there are no lines to show.' : 'This file has no changed lines now.'; return; }
+        if (got.binary || !got.diff) { wait.textContent = got.missing ? 'The code of this file was not shared. Its explanations are on the left.' : got.binary ? 'This is not a text file, so there are no lines to show.' : 'This file has no changed lines now.'; return; }
         wait.remove();
         const steps = (got.steps || data.steps).filter(s => s.path === path && s.state === 'matched');
         const places = new Map(got.edits.map((e, i) => [e.row, { ...e, i, notes: steps.filter(s => s.rows.includes(e.row)) }]));
@@ -295,42 +300,54 @@
 
     /** Asks in the channel, as a normal message. The answer shows here as well. */
     function question(box, agent, text, row, place) {
-        const form = el('form', 'review-ask'), field = el('input'), send = el('button', 'review-main', `Ask @${agent}`), problem = el('span', 'review-warn-text');
+        if (open.from.main) return;  // a preview: nobody else has this review yet
+        const form = el('form', 'review-ask'), field = el('input'), send = el('button', 'review-main', `Ask @${agent}`), whom = tag(agent), problem = el('span', 'review-warn-text');
         field.maxLength = 1000;
         field.placeholder = text;
         field.setAttribute('aria-label', text);
         send.type = 'submit';
         form.append(field, send, problem);
-        const { data, path, asked } = open;
-        form.onsubmit = e => {
+        const { data, path, asked, from } = open, channel = activeChannel;
+        // Code goes into a channel with other people only from a review that was shared there.
+        const quote = from.shared || !(window.Shared?.is(channel) || window.Shared?.host(channel));
+        form.onsubmit = async e => {
             e.preventDefault();
             const words = field.value.trim() || (place.notes.length ? '' : text);
             if (!words) return field.focus();
-            if (typeof ws === 'undefined' || ws?.readyState !== WebSocket.OPEN) { problem.textContent = 'Not connected. Try again in a moment.'; return; }
             const lines = [];
-            for (let r = row; r && lines.length < place.added + place.removed && lines.length < 12; r = r.nextElementSibling) lines.push(r.lastChild.textContent);
-            const full = `@${agent} ${words}\n\nAbout \`${path}\`, line ${place.new || place.old}, in the review “${data.title}”:\n\`\`\`diff\n${lines.join('\n').slice(0, 1200)}\n\`\`\``;
-            ws.send(JSON.stringify({ type: 'message', text: full, sender: username, channel: data.channel }));
+            for (let r = quote ? row : null; r && lines.length < place.added + place.removed && lines.length < 12; r = r.nextElementSibling) lines.push(r.lastChild.textContent);
+            const full = `@${whom} ${words}\n\nAbout \`${path}\`, line ${place.new || place.old}, in the review “${data.title}”${lines.length ? `:\n\`\`\`diff\n${lines.join('\n').slice(0, 1200)}\n\`\`\`` : '.'}`;
+            const question = { full, thread: null, id: null };
+            asked.push(question);
+            problem.textContent = '';
             const thread = el('div', 'review-thread');
-            thread.append(el('strong', '', words), el('p', 'review-dim', `Waiting for @${agent}. The answer also comes in #${data.channel}.`));
-            form.before(thread);
-            field.value = '';
-            asked.push({ full, thread, id: null, who: agent });
+            thread.append(el('strong', '', words), el('p', 'review-dim', `Waiting for @${agent}. The answer also comes in the channel.`));
+            question.thread = thread;
+            send.disabled = true;
+            try { question.id = await ReviewShare.post(channel, full) ?? question.id; form.before(thread); field.value = ''; }
+            catch (error) { problem.textContent = error.message; asked.splice(asked.indexOf(question), 1); }
+            finally { send.disabled = false; }
         };
         box.append(form);
+    }
+    /** How this agent is called in this channel. */
+    function tag(agent) {
+        const { owner } = open.from;
+        if (owner) return `${owner}/${agent}`;
+        return window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel) ? Shared.agentTag(agent) : agent;
     }
     /** Every new message: finds the number of our question, then its answer. */
     function message(m) {
         for (const q of open?.asked || []) {
-            if (q.id === null && m.sender === username && m.text === q.full) q.id = m.id;
-            else if (q.id !== null && m.sender === q.who && m.reply_to === q.id) {
+            if (q.id === null && m.text === q.full) q.id = m.id;
+            else if (q.id !== null && m.reply_to === q.id) {
                 q.thread.querySelector('.review-dim')?.remove();
-                q.thread.append(el('p', '', m.text));
+                q.thread.append(el('span', 'review-dim', `@${m.sender}`), el('p', '', m.text));
             }
         }
     }
 
     let last = null;
     function channel() { if (activeChannel !== last) { last = activeChannel; $('review-card').hidden = true; refresh(); } }
-    window.Reviews = { refresh, show, message, channel };
+    window.Reviews = { refresh, show, display, message, channel };
 })();

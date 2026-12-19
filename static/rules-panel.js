@@ -105,6 +105,7 @@ class RuleBook extends ChannelData {
 }
 const localRules = new RuleBook();
 let ruleBook = localRules;
+window.tagRules = () => localRules.rules.filter(r => ['active', 'approved'].includes(r.status));
 
 /** The whole list of a shared channel, read again after every change. */
 function syncRules(channel, list, me, mayApprove) {

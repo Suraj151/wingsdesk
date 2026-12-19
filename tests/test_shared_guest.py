@@ -641,7 +641,8 @@ class Names(unittest.TestCase):
         tree = ast.parse((ROOT / "wingsdesk/sharing/guest.py").read_text("utf-8"))
         found = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         found |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network"})
+        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.tags"})
+        self.assertNotIn("import wingsdesk", (ROOT / "wingsdesk/sharing/tags.py").read_text("utf-8"))
 
 
 if __name__ == "__main__":

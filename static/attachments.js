@@ -23,6 +23,7 @@ function attachmentMarkup(att, pending = false) {
         return `<img src="${url}" alt="${name}" onclick="openImageModal('${url}')" title="${name}">`;
     }
     const filename = att.name || '';
+    if (!pending && filename.endsWith('.wdreview.json')) return ReviewShare.card(att);
     const type = filename.lastIndexOf('.') > 0 ? filename.split('.').pop().toUpperCase() : 'FILE';
     const detail = [type, attachmentSize(att.size)].filter(Boolean).join(' · ');
     const info = `<span class="file-attachment-info">

@@ -3796,7 +3796,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 /* --- Mention autocomplete menu --- */
 
-#mention-menu {
+#mention-menu, #tag-menu {
     position: absolute;
     bottom: 100%;
     left: 16px;
@@ -3811,7 +3811,15 @@ a.file-attachment:hover { border-color: var(--accent); }
     z-index: 21;
 }
 
-#mention-menu.hidden { display: none; }
+#mention-menu.hidden, #tag-menu.hidden { display: none; }
+
+.tag-item .mention-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-kind { flex: none; min-width: 72px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.tag-hint { padding: 6px 14px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-muted); }
+.msg-tag { display: inline-flex; align-items: baseline; gap: 5px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-weight: 600; cursor: pointer; }
+.msg-tag:hover { border-color: var(--accent-text); }
+.msg-tag:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.msg-tag .tag-kind { min-width: 0; }
 
 .mention-item {
     display: flex;

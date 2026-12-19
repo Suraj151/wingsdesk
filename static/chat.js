@@ -1253,6 +1253,7 @@ function appendMessage(msg, options = {}) {
             ? '<div class="decision-choices"></div>' : '';
         el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button>`}</div>`;
         if (!who) window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
+        if (msg.metadata?.refs) { el.tagRefs = msg.metadata.refs; window.Tags?.decorate(el.querySelector('.msg-text'), el.tagRefs); }
         loadPictures(el);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
         window.Recipients?.addLine(el, msg, !options.history);
@@ -1456,6 +1457,7 @@ function recolorMessages() {
         if (textEl && el.dataset.rawText) {
             textEl.innerHTML = styleHashtags(renderMarkdown(el.dataset.rawText));
             window.linkEditorRefs?.(textEl, el.querySelector('.msg-sender')?.textContent);
+            if (el.tagRefs) window.Tags?.decorate(textEl, el.tagRefs);
             addCodeCopyButtons(el);
         }
     }
@@ -2809,6 +2811,7 @@ function setupInput() {
     const input = document.getElementById('input');
 
     input.addEventListener('keydown', (e) => {
+        if (window.Tags?.key(e)) return;
         if (mentionMenuVisible) {
             const menu = document.getElementById('mention-menu');
             const items = menu.querySelectorAll('.mention-item');
@@ -2894,6 +2897,7 @@ function setupInput() {
         fitComposer();
         updateSlashMenu(input.value);
         updateMentionMenu();
+        window.Tags?.update();
         updateSendButton();
         window.Recipients?.render();
         // Targets come from the composer, so the schedule popover's state goes
@@ -2906,6 +2910,7 @@ function setupInput() {
         document.getElementById('slash-menu').classList.add('hidden');
         document.getElementById('mention-menu').classList.add('hidden');
         slashMenuVisible = mentionMenuVisible = false;
+        window.Tags?.hide();
     });
     // Voice typing doesn't always fire 'input' — catch with additional events
     input.addEventListener('compositionend', onInputChange);
@@ -2986,6 +2991,8 @@ function sendMessage() {
         payload.reply_to = Number(replyingTo.id);
     }
     if (recipients?.note) payload.note = true;
+    const refs = window.Tags?.refs(text);
+    if (refs?.length) payload.refs = refs;
 
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
@@ -3000,6 +3007,7 @@ function sendMessage() {
     input.style.height = 'auto';
     clearAttachments();
     cancelReply();  // also redraws the recipients for the now empty box
+    window.Tags?.clear();
     updateSendButton();
     input.focus();
 }
@@ -3292,15 +3300,17 @@ function cancelReply() {
     if (el) el.remove();
 }
 
-function scrollToMessage(msgId) {
+function scrollToMessage(msgId, instant = false) {
     const el = document.querySelector(`.message[data-id="${msgId}"]`);
     if (!el) return;
+    cancelScrollRestore?.();
+    autoScroll = false;
     revealMessage(el);
     // Long jumps go straight there (as scrollToBottom does): a smooth scroll over rows
     // with estimated heights (content-visibility) can stop short of the target.
     const timeline = document.getElementById('timeline');
     const far = Math.abs(el.getBoundingClientRect().top - timeline.getBoundingClientRect().top) > 3 * timeline.clientHeight;
-    el.scrollIntoView({ behavior: far ? 'instant' : 'smooth', block: 'center' });
+    el.scrollIntoView({ behavior: instant || far ? 'instant' : 'smooth', block: 'center' });
     if (far) requestAnimationFrame(() => el.scrollIntoView({ behavior: 'instant', block: 'center' }));
     el.classList.add('highlight');
     setTimeout(() => el.classList.remove('highlight'), 1500);
@@ -3609,8 +3619,11 @@ function renderTodosPanel() {
             if (msgChannel !== activeChannel) {
                 switchChannel(msgChannel);
             }
-            scrollToMessage(id);
-            togglePinsPanel();
+            // A pin selects a new reading position. Normal panel closing would
+            // restore the previous one on every frame of the transition.
+            document.getElementById('pins-panel').classList.add('hidden');
+            document.getElementById('pins-toggle').classList.remove('active');
+            scrollToMessage(id, true);
         });
         list.appendChild(item);
     }
@@ -3815,7 +3828,9 @@ function closeImageModal() {
     if (modal) modal.classList.add('hidden');
 }
 
+let cancelScrollRestore = null;
 async function _preserveScroll(fn) {
+    cancelScrollRestore?.();
     const timeline = document.getElementById('timeline');
     if (!timeline) { await fn(); return; }
 
@@ -3835,8 +3850,16 @@ async function _preserveScroll(fn) {
     // Disable smooth scrolling for instant correction
     const oldSmooth = timeline.style.scrollBehavior;
     timeline.style.scrollBehavior = 'auto';
-
-    await fn();
+    const cancel = cancelScrollRestore = () => {
+        timeline.style.scrollBehavior = oldSmooth;
+        cancelScrollRestore = null;
+    };
+    try { await fn(); }
+    catch (error) {
+        if (cancelScrollRestore === cancel) cancel();
+        throw error;
+    }
+    if (cancelScrollRestore !== cancel) return;
 
     // Continuously correct scroll during sidebar CSS transition
     function correctScroll() {
@@ -3859,9 +3882,10 @@ async function _preserveScroll(fn) {
     // Keep correcting each frame during the transition (~300ms)
     let frames = 0;
     function tick() {
+        if (cancelScrollRestore !== cancel) return;
         correctScroll();
         if (++frames < 20) requestAnimationFrame(tick); // ~333ms at 60fps
-        else timeline.style.scrollBehavior = oldSmooth;
+        else cancel();
     }
     requestAnimationFrame(tick);
 }

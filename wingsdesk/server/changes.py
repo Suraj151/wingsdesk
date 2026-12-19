@@ -293,7 +293,7 @@ def _chosen(config):
         raise ChangesError(404, "No folder chosen") from exc
 
 
-def collect(config, instances, agent, path=None, *, status=False, scope="all"):
+def collect(config, instances, agent, path=None, *, status=False, scope="all", link_token=None):
     if scope not in ("all", "staged", "unstaged"):
         raise ChangesError(400, "Invalid change scope")
     if not _slots.acquire(blocking=False):
@@ -302,7 +302,10 @@ def collect(config, instances, agent, path=None, *, status=False, scope="all"):
         configs = config.get("agents", {})
         roots = {name: (Path(__file__).resolve().parents[2] / configs[item["base"]].get("cwd", ".")).resolve()
                  for name, item in instances.items() if item["base"] in configs}
-        if agent == CHOSEN:
+        if link_token:
+            from . import workspaces
+            roots[agent] = workspaces.root(config, link_token)
+        elif agent == CHOSEN:
             roots[agent] = _chosen(config)
         if agent not in roots:
             raise ChangesError(404, "Unknown agent")

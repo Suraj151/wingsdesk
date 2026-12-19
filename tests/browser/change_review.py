@@ -54,10 +54,13 @@ MOCK = """(() => { const R = %s, D = %s, real = window.fetch; window.__headers =
     if (!u.pathname.startsWith('/api/reviews')) return real(url, o);
     window.__headers.push(!!o?.headers?.['X-Session-Token']);
     const json = b => Promise.resolve(new Response(JSON.stringify(b), {headers: {'Content-Type': 'application/json'}}));
+    if (u.pathname.endsWith('/export')) { const want = u.searchParams.getAll('path'); window.__want = want;
+      return json({format: 1, title: R.title, problem: R.problem, fix: R.fix, tests: R.tests, questions: R.questions, agent: R.agent, created: R.created, workspace: {id: 'w', name: 'Shop'}, branch: 'dev', head: R.head, steps: R.steps,
+        files: R.files.map(f => want.includes(f.path) ? {...f, diff: D[f.path] || ''} : f)}); }
     if (u.pathname.endsWith('/file')) { const p = u.searchParams.get('path'), f = R.files.find(f => f.path === p);
       return json({diff: D[p] || '', edits: f.edits, binary: f.binary, truncated: false, outdated: false}); }
     if (u.pathname === '/api/reviews') return json({reviews: u.searchParams.get('channel') === 'general' ? [R, {...R, id: 'r2', title: 'Older change'}] : []});
-    return json(R); }; })();""" % (json.dumps(REVIEW), json.dumps({"app/window.py": DIFF, "tests/test_window.py": TEST_DIFF}))
+    return json(u.pathname.endsWith('/fresh') ? {...R, id: 'fresh', outdated: false} : R); }; })();""" % (json.dumps(REVIEW), json.dumps({"app/window.py": DIFF, "tests/test_window.py": TEST_DIFF}))
 
 
 def main():
@@ -133,7 +136,7 @@ def main():
         time.sleep(.5)
         check("fits a phone", js("document.querySelector('.review-dialog').scrollWidth <= 375 && document.documentElement.scrollWidth <= 375"))
         shot("phone")
-        room.call("Emulation.clearDeviceMetricsOverride")
+        room.call("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
         js("document.querySelector('.review-head .review-x').click()")
         room.wait("!document.querySelector('.review-dialog')", "closed")
         js("document.querySelector('#review-card .review-x').click()")
@@ -146,6 +149,42 @@ def main():
         shot("list")
         js("document.querySelector('#review-list .review-item').click()")
         room.wait("!!document.querySelector('.review-dialog')", "opened from the list")
+        js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+
+        # Sharing: choose, see exactly what is sent, send; then the card in the chat.
+        js("window.__fresh = true; Reviews.show('r1')")
+        room.wait("!!document.querySelector('.review-dialog')", "the review again")
+        check("an outdated review can't be shared", "Share" not in text(".review-head"))
+        js("document.querySelector('.review-head .review-x').click(); Reviews.show('fresh')")
+        room.wait("document.querySelector('.review-head')?.innerText.includes('Share…')", "a current one can")
+        js("[...document.querySelectorAll('.review-head button')].find(b => b.textContent === 'Share…').click()")
+        room.wait("!!document.querySelector('.review-share')", "the Share window")
+        check("no code is selected at first, pictures can't be", js("[...document.querySelectorAll('.review-share input')].every(b => !b.checked)") and "logo.png" not in text(".review-share-files"))
+        js("document.querySelector('.review-share input').click()")
+        shot("share")
+        js("document.querySelector('.review-share .review-main').click()")
+        room.wait("document.querySelector('.review-from')?.innerText.includes('Not sent yet')", "the exact preview")
+        check("it says what is sent and who reads it", "the full text of 1 file" in text(".review-from") and "only on this computer" in text(".review-from"), text(".review-from"))
+        check("only the selected file has code", js("__want.join()") == "app/window.py" or js("__want.length") == 1, js("__want.join()"))
+        check("nothing was sent yet", not js("!!document.querySelector('.review-file-card')"))
+        shot("preview")
+        js("document.querySelector('.review-head .review-main').click()")
+        room.wait("!!document.querySelector('#messages .review-file-card')", "the card in the chat")
+        room.wait("!document.querySelector('.review-dialog')", "the window closes after sharing")
+        time.sleep(1)
+        check("and stays closed", not js("!!document.querySelector('.review-dialog')"))
+        js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+        shot("shared-card")
+        js("document.querySelector('#messages .review-file-card').click()")
+        room.wait("document.querySelector('.review-from')?.innerText.includes('Shared by')", "opened from the card")
+        check("with its code and explanation", "the profile follows" in text(".review-dialog") and "view.page.delete()" in text(".review-lines"))
+        js("[...document.querySelectorAll('.review-dialog .review-item')].find(b => b.innerText.includes('old.py')).click()")
+        room.wait("document.querySelector('.review-file-view').innerText.includes('was not shared')", "a file without code says so")
+        shot("shared")
+        bad = js("""[null, '{}', '[]', 'x', JSON.stringify({format: 1, title: 'a', agent: 'b', files: [{path: 5}], steps: []}),
+            JSON.stringify({format: 2, title: 'a', agent: 'b', files: [], steps: []})].every(t => ReviewShare.clean(t ?? '') === null)""")
+        check("a wrong file is refused", bad)
+        check("nothing from a shared review runs", js("window.__xss === undefined && !document.querySelector('.review-dialog img')"))
         print("Change review passed", flush=True)
 
 

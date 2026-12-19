@@ -53,13 +53,11 @@ def main():
         chips = room.js("[...document.querySelectorAll('.changes-agent')].map(e => e.textContent)")
         assert chips == ["@claude", "@codex"], chips
         assert room.js("document.querySelector('.changes-agent.active').textContent") == "@claude"
-        # In the desktop app: a project of the owner's choice, remembered.
-        room.js("window.pywebview = {api: {choose_changes_folder: () => Promise.resolve('demo')}}; Changes.show()")
-        room.js("[...document.querySelectorAll('.changes-agent')].find(b => b.textContent === 'Choose folder…').click()")
-        room.wait("document.querySelector('.changes-agent.active')?.textContent === 'demo'", "chosen folder")
-        room.wait("__changesCalls.some(c => c.q === '?agent=.')", "its changes are asked for")
-        room.wait("document.querySelector('#changes-body').innerText.includes('use Choose folder…')", "help for a folder without Git")
-        room.js("delete window.pywebview; localStorage.removeItem('changes-folder'); Changes.show('claude')")
+        # A workspace of the channel instead of an agent's folder, then back.
+        room.js("Changes.workspace({id: 'w1', channel: 'general', name: 'demo'})")
+        room.wait("__changesCalls.some(c => c.q === '?workspace=w1&channel=general')", "its changes are asked for")
+        room.wait("document.querySelector('#changes-body').innerText.includes('add it as a workspace')", "help for a folder without Git")
+        room.js("Changes.show('claude')")
         room.wait("document.querySelectorAll('.changes-file').length === 3", "the agent's files again")
         assert room.js("__changesCalls.every(c => c.token)"), "requests carry the session token"
         rows = room.js("[...document.querySelectorAll('.changes-file')].map(li => [...li.children].map(c => c.textContent))")

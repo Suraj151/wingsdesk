@@ -1,4 +1,4 @@
-#review-list { flex: none; max-height: 30vh; overflow: auto; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+#workspace-list, #review-list { flex: none; max-height: 30vh; overflow: auto; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 #review-list :is(h3, p) { margin: 0; }
 #review-list h3 { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
 #review-list .review-item { flex-direction: column; gap: 2px; margin: 0; }
@@ -13,7 +13,7 @@
 .review-main { border-color: transparent; background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
 :is(.review-plain, .review-x):hover:not(:disabled) { border-color: var(--accent-text); background: var(--accent-hover); }
 .review-plain:disabled { opacity: .5; cursor: default; }
-:is(#review-card, .review-dialog) :is(button, select, input):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+:is(#review-card, .review-dialog, #workspace-list, #review-list) :is(button, select, input):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
 .review-dialog { box-sizing: border-box; width: min(1500px, 96vw); height: 94vh; max-width: none; max-height: none; margin: auto; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text); overflow: hidden; }
 .review-dialog[open] { display: flex; flex-direction: column; }
@@ -80,6 +80,14 @@
 .review-thread { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 .review-ask { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .review-ask input { flex: 1; min-width: 160px; min-height: 32px; box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
+#workspace-list { max-height: 45vh; }
+#workspace-list p { margin: 4px 0; line-height: 1.5; }
+.workspace { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--border); }
+.workspace.active { border-radius: var(--radius-md); background: var(--accent-soft); }
+.workspace .review-words { flex-basis: 100%; }
+.workspace strong, .workspace .review-dim { display: block; overflow-wrap: anywhere; }
+.workspace strong { font-size: 14px; color: var(--text-strong); }
+
 @media (max-width: 760px) {
     .review-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
     .review-head { flex-wrap: wrap; }
@@ -90,3 +98,18 @@
     #review-card { flex-wrap: wrap; margin: 0 12px 8px; }
     .review-card-words { flex-basis: 60%; white-space: normal; }
 }
+
+/* Sharing a review, and the card of a shared one in the chat. */
+.review-from { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.5; color: var(--text); background: var(--accent-soft); }
+.review-share { box-sizing: border-box; margin: auto; width: min(560px, 94vw); max-height: 84vh; overflow: auto; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text); }
+.review-share::backdrop { background: var(--bg-overlay); }
+.review-share h2 { font-size: 17px; color: var(--text-strong); }
+.review-share > p { margin: 8px 0; font-size: 13px; line-height: 1.5; }
+.review-share-files { max-height: 40vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.review-share-file { display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; }
+.review-share-file:hover { background: var(--accent-hover); }
+.review-share-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.review-file-card { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; max-width: 100%; padding: 10px 12px; border: 1px solid var(--accent-text); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text-strong); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.review-file-card strong { overflow-wrap: anywhere; }
+.review-file-card .review-card-open { padding: 4px 12px; border-radius: var(--radius-md); background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+.review-file-card:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }

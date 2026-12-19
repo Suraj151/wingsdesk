@@ -152,7 +152,8 @@ async def shared_history(request: Request, key: str, before: int | None = Query(
 
 @routes.post("/api/shared/{key}/messages")
 async def send_shared_message(request: Request, key: str):
-    return await _answer(request, lambda g, *values: g.post(key, *values), "text", "client_id", "file_ids", "reply_to")
+    return await _answer(request, lambda g, *values: g.post(key, *values[:4], tags=values[4]),
+                         "text", "client_id", "file_ids", "reply_to", "refs")
 
 
 @routes.post("/api/shared/{key}/upload")

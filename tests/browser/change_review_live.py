@@ -12,18 +12,18 @@ from mcp.client.streamable_http import streamablehttp_client
 from live_harness import LiveRoom, ROOT
 
 sys.path.insert(0, str(ROOT))
-from wingsdesk.server import changes
+from wingsdesk.server import changes, workspaces
 
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
 BEFORE = ["# Shop", "def total(items):", "    result = 0", "    for item in items:", "        result += item.price", "    return result", ""]
 PAD = [f"def helper_{i}():\n    return {i}\n" for i in range(60)]
 
 
-async def show_changes(url, token, args):
+async def show_changes(url, token, args, tool="chat_show_changes"):
     async with streamablehttp_client(url, headers={"Authorization": "Bearer " + token}) as (r, w, _):
         async with ClientSession(r, w) as session:
             await session.initialize()
-            return (await session.call_tool("chat_show_changes", args)).content[0].text
+            return (await session.call_tool(tool, args)).content[0].text
 
 
 def main():
@@ -80,6 +80,31 @@ def main():
         js("document.querySelector('.review-head .review-x').click()")
         js("document.querySelector('#review-card .review-main').click()")
         room.wait("document.querySelector('.review-head')?.innerText.includes('Out of date')", "a later edit makes it out of date")
+
+        # The same folder as a workspace: added in the panel, linked as the app's dialog does, tagged in a message.
+        js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); Changes.toggle(true)")
+        room.wait("!!document.querySelector('#workspace-list input')", "the Workspaces panel")
+        js("document.querySelector('#workspace-list input').value = 'my shop'; document.querySelector('#workspace-list form').requestSubmit()")
+        room.wait("document.querySelector('.workspace')?.innerText.includes('my-shop')", "a new workspace")
+        space = js("fetch('/api/workspaces?channel=general', {headers: {'X-Session-Token': SESSION_TOKEN}}).then(r => r.json()).then(r => r.workspaces[0])")
+        workspaces.link(room.tmp / "data", space["link_id"], repo)
+        js("Changes.show()")
+        room.wait("document.querySelector('.workspace').innerText.includes('View changes')", "linked")
+        check("the page never sees the path", str(repo) not in js("document.documentElement.innerHTML"))
+        js("document.querySelector('.workspace button').click()")
+        room.wait("document.querySelector('.changes-listbox').innerText.includes('shop.py')", "its changes without an agent")
+        js("(i => { i.focus(); i.value = '@claude show the changes in #my'; i.setSelectionRange(99, 99); i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector('#input'))")
+        room.wait("document.querySelector('#tag-menu .tag-item')?.innerText.includes('my-shop')", "the tag list")
+        js("document.querySelector('#tag-menu .tag-item').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true})); sendMessage()")
+        room.wait("document.querySelector('#messages .msg-tag')?.title === 'Workspace: my-shop'", "the tag in the message")
+        read = asyncio.run(show_changes(room.mcp_url, token, dict(sender="claude", channel="general"), "chat_read"))
+        check("the agent reads which workspace is meant", f'"type": "workspace", "id": "{space["id"]}", "name": "my-shop"' in read, read)
+        report = dict(title="One more", problem="p", fix="f", steps=[dict(title="t", path="shop.py", start=5, end=5, note="n")], channel="general")
+        check("an unknown workspace is refused with the choices", "#my-shop" in asyncio.run(show_changes(room.mcp_url, token, dict(report, workspace="other"))))
+        said = asyncio.run(show_changes(room.mcp_url, token, dict(report, workspace=space["id"])))
+        check("a review of the tagged workspace", "saved" in said, said)
+        room.wait("document.querySelector('#review-list').innerText.includes('my-shop')", "it names the workspace")
+        shot("workspaces")
         print("Change review live passed", flush=True)
 
 

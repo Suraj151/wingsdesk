@@ -14,9 +14,9 @@
         503: 'Git is not installed on the room’s computer.',
     };
     const STATUS = { added: 'A', modified: 'M', deleted: 'D', untracked: 'U', conflicted: '!' };
-    const state = { agent: null, list: null, file: null, listCtl: null, diffCtl: null, loadedAt: 0, open: false };
-    const CHOSEN = '.';  // in place of an agent's name: the folder the owner chose
-    const folder = () => localStorage.getItem('changes-folder') || '';
+    const state = { agent: null, space: null, list: null, file: null, listCtl: null, diffCtl: null, loadedAt: 0, open: false };
+    /** Whose changes to ask for: an agent's folder, or a workspace of the channel. */
+    const from = () => state.space ? { workspace: state.space.id, channel: state.space.channel } : { agent: state.agent };
     const $ = id => document.getElementById(id);
 
     function el(tag, cls, text) {
@@ -53,13 +53,14 @@
         const names = agents();
         row.replaceChildren();
         if (!names.length) row.append(el('span', 'changes-muted', 'No agents online.'));
-        for (const name of folder() ? [CHOSEN, ...names] : names) {
-            const b = el('button', 'changes-agent' + (name === state.agent ? ' active' : ''), name === CHOSEN ? folder() : '@' + name);
+        for (const name of names) {
+            const b = el('button', 'changes-agent' + (name === state.agent ? ' active' : ''), '@' + name);
             b.type = 'button';
             b.setAttribute('aria-pressed', String(name === state.agent));
             b.onclick = () => {
                 if (name === state.agent) return;
                 state.agent = name;
+                state.space = null;
                 state.file = null;
                 state.diffCtl?.abort();
                 renderPicker();
@@ -68,29 +69,6 @@
             };
             row.append(b);
         }
-        const choose = chooseButton();
-        if (choose) row.append(choose);
-    }
-
-    /** Opens the app's own folder dialog. Only in the desktop app. */
-    function chooseButton() {
-        const ask = window.pywebview?.api?.choose_changes_folder;
-        if (!ask) return null;
-        const b = el('button', 'changes-agent', 'Choose folder…');
-        b.type = 'button';
-        b.onclick = async () => {
-            const name = await ask();
-            if (!name) return;
-            localStorage.setItem('changes-folder', name);
-            state.list = null;
-            state.agent = CHOSEN;
-            state.file = null;
-            state.diffCtl?.abort();
-            renderPicker();
-            renderDiff();
-            load();
-        };
-        return b;
     }
 
     function gitPanel(agent, untracked) {
@@ -104,7 +82,7 @@
             loaded = true;
             body.textContent = 'Reading Git status…';
             try {
-                const result = await api({agent, status: 'true'}, state.listCtl?.signal);
+                const result = await api({ ...from(), status: 'true' }, state.listCtl?.signal);
                 if (!details.isConnected || agent !== state.agent) return;
                 const tracking = result.upstream ?
                     result.upstream + (result.ahead == null ? '' : ' · ' + result.ahead + ' ahead · ' + result.behind + ' behind') :
@@ -146,7 +124,7 @@
         if (!L) { box.append(el('p', 'changes-muted', 'Loading…')); return; }
         if (L.error) {
             box.append(el('p', 'changes-error', L.error));
-            if (window.pywebview?.api?.choose_changes_folder) box.append(el('p', 'changes-muted', 'To see a project’s changes, use Choose folder… above.'));
+            box.append(el('p', 'changes-muted', 'To see a project’s changes, add it as a workspace above.'));
             return;
         }
         const head = el('div', 'changes-head');
@@ -249,7 +227,7 @@
         const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.open_in_editor;
         const openBtn = el('button', 'changes-open', 'Open in editor');
         openBtn.type = 'button';
-        openBtn.hidden = !bridge || state.agent === CHOSEN;
+        openBtn.hidden = !bridge || !!state.space;
         openBtn.onclick = () => bridge && bridge(state.agent, f.path, f.firstLine || 1);
         const close = el('button', 'changes-close', '×');
         close.type = 'button';
@@ -283,7 +261,7 @@
         const agent = state.agent, ctl = state.listCtl = new AbortController();
         if (!state.list || state.list.agent !== agent) { state.list = null; renderList(); }
         try {
-            const L = await api({ agent }, ctl.signal);
+            const L = await api(from(), ctl.signal);
             state.list = Object.assign({}, L, { agent });
             if (state.file && !(L.files || []).some(f => f.path === state.file.path)) { state.file = null; renderDiff(); }
         } catch (e) {
@@ -303,7 +281,7 @@
         const file = state.file = { path, binary: !!f0.binary, diff: null };
         renderDiff();
         try {
-            const D = await api({ agent: state.agent, path }, ctl.signal);
+            const D = await api({ ...from(), path }, ctl.signal);
             Object.assign(file, { diff: D.diff || '', binary: !!D.binary, truncated: !!D.truncated });
         } catch (e) {
             if (ctl.signal.aborted) return;
@@ -331,7 +309,8 @@
         if (show === state.open) { if (show) load(); return; }
         state.open = show;
         if (show) {
-            if (!state.agent) state.agent = folder() ? CHOSEN : agents()[0] || null;
+            if (!state.agent) state.agent = agents()[0] || null;
+            window.Workspaces?.show();
             renderPicker();
             load();
             window.addEventListener('focus', onFocus);
@@ -345,8 +324,20 @@
     }
 
     function show(agent) {
-        if (agent && agent !== state.agent) { state.agent = agent; state.file = null; state.list = null; state.diffCtl?.abort(); }
-        if (state.open) { renderPicker(); renderDiff(); load(); } else { toggle(true); renderDiff(); }
+        if (agent && agent !== state.agent) { state.agent = agent; state.space = null; state.file = null; state.list = null; state.diffCtl?.abort(); }
+        if (state.open) { window.Workspaces?.show(); renderPicker(); renderDiff(); load(); } else { toggle(true); renderDiff(); }
+    }
+
+    /** Shows a workspace's changes, or the agents' folders again for null. Its key can't be an agent's name. */
+    function workspace(space) {
+        state.space = space;
+        state.agent = space ? 'workspace:' + space.id : agents()[0] || null;
+        state.file = null;
+        state.list = null;
+        state.diffCtl?.abort();
+        renderPicker();
+        renderDiff();
+        load();
     }
 
     // Escape closes the panel when focus is in it or on its button.
@@ -356,5 +347,5 @@
         if (p.contains(at) || at?.id === 'changes-toggle') { e.preventDefault(); toggle(false); }
     });
 
-    window.Changes = { toggle, show, diffLines, _state: state };
+    window.Changes = { toggle, show, workspace, diffLines, _state: state };
 })();

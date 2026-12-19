@@ -31,6 +31,7 @@ class JobBoard extends ChannelData {
     }
 }
 const localBoard = new JobBoard();
+window.tagJobs = () => localBoard.jobs.filter(j => j.status !== 'archived');
 let board = localBoard;
 let allJobs = false;       // own channels: the open channel's jobs, or those of every own channel
 
