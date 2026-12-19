@@ -239,9 +239,9 @@ with LiveRoom() as room:
     # --- clear the chat ---
     room.js("switchChannel('side')")
     click(room, "#clear-chat-btn")
-    check("it asks first", room.js("document.querySelector('#clear-chat-btn').textContent") == "Clear Chat?")
+    check("it asks first", room.js("document.querySelector('#clear-chat-btn').textContent") == "Clear chat?")
     click(room, "#clear-chat-confirm .ch-confirm-no")
-    check("no leaves it", room.js("document.querySelector('#clear-chat-btn').textContent") == "Clear Chat" and room.js(f"!!document.querySelector('#message-{far}')"))
+    check("no leaves it", room.js("document.querySelector('#clear-chat-btn').textContent") == "Clear chat" and room.js(f"!!document.querySelector('#message-{far}')"))
     click(room, "#clear-chat-btn")
     click(room, "#timeline")
     check("a click elsewhere too", not room.js("document.querySelector('#clear-chat-confirm')"))
@@ -329,7 +329,7 @@ with LiveRoom() as room:
     check("no keeps the role", len(stored(room)["custom_roles"]) == 2)
     click(room, POP + " .pill-custom-chip .pill-custom-trash")
     click(room, POP + " .pill-custom-chip.confirm-delete .pill-confirm-yes")
-    soon(room, f"{LAST}.textContent === 'choose a role'", "a deleted role is taken from the agent")
+    soon(room, f"{LAST}.textContent === 'Choose a role'", "a deleted role is taken from the agent")
     time.sleep(.3)
     check("and from the server", stored(room)["custom_roles"] == ["<b>bold</b>"] and "codex" not in api(room, "/api/roles"), (stored(room)["custom_roles"], api(room, "/api/roles")))
     click(room, POP + " .pill-popover-custom-input")
@@ -338,7 +338,7 @@ with LiveRoom() as room:
     soon(room, f"{LAST}.textContent === 'Poet' && !document.querySelector('{POP}')", "a role typed here")
     click(room, PILL)
     click(room, POP + " .pill-role-chip", "None")
-    soon(room, f"{LAST}.textContent === 'choose a role'", "None takes it away")
+    soon(room, f"{LAST}.textContent === 'Choose a role'", "None takes it away")
 
     # --- colour ---
     click(room, PILL)
@@ -395,6 +395,8 @@ with LiveRoom() as room:
     key(room, "Escape")
     soon(room, f"document.querySelector('{HAT}').style.visibility === '' && !document.querySelector('.hat-drag-ghost, .hat-trash')", "Escape lets go of it")
     mouse(room, "mouseReleased", start[0] + 100, start[1])
+    mouse(room, "mouseMoved", *start)  # a hand moves there before it presses
+    time.sleep(.2)
     mouse(room, "mousePressed", *start)
     mouse(room, "mouseMoved", start[0] - 10, start[1])
     time.sleep(.3)

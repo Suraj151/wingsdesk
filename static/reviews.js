@@ -44,6 +44,8 @@
         try { found = (await read('?channel=' + encodeURIComponent(channel))).reviews || []; } catch { /* none to show */ }
         if (mine !== ticket || channel !== activeChannel) return;
         list = found;
+        const wait = waits.get(channel);
+        if (wait && list.some(r => r.created >= wait.since)) waits.delete(channel);
         card();
         panel();
     }
@@ -59,7 +61,8 @@
         }
     }
     function card() {
-        const box = $('review-card'), first = list[0];
+        const box = $('review-card'), first = list[0], wait = waits.get(activeChannel);
+        if (wait) return preparing(box, wait);
         box.replaceChildren();
         box.hidden = !first || closed().includes(first.id);
         if (box.hidden) return;
@@ -72,6 +75,91 @@
         box.append(el('span', 'review-tag', first.kind === 'file' ? 'Explained file' : 'Change review'), words);
         box.append(button(first.kind === 'file' ? 'Open file' : 'Open review', () => show(first.id), 'review-main'), x);
     }
+
+    // --- While an agent makes a review: the same card says so, until the review is there or nobody works on it any more ---
+
+    const waits = new Map();  // channel -> {since, kind, agents, started, idle, answered, problem}
+    const LONGEST = 30 * 60;  // seconds; nothing is announced for ever
+    let status = null, clock = 0;
+
+    /** What a person asks for: 'file', 'changes' or nothing. Only words that an agent answers with a review. */
+    function wanted(m) {
+        const text = m.text || '', place = (m.metadata?.refs || []).some(r => ['workspace', 'file', 'folder'].includes(r.type));
+        if (/\b(show|review)\b[^\n]*\b(changes?|diff)\b/i.test(text) || /\bexplain\b[^\n]*\b(changes?|diff)\b/i.test(text)) return 'changes';
+        if (/\bexplain\b[^\n]*\bfiles?\b/i.test(text) || place && /\bexplain\b/i.test(text)) return 'file';
+        return place && /\breview\b/i.test(text) ? 'changes' : '';
+    }
+    /** The local agents that a message goes to. Without a name it goes to everyone. */
+    function asked(m) {
+        if (Array.isArray(m.metadata?.asked)) return m.metadata.asked;
+        const known = Object.keys(window.agentConfig || {}), tags = [...m.text.matchAll(/(?:^|[^\w/])@([\w-]+)(?![\w/-])/g)].map(t => t[1].toLowerCase());
+        const named = known.filter(n => tags.includes(n.toLowerCase()));
+        return named.length ? named : (window.Recipients?.running() || []).filter(n => !n.includes('/'));
+    }
+    function waitFor(m) {
+        const where = m.channel || 'general', wait = waits.get(where), person = m.type === 'chat' && m.origin !== 'guest' && !resolveAgent(m.sender) && !(m.sender in baseColors);
+        if (wait && wait.agents.includes(m.sender)) wait.answered.add(m.sender);
+        if (!person || window.Shared?.is(where) || Date.now() / 1000 - m.timestamp > LONGEST) return;
+        const kind = wanted(m);
+        if (kind) begin(where, kind, asked(m), m.timestamp);
+    }
+    function begin(where, kind, agents, since) {
+        if (!agents.length) return;
+        waits.set(where, { since, kind, agents: [...agents], started: new Set(), idle: new Map(), answered: new Set(), problem: '' });
+        check();
+    }
+    /** Nobody works on it any more: an answer in the chat explains itself, anything else is said here. */
+    function check() {
+        const now = Date.now() / 1000;
+        for (const [where, wait] of waits) {
+            if (wait.problem) continue;
+            let offline = 0;
+            const left = wait.agents.filter(n => {
+                if (!status) return true;  // not told yet
+                const is = status[n];
+                if (!is?.available) { offline++; return false; }
+                if (is.busy) { wait.started.add(n); wait.idle.delete(n); }
+                else if (!wait.idle.has(n)) wait.idle.set(n, now);
+                const still = wait.idle.has(n) ? now - wait.idle.get(n) : 0;
+                return !(wait.answered.has(n) ? still >= 5 : wait.started.has(n) && still >= 15);
+            });
+            if (left.length && now - wait.since < LONGEST) wait.left = left;
+            else if (wait.answered.size) waits.delete(where);
+            else {
+                const who = names(wait.agents), one = wait.agents.length === 1;
+                wait.problem = offline === wait.agents.length ? `${who} ${one ? 'is' : 'are'} offline. Start ${one ? 'the agent' : 'an agent'} and ask again.`
+                    : `${who} stopped without ${wait.kind === 'file' ? 'an explanation' : 'a review'}. Please ask again.`;
+            }
+        }
+        clearTimeout(clock);
+        if ([...waits.values()].some(w => !w.problem)) clock = setTimeout(check, 2000);
+        card();
+    }
+    const names = list => { const all = list.map(n => window.agentConfig?.[n]?.label || n); return all.length > 2 ? 'The agents' : all.join(' and '); };
+    function preparing(box, wait) {
+        const who = wait.left || wait.agents, spent = Math.floor((Date.now() / 1000 - wait.since) / 60);
+        const begun = who.some(n => wait.started.has(n)) || Date.now() / 1000 - wait.since < 60;
+        const text = wait.problem || (begun ? `${names(who)} ${who.length > 1 ? 'are' : 'is'} preparing the ${wait.kind === 'file' ? 'explanation' : 'review'}…`
+            : `${names(who)} ${who.length > 1 ? 'have' : 'has'} not answered yet.`);
+        let words = box.querySelector('.review-waiting');
+        box.hidden = false;
+        if (!words) {  // drawn once, so that a screen reader says each sentence once
+            words = el('span', 'review-card-words review-waiting');
+            words.setAttribute('role', 'status');
+            const x = button('×', () => { waits.delete(activeChannel); card(); }, 'review-x');
+            x.setAttribute('aria-label', 'Hide this notice. The agent goes on.');
+            x.title = 'Hide';
+            box.replaceChildren(el('span', 'review-tag'), words, el('span', 'review-dim review-spent'), x);
+        }
+        box.querySelector('.review-tag').textContent = wait.kind === 'file' ? 'Explained file' : 'Change review';
+        if (words.textContent !== text) words.textContent = text;
+        box.querySelector('.review-spent').textContent = !wait.problem && spent ? `${spent} min` : '';
+    }
+    Hub.on('status', e => { status = e.data || {}; if (waits.size) check(); });
+    Hub.on('asked', e => {  // an Ask button under a message that had reached nobody
+        const row = messageRow(e.id), kind = row && wanted({ text: row.dataset.rawText, metadata: { refs: row.tagRefs } });
+        if (kind && e.asked?.length) begin(row.dataset.channel || 'general', kind, e.asked, Date.now() / 1000);
+    });
 
     // --- The window: the changed files, and one whole file with its changes ---
 
@@ -463,6 +551,7 @@
     }
     /** Every new message: finds the number of our question, then its answer. */
     function message(m) {
+        waitFor(m);
         for (const q of open?.asked || []) {
             if (q.id === null && m.text === q.full) q.id = m.id;
             else if (q.id !== null && m.reply_to === q.id) {
@@ -473,6 +562,6 @@
     }
 
     let last = null;
-    function channel() { if (activeChannel !== last) { last = activeChannel; $('review-card').hidden = true; refresh(); } }
+    function channel() { if (activeChannel !== last) { last = activeChannel; $('review-card').hidden = true; if (waits.has(last)) card(); refresh(); } }
     window.Reviews = { refresh, show, display, message, channel };
 })();

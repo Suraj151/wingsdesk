@@ -12,7 +12,7 @@
     toggle.id = 'local-search-toggle';
     toggle.type = 'button';
     toggle.className = 'settings-btn';
-    toggle.title = 'Search local history (Ctrl+Shift+F)';
+    toggle.title = 'Search messages and jobs (Ctrl+Shift+F)';
     toggle.setAttribute('aria-haspopup', 'dialog');
     toggle.setAttribute('aria-keyshortcuts', 'Control+Shift+F');
     document.querySelector('.header-left')?.after(toggle);
@@ -21,7 +21,7 @@
     dialog.setAttribute('aria-labelledby', 'local-search-title');
     dialog.innerHTML = `
         <form>
-          <h2 id="local-search-title">Search local history</h2>
+          <h2 id="local-search-title">Search messages and jobs</h2>
           <button type="button" aria-label="Close search">×</button>
           <input name="q" type="search" placeholder="Messages, jobs or filenames" aria-label="Search text" maxlength="200">
           <button type="submit">Search</button>
@@ -48,7 +48,7 @@
     const open = () => {
         // Messages of a channel someone else hosts are not saved here: only those on the page can be searched.
         const away = window.Shared?.is(window.activeChannel);
-        dialog.querySelector('h2').textContent = away ? 'Search #' + Shared.label(window.activeChannel) : 'Search local history';
+        dialog.querySelector('h2').textContent = away ? 'Search #' + Shared.label(window.activeChannel) : 'Search messages and jobs';
         dialog.querySelector('details').hidden = !!away;
         if (!dialog.open) dialog.showModal();
         form.elements.q.focus();

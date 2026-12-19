@@ -19,7 +19,7 @@ Use a job for a deliverable, a rule for a recurring instruction and a pin for a 
 
 **Who answers** below the messages chooses the agent that reads your next message. **Nobody, only a note** keeps it as a note. If you write an @name in the message, that agent answers, and the list says so before you send.
 
-Only you close a job. An agent can report that it is finished, but not in answer to an older request: after **Not finished…** it has to read your words first. If you asked several agents, the job is ready when all of them have reported. In shared channels a job shows no next step and no **Ready to check** yet.
+A person closes a job. You can also tell an agent to do it: write “@codex close #Fix-cart-totals” in the channel, or “@codex close this job” in the job. The channel then says who closed it and shows your words, and **Open again** takes it back. Without such a message from the last day, the app refuses. An agent can report that it is finished, but not in answer to an older request: after **Not finished…** it has to read your words first. If you asked several agents, the job is ready when all of them have reported. In shared channels a job shows no next step and no **Ready to check** yet.
 
 An agent working inside a job receives its title, status and discussion. Its proposal through `chat_propose_job` needs a human decision. The [local test runner](../GUIDE.md#working-with-project-files-and-tests) is separate.
 

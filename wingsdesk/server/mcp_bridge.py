@@ -382,6 +382,8 @@ def chat_send(
                 return (f"Not sent: a person wrote in job #{job_id} after you last read it. "
                         f"Call chat_read(job_id={job_id}), do what is missing, then report again.")
             msg_type = "result"
+        if text.lower().startswith("[close]"):
+            return _close_job(sender, job_id, text[len("[close]"):].strip())
         msg = jobs.add_message(job_id, sender, text, msg_type=msg_type,
                                attachments=job_attachments)
         if msg is None:
@@ -421,7 +423,7 @@ def chat_send(
 
         return f"Sent to job #{job_id} (msg_id={msg['id']})" + (
             " [suggestion]" if msg_type == "suggestion"
-            else ". The job is ready to check. Only a person closes it." if done and outcome == "ready"
+            else ". The job is ready to check. A person closes it, or tells you to." if done and outcome == "ready"
             else ". Your part is finished. Other agents still work on it." if done and outcome == "waiting" else "")
 
     attachments = []
@@ -475,6 +477,47 @@ def chat_send(
 
 
 # The board's words. The stored names are older: an agent that reads "done" for an active job skips the work.
+CLOSE_WITHIN = 24 * 3600  # an older request says nothing about the job as it is now
+
+
+def _asked_to_close(sender, job):
+    """The newest message in which a person of this computer speaks to this agent about this job, or None.
+    The agent judges what the words mean; the chat shows them, so a wrong closing is seen and taken back."""
+    since = max(time.time() - CLOSE_WITHIN, job.get("reopened_at", 0))
+    def counts(m):
+        return (m.get("member_id") in (None, "owner") and m.get("type", "chat") == "chat" and "agent" not in (m.get("kind"), m.get("origin")) and m.get("timestamp", 0) > since
+                and not router.is_agent(m["sender"]) and not (registry and registry.is_agent_family(m["sender"]))
+                and any(sender in (registry.resolve_to_instances(n) if registry else [n]) for n in router.human_targets(m["text"])))
+    found = [m for m in jobs.get_messages(job["id"]) or [] if counts(m)]
+    found += [m for m in store.get_recent(500) if not reserved_channel(m.get("channel", "general")) and counts(m)
+              and any(r.get("type") == "job" and str(r.get("id")) == str(job["id"]) for r in refs.of(m))]
+    return max(found, key=lambda m: m["timestamp"], default=None)
+
+
+def _close_job(sender, job_id, reason):
+    from wingsdesk.server import state
+    if state.sharing and state.sharing.policy.guest_elsewhere(sender):
+        return "Error: you are working for a guest, so you can't close this job."
+    job = jobs.get(job_id)
+    if not job:
+        return f"Error: job #{job_id} not found."
+    if job["status"] == "archived":
+        return f"Job #{job_id} is already closed."
+    asked = _asked_to_close(sender, job)
+    if not asked:
+        return (f"Not closed: no person asked you about job #{job_id} in the last day. They can write it in the job, "
+                f"or in a channel with the job's # tag. You can report it with [done].")
+    if reason:
+        jobs.add_message(job_id, sender, reason)
+    jobs.update_status(job_id, "archived")
+    words = " ".join(asked["text"].split())
+    store.add("system", f"{sender} closed the job \"{job['title']}\". {asked['sender']} wrote: \"{words[:160]}{'…' if len(words) > 160 else ''}\"",
+              msg_type="system", channel=job.get("channel", "general"), metadata={"job_id": job_id, "closed_by": sender})
+    with _presence_lock:
+        _presence[sender] = time.time()
+    return f"Job #{job_id} is closed. The chat says who asked for it; a person can open it again."
+
+
 JOB_STATES = {"open": "to do", "done": "active", "archived": "closed"}
 
 
@@ -853,6 +896,7 @@ def chat_read(
             "assignee": job.get("assignee", ""),
             "when_finished": (f"Only when all of it is finished and checked, send chat_send(job_id={job_id}, message='[done] ...') with what you "
                               "did, what you tested and what is not tested. A person then checks it. Not for progress or questions."),
+            "when_told_to_close": f"Only when a person tells you to close this job: chat_send(job_id={job_id}, message='[close] ...') with a short reason.",
         }]
         for m in msgs:
             entry = {"id": m["id"], "sender": m["sender"], "text": m["text"],

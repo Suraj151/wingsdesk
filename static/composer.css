@@ -64,7 +64,7 @@
 @container composer (max-width: 780px) {
     .composer-actions { flex-wrap: wrap; }
     #format-tools { order: 5; flex: 1 0 100%; flex-wrap: wrap; border: none; padding: 0; }
-    #input-row #recipients-btn { flex: 1 1 0; }
+    #input-row #recipients-btn { flex: 0 1 auto; }
     #input-row .send-group #send { padding: 0 10px; }
 }
 @container composer (max-width: 345px) {

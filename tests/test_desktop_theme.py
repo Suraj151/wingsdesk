@@ -37,13 +37,9 @@ class OneTheme(unittest.TestCase):
             import PySide6.QtWebEngineWidgets  # noqa: F401
         except ImportError:
             self.skipTest("needs the desktop packages")
-        # Without a screen, Chromium sometimes loses its graphics and takes the process down, with any version of this
-        # app. Only that is tried again; a failed check ends the test.
-        for _ in range(6):
-            run = subprocess.run([sys.executable, "-B", "qa/window_theme.py"], cwd=ROOT, capture_output=True, text=True,
-                                 timeout=90, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
-            if run.stdout or run.returncode >= 0:
-                break
+        run = subprocess.run([sys.executable, "-B", "qa/window_theme.py"], cwd=ROOT, capture_output=True, text=True,
+                             timeout=90, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
         self.assertIn("Six themes, accent, dialogs, frame", run.stdout, run.stderr[-2000:])
 
 

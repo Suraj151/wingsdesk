@@ -1932,8 +1932,7 @@ body.channels-in-sidebar #channel-bar {
 
 .rules-group-header.archived,
 .jobs-group-header.archived {
-    color: var(--error-color);
-    border-bottom-color: var(--danger-soft);
+    color: var(--text-dim);
 }
 
 /* Collapsible group behavior (rules: .archived, jobs: .collapsible) */
@@ -2667,7 +2666,7 @@ body.channels-in-sidebar #channel-bar {
 }
 
 #day-float span {
-    background: var(--bg-msg);
+    background: linear-gradient(var(--bg-msg), var(--bg-msg)) var(--bg-header);
     border: 1px solid var(--border);
     border-radius: var(--radius-full);
     padding: 3px 10px;
@@ -4083,89 +4082,12 @@ footer:has(#input:not(:placeholder-shown)) #question-example { visibility: hidde
     cursor: pointer;
 }
 
-.hg-svg-layer {
-    position: absolute;
-    inset: 0;
-    z-index: 10002;
-    pointer-events: none;
-    overflow: visible;
-}
-.hg-svg-layer line {
-    stroke: rgba(124, 58, 237, 0.35);
-    stroke-width: 1;
-    fill: none;
-}
-.hg-svg-layer circle.hg-arrow-dot {
-    fill: rgba(124, 58, 237, 0.5);
-}
-
-/* Spotlight rings on anchor elements (anchored mode only) */
-.hg-spotlight {
-    position: fixed;
-    z-index: 10000;
-    border: 1.5px solid rgba(124, 58, 237, 0.5);
-    border-radius: 8px;
-    pointer-events: none;
-    animation: hgSpotPulse 2s ease-in-out infinite;
-}
-@keyframes hgSpotPulse {
-    0%, 100% { border-color: rgba(124, 58, 237, 0.5); }
-    50% { border-color: rgba(124, 58, 237, 0.8); }
-}
-
-/* --- Rows (anchored desktop mode) --- */
-.hg-row {
-    position: absolute;
-    left: 0;
-    right: 0;
-    display: flex;
-    gap: 10px;
-    padding: 0 8px;
-    pointer-events: none;
-    z-index: 10001;
-}
-.hg-row--top {
-    justify-content: flex-end;
-    align-items: flex-start;
-    flex-wrap: wrap;
-}
-.hg-row--middle {
-    justify-content: flex-start;
-}
-.hg-row--bottom {
-    justify-content: space-between;
-    align-items: flex-end;
-    flex-wrap: wrap-reverse;
-}
-
-/* --- Card (flex child inside rows) --- */
-.hg-card {
-    max-width: 300px;
-    flex-shrink: 0;
-    pointer-events: auto;
-    background: var(--bg-header);
-    border: 1px solid var(--border, #2a2a3e);
-    border-radius: 12px;
-    padding: 14px 16px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-    animation: hgCardIn 0.3s ease both;
-}
-.hg-card--light {
-    background: var(--bg-header);
-}
-.hg-card--wide {
-    max-width: 320px;
-}
 @keyframes hgCardIn {
     from { opacity: 0; transform: translateY(8px); }
     to { opacity: 1; transform: translateY(0); }
 }
-.hg-card:nth-child(1) { animation-delay: 0.00s; }
-.hg-card:nth-child(2) { animation-delay: 0.04s; }
-.hg-card:nth-child(3) { animation-delay: 0.08s; }
-.hg-card:nth-child(4) { animation-delay: 0.12s; }
 
-/* --- Stacked modal mode (narrow viewports < 900px) --- */
+/* --- The guide's window --- */
 .hg-modal {
     position: fixed;
     inset: 0;
@@ -4177,7 +4099,7 @@ footer:has(#input:not(:placeholder-shown)) #question-example { visibility: hidde
 }
 .hg-content {
     width: 100%;
-    max-width: 440px;
+    max-width: 880px;
     max-height: 85vh;
     overflow-y: auto;
     background: var(--bg-header);
@@ -4201,7 +4123,7 @@ footer:has(#input:not(:placeholder-shown)) #question-example { visibility: hidde
     z-index: 1;
 }
 .hg-modal-title {
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 600;
     color: var(--text-strong);
 }
@@ -4220,6 +4142,10 @@ footer:has(#input:not(:placeholder-shown)) #question-example { visibility: hidde
     border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.06));
 }
 .hg-module:last-child { border-bottom: none; }
+@media (min-width: 900px) {
+    .hg-body { columns: 2; column-gap: 0; column-rule: 1px solid var(--border-subtle, rgba(255,255,255,0.06)); }
+    .hg-module { break-inside: avoid; }
+}
 
 /* --- Module reusable styles --- */
 .hg-module-title {
@@ -4689,7 +4615,7 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
 #app-main .page-corner button:hover { background: var(--accent-hover); color: var(--text-strong); }
 #app-main .page-corner button[hidden] { display: none; }
 #app-main > aside :is(.jobs-header, .rules-header, .changes-header, .pins-header) { position: relative; padding-right: 88px; }
-#app-main .jobs-conv-title { padding-right: 80px; box-sizing: border-box; }
+#app-main .jobs-conv-title { margin-left: -4px; padding-right: 80px; box-sizing: border-box; }
 #app-main.beside .page-back { display: none; }
 #app-main > aside :is(.jobs-header, .rules-header, .changes-header, .pins-header) { flex-wrap: wrap; }
 /* Text and buttons stay in reach of each other on a wide window. */
@@ -4697,3 +4623,13 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
 :is(#jobs-list, #rules-list, #pins-list) > .sb-ghost-card { width: auto; max-width: 560px; align-self: flex-start; }
 /* What stands in the left panel needs no second button at the top. */
 body.channels-in-sidebar :is(#jobs-toggle, #rules-toggle, #changes-toggle) { display: none; }
+
+/* Every button and field speaks with the app's letters, not the browser's. */
+:where(button, input, select, textarea) { font-family: inherit; }
+/* The same close button in every window: a plain ×, top right, like on the pages. */
+#agent-overview #overview-close, #approvals-dialog #approvals-close, #settings-dialog #settings-close, #local-search form > button[type=button], .hg-modal .hg-modal-close { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); font-size: 22px; font-weight: 400; line-height: 1; }
+:is(#agent-overview #overview-close, #approvals-dialog #approvals-close, #settings-dialog #settings-close, #local-search form > button[type=button], .hg-modal .hg-modal-close):hover { background: var(--accent-hover); color: var(--text-strong); }
+/* One height and one edge for the head of every page. */
+#app-main > aside :is(.jobs-header, .rules-header, .changes-header, .pins-header) { min-height: 52px; height: auto; padding-left: 16px; gap: 8px; }
+#app-main > aside .changes-header > span { flex: none; margin-right: auto; }
+#session-dock-list .session-dock-none { margin-inline: 6px; }

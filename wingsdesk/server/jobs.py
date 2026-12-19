@@ -148,6 +148,8 @@ class JobStore(Store):
                         if shared and status == "archived":
                             a["previous_status"] = old_status
                         next_order = self._next_sort_order_locked(status)
+                        if old_status == "archived":
+                            a["reopened_at"] = time.time()  # an earlier request to close it is used up
                         a["status"] = status
                         a.pop("ready", None)  # a person decided: the report is answered
                         a.pop("finished", None)
@@ -185,7 +187,7 @@ class JobStore(Store):
         return result
 
     def report(self, job_id, agent, read_at=0.0) -> str:
-        """An agent says that its part is finished. Only a person closes a job.
+        """An agent says that its part is finished. A person closes a job, or tells an agent to.
         Returns ready, waiting (others were asked too), again (already ready), unread (a person wrote what is
         missing and the agent has not read it), closed or missing."""
         with self._lock:

@@ -99,7 +99,7 @@
         $('input').removeAttribute('aria-activedescendant');
     }
 
-    /** Opens for a # at the start of a word followed by a letter: not for C#, #12 or "# title". */
+    /** Opens for a # at the start of a word, alone or with letters: not for C#, #12 or "# title". */
     function update() {
         const input = $('input'), before = input.value.slice(0, input.selectionStart);
         const normalize = value => value.toLowerCase().replace(/[\s_-]+/gu, ' ');
@@ -107,7 +107,7 @@
         const inside = /(?:^|[\s(])#((\p{L}[\p{L}\p{N}_-]*) ?\/([^\n#]{0,299}))$/u.exec(before);
         const space = inside && (workspaces.find(w => picked.some(p => p.type === 'workspace' && p.id === String(w.id) && p.label === inside[2]))
             || workspaces.find(w => normalize(word(w.name)) === normalize(inside[2])));
-        const m = space ? inside : /(?:^|[\s(])#(\p{L}[\p{L}\p{N}_ -]{0,159})$/u.exec(before);
+        const m = space ? inside : /(?:^|[\s(])#((?:\p{L}[\p{L}\p{N}_ -]{0,159})?)$/u.exec(before);
         if (!m || !space && picked.some(p => m[1].startsWith(p.label + ' '))) {
             closedAt = -1;
             clearTimeout(timer);
@@ -324,6 +324,7 @@
 
     // Suggest only items from this channel. Inserting the example never sends it.
     function suggest() {
+        if (loaded !== activeChannel) load();  // also right after the start: the left panel lists the workspaces
         const button = $('question-example');
         if (!button) return;
         button.hidden = true;

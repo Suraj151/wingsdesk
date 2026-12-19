@@ -5,7 +5,7 @@ A change review connects an agent’s explanation to the lines changed in a Git 
 ## How to use it
 
 1. Pick a [workspace](workspaces.md) and ask `@codex show the changes in #shop`. For a useful report, add “Explain the original bug, the fix, and which tests you ran.”
-2. Click **Open review** above the message box. To reopen it later, choose **Workspaces → Past reviews** in the same channel.
+2. While an agent makes a review you asked for, the line above the message box says **… is preparing the review…**. It changes when the review is ready, or when the agent stops or goes offline. Click **Open review** above the message box. To reopen it later, choose **Workspaces → Past reviews** in the same channel.
 3. Pick an explanation or a file on the left. **Changed**, **New**, **Deleted** and **Conflicting** separate different kinds of edits. The arrows move between changes. Red lines show the previous version and green lines show the current version.
 4. Expand **What changed?** at a specific edit. Use **What’s this?** for an unexplained edit. Asking a follow-up sends a message in the channel. Inspect the question and its audience first.
 5. Open **Details** to check the problem, proposed fix, tests and remaining questions. An explanation names the reporting agent. The Git diff alone cannot tell you who made an uncommitted edit.

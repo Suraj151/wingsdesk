@@ -26,8 +26,16 @@ def main():
             historyLoading = firstHistory = true; historyReceived = false;
             handleServerEvent({type: 'history', messages: Array.from({length: 3000}, (_, i) => ({
                 id: 1000 + i, channel: i % 10 === 0 ? 'side' : i < 40 && i % 13 === 1 ? 'rare' : 'general', type: 'chat',
-                sender: 'test', time: '12:00', timestamp: 1700000000 + i * 3000, text: 'row ' + i}))});
+                sender: 'test', time: '12:00', timestamp: 1700000000 + i * 3000, text: 'row ' + i, reply_to: i === 2990 ? 1003 : undefined}))});
+            parkedMessages.replaceChildren(); document.querySelector('#messages').replaceChildren(); lastMessageDates = {};
+            window.early = new Promise(done => { const look = setInterval(() => {
+                const last = document.querySelector('#message-3999');
+                if (!historyLoading || last?.offsetHeight) { clearInterval(look); done([historyLoading, messageRows().length, document.querySelector('#message-3990 .reply-quote')?.innerText]); }
+            }, 1); });
             handleServerEvent({type: 'history_complete'});""")
+        loading, drawn, quote = room.js("early")
+        check("the newest messages show while the older ones are still being drawn", loading and drawn < 1000, (loading, drawn))
+        check("with the quote of an older message", "row 3" in (quote or ""), quote)
         room.wait("!historyLoading && parkedMessages.childElementCount > 0", "history drawn")
         for channel in ("side", "general", "rare", "side", "general"):
             room.js(f"switchChannel('{channel}')")

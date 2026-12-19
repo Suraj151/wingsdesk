@@ -18,6 +18,20 @@ from wingsdesk.desktop.theme import KEYS, Dialog, MessageBox, Theme, colors, con
 def main():
     app = QtWidgets.QApplication([])
     window = QtWidgets.QMainWindow()
+    try:
+        exercise(app, window)
+    finally:
+        # This test pumps events manually. close() alone leaves the view and
+        # its page alive until interpreter teardown, possibly past their profile.
+        if hasattr(window, "webview"):
+            window.webview.stop()
+        app.closeAllWindows()
+        window.deleteLater()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    print('Six themes, accent, dialogs, frame visibility and maximize/restore passed', flush=True)
+
+
+def exercise(app, window):
     window.setWindowFlag(QtCore.Qt.WindowType.FramelessWindowHint)
     window.setWindowTitle('WingsDesk')
     window.webview = QWebEngineView(window)
@@ -47,6 +61,7 @@ def main():
     for button in ('Ok', 'Cancel'):
         box.addButton(getattr(box.StandardButton, button))
     form = Dialog()  # no parent: it must follow the theme just the same
+    form.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
     form.setWindowTitle('Form')
     layout = QtWidgets.QVBoxLayout(form)
     label, field, off = QtWidgets.QLabel('Label'), QtWidgets.QLineEdit('Field'), QtWidgets.QPushButton('Off')
@@ -79,8 +94,6 @@ def main():
     assert not any(grip.isVisible() for grip in theme.grips)
     theme.max_button.click()
     wait(lambda: not window.isMaximized())
-    window.close()
-    print('Six themes, accent, dialogs, frame visibility and maximize/restore passed', flush=True)
 
 
 if __name__ == '__main__':

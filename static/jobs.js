@@ -829,7 +829,7 @@ function renderJobsList() {
             }
             for (const kind of ['pointerdown', 'click']) controls.addEventListener(kind, e => { if (e.target.closest('button')) e.stopPropagation(); });  // beside the buttons the card opens
             for (const [status, label] of [['done', 'Make active'], ['open', 'Move to To do'], ['archived', 'Close job']]) {
-                if (status === group.key) continue;
+                if (status === group.key || a.ready && status === 'open') continue;  // a finished job is closed or goes on
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.textContent = board.channel && status === 'archived' ? 'Remove' : label;

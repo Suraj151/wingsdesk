@@ -427,6 +427,12 @@ let historyLoading = true;
 let firstHistory = true;
 let historyReceived = false;
 let pendingHistory = [];
+// The newest messages of the open channel are drawn and shown first. The older ones follow in
+// small steps, straight into `parked`, so the time until the chat shows does not grow with it.
+let earlierHistory = [];
+let earlierById = new Map();
+let earlierDates = {};
+let earlierFor = null;  // the channel that was open when the newest messages were chosen
 let pendingLiveEvents = [];
 let historyScheduled = false;
 let historyGeneration = 0;
@@ -613,6 +619,7 @@ function revealOlderHistory(count = HISTORY_REVEAL) {
 function revealMessage(el) {
     const box = olderHistoryBox();
     if (!el || !box || !box.contains(el)) return;
+    finishEarlierHistory();
     while (el.parentElement !== box) el = el.parentElement;
     // Bring some older rows too, so the jump does not land at the top edge, where
     // revealing more would interrupt a smooth scroll.
@@ -637,7 +644,7 @@ window.fillVisibleHistory = fillVisibleHistory;
 let revealPending = false;
 let allShownIn = null;  // the channel without parked rows, so scrolling there does not look for them each time
 function maybeRevealOnScroll(timeline) {
-    if (revealPending || timeline.scrollTop > timeline.clientHeight || allShownIn === activeChannel || !olderHistoryBox()) return;
+    if (historyLoading || revealPending || timeline.scrollTop > timeline.clientHeight || allShownIn === activeChannel || !olderHistoryBox()) return;
     revealPending = true;
     requestAnimationFrame(() => {
         revealPending = false;
@@ -648,12 +655,61 @@ function maybeRevealOnScroll(timeline) {
 // Rows of the history batch being built (not yet in the document), for reply quotes.
 let historyBatchRows = null;
 
+function splitHistory() {
+    let cut = pendingHistory.length;
+    for (let kept = 0; cut > 0 && kept < HISTORY_KEEP; cut--) {
+        if ((pendingHistory[cut - 1].channel || 'general') === activeChannel) kept++;
+    }
+    while (cut > 0 && pendingHistory[cut].type === 'job_created') cut--;  // jobs in a row are one line
+    if (cut < HISTORY_KEEP) return;
+    earlierHistory = pendingHistory.splice(0, cut);
+    earlierById = new Map(earlierHistory.map(m => [String(m.id), m]));
+    earlierDates = {};
+    earlierFor = activeChannel;
+    // The day each channel has reached there, so a day gets its line once.
+    for (const m of earlierHistory) lastMessageDates[m.channel || 'general'] = getMessageDate(m);
+}
+
+/** Draws something that is older than what the chat shows: its days and mentions are not the latest. */
+function drawEarlier(draw, dates) {
+    const days = lastMessageDates, mentioned = _lastMentionedAgent;
+    lastMessageDates = dates;
+    try { draw(); } finally { lastMessageDates = days; _lastMentionedAgent = mentioned; }
+}
+
+function renderEarlierBatch() {
+    const fragment = document.createDocumentFragment();
+    historyBatchRows = new Map();
+    try {
+        drawEarlier(() => {
+            for (const msg of earlierHistory.splice(0, 40)) appendMessage(msg, { history: true, container: fragment });
+        }, earlierDates);
+    } finally {
+        historyBatchRows = null;
+    }
+    const breadcrumbs = [...fragment.querySelectorAll('.job-breadcrumb')];
+    parked.append(fragment);
+    for (const el of breadcrumbs) window._collapseJobBreadcrumbs?.(parked, el);
+}
+
+function finishEarlierHistory() {
+    while (earlierHistory.length) renderEarlierBatch();
+    earlierById.clear();
+}
+
 function renderHistoryBatch() {
     historyScheduled = false;
+    if (earlierHistory.length && !firstHistory) {
+        renderEarlierBatch();
+        return earlierHistory.length ? scheduleHistoryRender() : finishHistory();
+    }
     const fragment = document.createDocumentFragment();
     historyBatchRows = new Map();
     try {
         for (const msg of pendingHistory.splice(0, 100)) {
+            // A reply quotes its parent, also one that is drawn later.
+            const parent = earlierById.get(String(msg.reply_to));
+            if (parent) drawEarlier(() => appendMessage(parent, { history: true, container: document.createDocumentFragment() }), {});
             appendMessage(msg, { history: true, container: fragment });
         }
     } finally {
@@ -676,19 +732,31 @@ function renderHistoryBatch() {
     } else if (historyReceived) {
         if (firstHistory) {
             firstHistory = false;
-            parkOlderHistory();
+            if (!earlierHistory.length) parkOlderHistory();
             container.classList.remove('loading-history');
         }
-        historyLoading = false;
-        updateEmptyChat();
-        finishLiveDuringHistory();
-        soundEnabled = true;
-        setHistoryIndicator(false);
-        const events = pendingLiveEvents;
-        pendingLiveEvents = [];
-        for (const event of events) handleServerEvent(event);
-        if (autoScroll) scrollToBottom(true);
+        if (earlierHistory.length) {
+            setHistoryIndicator(false);
+            if (autoScroll) scrollToBottom(true);
+            scheduleHistoryRender();
+        } else finishHistory();
     }
+}
+
+function finishHistory() {
+    historyLoading = false;
+    earlierById.clear();
+    if (earlierFor !== null && earlierFor !== activeChannel) fillVisibleHistory();
+    earlierFor = null;
+    updateEmptyChat();
+    finishLiveDuringHistory();
+    soundEnabled = true;
+    setHistoryIndicator(false);
+    const events = pendingLiveEvents;
+    pendingLiveEvents = [];
+    for (const event of events) handleServerEvent(event);
+    if (autoScroll) scrollToBottom(true);
+    else maybeRevealOnScroll(document.getElementById('timeline'));
 }
 
 // --- WebSocket ---
@@ -708,10 +776,12 @@ function handleServerEvent(event) {
         // Take the whole history in before drawing it. Drawing as it arrives made the
         // connection wait on the drawing, and a new message queued behind it all.
         pendingHistory.push(...event.messages);
+        for (const m of event.messages.slice(-50)) window.Reviews?.message(m);
         return;
     }
     if (event.type === 'history_complete') {
         historyReceived = true;
+        if (firstHistory && !parked.firstChild) splitHistory();
         scheduleHistoryRender();
         return;
     }
@@ -1000,6 +1070,7 @@ function connectWebSocket() {
         }
         console.log('Disconnected, reconnecting in 2s...');
         soundEnabled = false;  // suppress sounds during reconnect history replay
+        finishEarlierHistory();  // the next history only fills what is missing
         historyGeneration++;
         historyScheduled = false;
         historyLoading = true;
@@ -1281,13 +1352,13 @@ function appendMessage(msg, options = {}) {
         el._drawnWith = drawnWith(msg.sender, msg.text);
         const senderRole = _agentRoles[msg.sender] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
-        const rolePillHtml = who ? '' : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole ? escapeHtml(senderRole) : 'choose a role'}</button>` : '';
+        const rolePillHtml = who ? '' : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole ? escapeHtml(senderRole) : 'Choose a role'}</button>` : '';
         // In a shared channel an agent is owner/agent. The slot is there for its own agents too: the channel may be shared later.
         const owner = window.Shared?.ownerOf(msg) || '';
         const ownerHtml = isSelf || (who && !owner) ? '' : `<span class="msg-owner"${who ? ' data-agent="1"' : ''}>${owner ? escapeHtml(owner) + '/' : ''}</span>`;
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
-        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`;
+        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`;
         if (!who) window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
         if (msg.metadata?.refs) { el.tagRefs = msg.metadata.refs; window.Tags?.decorate(el.querySelector('.msg-text'), el.tagRefs); }
         loadPictures(el);
@@ -1868,7 +1939,7 @@ function showPillPopover(pillEl, opts) {
             const matchesSwatch = swatches.some(c => current === c.toLowerCase());
             const colorInputVal = (current && !current.startsWith('var(')) ? current : (opts.color || '#888888');
             return `<div class="pill-popover-section">
-                <label class="pill-popover-label">Color</label>
+                <label class="pill-popover-label">Colour</label>
                 <div class="pill-popover-colors">
                     ${swatches.map(c =>
                         `<button class="color-swatch ${current === c.toLowerCase() ? 'active' : ''}" data-color="${c}" style="background:${c}" title="${c}"></button>`
@@ -2169,7 +2240,7 @@ function showBubbleRolePicker(btn, agentName) {
 
 function _syncBubbleRolePills(agentName) {
     const role = String(_agentRoles[agentName] || '').trim();
-    const pillText = role || 'choose a role';
+    const pillText = role || 'Choose a role';
     messageParts('.message').forEach(msg => {
         const senderEl = msg.querySelector('.msg-sender');
         const btn = msg.querySelector('.bubble-role');
@@ -2424,7 +2495,7 @@ function _clearClearChatConfirm() {
     const confirmEl = document.getElementById('clear-chat-confirm');
     if (confirmEl) confirmEl.remove();
     if (btn) {
-        btn.textContent = 'Clear Chat';
+        btn.textContent = 'Clear chat';
         btn.classList.remove('confirming');
     }
     document.removeEventListener('click', _clearChatOutsideClick, true);
@@ -2455,7 +2526,7 @@ function clearChat() {
         return;
     }
 
-    btn.textContent = 'Clear Chat?';
+    btn.textContent = 'Clear chat?';
     btn.classList.add('confirming');
 
     const confirmWrap = document.createElement('span');
@@ -2985,17 +3056,16 @@ function setupInput() {
         input.style.height = fitHeight = Math.min(input.scrollHeight, 120) + 'px';
         fitScroll = input.scrollHeight;
     }
+    let _lastInputVal = '';
     function onInputChange() {
+        _lastInputVal = input.value;
         restartVoiceAfterEdit();
         fitComposer();
         updateSlashMenu(input.value);
         updateMentionMenu();
         window.Tags?.update();
         updateSendButton();
-        window.Recipients?.render();
-        // Targets come from the composer, so the schedule popover's state goes
-        // stale as soon as this changes. It no-ops while the popover is closed.
-        updateSchedulePopoverState();
+        window.Recipients?.renderInput();
     }
     input.addEventListener('input', onInputChange);
     // Moving on to another control closes the suggestion lists instead of leaving them over the chat.
@@ -3009,14 +3079,13 @@ function setupInput() {
     input.addEventListener('compositionend', onInputChange);
     input.addEventListener('change', onInputChange);
     // Fallback poll for speech-to-text that bypasses all events
-    let _lastInputVal = '';
     setInterval(() => {
         // Dictation only types into the focused composer; skip the check otherwise.
         if (document.hidden || document.activeElement !== input) return;
         if (input.value !== _lastInputVal) {
             _lastInputVal = input.value;
             updateSendButton();
-            window.Recipients?.render();
+            window.Recipients?.renderInput();
         }
     }, 300);
     updateSendButton();
@@ -4820,7 +4889,6 @@ document.addEventListener('keydown', (e) => {
 
 // --- Help Guide (row-based layout with stacked modal fallback) ---
 var _helpOpen = false;
-var _helpResizeTimer = null;
 
 function toggleHelp() {
     _helpOpen ? closeHelp() : openHelp();
@@ -4831,8 +4899,6 @@ function _helpCardDefs() {
     return [
         {
             id: 'hg-agents',
-            anchor: '#agent-status',
-            row: 'top',
             html:
             '<div class="hg-module-title">Agents <span class="hg-loc">the open channel’s bar</span></div>' +
             '<p class="hg-module-desc">The agents in the channel’s bar: who is here and what they are doing.</p>' +
@@ -4861,8 +4927,6 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-jobs',
-            anchor: '#side-head-job',
-            row: 'top',
             html:
             '<div class="hg-module-title">Jobs <span class="hg-loc">left panel, or point at a message</span></div>' +
             '<p class="hg-module-desc">Jobs turn conversation into tracked work. Any message can become a job.</p>' +
@@ -4870,11 +4934,11 @@ function _helpCardDefs() {
                 '<div class="hg-mock-avatar" style="background:#f97316"></div>' +
                 '<div class="hg-mock-msg-body">' +
                     '<span class="hg-mock-sender" style="color:color-mix(in srgb, #f97316 50%, var(--text-strong))">claude</span>' +
-                    '<span class="hg-mock-text">The auth module needs refactoring before we can add SSO support.</span>' +
+                    '<span class="hg-mock-text">The cart total is wrong when an item is added twice.</span>' +
                 '</div>' +
-                '<span class="hg-mock-convert-pill">convert to job</span>' +
+                '<span class="hg-mock-convert-pill">Convert to job</span>' +
             '</div>' +
-            '<p class="hg-module-tip">Hover any message to see <strong>convert to job</strong>. This opens the form for a new job.</p>' +
+            '<p class="hg-module-tip">Hover any message to see <strong>Convert to job</strong>. This opens the form for a new job.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
                     '<span>Jobs</span>' +
@@ -4882,7 +4946,7 @@ function _helpCardDefs() {
                 '</div>' +
                 '<div class="hg-mock-job-card">' +
                     '<span class="hg-mock-job-dot" style="background:#6a6a80"></span>' +
-                    '<span class="hg-mock-job-title">Auth refactor</span>' +
+                    '<span class="hg-mock-job-title">Fix cart totals</span>' +
                     '<div class="hg-mock-job-toggles">' +
                         '<span class="hg-mock-toggle hg-toggle-open active">TO DO</span>' +
                         '<span class="hg-mock-toggle hg-toggle-done">ACTIVE</span>' +
@@ -4894,8 +4958,6 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-rules',
-            anchor: '#side-head-rule',
-            row: 'top',
             html:
             '<div class="hg-module-title">Rules <span class="hg-loc">left panel</span></div>' +
             '<p class="hg-module-desc">Rules tell agents how to work in this room. Active rules are followed automatically.</p>' +
@@ -4921,9 +4983,6 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-channels',
-            anchor: '#channel-tabs',
-            row: 'middle',
-            light: true,
             wide: true,
             html:
             '<div class="hg-module-title">Channels <span class="hg-loc">left side</span></div>' +
@@ -4938,9 +4997,6 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-mentions',
-            anchor: '#recipients-btn',
-            row: 'bottom',
-            light: true,
             html:
             '<div class="hg-module-title">Mentions <span class="hg-loc">To button beside Send</span></div>' +
             '<p class="hg-module-desc">A message without a name goes to everyone in the channel. Type <strong>@</strong> to ask someone once, or use the <strong>To</strong> button to choose who answers in this channel.</p>' +
@@ -4948,9 +5004,6 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-sessions',
-            anchor: '#session-dock',
-            row: 'middle',
-            light: true,
             html:
             '<div class="hg-module-title">Sessions <span class="hg-loc">left side</span></div>' +
             '<p class="hg-module-desc">Agents work on one goal step by step and end with one result. You can write in between at any time.</p>' +
@@ -4962,8 +5015,6 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-scheduling',
-            anchor: '#schedule-btn',
-            row: 'bottom',
             html:
             '<div class="hg-module-title">Scheduling <span class="hg-loc">clock button</span></div>' +
             '<p class="hg-module-desc">Schedule any message for later delivery, or set up recurring prompts on a timer.</p>' +
@@ -4981,215 +5032,7 @@ function _helpCardDefs() {
     ];
 }
 
-// --- Anchored (desktop) mode ---
-function _openHelpAnchored(cardDefs) {
-    var svgNS = 'http://www.w3.org/2000/svg';
-
-    // Main overlay container (contains everything)
-    var overlay = document.createElement('div');
-    overlay.className = 'help-guide';
-    overlay.id = 'help-guide';
-
-    // Backdrop (inside overlay)
-    var backdrop = document.createElement('div');
-    backdrop.className = 'hg-backdrop';
-    backdrop.addEventListener('click', closeHelp);
-    overlay.appendChild(backdrop);
-
-    // SVG arrow layer (inside overlay)
-    var svg = document.createElementNS(svgNS, 'svg');
-    svg.setAttribute('class', 'hg-svg-layer');
-    svg.id = 'hg-svg-layer';
-    svg.setAttribute('width', '100%');
-    svg.setAttribute('height', '100%');
-    overlay.appendChild(svg);
-
-    // Group cards by row
-    var topCards = [], middleCards = [], bottomCards = [];
-    var cardMap = {};
-    cardDefs.forEach(function(def) {
-        cardMap[def.id] = def;
-        if (def.row === 'top') topCards.push(def);
-        else if (def.row === 'middle') middleCards.push(def);
-        else if (def.row === 'bottom') bottomCards.push(def);
-    });
-
-    // Create the three rows
-    var topRow = document.createElement('div');
-    topRow.className = 'hg-row hg-row--top';
-    topRow.id = 'hg-row-top';
-
-    var middleRow = document.createElement('div');
-    middleRow.className = 'hg-row hg-row--middle';
-    middleRow.id = 'hg-row-middle';
-
-    var bottomRow = document.createElement('div');
-    bottomRow.className = 'hg-row hg-row--bottom';
-    bottomRow.id = 'hg-row-bottom';
-
-    // Track card elements + their defs for arrow drawing
-    var cardEls = [];
-
-    // Populate top row (Agents, Jobs, Rules)
-    topCards.forEach(function(def) {
-        var card = document.createElement('div');
-        card.className = 'hg-card' + (def.light ? ' hg-card--light' : '') + (def.wide ? ' hg-card--wide' : '');
-        card.id = def.id;
-        card.innerHTML = def.html;
-        card.addEventListener('click', function(e) { e.stopPropagation(); });
-        topRow.appendChild(card);
-        cardEls.push({ el: card, def: def });
-    });
-
-    // Populate middle row (Channels)
-    middleCards.forEach(function(def) {
-        var card = document.createElement('div');
-        card.className = 'hg-card' + (def.light ? ' hg-card--light' : '') + (def.wide ? ' hg-card--wide' : '');
-        card.id = def.id;
-        card.innerHTML = def.html;
-        card.addEventListener('click', function(e) { e.stopPropagation(); });
-        middleRow.appendChild(card);
-        cardEls.push({ el: card, def: def });
-    });
-
-    // Populate bottom row (Sessions, Mentions, Scheduling)
-    bottomCards.forEach(function(def) {
-        var card = document.createElement('div');
-        card.className = 'hg-card' + (def.light ? ' hg-card--light' : '') + (def.wide ? ' hg-card--wide' : '');
-        card.id = def.id;
-        card.innerHTML = def.html;
-        card.addEventListener('click', function(e) { e.stopPropagation(); });
-        bottomRow.appendChild(card);
-        cardEls.push({ el: card, def: def });
-    });
-
-    overlay.appendChild(topRow);
-    overlay.appendChild(middleRow);
-    overlay.appendChild(bottomRow);
-
-    // Create spotlight rings on anchor elements
-    cardDefs.forEach(function(def) {
-        var anchorEl = document.querySelector(def.anchor);
-        if (!anchorEl) return;
-        var rect = anchorEl.getBoundingClientRect();
-        var spot = document.createElement('div');
-        spot.className = 'hg-spotlight';
-        spot.dataset.anchor = def.anchor;
-        var pad = 4;
-        spot.style.left = (rect.left - pad) + 'px';
-        spot.style.top = (rect.top - pad) + 'px';
-        spot.style.width = (rect.width + pad * 2) + 'px';
-        spot.style.height = (rect.height + pad * 2) + 'px';
-        overlay.appendChild(spot);
-    });
-
-    // Dismiss hint
-    var hint = document.createElement('div');
-    hint.className = 'hg-dismiss-hint';
-    hint.textContent = 'Press Esc or click outside to close';
-    overlay.appendChild(hint);
-
-    document.body.appendChild(overlay);
-
-    // Store refs for resize handler
-    _helpCardEls = cardEls;
-    _helpMode = 'anchored';
-
-    // Position rows and draw arrows after layout
-    requestAnimationFrame(function() {
-        _positionHelpRows();
-        _drawHelpArrows();
-    });
-}
-
-// --- Position rows based on real UI element positions ---
-function _positionHelpRows() {
-    var header = document.querySelector('header');
-    var channelBar = document.getElementById('channel-bar');
-    var footer = document.querySelector('footer');
-
-    var headerBottom = header ? header.getBoundingClientRect().bottom : 48;
-    // The tab row is hidden while the channels are at the side; the open channel's own bar is always there.
-    var channelHead = document.getElementById('channel-head');
-    var channelBarBottom = Math.max(headerBottom, channelBar ? channelBar.getBoundingClientRect().bottom : 0,
-        channelHead ? channelHead.getBoundingClientRect().bottom : 0);
-    var footerTop = footer ? footer.getBoundingClientRect().top : window.innerHeight - 60;
-
-    var topRow = document.getElementById('hg-row-top');
-    var middleRow = document.getElementById('hg-row-middle');
-    var bottomRow = document.getElementById('hg-row-bottom');
-
-    // Channels first (right below channel bar)
-    if (middleRow) middleRow.style.top = (channelBarBottom + 6) + 'px';
-
-    // Agents/Jobs/Rules below channels card
-    if (topRow) {
-        if (middleRow) {
-            var middleBottom = middleRow.getBoundingClientRect().bottom;
-            topRow.style.top = (middleBottom + 10) + 'px';
-        } else {
-            topRow.style.top = (channelBarBottom + 6) + 'px';
-        }
-    }
-
-    if (bottomRow) bottomRow.style.bottom = (window.innerHeight - footerTop + 6) + 'px';
-}
-
-// --- Draw SVG connector lines from cards to their anchors ---
-function _drawHelpArrows() {
-    var svgNS = 'http://www.w3.org/2000/svg';
-    var svg = document.getElementById('hg-svg-layer');
-    if (!svg) return;
-
-    // Clear existing lines
-    while (svg.firstChild) svg.removeChild(svg.firstChild);
-
-    _helpCardEls.forEach(function(item) {
-        var cardEl = item.el;
-        var def = item.def;
-        var anchorEl = document.querySelector(def.anchor);
-        if (!anchorEl) return;
-
-        var cardRect = cardEl.getBoundingClientRect();
-        var anchorRect = anchorEl.getBoundingClientRect();
-
-        var cardCx = cardRect.left + cardRect.width / 2;
-        var anchorCx = anchorRect.left + anchorRect.width / 2;
-
-        var lineX1, lineY1, lineX2, lineY2;
-
-        if (def.row === 'top' || def.row === 'middle') {
-            // Line from card top-center UP to anchor bottom-center
-            lineX1 = cardCx;
-            lineY1 = cardRect.top;
-            lineX2 = anchorCx;
-            lineY2 = anchorRect.bottom;
-        } else {
-            // Line from card bottom-center DOWN to anchor top-center
-            lineX1 = cardCx;
-            lineY1 = cardRect.bottom;
-            lineX2 = anchorCx;
-            lineY2 = anchorRect.top;
-        }
-
-        var line = document.createElementNS(svgNS, 'line');
-        line.setAttribute('x1', lineX1);
-        line.setAttribute('y1', lineY1);
-        line.setAttribute('x2', lineX2);
-        line.setAttribute('y2', lineY2);
-        svg.appendChild(line);
-
-        // Dot at anchor end
-        var dot = document.createElementNS(svgNS, 'circle');
-        dot.setAttribute('cx', lineX2);
-        dot.setAttribute('cy', lineY2);
-        dot.setAttribute('r', '2.5');
-        dot.setAttribute('class', 'hg-arrow-dot');
-        svg.appendChild(dot);
-    });
-}
-
-// --- Stacked modal (narrow viewport) mode ---
+// --- One window; two columns where there is room ---
 function _openHelpStacked(cardDefs) {
     // Main overlay container
     var overlay = document.createElement('div');
@@ -5214,6 +5057,8 @@ function _openHelpStacked(cardDefs) {
     header.innerHTML = '<span class="hg-modal-title">Guide</span>';
     var closeBtn = document.createElement('button');
     closeBtn.className = 'hg-modal-close';
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close the guide');
     closeBtn.innerHTML = '&times;';
     closeBtn.addEventListener('click', closeHelp);
     header.appendChild(closeBtn);
@@ -5224,6 +5069,9 @@ function _openHelpStacked(cardDefs) {
     var cardMap = {};
     cardDefs.forEach(function(def) { cardMap[def.id] = def; });
 
+    var body = document.createElement('div');
+    body.className = 'hg-body';
+    content.appendChild(body);
     stackedOrder.forEach(function(id) {
         var def = cardMap[id];
         if (!def) return;
@@ -5231,56 +5079,14 @@ function _openHelpStacked(cardDefs) {
         mod.className = 'hg-module';
         mod.innerHTML = def.html;
         mod.addEventListener('click', function(e) { e.stopPropagation(); });
-        content.appendChild(mod);
+        body.appendChild(mod);
     });
 
     modal.appendChild(content);
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
 
-    _helpCardEls = [];
-    _helpMode = 'stacked';
 }
-
-// --- Reposition rows, spotlights, and redraw arrows on resize ---
-function _helpResizeHandler() {
-    clearTimeout(_helpResizeTimer);
-    _helpResizeTimer = setTimeout(function() {
-        if (!_helpOpen) return;
-
-        // If viewport crossed the threshold, teardown and rebuild in the other mode
-        var shouldBeAnchored = window.innerWidth >= 900;
-        if ((_helpMode === 'anchored') !== shouldBeAnchored) {
-            closeHelp();
-            openHelp();
-            return;
-        }
-
-        if (_helpMode !== 'anchored') return;
-
-        // Re-measure and update row positions
-        _positionHelpRows();
-
-        // Reposition spotlight rings
-        var spots = document.querySelectorAll('.hg-spotlight');
-        spots.forEach(function(spot) {
-            var anchorEl = document.querySelector(spot.dataset.anchor);
-            if (!anchorEl) return;
-            var r = anchorEl.getBoundingClientRect();
-            var pad = 4;
-            spot.style.left = (r.left - pad) + 'px';
-            spot.style.top = (r.top - pad) + 'px';
-            spot.style.width = (r.width + pad * 2) + 'px';
-            spot.style.height = (r.height + pad * 2) + 'px';
-        });
-
-        // Redraw arrows
-        _drawHelpArrows();
-    }, 60);
-}
-
-var _helpCardEls = [];
-var _helpMode = null; // 'anchored' or 'stacked'
 
 function openHelp() {
     closeHelp();
@@ -5288,25 +5094,15 @@ function openHelp() {
 
     var cardDefs = _helpCardDefs();
 
-    if (window.innerWidth >= 900) {
-        _openHelpAnchored(cardDefs);
-    } else {
-        _openHelpStacked(cardDefs);
-    }
+    _openHelpStacked(cardDefs);
 
     document.addEventListener('keydown', _helpKeyHandler);
-    window.addEventListener('resize', _helpResizeHandler);
 }
 
 function closeHelp() {
     _helpOpen = false;
-    _helpCardEls = [];
-    _helpMode = null;
-    clearTimeout(_helpResizeTimer);
-    window.removeEventListener('resize', _helpResizeHandler);
     var el = document.getElementById('help-guide');
     if (el) el.remove();
-    // Spotlights and SVG layer are inside help-guide, so they get removed too
     document.removeEventListener('keydown', _helpKeyHandler);
     localStorage.setItem('help_seen', '1');
 }

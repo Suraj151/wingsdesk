@@ -204,6 +204,27 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(notifier.target, "agent-0")
         self.assertEqual(notifier.changes(waiting), [])
 
+    def test_jobs_and_agents_share_one_banner_without_losing_job_alerts(self):
+        for count in (1, 2):
+            with self.subTest(count=count):
+                n = du.Notifier()
+                n.changes(du.parse_overview([]))
+                snap = du.parse_overview({
+                    "agents": [dict(name=f"agent-{i}", state="question") for i in range(count)],
+                    "ready_jobs": [[1, 10.0]],
+                })
+                messages = n.changes(snap)
+                self.assertEqual(len(messages), 1)
+                self.assertIn("A job is ready", messages[0])
+                self.assertIn("needs your answer" if count == 1 else "2 agents", messages[0])
+                self.assertEqual(n.target, "agent-0")
+                self.assertEqual(n.terminal_target, "agent-0" if count == 1 else None)
+                self.assertEqual(n.changes(snap), [])
+                next_job = du.parse_overview({"agents": [], "ready_jobs": [[2, 11.0]]})
+                self.assertEqual(n.changes(next_job), ["A job is ready to check. Open Jobs."])
+                self.assertIsNone(n.target)
+                self.assertIsNone(n.terminal_target)
+
     def test_notifies_once_per_new_wait(self):
         n = du.Notifier()
         waiting = du.parse_overview({"agents": [{"name": "codex", "label": "Codex", "state": "approval"}]})

@@ -144,7 +144,7 @@ with LiveRoom() as room:
     other = OtherWindow(room)
     room.call("Emulation.setCPUThrottlingRate", rate=20)
     room.call("Page.navigate", url=room.base + "/")
-    room.wait("typeof historyLoading !== 'undefined' && historyLoading && pendingHistory.length > 500 && document.querySelectorAll('.message').length > 0", "the history is being drawn", 2000)
+    room.wait("typeof historyLoading !== 'undefined' && historyLoading && earlierHistory.length > 500 && document.querySelectorAll('.message').length > 0", "the history is being drawn", 2000)
     other.send("message", text="news while loading", sender="user", channel="general")
     other.send("message", text="more news", sender="user", channel="general")
     seen = None

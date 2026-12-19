@@ -176,7 +176,7 @@
     }
 
     /** A diff as rows with both line numbers, some at a time. `each(row, number)` sees every row, counted from 1. */
-    function diffLines(text, each) {
+    function diffLines(text, each, short = false) {
         const lines = text.split('\n');
         if (lines.length && lines[lines.length - 1] === '') lines.pop();
         let i = 0, oldNo = 0, newNo = 0, started = false;
@@ -191,6 +191,8 @@
                 else if (line[0] === '+') { cls = 'add'; b = newNo++; }
                 else if (line[0] === '-') { cls = 'del'; a = oldNo++; }
                 else { a = oldNo++; b = newNo++; }
+                // Git's own header says nothing the panel does not: the file's name stands above.
+                if (short && cls === 'meta' && /^(diff --git|index|---|\+\+\+) /.test(line)) continue;
                 const row = el('div', 'changes-line ' + cls);
                 row.append(el('span', 'ln', String(a)), el('span', 'ln', String(b)), el('span', 'tx', line));
                 frag.append(row);
@@ -234,7 +236,7 @@
         if (f.error) { wrap.append(el('p', 'changes-error', f.error)); return; }
         if (f.diff == null) { wrap.append(el('p', 'changes-muted', 'Loading changes…')); return; }
         if (f.binary) { wrap.append(el('p', 'changes-muted', 'This file is not text, so its changes can’t be shown.')); return; }
-        const diff = diffLines(f.diff, Code.painter(f.path, f.diff));
+        const diff = diffLines(f.diff, Code.painter(f.path, f.diff), true);
         const pre = el('div', 'changes-lines review-colors');
         const more = el('button', 'changes-more');
         more.type = 'button';

@@ -47,8 +47,10 @@ def main():
         rows = "[...document.querySelectorAll('#tag-menu .tag-item')].map(r => r.innerText.replace(/\\s+/g, ' ')).join('|')"
         value = "document.querySelector('#input').value"
 
-        check("nothing is loaded before a #", js("__asked.length") == 0)
-        for text in ("C#simulator", "#12", "# simulator", "#", "a#sim", "#zzzz"):
+        check("only the workspaces of the left panel are loaded before a #", js("__asked.length") <= 1, js("__asked.length"))
+        write("#")
+        room.wait(shown, "a # alone opens the list")
+        for text in ("C#simulator", "#12", "# simulator", "a#sim", "#zzzz"):
             write(text)
             time.sleep(.15)
             check(f"no list for {text!r}", not js(shown))

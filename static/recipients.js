@@ -223,7 +223,7 @@
         const box = $('recipients-quick'), live = running();
         const who = current(''), on = who.all ? [] : who.names, color = n => colorOverrides[n] || own(agentConfig, n)?.color || '';
         const key = JSON.stringify(live.map(n => [n, label(n), color(n), on.includes(n)]));
-        if (box._key === key) return;  // runs on every key press
+        if (box._key === key) return;
         box._key = key;
         const focused = box.contains(document.activeElement) ? document.activeElement.dataset.agent : null;
         box.replaceChildren(...live.map(name => {
@@ -243,11 +243,17 @@
 
     let announced = null;
     function render() {
+        if (!$('recipients-btn')) return;
+        renderQuick();
+        window.FirstSteps?.draw();
+        renderInput();
+    }
+
+    // Only the recipient summary and open menus depend on draft text.
+    function renderInput() {
         const button = $('recipients-btn');
         if (!button) return;
         window.Shared?.endTyping();
-        renderQuick();
-        window.FirstSteps?.draw();
         const who = current($('input').value.trim());
         const { text, more } = describe(who);
         const state = who.kind === 'command' ? 'command' : who.people?.length ? 'some' : who.names.length ? (who.all ? 'all' : 'some') : 'none';
@@ -476,7 +482,7 @@
     }
 
     window.Recipients = { running,
-        init, render, agentsChanged, current, describe, address, sent, rename, renameChannel, addLine,
+        init, render, renderInput, agentsChanged, current, describe, address, sent, rename, renameChannel, addLine,
         replyTo(name, person) { reply = person ? { note: true, people: [person] } : name ? { names: [name] } : null; render(); },
     };
 })();

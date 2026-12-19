@@ -229,17 +229,20 @@ class Notifier:
         if not self.enabled or self.quiet:
             return []
         by = {a.name: a for a in snap.agents}
-        if fresh:
+        if fresh or jobs:
             self.terminal_target = None
+        job_text = "A job is ready to check." if jobs == 1 else f"{jobs} jobs are ready to check."
+        if jobs and not fresh:
+            self.target = None
+            return [job_text + " Open Jobs."]
+        # Keep the agent as the click destination when jobs arrive too.
+        suffix = " " + job_text if jobs else ""
         # Qt provides one click target for the whole tray, so simultaneous
         # banners could open the wrong agent. Show a single overview instead.
         if len(fresh) > 1:
             self.target = min(fresh)[0]
-            return [f"{len(fresh)} agents need attention. Open Agents to review."]
+            return [f"{len(fresh)} agents need attention. Open Agents to review." + suffix]
         messages = []
-        if jobs:
-            self.target = None
-            messages.append("A job is ready to check. Open Jobs." if jobs == 1 else f"{jobs} jobs are ready to check. Open Jobs.")
         for name, kind in sorted(fresh):
             self.target = name
             label = by[name].label
@@ -254,7 +257,7 @@ class Notifier:
                 messages.append(f"{label} needs a model choice. Open its terminal.")
             else:
                 messages.append(f"{label} is waiting for your approval in its terminal.")
-        return messages
+        return [message + suffix for message in messages]
 
 
 def workspace_name() -> str:
