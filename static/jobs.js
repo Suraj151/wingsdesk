@@ -98,7 +98,7 @@ function showBoard(channel, shared) {
 /** The open job is left: what was typed stays with it, so it never ends up in another job. */
 function keepJobDraft() {
     const input = document.getElementById('jobs-conv-input-text');
-    if (!board.openId || input.classList.contains('job-starter-prefill')) return;
+    if (!board.openId) return;
     board.drafts[board.openId] = input.value;
     input.value = '';
     input.style.height = 'auto';
@@ -128,15 +128,15 @@ const _expandedGroups = new Set(['open']); // track which collapsible groups are
 if (!window._messageRenderers) window._messageRenderers = {};
 
 window._messageRenderers['job_created'] = function (el, msg) {
-    el.classList.add('system-msg', 'job-breadcrumb');
-    const actId = msg.metadata?.job_id;
-    if (actId && !localBoard.jobs.some(a => a.id === actId)) {
+    const actId = msg.metadata?.job_id, ready = msg.metadata?.ready === true;
+    el.classList.add('system-msg', ready ? 'job-ready-line' : 'job-breadcrumb');
+    if (actId && !ready && !localBoard.jobs.some(a => a.id === actId)) {
         el.dataset.hiddenReason = 'no-job-data';
     }
     if (actId) {
         el.innerHTML = `<span class="job-breadcrumb-link" onclick="openJobFromBreadcrumb(${actId})" title="Open job">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px;margin-right:4px;opacity:0.6"><rect x="2" y="1" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="8" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
-            New job: <em>${window.escapeHtml(msg.text.replace('Job created: ', ''))}</em></span>`;
+            ${ready ? 'Ready to check' : 'New job'}: <em>${window.escapeHtml(msg.text.replace(/^(Job created|Ready to check): /, ''))}</em></span>`;
     } else {
         el.innerHTML = `<span class="msg-text">${window.escapeHtml(msg.text)}</span>`;
     }
@@ -167,11 +167,12 @@ function _unhideResolvedBreadcrumbs() {
 function _countJobGroup(group) {
     const count = group.querySelectorAll('.job-breadcrumb:not([data-hidden-reason])').length;
     const summary = group.querySelector('.job-group-summary');
-    summary.innerHTML = summary.innerHTML.replace(/\d+ jobs? (was|were) started/, count === 1 ? '1 job was started' : `${count} jobs were started`);
+    summary.innerHTML = summary.innerHTML.replace(/\d+ jobs? (was|were) added/, count === 1 ? '1 job was added' : `${count} jobs were added`);
     group.hidden = count === 0;
 }
 
 function _collapseJobBreadcrumbs(container, newEl) {
+    if (!newEl.classList.contains('job-breadcrumb')) return;
     // Collect consecutive job-breadcrumb elements ending with newEl
     const crumbs = [newEl];
     let prev = newEl.previousElementSibling;
@@ -206,7 +207,7 @@ function _collapseJobBreadcrumbs(container, newEl) {
     if (channel !== window.activeChannel) group.style.display = 'none';
     const summary = document.createElement('div');
     summary.className = 'job-group-summary';
-    summary.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px;margin-right:4px;opacity:0.6"><rect x="2" y="1" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="8" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>${crumbs.length} jobs were started`;
+    summary.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px;margin-right:4px;opacity:0.6"><rect x="2" y="1" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="8" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>${crumbs.length} jobs were added`;
     summary.onclick = () => {
         group.classList.toggle('expanded');
     };
@@ -246,8 +247,14 @@ function _repairJobGroup(group) {
 // ---------------------------------------------------------------------------
 
 function setupJobsGrip() {
-    const grip = document.getElementById('jobs-grip');
-    const panel = document.getElementById('jobs-panel');
+    setupGrip('jobs-grip', 'jobs-panel', 0.5);
+    setupGrip('changes-grip', 'changes-panel', 0.6);
+}
+
+/** Pulling the left edge of a side panel sets its width, at most a part of the window. */
+function setupGrip(gripId, panelId, most) {
+    const grip = document.getElementById(gripId);
+    const panel = document.getElementById(panelId);
     if (!grip || !panel) return;
 
     let dragging = false;
@@ -268,7 +275,7 @@ function setupJobsGrip() {
     document.addEventListener('mousemove', (e) => {
         if (!dragging) return;
         const delta = startX - e.clientX;
-        const newWidth = Math.min(Math.max(startWidth + delta, 260), window.innerWidth * 0.5);
+        const newWidth = Math.min(Math.max(startWidth + delta, 260), window.innerWidth * most);
         panel.style.setProperty('--panel-w', newWidth + 'px');
         panel.style.width = newWidth + 'px';
     });
@@ -299,6 +306,7 @@ function setupJobsInput() {
     });
     // Auto-grow
     input.addEventListener('input', () => {
+        updateJobReplyTargetUI();  // a typed @name comes first, and the list says so before Send
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 120) + 'px';
     });
@@ -380,7 +388,7 @@ function resolveJobDefaultRecipient(job, messages = []) {
     return '';
 }
 
-/** The list "Who answers" of the open job: every agent by name, or nobody. */
+/** The list "Who answers" of the open job: every agent by name, or nobody. Names typed in the message come first. */
 function updateJobReplyTargetUI() {
     const row = document.getElementById('job-reply-target-row'), list = document.getElementById('job-reply-target');
     if (!row || !list) return;
@@ -389,17 +397,25 @@ function updateJobReplyTargetUI() {
     if (!opts.length) return;
     const chosen = _normalizeJobRecipient(board.replyTargets[board.openId], opts);
     if (!chosen && board.replyTargets[board.openId]) board.replyTargets[board.openId] = null;
-    const all = [...opts.map(o => [o.name, o.label || o.name]), ['', 'Nobody, only a note']], key = JSON.stringify(all);
+    const text = document.getElementById('jobs-conv-input-text')?.value || '';
+    const typed = /@(?:all|both)\b/i.test(text) ? ['Everyone'] : _extractJobMentionTargets(text).map(n => opts.find(o => o.name === n).label || n);
+    const all = [...opts.map(o => [o.name, o.label || o.name]), ['', 'Nobody, only a note'], ...(typed.length ? [['typed', `${typed.join(', ')} (named in your message)`]] : [])];
+    const key = JSON.stringify(all);
     if (list.dataset.key !== key) {
         list.dataset.key = key;
         list.replaceChildren(...all.map(([value, text]) => new Option(text, value)));
     }
-    list.value = chosen;
+    list.value = typed.length ? 'typed' : chosen;
+    list.disabled = !!typed.length;
+    const job = board.jobs.find(a => a.id === board.openId);
+    if (job) hintInJob(job);
 }
 
 function chooseJobReplyTarget(name) {
     if (!board.openId) return;
     board.replyTargets[board.openId] = name || null;
+    const job = board.jobs.find(a => a.id === board.openId);
+    if (job) showNextStep(job.status);
     document.getElementById('jobs-conv-input-text')?.focus();
 }
 
@@ -687,7 +703,7 @@ function renderJobsList() {
 
     for (const group of groups) {
         // Sort by explicit manual order first; fallback to recency.
-        group.items.sort(_compareJobsForList);
+        group.items.sort((a, b) => !!b.ready - !!a.ready || _compareJobsForList(a, b));  // what waits for you comes first
 
         const isCollapsible = group.key === 'open' || group.key === 'archived';
         const isExpanded = _expandedGroups.has(group.key);
@@ -756,6 +772,7 @@ function renderJobsList() {
                     <span class="job-grip" title="Drag to reorder or change status" aria-hidden="true">⠿</span>
                     <span class="job-status-dot ${a.status}"></span>
                     <span class="job-title">${window.escapeHtml(a.title)}</span>
+                    ${a.ready ? '<span class="job-ready">Ready to check</span>' : ''}
                     <span class="job-msg-count">${msgCount > 0 ? msgCount : ''}</span>
                     ${unreadHtml}
                 </div>
@@ -764,9 +781,8 @@ function renderJobsList() {
 
             const controls = document.createElement('div');
             controls.className = 'job-controls';
-            controls.addEventListener('pointerdown', e => e.stopPropagation());
-            controls.addEventListener('click', e => e.stopPropagation());
-            for (const [status, label] of [['done', 'Make active'], ['open', 'Back to To do'], ['archived', 'Close job']]) {
+            for (const kind of ['pointerdown', 'click']) controls.addEventListener(kind, e => { if (e.target.closest('button')) e.stopPropagation(); });  // beside the buttons the card opens
+            for (const [status, label] of [['done', 'Make active'], ['open', 'Move to To do'], ['archived', 'Close job']]) {
                 if (status === group.key) continue;
                 const button = document.createElement('button');
                 button.type = 'button';
@@ -1003,33 +1019,12 @@ async function openJobConversation(jobId) {
     // Switch views — instant swap (animation deferred to future Motion Guard impl)
     listView.classList.add('hidden');
     convView.classList.remove('hidden');
+    const thread = document.getElementById('jobs-conv-messages');
+    thread.scrollTop = thread.scrollHeight;  // the newest message, such as the report, is what you came for
 
-    // Pre-fill starter text for empty jobs
     const jobInput = document.getElementById('jobs-conv-input-text');
-    const msgCount = (job.messages || []).filter(m => !m?.deleted).length;
-    if (msgCount === 0 && target) {
-        const starterText = `@${target} start this job`;
-        jobInput.value = starterText;
-        jobInput.placeholder = 'Send to assign · click to edit';
-        jobInput.classList.add('job-starter-prefill');
-        const clearStarter = () => {
-            if (jobInput.classList.contains('job-starter-prefill')) {
-                jobInput.value = '';
-                jobInput.placeholder = 'Message...';
-                jobInput.classList.remove('job-starter-prefill');
-            }
-            jobInput.removeEventListener('focus', clearStarter);
-            jobInput.removeEventListener('click', clearStarter);
-        };
-        jobInput.addEventListener('focus', clearStarter);
-        jobInput.addEventListener('click', clearStarter);
-    } else {
-        jobInput.placeholder = 'Message...';
-        if (jobInput.classList.contains('job-starter-prefill')) jobInput.value = '';
-        jobInput.classList.remove('job-starter-prefill');
-        if (board.drafts[jobId]) { jobInput.value = board.drafts[jobId]; delete board.drafts[jobId]; }
-        jobInput.focus();
-    }
+    if (board.drafts[jobId]) { jobInput.value = board.drafts[jobId]; delete board.drafts[jobId]; }
+    jobInput.focus();
 }
 
 async function loadJobMessages(jobId) {
@@ -1176,7 +1171,7 @@ function appendJobMessage(msg) {
     if (!container || msg?.deleted) return;
 
     const div = document.createElement('div');
-    div.className = 'job-msg' + (msg.type === 'suggestion' ? ' job-suggestion' : '');
+    div.className = 'job-msg' + (msg.type === 'suggestion' ? ' job-suggestion' : msg.type === 'result' ? ' job-result' : '');
     div.dataset.msgId = String(msg.id ?? '');
     const senderColor = window.getColor(msg.sender.split('/').pop());
     const msgId = Number(msg.id);
@@ -1250,15 +1245,18 @@ async function sendJobMessage() {
         const sent = new Set(jobPendingAttachments);
         const resp = await b.request(`/${jobId}/messages`, 'POST', {
             text: outboundText,
-            ...(b.shared ? { file_ids: jobPendingAttachments.map(a => a.file_id) } : { sender: b.self, attachments: jobPendingAttachments }),
+            ...(b.shared ? { file_ids: jobPendingAttachments.map(a => a.file_id) } : { sender: b.self, attachments: jobPendingAttachments, ask: b.missing === jobId }),
         });
         if (!resp.ok) throw resp;
+        if (b.missing === jobId) b.missing = null;
         if (board === b && b.openId === jobId) {
             input.value = input.value.startsWith(written) ? input.value.slice(written.length) : input.value;
             input.style.height = 'auto';
             jobPendingAttachments = jobPendingAttachments.filter(item => !sent.has(item));
             renderJobAttachments();
             updateJobReplyTargetUI();
+            const open = b.jobs.find(a => a.id === jobId);
+            if (open) updateJobToggles(open.status);
         } else if (b.drafts[jobId] === written) delete b.drafts[jobId];
     } catch (e) {
         jobFailed(e, 'The message was not sent. Please try again.');
@@ -1375,22 +1373,93 @@ async function toggleJobStatus(status) {
 /** Where the open job stands, as text, and beside it what a click does. The two never look alike. */
 function updateJobToggles(status) {
     const row = document.getElementById('job-state-row');
-    if (!row || row.dataset.status === status && row.dataset.board === (board.channel || '')) return;
+    if (!row) return;
+    const ready = !!board.jobs.find(a => a.id === board.openId)?.ready && status === 'done';
+    showNextStep(status);
+    const key = `${status}|${ready}|${board.channel || ''}`;
+    if (row.dataset.key === key) return;
+    row.dataset.key = key;
     row.dataset.status = status;
-    row.dataset.board = board.channel || '';
     const state = document.createElement('span');
-    state.className = 'job-state ' + status;
-    state.textContent = { open: 'To do', done: 'Active', archived: 'Closed' }[status] || '';
+    state.className = 'job-state ' + (ready ? 'ready' : status);
+    state.textContent = ready ? 'Ready to check' : { open: 'To do', done: 'Active', archived: 'Closed' }[status] || '';
     const close = board.channel ? 'Remove job' : 'Close job';
-    const moves = { open: [['done', 'Make active'], ['archived', close]], done: [['open', 'Back to To do'], ['archived', close]], archived: [['done', 'Open again']] }[status] || [];
-    row.replaceChildren(state, ...moves.map(([to, text]) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'review-plain job-move-to';
-        button.textContent = text;
-        button.onclick = () => toggleJobStatus(to);
-        return button;
-    }));
+    const moves = ready ? [['archived', close]] : { open: [['done', 'Make active'], ['archived', close]], done: [['open', 'Move to To do'], ['archived', close]], archived: [['done', 'Open again']] }[status] || [];
+    row.replaceChildren(state, ...moves.map(([to, text]) => jobButton(text, () => toggleJobStatus(to), 'job-move-to ' + (ready ? 'review-main' : 'review-plain'))));
+}
+
+function jobButton(text, act, cls = 'review-plain') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = cls;
+    button.textContent = text;
+    button.onclick = act;
+    return button;
+}
+
+/** One line in an own job that says what happens next, with the one button that does it. */
+function showNextStep(status) {
+    const box = document.getElementById('job-next'), job = board.jobs.find(a => a.id === board.openId);
+    if (!box) return;
+    const label = n => window.agentConfig[n]?.label || n, names = list => list.map(label).join(' and ');
+    const isAgent = m => !m.deleted && getSenderClass(String(m.sender)) === 'agent';
+    let text = '', act = null;
+    if (job && !board.channel && status !== 'archived') {
+        const finished = job.finished || [], asked = job.asked || [], working = asked.filter(n => !finished.includes(n));
+        const live = window.Recipients?.running() || [], target = live.includes(board.replyTargets[job.id]) ? board.replyTargets[job.id] : live[0];
+        if (board.missing === job.id) {
+            text = 'Write below what is missing, then press Send.';
+            act = jobButton('Cancel', () => { board.missing = null; showNextStep(status); });
+        } else if (job.ready) {
+            text = `${names(finished)} ${finished.length > 1 ? 'say' : 'says'} this is finished. Please check it.`;
+            act = jobButton('Not finished…', () => {
+                board.missing = job.id;
+                const to = finished.findLast(n => live.includes(n));
+                if (to) board.replyTargets[job.id] = to;
+                updateJobReplyTargetUI();
+                showNextStep(status);
+                document.getElementById('jobs-conv-input-text').focus();
+            });
+        } else if (finished.length) text = `${names(finished)} finished. ${names(working)} still ${working.length > 1 ? 'work' : 'works'} on it.`;
+        else if (asked.length) text = `${names(asked)} ${asked.length > 1 ? 'were' : 'was'} asked to work on this. You can write here at any time.`;
+        else if ((job.messages || []).some(isAgent)) text = 'Read the latest message. Then write what you need, or close the job.';
+        else if (!live.length) { text = 'No agent is running, so nobody can start this.'; act = window.FirstSteps?.start('review-main'); }
+        else {
+            text = 'Nobody has started yet.';
+            act = jobButton(`Ask ${label(target)} to start`, () => askToStart(job.id, target), 'review-main');
+        }
+    }
+    if (job) hintInJob(job);
+    const key = JSON.stringify([text, act?.textContent, job?.id]);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.hidden = !text;
+    const words = document.createElement('span');
+    words.textContent = text;
+    box.replaceChildren(words, ...(act ? [act] : []));
+}
+
+/** The empty message box says what to write, and who reads it. */
+function hintInJob(job) {
+    const chosen = board.replyTargets[job.id], input = document.getElementById('jobs-conv-input-text');
+    const begun = (job.messages || []).some(m => !m.deleted);
+    input.placeholder = board.missing === job.id ? 'What is missing?' : !chosen ? 'Write a note…' : begun ? 'Is this job finished?' : 'What should be done?';
+}
+
+async function askToStart(id, agent) {
+    const b = board;
+    if (jobSending) return;
+    jobSending = true;
+    b.replyTargets[id] = agent;
+    updateJobReplyTargetUI();
+    try {
+        const resp = await b.request(`/${id}/messages`, 'POST', { text: `@${agent} Please start this job.`, sender: b.self, ask: true });
+        if (!resp.ok) throw resp;
+    } catch (e) {
+        jobFailed(e, 'The agent was not asked. Please try again.');
+    } finally {
+        jobSending = false;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1497,7 +1566,7 @@ function handleJobEvent(action, data, b = localBoard) {
         const job = b.jobs.find(a => a.id === data.job_id);
         if (job) {
             if (!job.messages) job.messages = [];
-            job.messages.push(data.message);
+            if (!job.messages.some(m => m.id === data.message.id)) job.messages.push(data.message);  // an update just before may hold it already
         }
         const panel = document.getElementById('jobs-panel');
         const convView = document.getElementById('jobs-conversation-view');
@@ -1528,6 +1597,7 @@ function handleJobEvent(action, data, b = localBoard) {
         // If we're viewing this job, append the message. Otherwise count unread.
         if (isViewingThis) {
             appendJobMessage(data.message);
+            if (job) showNextStep(job.status);
             const container = document.getElementById('jobs-conv-messages');
             if (container) container.scrollTop = container.scrollHeight;
             markJobRead(data.job_id);
@@ -2049,6 +2119,7 @@ function updateJobsBadge() {
     for (const count of Object.values(board.unread)) {
         total += Number(count || 0);
     }
+    for (const job of board.jobs) if (job.ready && !board.unread[job.id]) total++;  // read, but still waiting for you
     badge.textContent = total > 99 ? '99+' : String(total);
     badge.classList.toggle('hidden', total === 0);
 }

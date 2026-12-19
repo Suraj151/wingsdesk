@@ -150,3 +150,13 @@
 .changes-git { margin: 8px 0; padding: 8px 10px; background: var(--bg-subtle); border-radius: 6px; overflow-wrap: anywhere; }
 .changes-git summary { cursor: pointer; font-weight: 600; }
 .changes-git textarea { box-sizing: border-box; display: block; width: 100%; color: inherit; background: transparent; border: 1px solid var(--border-strong); padding: 6px; margin: 6px 0; }
+/* Over the whole window: the files on the left, the code of the chosen file on the right. */
+#changes-panel.large { position: fixed; inset: 0; z-index: 40; width: auto !important; max-width: none; border: 0; transition: none; }
+#changes-panel.large .jobs-grip { display: none; }
+@media (min-width: 900px) {
+    #changes-panel.large #changes-body:not(:empty) { display: grid; grid-template-columns: minmax(260px, 26%) minmax(0, 1fr); gap: 0 16px; align-content: start; align-items: start; }
+    #changes-panel.large .changes-title { grid-column: 1 / -1; }
+    #changes-panel.large .changes-diff { margin-top: 0; }
+}
+#changes-large { width: auto; padding: 4px 10px; border-color: var(--border-strong); font-size: 12px; }
+@media (max-width: 600px) { #changes-large { display: none; } }

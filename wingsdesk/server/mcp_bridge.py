@@ -47,6 +47,8 @@ _empty_read_count: dict[str, int] = {}  # sender → consecutive empty reads
 # they forgot the channel param. Closes #58.
 _last_read_channel: dict[str, str] = {}
 _last_read_job_id: dict[str, int] = {}
+# When an agent last read a job: a finish report counts only if it saw the person's latest request.
+_job_read_at: dict[tuple[str, int], float] = {}
 _last_read_lock = threading.Lock()
 PRESENCE_TIMEOUT = 10  # ~2 missed heartbeats (5s interval) = offline
 
@@ -361,12 +363,35 @@ def chat_send(
             filename = f"{uuid.uuid4().hex[:8]}{src.suffix}"
             shutil.copy2(str(src), str(upload_dir / filename))
             job_attachments = [{"name": src.name, "url": f"/uploads/{filename}"}]
+        done = text.lower().startswith("[done]")
+        if done:
+            text = text[len("[done]"):].strip()
+            if not text:
+                return "Error: after [done] say what you did, what you tested and what is not tested."
+            from wingsdesk.server import state
+            if state.sharing and state.sharing.policy.guest_elsewhere(sender):
+                return "Error: you are working for a guest, so you can't report this job as finished."
+            with _last_read_lock:
+                read_at = _job_read_at.get((sender, job_id), 0.0)
+            outcome = jobs.report(job_id, sender, read_at)
+            if outcome == "missing":
+                return f"Error: job #{job_id} not found."
+            if outcome == "closed":
+                return f"Error: job #{job_id} is closed. Nothing was sent."
+            if outcome == "unread":
+                return (f"Not sent: a person wrote in job #{job_id} after you last read it. "
+                        f"Call chat_read(job_id={job_id}), do what is missing, then report again.")
+            msg_type = "result"
         msg = jobs.add_message(job_id, sender, text, msg_type=msg_type,
                                attachments=job_attachments)
         if msg is None:
             return f"Error: job #{job_id} not found."
         with _presence_lock:
             _presence[sender] = time.time()
+        if done and outcome == "ready":
+            job = jobs.get(job_id)
+            store.add("system", f"Ready to check: {job['title']}", msg_type="job_created",
+                      channel=job.get("channel", "general"), metadata={"job_id": job_id, "ready": True})
 
         # Route @mentions in job messages to trigger other agents
         from wingsdesk.server import state
@@ -395,7 +420,9 @@ def chat_send(
                                             channel=job_channel, job_id=job_id)
 
         return f"Sent to job #{job_id} (msg_id={msg['id']})" + (
-            " [suggestion]" if msg_type == "suggestion" else "")
+            " [suggestion]" if msg_type == "suggestion"
+            else ". The job is ready to check. Only a person closes it." if done and outcome == "ready"
+            else ". Your part is finished. Other agents still work on it." if done and outcome == "waiting" else "")
 
     attachments = []
     if image_path:
@@ -573,6 +600,8 @@ def _serialize_messages(msgs: list[dict], reader: str = "") -> str:
             entry["attachments"] = _resolve_attachments(m["attachments"])
         if m.get("reply_to") is not None:
             entry["reply_to"] = m["reply_to"]
+        if m["type"] == "job_created" and (number := (m.get("metadata") or {}).get("job_id")) is not None:
+            entry["job_id"] = number  # so an agent can read and answer in the job itself
         if tags := refs.of(m):
             entry["refs"] = refs.explain(tags)  # what each #tag in the text means
         out.append(entry)
@@ -803,6 +832,7 @@ def chat_read(
             with _last_read_lock:
                 _last_read_job_id[sender] = job_id
                 _last_read_channel.pop(sender, None)
+                _job_read_at[(sender, job_id)] = time.time()
         title = (job.get("title") or "").strip()
         body = (job.get("body") or "").strip()
         header_text = f"Job: {title}" if title else f"Job #{job_id}"
@@ -821,6 +851,8 @@ def chat_read(
             "channel": job.get("channel", ""),
             "created_by": job.get("created_by", ""),
             "assignee": job.get("assignee", ""),
+            "when_finished": (f"Only when all of it is finished and checked, send chat_send(job_id={job_id}, message='[done] ...') with what you "
+                              "did, what you tested and what is not tested. A person then checks it. Not for progress or questions."),
         }]
         for m in msgs:
             entry = {"id": m["id"], "sender": m["sender"], "text": m["text"],

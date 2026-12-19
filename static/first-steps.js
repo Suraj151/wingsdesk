@@ -65,5 +65,5 @@
         box.replaceChildren(...(text ? [el('span', '', text)] : []), ...(text && none && !s ? [start('review-plain')] : []));
     }
 
-    window.FirstSteps = { draw };
+    window.FirstSteps = { draw, start };
 })();

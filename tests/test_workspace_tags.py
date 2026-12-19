@@ -59,7 +59,7 @@ class WorkspaceTests(unittest.TestCase):
         def invoke(value):
             return asyncio.run(mcp_bridge.chat_show_changes(ctx=ctx, workspace=value, **f.tool))
         with patch.object(mcp_bridge, "registry", registry), patch.object(mcp_bridge, "config", self.config):
-            self.assertIn("Link", invoke("Simulator"))
+            self.assertIn("no folder", invoke("Simulator"))
             ws.link(self.folder, self.entry["link_id"], f.f.root)
             ws.local(self.config, "general", "Simulator2")
             self.assertIn("#Simulator2", invoke(""))

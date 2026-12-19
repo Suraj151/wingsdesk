@@ -413,24 +413,7 @@ body.archive-no-select * {
     flex-wrap: wrap;
 }
 
-.jobs-back-btn {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    font-size: 14px;
-    cursor: pointer;
-    width: 24px;
-    min-width: 24px;
-    height: 24px;
-    padding: 0;
-    border-radius: var(--radius-md);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    order: 1;
-}
-
-.jobs-back-btn:hover { color: var(--text); background: var(--white-06); }
+.jobs-back-btn { order: 1; margin-right: auto; }
 
 .jobs-conv-title {
     order: 3;
@@ -469,6 +452,11 @@ body.archive-no-select * {
 .job-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); }
 .job-state.done::before { background: var(--success); }
 .job-state.archived { color: var(--text-dim); }
+.job-state.ready::before, .job-ready { background: var(--accent); }
+.job-ready { padding: 1px 8px; border-radius: var(--radius-full); color: var(--text-on-accent); font-size: 11px; white-space: nowrap; }
+.job-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; order: 4; width: 100%; padding: 8px 10px; border-radius: var(--radius-md); background: var(--white-03); font-size: 12px; line-height: 1.45; color: var(--text); }
+.job-next[hidden] { display: none; }
+.job-next > span { flex: 1 1 160px; }
 
 .job-brief-card {
     padding: 10px 12px;
@@ -843,11 +831,6 @@ body.archive-no-select * {
     border-color: var(--accent);
 }
 
-.job-input-row textarea.job-starter-prefill {
-    color: var(--text-dim);
-    font-style: italic;
-}
-
 .job-input-row > button:last-child {
     background: var(--accent);
     color: var(--text-on-accent);
@@ -1144,17 +1127,18 @@ body.archive-no-select * {
 
 .job-group-summary {
     cursor: pointer;
+    width: fit-content;
+    margin: 0 auto;
     padding: 4px 10px;
     border-radius: var(--radius-md);
     background: var(--white-03);
     border: 1px solid var(--border-subtle);
-    display: inline-block;
+    display: block;
     font-size: 12px;
     color: var(--text-dim);
     user-select: none;
     transition: background 0.15s, border-color 0.15s;
     text-align: center;
-    width: 100%;
     box-sizing: border-box;
 }
 

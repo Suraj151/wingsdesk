@@ -211,7 +211,7 @@ def root(config, token):
     with closing(database(directory(config))) as db:
         row = db.execute("SELECT folder FROM links WHERE token=?", (token,)).fetchone()
     if not row or not row[0]:
-        raise ChangesError(409, "Link this workspace to a folder first")
+        raise ChangesError(409, "This workspace has no folder on this computer yet. Open Workspaces and click Choose folder… on its card")
     path = Path(row[0])
     if not path.is_dir() or path.resolve() != path:
         raise ChangesError(409, "Workspace folder unavailable")

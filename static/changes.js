@@ -290,6 +290,7 @@
             const hadFocus = p.contains(document.activeElement);
             p.classList.toggle('hidden', !show);
             if (!show && hadFocus) $('changes-toggle')?.focus();
+            if (!show) large(false);
             $('changes-toggle')?.classList.toggle('active', show);
             $('changes-toggle')?.setAttribute('aria-expanded', String(show));
         };
@@ -308,6 +309,12 @@
             window.removeEventListener('focus', onFocus);
             document.removeEventListener('visibilitychange', onFocus);
         }
+    }
+
+    /** The panel over the whole window, with the files beside the code, or back at the side of the chat. */
+    function large(on = !$('changes-panel').classList.contains('large')) {
+        $('changes-panel').classList.toggle('large', on);
+        $('changes-large').textContent = on ? 'Make smaller' : 'Open large';
     }
 
     /** Opens the panel, or reads everything in it again. */
@@ -335,8 +342,11 @@
     document.addEventListener('keydown', e => {
         const p = $('changes-panel'), at = document.activeElement;
         if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !p || p.classList.contains('hidden')) return;
-        if (p.contains(at) || at?.id === 'changes-toggle') { e.preventDefault(); toggle(false); }
+        if (p.contains(at) || at?.id === 'changes-toggle') {
+            e.preventDefault();
+            if (p.classList.contains('large')) large(false); else toggle(false);
+        }
     });
 
-    window.Changes = { toggle, show, workspace, diffLines, _state: state };
+    window.Changes = { toggle, show, large, workspace, diffLines, _state: state };
 })();

@@ -149,6 +149,8 @@ class JobStore(Store):
                             a["previous_status"] = old_status
                         next_order = self._next_sort_order_locked(status)
                         a["status"] = status
+                        a.pop("ready", None)  # a person decided: the report is answered
+                        a.pop("finished", None)
                     if title is not None:
                         a["title"] = title.strip()[:120]
                     if assignee is not None:
@@ -163,6 +165,53 @@ class JobStore(Store):
                 return None
         self._fire("update", result)
         return result
+
+    def ask(self, job_id, agents) -> dict | None:
+        """A person asks agents to start, or says what is missing. Earlier reports no longer count."""
+        with self._lock:
+            job = next((a for a in self._jobs if a["id"] == job_id), None)
+            if job is None:
+                return None
+            if job["status"] != "done":
+                job["sort_order"] = self._next_sort_order_locked("done")
+                job["status"] = "done"
+            job.pop("ready", None)
+            job.pop("finished", None)
+            job["asked"] = list(agents)
+            job["asked_at"] = job["updated_at"] = time.time()
+            self._save()
+            result = dict(job)
+        self._fire("update", result)
+        return result
+
+    def report(self, job_id, agent, read_at=0.0) -> str:
+        """An agent says that its part is finished. Only a person closes a job.
+        Returns ready, waiting (others were asked too), again (already ready), unread (a person wrote what is
+        missing and the agent has not read it), closed or missing."""
+        with self._lock:
+            job = next((a for a in self._jobs if a["id"] == job_id), None)
+            if job is None:
+                return "missing"
+            if job["status"] == "archived":
+                return "closed"
+            if read_at < job.get("asked_at", 0):
+                return "unread"
+            if job.get("ready"):
+                return "again"
+            finished = job.setdefault("finished", [])
+            if agent not in finished:
+                finished.append(agent)
+            ready = all(name in finished for name in job.get("asked", []))
+            if ready:
+                job["ready"] = time.time()
+                if job["status"] != "done":
+                    job["sort_order"] = self._next_sort_order_locked("done")
+                    job["status"] = "done"
+            job["updated_at"] = time.time()
+            self._save()
+            result = dict(job)
+        self._fire("update", result)
+        return "ready" if ready else "waiting"
 
     def rename_channel(self, old_name: str, new_name: str):
         with self._lock:

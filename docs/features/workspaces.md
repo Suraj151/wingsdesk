@@ -7,7 +7,7 @@ A channel can discuss several repositories. A workspace gives one project a stab
 1. Open **Workspaces** at the top right (the folder icon). Fill in both fields of **New workspace**:
    - **Name**, such as `helloworldapp`. Start with a letter and use up to 40 letters, digits, underscores or hyphens.
    - **Folder**. Click **Choose folder…** and select your project. **New folder…** in that window asks for a name and creates an empty one. For a folder whose name starts with a dot, tick **Show hidden folders** or type its path.
-2. Click **Create**. Each workspace has its own card. If the folder already uses Git, click **View changes**. If not, the buttons stay grey and the missing step stands beside them: **Start change tracking**. This turns on Git in the folder. Your files stay as they are and nothing is committed.
+2. Click **Create**. Each workspace has its own card. If the folder already uses Git, click **View changes**. If not, the buttons stay grey and the missing step stands beside them: **Start change tracking**. This turns on Git in the folder. Your files stay as they are and nothing is committed. To read code with more room, click **Open large**: the files stand on the left and the code on the right. **Make smaller** or Esc brings the chat back. You can also pull the left edge of the panel.
 3. In chat type `@codex show the changes in #hello`. Pick **Workspace · helloworldapp** from the filtered list. The label distinguishes a workspace from a job, rule or channel with the same name.
 4. Send the request and open the [review](reviews.md). On a teammate’s computer, link their own copy to the same workspace name.
 

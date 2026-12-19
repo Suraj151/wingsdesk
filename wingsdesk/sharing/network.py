@@ -177,7 +177,7 @@ def discover(service):
     if not ips:
         return []
     with Zeroconf(interfaces=ips, ip_version=IPVersion.V4Only) as zc:
-        info = zc.get_service_info(SERVICE, service + "." + SERVICE, timeout=1200)
+        info = zc.get_service_info(SERVICE, service + "." + SERVICE, timeout=3000)  # it ends as soon as the host answers; busy Wi-Fi needs more than one second
         if info and 1024 <= info.port <= 65535:
             return [Direct(ip, info.port) for ip in info.parsed_addresses() if private(ip)][:3]
     return []

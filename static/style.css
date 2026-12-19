@@ -837,7 +837,7 @@ main#timeline {
     border-radius: 16px;
     border-top-left-radius: 4px;
     padding: 8px 14px;
-    max-width: 85%;
+    max-width: min(85%, 1000px);  /* longer lines are hard to follow */
     min-width: 200px;
     overflow-wrap: break-word;
     position: relative;
@@ -2330,8 +2330,9 @@ body.channels-in-sidebar #channel-bar {
 }
 
 .proposal-card {
-    max-width: 690px;
-    width: 100%;
+    max-width: min(690px, 100%);
+    width: fit-content;
+    box-sizing: border-box;
     background: rgba(124, 58, 237, 0.06);
     border: 1px solid rgba(124, 58, 237, 0.15);
     border-radius: var(--radius-lg);

@@ -64,6 +64,7 @@
         box.hidden = !first || closed().includes(first.id);
         if (box.hidden) return;
         const words = el('span', 'review-card-words');
+        words.title = first.title;
         words.append(el('strong', '', first.title), el('span', 'review-dim', ` · explained by @${first.agent} · ${ago(first.created)}`));
         const x = button('×', () => { localStorage.setItem(SEEN, JSON.stringify([first.id, ...closed()].slice(0, 50))); card(); }, 'review-x');
         x.setAttribute('aria-label', 'Hide this review. It stays in the list.');

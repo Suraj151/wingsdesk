@@ -230,6 +230,15 @@ class NotifyTests(unittest.TestCase):
 
 
 class WindowTests(unittest.TestCase):
+    def test_a_job_ready_to_check_is_announced_once(self):
+        n, snap = du.Notifier(), lambda *jobs: du.parse_overview({"agents": [], "ready_jobs": [list(j) for j in jobs]})
+        self.assertEqual(n.changes(snap((1, 10.0))), [])  # it was ready before the app opened
+        self.assertEqual(n.changes(snap((1, 10.0), (2, 11.0))), ["A job is ready to check. Open Jobs."])
+        self.assertEqual(n.changes(snap((1, 10.0))), [])
+        self.assertEqual(n.changes(snap((1, 10.0), (2, 11.0))), [])  # the same report again
+        self.assertEqual(n.changes(snap((1, 20.0), (2, 21.0))), ["2 jobs are ready to check. Open Jobs."])
+        self.assertEqual(n.changes(du.parse_overview({"agents": [], "ready_jobs": ["x", [1], [None, 2]]})), [])
+
     def test_unchanged_polls_and_recovery(self):
         from unittest.mock import Mock
         ui, server = make([dict(ROWS[0], state="approval")])

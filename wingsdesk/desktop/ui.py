@@ -106,6 +106,7 @@ class Agent:
 class Snapshot:
     agents: list[Agent] = field(default_factory=list)
     ok: bool = False
+    ready_jobs: frozenset = frozenset()  # (job number, time of the report)
 
     @property
     def waiting(self) -> list[Agent]:
@@ -147,7 +148,10 @@ def parse_overview(payload) -> Snapshot:
         model = model if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]{1,80}", model) else ""
         agents.append(Agent(name, label, state, model, row.get("model_choice") is True,
                             row.get("account_choice") is True, permission_mode(row)))
-    return Snapshot(agents, ok=True)
+    ready = payload.get("ready_jobs") if isinstance(payload, dict) else None
+    jobs = frozenset(tuple(r) for r in ready if isinstance(r, list) and len(r) == 2
+                     and all(type(v) in (int, float) for v in r)) if isinstance(ready, list) else frozenset()
+    return Snapshot(agents, ok=True, ready_jobs=jobs)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -211,6 +215,7 @@ class Notifier:
         self.target = None
         self.terminal_target = None
         self._seen: set[tuple[str, str]] = set()
+        self._jobs = None  # unknown until the first answer: what was ready before is in the list, not announced again
 
     def changes(self, snap: Snapshot) -> list[str]:
         if not snap.ok:
@@ -219,6 +224,8 @@ class Notifier:
                if a.state == "approval" or a.state in _ALERTS}
         fresh = now - self._seen
         self._seen = now
+        jobs = len(snap.ready_jobs - self._jobs) if self._jobs is not None else 0
+        self._jobs = (self._jobs or frozenset()) | snap.ready_jobs
         if not self.enabled or self.quiet:
             return []
         by = {a.name: a for a in snap.agents}
@@ -230,6 +237,9 @@ class Notifier:
             self.target = min(fresh)[0]
             return [f"{len(fresh)} agents need attention. Open Agents to review."]
         messages = []
+        if jobs:
+            self.target = None
+            messages.append("A job is ready to check. Open Jobs." if jobs == 1 else f"{jobs} jobs are ready to check. Open Jobs.")
         for name, kind in sorted(fresh):
             self.target = name
             label = by[name].label

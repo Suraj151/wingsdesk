@@ -44,6 +44,7 @@ async def agent_overview(request: Request):
     from wingsdesk.agents import overview
     result = await asyncio.to_thread(overview.collect, state.config, state.registry.get_all(), state.agents.get_status())
     _progress.overview(result["agents"])
+    result["ready_jobs"] = [[j["id"], j["ready"]] for j in state.jobs.list_all(status="done") if j.get("ready")]
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 

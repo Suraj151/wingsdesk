@@ -105,7 +105,7 @@
             return;
         }
         const draft = document.querySelector('#jobs-conv-input-text');
-        if ((draft?.value && !draft.classList.contains('job-starter-prefill')) ||
+        if (draft?.value ||
             document.querySelector('#job-attachments > *')) {
             status.textContent = 'Finish your current job draft before switching jobs.';
             return;

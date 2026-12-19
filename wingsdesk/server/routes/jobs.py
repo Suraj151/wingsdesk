@@ -115,8 +115,9 @@ async def post_job_message(job_id: int, request: Request):
             else:
                 targets.append(t)
         targets = list(dict.fromkeys(targets))
+        if body.get("ask") is True:  # "Ask … to start" or "Not finished…"
+            state.jobs.ask(job_id, sorted(t for t in targets if state.agents.is_available(t)))
 
-        from wingsdesk.server import mcp_bridge
         chat_msg = f"{sender}: {text}" if text else ""
         for target in targets:
             if state.registry:

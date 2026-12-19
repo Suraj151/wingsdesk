@@ -158,7 +158,7 @@ def editing(desk, job):
 def statuses(desk, job):
     on = lambda: desk.js("document.querySelector('#job-state-row').dataset.status")
     check("the open job shows its state", on() == "done")
-    desk.click(("#job-state-row button", "Back to To do"))
+    desk.click(("#job-state-row button", "Move to To do"))
     desk.wait("document.querySelector('.job-state').textContent === 'To do'", "to do")
     check("to do is stored", stored(desk, job)["status"] == "open" and on() == "open")
     desk.net("(m, p) => m === 'PATCH' ? [500, {detail: 'No.'}] : null")
@@ -184,7 +184,7 @@ def statuses(desk, job):
     desk.until(folded, "folded again")
     desk.click(group("archived"))
     time.sleep(.4)
-    desk.click(move(job, "Back to To do"))
+    desk.click(move(job, "Move to To do"))
     desk.until(lambda: stored(desk, job)["status"] == "open", "a button moves it")
     desk.net("(m, p) => m === 'PATCH' ? new Promise(done => setTimeout(done, 300)) : null")
     time.sleep(.4)
@@ -346,6 +346,10 @@ def talking(desk, claude, codex):
     check("Tab only moves on", name() == before and desk.js(f"document.activeElement !== document.querySelector('{INPUT}')"))
     choose("")
     check("nobody can be chosen", name() == NOBODY and desk.js("board.replyTargets[board.openId]") is None)
+    desk.fill(INPUT, f"only a note about @{codex.name}")
+    check("a typed name shows before Send that this agent answers", codex.name in name().lower() and "named in your message" in name(), name())
+    desk.fill(INPUT, "")
+    check("without it nobody is asked again", name() == NOBODY, name())
     choose(codex.name)
     check("the choice is shown by name", codex.name in name().lower(), name())
     target = desk.js("board.replyTargets[board.openId]")
@@ -549,7 +553,7 @@ def timeline(desk, claude):
     check("its title is text", HTML in desk.texts(crumb)[-1])
     second, third = make(desk, "Two"), make(desk, "Three")
     last = "[...document.querySelectorAll('#messages .job-group')].at(-1)"
-    desk.wait(f"{last}?.querySelector('.job-group-summary').textContent.includes('3 jobs were started')", "three in a row become one line")
+    desk.wait(f"{last}?.querySelector('.job-group-summary').textContent.includes('3 jobs were added')", "three in a row become one line")
     desk.js(f"{last}.id = 'lastgroup'")
     desk.click("#lastgroup .job-group-summary")
     names = [t.removeprefix("New job: ") for t in desk.texts("#lastgroup .job-breadcrumb-link")]
@@ -561,7 +565,7 @@ def timeline(desk, claude):
     desk.wait("document.querySelector('#jobs-conv-title').checkVisibility() && document.querySelector('#jobs-conv-title').textContent === 'Three'", "also with the panel closed")
     desk.api(f"jobs/{third}?permanent=true", "DELETE")
     desk.wait("document.querySelector('#jobs-list-view').checkVisibility()", "a job deleted by somebody else closes")
-    check("its line goes, the count is right", desk.text("#lastgroup .job-group-summary") == "2 jobs were started")
+    check("its line goes, the count is right", desk.text("#lastgroup .job-group-summary") == "2 jobs were added")
     desk.api(f"jobs/{second}?permanent=true", "DELETE")
     desk.wait("!document.querySelector('#lastgroup')", "one line needs no group")
     check("the one left is still there", any("One" in t for t in desk.texts(crumb)))
@@ -584,11 +588,11 @@ def timeline(desk, claude):
     time.sleep(.3)
     open_groups = "document.querySelectorAll('#messages .job-group').forEach(g => g.classList.add('expanded')); 0"
     desk.js(open_groups)
-    check("another channel's jobs are not among this one's", "Here 1" in " ".join(desk.texts(crumb)) and not any("started" in t for t in desk.texts("#messages .job-group-summary")[-1:] if t.startswith("3")),
+    check("another channel's jobs are not among this one's", "Here 1" in " ".join(desk.texts(crumb)) and not any("added" in t for t in desk.texts("#messages .job-group-summary")[-1:] if t.startswith("3")),
           desk.texts("#messages .job-group-summary") + desk.texts(crumb))
     desk.js("switchChannel('side')")
     desk.js(open_groups)
-    check("they are in their own channel", desk.texts("#messages .job-group-summary") == ["3 jobs were started"] and len(desk.texts(crumb)) == 3, desk.texts("#messages .job-group-summary") + desk.texts(crumb))
+    check("they are in their own channel", desk.texts("#messages .job-group-summary") == ["3 jobs were added"] and len(desk.texts(crumb)) == 3, desk.texts("#messages .job-group-summary") + desk.texts(crumb))
     desk.js("switchChannel('general')")
     check("a line of a deleted job never comes back", not any(t.strip().endswith(("Two", "Three")) for t in desk.texts(crumb)), desk.texts(crumb))
     desk.click("#jobs-toggle")
