@@ -65,7 +65,6 @@
 @container composer (max-width: 780px) {
     .composer-actions { flex-wrap: wrap; }
     #format-tools { order: 5; flex: 1 0 100%; flex-wrap: wrap; border: none; padding: 0; }
-    .send-clock-word { display: none; }
 }
 @container composer (max-width: 345px) {
     #input-row :is(#attach-btn, #mic, #format-toggle) { width: 28px; }

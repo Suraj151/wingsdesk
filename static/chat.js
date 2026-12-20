@@ -3646,7 +3646,8 @@ function setupPanelRoom() {
             b.hidden = narrow.matches;
         });
         const both = beside() && panels.some(isOpen);  // two message boxes: each says where it sends
-        document.getElementById('send').textContent = both ? 'Send to chat' : 'Send';
+        const send = document.getElementById('send');
+        send.title = send.ariaLabel = both ? 'Send to chat' : 'Send';
         document.getElementById('job-send').textContent = both ? 'Send to job' : 'Send';
     };
     const place = () => _preserveScroll(() => { main.classList.toggle('beside', beside()); news = 0; back(); });

@@ -228,7 +228,7 @@ with LiveRoom() as room:
             ...['#recipients-note', '#schedule-btn', '#send', '.message.self:last-child .ask-line'].map(s => {
                 const r = document.querySelector(s).getBoundingClientRect();
                 return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }),
-            document.querySelector('#schedule-btn').getBoundingClientRect().right <= document.querySelector('#send').getBoundingClientRect().left]""")
+            document.querySelector('#send').getBoundingClientRect().right <= document.querySelector('#schedule-btn').getBoundingClientRect().left]""")
         shot(room, f"w{width}")
         check(f"fits at {width}px", all(fit), fit)
 
