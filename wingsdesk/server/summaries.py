@@ -23,7 +23,11 @@ class SummaryStore:
             isinstance(entry, dict) for entry in raw.values())) or {}
 
     def _save(self):
-        write_json(self._path, self._summaries, indent=2, ensure_ascii=False)
+        try:
+            write_json(self._path, self._summaries, indent=2, ensure_ascii=False)
+        except OSError:
+            self._load()  # what could not be saved is not shown either
+            raise
 
     def get(self, channel: str) -> dict | None:
         with self._lock:

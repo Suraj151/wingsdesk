@@ -244,7 +244,7 @@
         window.WorkspaceUse?.load();
         window.TeamWork?.load();
         if ($('changes-panel').classList.contains('hidden') || channel === activeChannel) return;
-        if (chosen) { chosen = null; Changes.workspace(null); }
+        if (chosen || Changes._state.space?.job) { chosen = null; Changes.workspace(null); }
         show();
     }
     /** The form for a new one, from the left panel. */

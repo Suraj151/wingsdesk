@@ -11,6 +11,22 @@ Use the Agents panel to check which coding assistant is available, how much conv
 
 ![Agent overview showing context usage, limits and launch settings](../images/agents.png)
 
+## Add an agent
+
+Open **Agents** and choose **Add agent**. On this page you see which agents this computer has, and how to start each one. Claude Code, Codex and Gemini CLI start from the app's own menu. For the others the page shows what to run in a terminal.
+
+You can also add a model that runs on your own computer:
+
+1. Start the program that runs your model, for example Ollama, LM Studio or llama.cpp.
+2. Write a **Name**. "My model" is called with `@my-model` in the chat.
+3. Choose what runs your model. This fills in the **Address**. For another program choose **Other** and write the address yourself.
+4. Write the **Model** as that program calls it, then choose **Test**. The page says whether it works, and what is wrong if it doesn't.
+5. Choose **Add**, then **Start** beside the model. Write to it in the chat.
+
+**Stop** and **Remove** stand beside the model too. It keeps running when you close WingsDesk. Stop it first if you don't want that. After a restart of the computer, start it again.
+
+A local model can chat. It can't open files or use tools. If it needs an access key, write only the name of the environment variable that holds the key, never the key itself.
+
 ## Limits and details
 
 Context usage describes the current conversation. A five-hour or weekly limit describes provider usage. A nearly full conversation can need compaction even when the weekly allowance is ample.
@@ -29,6 +45,8 @@ Type these in the message field. Results appear as a card marked "Only you see t
 
 ## Troubleshooting
 
+- **A model can't be added because the settings file has a mistake.** The file is `config.local.toml` in the WingsDesk folder. The app changes nothing in a file it can't read. Correct it, or move it away. The version before the last change is beside it, as `config.local.toml.previous`.
+- **The app doesn't see the variable with the key.** Set the variable, close WingsDesk and open it again.
 - **Usage is missing.** Check the agent’s own terminal. Some providers omit usage or reset times.
 - **Two instances have similar names.** Select the exact numbered instance and give it a descriptive name. See [multiple instances](../GUIDE.md#multi-instance-agents).
 - **Wrong conversation.** Save work before using the [session picker](../GUIDE.md#resume-or-switch-a-saved-conversation).

@@ -36,7 +36,7 @@ class AgentPolicy:
     def running(self, instances=None):
         result = {}
         for name, item in (self.instances() if instances is None else instances).items():
-            if item.get("state") != "active" or not item.get("identity_id"):
+            if item.get("private_tools") or item.get("state") != "active" or not item.get("identity_id"):
                 continue
             # Bind to the registration, not a mutable display label or reusable slot.
             key = sha256(f'{item["identity_id"]}:{item["epoch"]}'.encode()).hexdigest()[:32]

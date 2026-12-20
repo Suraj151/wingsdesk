@@ -4,12 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=289">
+    <link rel="stylesheet" href="/static/style.css?v=290">
     <link rel="stylesheet" href="/static/sessions.css?v=235">
-    <link rel="stylesheet" href="/static/jobs.css?v=238">
+    <link rel="stylesheet" href="/static/jobs.css?v=239">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
-    <link rel="stylesheet" href="/static/overview.css?v=25">
+    <link rel="stylesheet" href="/static/overview.css?v=26">
+    <link rel="stylesheet" href="/static/agent-tools.css?v=1">
     <link rel="stylesheet" href="/static/desktop.css?v=14">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=3">
     <link rel="stylesheet" href="/static/activity.css?v=4">
@@ -410,8 +411,10 @@
         <!-- Agents, Approvals and Settings: pages in the middle too. Each keeps its <dialog>, so it can also open above a window that is in use. -->
         <aside id="agents-page" class="tool-page hidden">
     <dialog id="agent-overview" aria-labelledby="overview-title">
-        <div class="pins-header tool-head" data-close="overview-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="overview-title">Agents</h2><small id="overview-note" role="status"></small></div>
-        <div class="tool-body ov-layout">
+        <div class="pins-header tool-head" data-close="overview-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="overview-title">Agents</h2><div id="agent-tabs" class="ov-tabs" role="tablist" aria-label="Agents and tools" hidden><button type="button" role="tab" id="agent-tab-list" aria-controls="agent-list-view" aria-selected="true">Agents</button><button type="button" role="tab" id="agent-tab-tools" aria-controls="agent-tools" aria-selected="false" tabindex="-1">Tools</button></div><small id="overview-note" role="status"></small><button type="button" id="ov-add" class="review-main">Add agent</button></div>
+        <div class="tool-body" id="agent-list-view">
+        <section id="ov-models" class="add-agent-rows" aria-label="Your local models" hidden></section>
+        <div class="ov-layout">
         <div class="ov-pick" id="ov-pick" hidden>
             <input type="search" id="ov-search" placeholder="Search agents" aria-label="Search agents" aria-controls="ov-picklist" autocomplete="off">
             <div id="ov-picklist" role="listbox" aria-label="Agents"></div>
@@ -419,6 +422,10 @@
         <div id="overview-list"></div>
         <p class="ov-help" id="ov-foot">Activity shows what happened on this computer. How full the agent’s memory is comes from its last request and is an estimate. A dash means there is no number yet.</p>
         </div>
+        </div>
+        <!-- Add agent (add-agent.js) and the tools of the agents (agent-tools.js) -->
+        <div class="tool-body" id="agent-add" hidden></div>
+        <div class="tool-body" id="agent-tools" role="tabpanel" aria-labelledby="agent-tab-tools" hidden></div>
     </dialog>
         </aside>
         <aside id="approvals-page" class="tool-page hidden">
@@ -461,6 +468,7 @@
                         <div class="job-state-row" id="job-state-row"></div>
                         <div class="job-next" id="job-next" role="status" hidden></div>
                     </div>
+                    <div class="job-copy" id="job-copy" role="region" aria-label="Separate copy" hidden></div>
                     <div class="jobs-conv-messages" id="jobs-conv-messages"></div>
                     <div class="jobs-conv-input">
                         <div id="job-mention-menu" class="mention-menu hidden"></div>
@@ -516,17 +524,18 @@
     <script src="/static/sessions.js?v=237"></script>
     <script src="/static/attachments.js?v=11"></script>
     <script src="/static/channel-data.js?v=1"></script>
-    <script src="/static/jobs.js?v=250"></script>
+    <script src="/static/jobs.js?v=251"></script>
+    <script src="/static/job-copy.js?v=2"></script>
     <script src="/static/channels.js?v=253"></script>
     <script src="/static/rules-panel.js?v=239"></script>
     <script src="/static/activity.js?v=5"></script>
     <script src="/static/help.js?v=6"></script>
     <script src="/static/agent-commands.js?v=6"></script>
     <script src="/static/voice.js?v=2"></script>
-    <script src="/static/changes.js?v=16"></script>
+    <script src="/static/changes.js?v=17"></script>
     <script src="/static/suggestions.js?v=3"></script>
     <script src="/static/tags.js?v=14"></script>
-    <script src="/static/workspaces.js?v=10"></script>
+    <script src="/static/workspaces.js?v=11"></script>
     <script src="/static/side-lists.js?v=9"></script>
     <script src="/static/code-colors.js?v=2"></script>
     <script src="/static/reviews.js?v=11"></script>
@@ -534,13 +543,13 @@
     <script src="/static/workspace-use.js?v=9"></script>
     <script src="/static/team-work.js?v=5"></script>
     <script src="/static/people.js?v=3"></script>
-    <script src="/static/shared.js?v=17"></script>
+    <script src="/static/shared.js?v=18"></script>
     <script src="/static/channel-work.js?v=3"></script>
     <script src="/static/first-steps.js?v=4"></script>
     <script src="/static/recipients.js?v=9"></script>
     <script src="/static/schedule-edit.js?v=3"></script>
     <script src="/static/save-decision.js?v=3"></script>
-    <script src="/static/chat.js?v=343"></script>
+    <script src="/static/chat.js?v=344"></script>
     <script src="/static/composer.js?v=2"></script>
     <script src="/static/editor-links.js?v=2"></script>
     <script src="/static/search.js?v=10"></script>
@@ -557,6 +566,8 @@
             <button type="button" id="pair-now">Pair now</button>
         </div>
     </dialog>
-    <script src="/static/overview.js?v=56"></script>
+    <script src="/static/overview.js?v=57"></script>
+    <script src="/static/add-agent.js?v=1"></script>
+    <script src="/static/agent-tools.js?v=2"></script>
 </body>
 </html>

@@ -1447,6 +1447,7 @@ async function toggleJobStatus(status) {
 function updateJobToggles(status) {
     const row = document.getElementById('job-state-row');
     if (!row) return;
+    queueMicrotask(() => window.JobCopy?.follow());
     const ready = !!board.jobs.find(a => a.id === board.openId)?.ready && status === 'done';
     showNextStep(status);
     const key = `${status}|${ready}|${board.channel || ''}`;
@@ -1460,6 +1461,7 @@ function updateJobToggles(status) {
     const moves = ready ? [['archived', close]] : { open: [['done', 'Make active'], ['archived', close]], done: [['open', 'Move to To do'], ['archived', close]], archived: [['done', 'Open again']] }[status] || [];
     const now = () => board.jobs.find(a => a.id === board.openId), own = [];
     if (!board.channel || status !== 'archived') own.push(jobButton('Rename…', () => startEditJobTitle(now(), document.getElementById('jobs-conv-title'))));
+    if (!board.channel && status !== 'archived') own.push(Object.assign(jobButton('Work in a separate copy…', () => window.JobCopy?.start()), { id: 'job-copy-start', hidden: true }));
     if (!board.channel && status === 'archived') own.push(jobButton('Delete…', () => { const id = board.openId; askDeleteJobs([id], () => deleteJob(id)); }));
     row.replaceChildren(state, ...moves.map(([to, text]) => jobButton(text, () => toggleJobStatus(to), 'job-move-to ' + (ready ? 'review-main' : 'review-plain'))), ...own);
 }

@@ -1,8 +1,10 @@
 """The page's WebSocket: first load, then the events the page sends."""
 
 import asyncio
+import contextlib
 import json
 import logging
+import re
 import sys
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -16,6 +18,7 @@ from wingsdesk.server.routes import ask
 from wingsdesk.server.settings import _CHANNEL_NAME_RE, _page_settings, _save_settings, apply_room_subtitle
 
 log = logging.getLogger(__name__)
+UID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 routes = APIRouter()
 
@@ -225,13 +228,17 @@ async def _serve_page(websocket: WebSocket):
                 attachments = event.get("attachments", [])
                 sender = event.get("sender") or state.room_settings.get("username", "user")
                 channel = event.get("channel", "general")
+                # The page's own number for this message, so it knows which one arrived and which one didn't.
+                uid = event.get("uid")
+                if not isinstance(uid, str) or not UID.fullmatch(uid):
+                    uid = None
                 if (not isinstance(text, str) or not isinstance(sender, str)
                         or not isinstance(channel, str) or not isinstance(attachments, list)
                         or not all(isinstance(item, dict) for item in attachments)):
                     continue
                 channel = channels.current(channel)
                 if not channels.known(channel):
-                    await websocket.send_json({"type": "error", "text": f"#{channel} was deleted. Your message was not sent."})
+                    await websocket.send_json({"type": "error", "text": f"#{channel} was deleted. Your message was not sent.", "unsent": uid})
                     continue
                 text = text.strip()
                 reply_to = event.get("reply_to")
@@ -273,7 +280,7 @@ async def _serve_page(websocket: WebSocket):
                     try:
                         attachments = host.files.drafts(room, "owner", [a.get("file_id") for a in attachments], channel)
                     except HTTPException:
-                        await websocket.send_json({"type": "error", "text": "Upload these files again in this channel."})
+                        await websocket.send_json({"type": "error", "text": "Upload these files again in this channel.", "unsent": uid})
                         continue
                 # Only the page's own tags: an agent's or guest's message never comes through here.
                 tags = refs.check(event.get("refs"), text, channel, lambda: refs.workspaces(channel), refs.SHARED if room else refs.KINDS)
@@ -283,12 +290,12 @@ async def _serve_page(websocket: WebSocket):
                         state.jobs.ask(job_id, sorted(asked))
                 try:
                     msg = state.store.add(sender if not room else host.owner, text, attachments=attachments,
-                                          reply_to=reply_to, channel=channel, sharing=shared,
+                                          reply_to=reply_to, channel=channel, sharing=shared, uid=uid,
                                           metadata={**(ask.mark(event, sender, text) or {}), **({"refs": tags} if tags else {})} or None)
                 except OSError as error:
                     log.exception("Could not save a message")
                     await websocket.send_json({"type": "error", "text": "Your message was not sent, because it could not be saved: "
-                                               f"{error.strerror or error}. Check free disk space, then send it again."})
+                                               f"{error.strerror or error}. Check free disk space, then send it again.", "unsent": uid})
                     continue
                 if room:
                     host.record(msg)
@@ -539,7 +546,11 @@ async def _serve_page(websocket: WebSocket):
                 if name in state.room_settings["channels"]:
                     continue
                 state.room_settings["channels"].append(name)
-                _save_settings()
+                try:
+                    _save_settings()
+                except OSError:
+                    state.room_settings["channels"].remove(name)  # or its messages would be out of sight after a restart
+                    raise
                 await broadcast_settings()
 
             elif event.get("type") == "channel_rename":
@@ -587,6 +598,12 @@ async def _serve_page(websocket: WebSocket):
 
     except WebSocketDisconnect:
         state.ws_clients.discard(websocket)
+    except OSError as error:  # The page connects again and shows what is saved. It must not seem to have worked.
+        state.ws_clients.discard(websocket)
+        log.exception("Could not save")
+        with contextlib.suppress(Exception):
+            await websocket.send_json({"type": "error", "text": f"This could not be saved: {error.strerror or error}. Check free disk space, "
+                                       "then try again."})
     except Exception:
         state.ws_clients.discard(websocket)
         log.exception("WebSocket error")

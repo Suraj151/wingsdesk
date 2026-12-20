@@ -12,6 +12,8 @@ routes = APIRouter(prefix="/api/channel-work", dependencies=[Depends(sharing.gua
 
 
 async def execute(channel, method="GET", path="", data=None, inst=None, expected=None):
+    if inst and inst.get("private_tools"):
+        raise HTTPException(403, "This agent is private while added Tools are active.")
     data = {} if data is None else data
     try:
         if reserved_channel(channel):

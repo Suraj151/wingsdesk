@@ -16,7 +16,7 @@
     const STATUS = { added: 'A', modified: 'M', deleted: 'D', untracked: 'U', conflicted: '!' };
     const state = { key: null, space: null, list: null, file: null, listCtl: null, diffCtl: null, loadedAt: 0, open: false };
     /** Whose changes to ask for. */
-    const from = () => ({ workspace: state.space.id, channel: state.space.channel });
+    const from = () => state.space.job ? { job: state.space.job } : { workspace: state.space.id, channel: state.space.channel };
     const $ = id => document.getElementById(id);
 
     function el(tag, cls, text) {
@@ -48,10 +48,10 @@
     function renderTitle() {
         const body = $('changes-body');
         if (!state.space) { body?.replaceChildren(); return; }
-        const x = el('button', 'review-plain', 'All workspaces');
+        const job = state.space.job, x = el('button', 'review-plain', job ? 'Back to the job' : 'All workspaces');
         x.type = 'button';
-        x.onclick = () => window.Workspaces ? Workspaces.hide() : workspace(null);
-        skeleton().querySelector('.changes-title').replaceChildren(el('h3', null, `Changes in ${state.space.name}`), x);
+        x.onclick = () => job ? (workspace(null), openJobFromBreadcrumb(job)) : window.Workspaces ? Workspaces.hide() : workspace(null);
+        skeleton().querySelector('.changes-title').replaceChildren(el('h3', null, job ? `Changes in the separate copy of ${state.space.name}` : `Changes in ${state.space.name}`), x);
     }
 
     function gitPanel(agent, untracked) {
@@ -117,10 +117,10 @@
             box.append(head, el('p', 'changes-muted changes-scope', 'Change tracking is on. Add or edit a file to see changes here.'));
             return;
         }
-        box.append(head, el('p', 'changes-muted changes-scope', L.head ? 'Everything that changed since the last commit.' : 'Change tracking is on. Nothing is committed yet, so every file is new.'));
+        box.append(head, el('p', 'changes-muted changes-scope', state.space.job ? 'Everything that changed since the copy was made.' : L.head ? 'Everything that changed since the last commit.' : 'Change tracking is on. Nothing is committed yet, so every file is new.'));
         if (L.shared) box.append(el('p', 'changes-note', 'Shared folder: changes may include other agents\' or your own edits.'));
         const files = L.files || [];
-        box.append(gitPanel(state.key, files.filter(f => f.status === 'untracked').length));
+        if (!state.space.job) box.append(gitPanel(state.key, files.filter(f => f.status === 'untracked').length));
         if (!files.length) { box.append(el('p', 'changes-muted', 'No changes.')); return; }
         const list = el('ul', 'changes-files');
         list.setAttribute('role', 'listbox');
@@ -223,7 +223,7 @@
         close.type = 'button';
         close.setAttribute('aria-label', 'Close comparison');
         close.onclick = () => { state.diffCtl?.abort(); state.file = null; renderDiff(); };
-        if (state.space && window.Workspaces) {
+        if (state.space && !state.space.job && window.Workspaces) {
             const space = state.space, ask = el('button', 'review-plain changes-ask', 'Explain this file');
             ask.type = 'button';
             ask.title = 'Writes the question into the message box. You send it.';
@@ -317,6 +317,7 @@
             state.diffCtl?.abort();
             window.removeEventListener('focus', onFocus);
             document.removeEventListener('visibilitychange', onFocus);
+            if (state.space?.job) workspace(null);  // it was opened from its job, not from the list
         }
     }
 
@@ -330,7 +331,7 @@
     /** Shows a workspace's changes; null puts them away. */
     function workspace(space) {
         state.space = space;
-        state.key = space && 'workspace:' + space.id;
+        state.key = space && (space.job ? 'job:' + space.job : 'workspace:' + space.id);
         state.file = null;
         state.list = null;
         state.listCtl?.abort();

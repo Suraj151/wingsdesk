@@ -43,20 +43,23 @@ class ChannelAgents:
         self.versions = {(r, n): v for r, n, v in self.host.db.execute(
             "SELECT room,name,version FROM channel_agents")}
 
+    def private_names(self):
+        return {n for n, a in self.host.policy.instances().items() if a.get("private_tools")}
+
     def names(self, room):
-        return {name for r, name in self.versions if r == room}
+        return {name for r, name in self.versions if r == room} - self.private_names()
 
     def includes(self, room, name):
-        return (room, name) in self.versions
+        return (room, name) in self.versions and name not in self.private_names()
 
     def choices(self, room):
         added = self.names(room)
-        labels = {n: a["label"] for n, a in self.host.policy.instances().items() if a["state"] == "active"}
+        labels = {n: a["label"] for n, a in self.host.policy.instances().items() if a["state"] == "active" and not a.get("private_tools")}
         return [dict(name=name, label=labels.get(name, name), added=name in added, running=name in labels)
                 for name in sorted(added | labels.keys())]
 
     def initial(self, room, names):
-        active = {n for n, a in self.host.policy.instances().items() if a["state"] == "active"}
+        active = {n for n, a in self.host.policy.instances().items() if a["state"] == "active" and not a.get("private_tools")}
         if not set(names) <= active:
             raise HTTPException(409, "An agent is no longer available. Check the list and try again.")
         for name in dict.fromkeys(names):

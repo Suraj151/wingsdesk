@@ -1,5 +1,6 @@
 """Schedule store — recurring prompts fired without human intervention."""
 
+import json
 import math
 import re
 import time
@@ -105,9 +106,20 @@ class ScheduleStore:
     def _load(self):
         self._schedules = read_rows(self._path, "scheduled messages", lambda s: isinstance(s.get("id"), str)
                                     and type(s.get("next_run", 0)) in (int, float))
+        self._kept = json.dumps(self._schedules)
 
-    def _save(self):
-        write_json(self._path, self._schedules, indent=2, ensure_ascii=False)
+    def _save(self, refused=True):
+        """What could not be saved is not shown either: back to how it was before. Not after a message was sent, or it
+        would be sent again and again. The file may still have it then, so never go back to the file."""
+        try:
+            write_json(self._path, self._schedules, indent=2, ensure_ascii=False)
+        except OSError:
+            if refused:
+                self._schedules = json.loads(self._kept)
+            else:
+                self._kept = json.dumps(self._schedules)
+            raise
+        self._kept = json.dumps(self._schedules)
 
     def on_change(self, callback):
         """Register callback(action, schedule) on any change."""
@@ -235,7 +247,7 @@ class ScheduleStore:
                 now = time.time()
                 s["last_run"] = now
                 s["next_run"] = compute_next_run(s.get("interval_seconds", 3600), now, daily_at=s.get("daily_at"))
-            self._save()
+            self._save(refused=False)
             result = dict(s)
         self._fire("delete" if result.get("one_shot") else "update", result)
         return result
@@ -281,12 +293,12 @@ class ScheduleStore:
         for s in moved:
             self._fire("update", dict(s))
 
-    def delete(self, schedule_id: str) -> dict | None:
+    def delete(self, schedule_id: str, sent=False) -> dict | None:
         with self._lock:
             for i, s in enumerate(self._schedules):
                 if s.get("id") == schedule_id:
                     removed = self._schedules.pop(i)
-                    self._save()
+                    self._save(refused=not sent)
                     result = dict(removed)
                     break
             else:

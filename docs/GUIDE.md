@@ -31,7 +31,7 @@ Keep the folder in a permanent location such as **Documents**. The desktop short
    ```
 
 3. On Ubuntu 24.04, setup tests whether Bubblewrap can start an isolated network for Codex. If prompted, review the [optional system repair](#codex-sandbox-on-ubuntu-2404).
-4. **Finish setup.** If asked, choose **Install everything** (only Claude Code, Codex and tmux, installed for your user without sudo). To review agent requests in the app, choose **Turn on** and confirm in the Ubuntu password window. Choose **Not now** to answer them in the agent's terminal instead. The app opens automatically.
+4. **Finish setup.** If asked, choose **Install everything** (only Claude Code, Codex and tmux, installed for your user without sudo). To review agent requests in the app, choose **Turn on approvals** and confirm in the Ubuntu password window. Choose **Not now** to answer them in the agent's terminal instead. The app opens automatically.
 
 Next time, open **WingsDesk** from Applications.
 
@@ -536,7 +536,11 @@ MCP instructions tell agents: if you are addressed in chat, respond in chat (don
 
 ### Give your agents more tools
 
-An MCP server adds a tool to an agent, for example your issue tracker. WingsDesk has no page for this yet. Add the tool to each agent once, in a terminal, then restart the agent. Replace `my-tool` and the address with those from the tool's own guide:
+An MCP server adds a tool to an agent, for example your issue tracker. In the owner’s desktop window, open **Agents → Tools → Add server**. Give it a name, paste a trusted Streamable HTTP server URL, and choose Claude, Codex or both. Use HTTPS or local HTTP on localhost, 127.0.0.1 or [::1]. Leave credentials, query strings and fragments out of the address.
+
+**Test connection** contacts the server and requests its tool list. It does not run a tool or sign you in. **Save** stores the connection for the selected providers in this installation. Restart the affected agents to add, change or remove the connection. Already running sessions keep their old configuration until restarted. Agents started with these connections work only in private channels. Remove their connections and restart them to use shared channels again. Only connect servers you trust with the data an agent may send.
+
+For servers that require sign-in or a local command, use the provider’s own setup in a terminal, then restart the agent. Replace `my-tool` and the address with those from the tool's own guide:
 
 ```bash
 claude mcp add --scope user --transport http my-tool https://example.com/mcp
@@ -727,6 +731,10 @@ With several instances open at once, set **Settings → This server** to give ea
 ### API agents (local models)
 
 Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM Studio, vLLM, etc.) to the chat room. API agents get status pills, activity indicators, @mention routing, and multi-instance support — just like the CLI agents.
+
+The easy way: open **Agents → Add agent**, fill in the form, choose **Test**, **Add** and then **Start**. No file to edit, no terminal and no restart. See [Add an agent](features/agents.md#add-an-agent).
+
+By hand:
 
 1. Copy the example config:
    ```bash

@@ -174,6 +174,18 @@ def shared_destination(channel):
     return reserved_channel(channel) or bool(state.sharing and channel in state.sharing.rooms)
 
 
+PRIVATE_ONLY = "Error: this agent is private while added Tools are active."
+
+
+def _private(ctx):
+    return bool((_authenticated_instance(ctx) or {}).get("private_tools"))
+
+
+def _private_messages(msgs):
+    return [m for m in msgs if not shared_destination(m.get("channel", "general"))
+            and not m.get("shared_channel_id") and m.get("origin") != "guest" and not member_agent(m)]
+
+
 def _channel(name, ctx):
     """-> (the channel's name now, what to tell the agent when there is none). A message there would be seen by nobody.
 
@@ -182,10 +194,14 @@ def _channel(name, ctx):
     scope = _work_context.get(_key(_authenticated_instance(ctx)))
     if scope and name and name != scope[0]:
         return name, "Error: shared work is restricted to its own channel."
+    if name and shared_destination(name) and _private(ctx):
+        return name, PRIVATE_ONLY
     if not name or not room_settings or shared_destination(name):
         return name, None
     from wingsdesk.server import channels
     name = channels.current(name)
+    if shared_destination(name) and _private(ctx):
+        return name, PRIVATE_ONLY
     if name in room_settings.get("channels", []):
         return name, None
     return name, f"Error: there is no channel #{name}. chat_channels lists them."
@@ -378,6 +394,8 @@ def chat_send(
     # Final fallback if still nothing: original 'general' behavior.
     if not channel and not job_id:
         channel = "general"
+    if shared_destination(channel) and _private(ctx):
+        return PRIVATE_ONLY
     if job_id and shared_destination(channel):
         if choices or image_path:
             return "Error: shared job replies support text only."
@@ -649,6 +667,8 @@ def chat_start_session(sender: str, request_id: int, kind: str, goal: str, ctx: 
     if not state.session_engine or not state.session_store:
         return "Error: sessions are not available."
     asked = store.get_by_id(request_id) if type(request_id) is int else None
+    if asked and _private(ctx) and shared_destination(asked.get("channel", "general")):
+        return PRIVATE_ONLY
     if not asked or reserved_channel(asked.get("channel", "general")) or not _told(sender, asked, time.time() - SESSION_WITHIN):
         return ("Not started: this is not a message in which a person of this computer asked you within the last hour. "
                 "Offer the session with chat_send(choices=[...]) and wait for the answer.")
@@ -683,7 +703,7 @@ def chat_channel_work(sender: str, channel: str, kind: str, action: str, item_id
     if err:
         return err
     inst = _authenticated_instance(ctx)
-    if not inst or not shared_destination(channel) or kind not in ("job", "rule"):
+    if not inst or inst.get("private_tools") or not shared_destination(channel) or kind not in ("job", "rule"):
         return "Error: shared channel required."
     scope = _work_context.get(_key(inst))
     if scope and scope[1] and (kind != "job" or scope[1] != item_id or action not in ("edit", "remove")):
@@ -1050,6 +1070,8 @@ def chat_read(
         if scope[1] and job_id and job_id!=scope[1]:
             return "Error: shared work is restricted to its own job."
         job_id=job_id or scope[1]
+    if shared_destination(channel) and _private(ctx):
+        return PRIVATE_ONLY
     if job_id and shared_destination(channel):
         return _shared_job(ctx,channel,job_id)
     if reserved_channel(channel):
@@ -1088,6 +1110,10 @@ def chat_read(
                               "did, what you tested and what is not tested. A person then checks it. Not for progress or questions."),
             "when_told_to_close": f"Only when a person tells you to close this job: chat_send(job_id={job_id}, message='[close] ...') with a short reason.",
         }]
+        from wingsdesk.server import job_copies, state
+        guest = state.sharing and sender and state.sharing.policy.guest_elsewhere(sender)
+        if config and not guest and (copy := job_copies.told(config, job)):
+            out[0]["work_folder"] = copy
         # A long thread is not sent again at every wake-up: only what is new since this agent read it.
         seen = _job_seen.get((sender, job_id)) if sender else None
         if since_id:
@@ -1136,6 +1162,8 @@ def chat_read(
     else:
         msgs = store.get_recent(limit, channel=ch)
 
+    if _private(ctx):
+        msgs = _private_messages(msgs)
     skipped = msgs[:-limit] if limit > 0 else []
     msgs = msgs[-limit:]
     if skipped and sender and not since_id:
@@ -1203,6 +1231,8 @@ def chat_resync(
             return "Error: shared work is restricted to its own channel."
     ch = channel if channel else None
     msgs = store.get_recent(limit, channel=ch)
+    if _private(ctx):
+        msgs = _private_messages(msgs)
     _update_cursor(sender, msgs, ch)
     serialized = _serialize_messages(msgs, sender)
     return serialized
@@ -1407,6 +1437,8 @@ def chat_channels(ctx: Context | None = None) -> str:
     if scope := _work_context.get(_key(_authenticated_instance(ctx))):
         return json.dumps([scope[0]] if scope[0] else [])  # the names of private channels stay here
     channels = room_settings.get("channels", ["general"]) if room_settings else ["general"]
+    if _private(ctx):
+        channels = [c for c in channels if not shared_destination(c)]
     return json.dumps(channels)
 
 
@@ -1505,10 +1537,12 @@ async def chat_explain_file(title: str, summary: str, steps: list[dict], questio
         config, registry.get_all(), agent, channel, title, summary, steps, questions, selected))
 
 
-def _workspaces(channel):
+def _workspaces(channel, wanted=""):
     """Those of this channel. A session with a channel of its own also has the one chosen for it where it was started."""
-    from wingsdesk.server import state, workspaces
+    from wingsdesk.server import job_copies, state, workspaces
     rows = workspaces.local(config, channel)
+    if all(r["name"].casefold() != wanted.removeprefix("#").casefold() for r in rows) and (copy := job_copies.as_workspace(config, jobs, channel, wanted)):
+        rows.append(copy)
     setup = ((state.session_store.get_active(channel) if state.session_store else None) or {}).get("setup") or {}
     if (chosen := setup.get("workspace")) and setup.get("origin"):
         rows += [r for r in workspaces.local(config, setup["origin"]) if r["id"] == chosen["id"]]
@@ -1540,7 +1574,7 @@ async def _save_review(ctx, channel, workspace, chosen, done, make):
             return "Error: choose either a workspace or the Changes folder."
         selected = None
         if not chosen:
-            rows = shared_rows if shared_rows is not None else await asyncio.to_thread(_workspaces, channel)
+            rows = shared_rows if shared_rows is not None else await asyncio.to_thread(_workspaces, channel, workspace)
             selected = workspaces.resolve(rows, workspace)
         key = await asyncio.to_thread(make, agent, channel, selected)
     except changes.ChangesError as exc:
@@ -1562,7 +1596,7 @@ async def chat_read_review(message_id: int, channel: str, path: str = "", ctx: C
     """
     from wingsdesk.server import review_share
     inst = _authenticated_instance(ctx)
-    if not inst or member_agent(inst) or message_id <= 0 or not shared_destination(channel):
+    if not inst or inst.get("private_tools") or member_agent(inst) or message_id <= 0 or not shared_destination(channel):
         return "Error: authenticated shared channel agent required."
     try:
         raw = await review_share.on_server(review_share.attachment, inst, channel,
@@ -1586,7 +1620,7 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
     from wingsdesk.server.routes import workspace_use
     inst = _authenticated_instance(ctx)
     scope = _work_context.get(_key(inst)) if inst else None
-    if not inst or member_agent(inst) or not shared_destination(channel) or scope and (scope[0] != channel or scope[1]):
+    if not inst or inst.get("private_tools") or member_agent(inst) or not shared_destination(channel) or scope and (scope[0] != channel or scope[1]):
         return "Error: authenticated shared channel agent required."
 
     async def work():
@@ -1647,7 +1681,7 @@ async def chat_team_work(channel: str, ctx: Context | None = None) -> str:
     from wingsdesk.server.routes import team_work
     inst = _authenticated_instance(ctx)
     scope = _work_context.get(_key(inst)) if inst else None
-    if not inst or member_agent(inst) or not shared_destination(channel) or scope and (scope[0] != channel or scope[1]):
+    if not inst or inst.get("private_tools") or member_agent(inst) or not shared_destination(channel) or scope and (scope[0] != channel or scope[1]):
         return "Error: authenticated shared channel agent required."
     try:
         found = await on_server(lambda: team_work.team().view(channel), seconds=20)

@@ -453,6 +453,15 @@ body.archive-no-select * {
 .job-next[hidden] { display: none; }
 .job-next > span { flex: 1 1 160px; }
 
+/* The job's own copy of a project: what it is, where it lies, what can be done. */
+.job-copy { display: flex; flex: none; flex-direction: column; gap: 8px; box-sizing: border-box; width: 100%; max-width: 900px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 12px; line-height: 1.45; color: var(--text); }
+.job-copy[hidden] { display: none; }
+.job-copy :is(p, ul) { margin: 0; overflow-wrap: anywhere; }
+.job-copy ul { padding-left: 18px; }
+.job-copy select { max-width: 100%; min-height: 32px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; }
+.job-copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.job-copy :is(button, select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
 .job-brief-card {
     padding: 10px 12px;
     margin: 0;

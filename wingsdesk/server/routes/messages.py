@@ -11,11 +11,14 @@ routes = APIRouter()
 
 
 @routes.get("/api/messages")
-async def get_messages(since_id: int = 0, limit: int = 50, channel: str = ""):
+async def get_messages(request: Request, since_id: int = 0, limit: int = 50, channel: str = ""):
     ch = channel if channel else None
-    if since_id:
-        return state.store.get_since(since_id, channel=ch)
-    return state.store.get_recent(limit, channel=ch)
+    from wingsdesk.server.security import _resolve_authenticated_agent
+    from wingsdesk.server.mcp_bridge import _private_messages
+    rows = state.store.get_since(since_id, channel=ch) if since_id else state.store.get_recent(limit, channel=ch)
+    if (_resolve_authenticated_agent(request) or {}).get("private_tools"):
+        return _private_messages(rows)
+    return rows
 
 
 @routes.post("/api/send")

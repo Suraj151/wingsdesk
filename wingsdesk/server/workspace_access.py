@@ -17,6 +17,7 @@ from wingsdesk.sharing.safe_db import make_tables, sound
 log = logging.getLogger(__name__)
 WAIT = 25        # Seconds for another member's app to answer
 NOTE = 1000
+STOPPED = "WingsDesk was closed there while it handled your change. Look at the file: if your change is missing, send it again."
 RIGHTS = ("read", "create", "modify", "delete")
 
 
@@ -24,6 +25,11 @@ def text(value, size, name, need=False):
     if not isinstance(value, str) or len(value) > size or need and not value.strip():
         raise HTTPException(422, f"Invalid {name}")
     return value.strip()
+
+
+def passing(error):
+    """Not the letter's fault: no room on the disk, or the host is away. Handled again later, it works."""
+    return isinstance(error, (OSError, sqlite3.OperationalError)) or getattr(error, "status_code", 0) in (429, 502, 503, 504)
 
 
 class Access:
@@ -49,6 +55,7 @@ class Access:
                 note TEXT, state TEXT, reason TEXT, at REAL);
             CREATE TABLE IF NOT EXISTS received(link TEXT, request TEXT, ref TEXT, member TEXT, note TEXT,
                 PRIMARY KEY(link,request));
+            CREATE TABLE IF NOT EXISTS doing(room TEXT, number INTEGER, member TEXT, reply TEXT, PRIMARY KEY(room,number));
             CREATE TABLE IF NOT EXISTS served(registration TEXT PRIMARY KEY);
         """)
 
@@ -81,22 +88,46 @@ class Access:
         room, me, people = self.who(channel)
         async with self.locks.setdefault(room, asyncio.Lock()):
             known = self.db.execute("SELECT number FROM seen WHERE room=?", (room,)).fetchone()
-            after, told = known[0] if known else 0, False
-            while rows := await self.execute(channel, "GET", "letters", {"after": after}):
+            after, told, later = known[0] if known else 0, False, False
+            await self.finish(channel, room, people)
+            while not later and (rows := await self.execute(channel, "GET", "letters", {"after": after})):
                 for letter in rows:
                     if type(letter.get("id")) is not int or letter["id"] <= after:
                         return
-                    after = letter["id"]
-                    with self.db:  # first: a letter that fails is not handled twice
+                    number, sender, kind, body = letter["id"], letter.get("from"), letter.get("kind"), letter.get("body")
+                    if sender in people and sender != me and isinstance(body, dict):
+                        if kind == "change":  # noted first: files must not be written twice. finish() answers if the app ends now
+                            with self.db:
+                                self.db.execute("INSERT OR REPLACE INTO doing VALUES(?,?,?,?)",
+                                                (room, number, sender, json.dumps({"ref": body.get("ref"), "error": STOPPED})))
+                                self.db.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", (room, number))
+                        try:
+                            told |= bool(await self.handle(channel, room, sender, kind, body, number))
+                        except Exception as error:
+                            log.warning("A letter could not be handled: %s", type(error).__name__)
+                            if kind != "change" and passing(error):
+                                later = True  # it waits at the host, and all after it
+                                break
+                    after = number
+                    with self.db:  # last: a letter that a stop interrupted is handled again
                         self.db.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", (room, after))
-                    if letter.get("from") not in people or letter["from"] == me or not isinstance(letter.get("body"), dict):
-                        continue
-                    try:
-                        told |= bool(await self.handle(channel, room, letter["from"], letter.get("kind"), letter["body"]))
-                    except Exception as error:
-                        log.warning("A letter could not be handled: %s", type(error).__name__)
             if told:
                 await self.announce({"type": "workspace_access", "channel": channel})
+
+    async def finish(self, channel, room, people):
+        """Answers the changes whose answer did not get away: the app ended meanwhile, or the host was not there."""
+        for row in self.db.execute("SELECT * FROM doing WHERE room=? ORDER BY number", (room,)).fetchall():
+            try:
+                if row["member"] in people:
+                    await self.write(channel, row["member"], "reply", **json.loads(row["reply"]))
+            except Exception as error:
+                if passing(error):
+                    return
+            self.done(room, row["number"])
+
+    def done(self, room, number):
+        with self.db:
+            self.db.execute("DELETE FROM doing WHERE room=? AND number=?", (room, number))
 
     async def offer(self, channel, me, rows):
         """Tells the channel which workspaces this computer has a folder for, when that changed."""
@@ -104,7 +135,7 @@ class Access:
         if own != {w["id"] for w in rows if me in w.get("copies", [])}:
             await self.execute(channel, "POST", "copies", {"ids": sorted(own)})
 
-    async def handle(self, channel, room, member, kind, body):
+    async def handle(self, channel, room, member, kind, body, number=0):
         workspace = body.get("workspace")
         if kind == "reply":
             future, owner = self.waiting.get(body.get("ref"), (None, None))
@@ -161,12 +192,17 @@ class Access:
             reply["error"] = str(error) if said else "The other app could not do this."
             if not said:
                 log.warning("Workspace request failed: %s", type(error).__name__)
+        if kind == "change":
+            with self.db:
+                self.db.execute("UPDATE doing SET reply=? WHERE room=? AND number=?", (json.dumps(reply), room, number))
         try:
             await self.write(channel, member, "reply", **reply)
         except HTTPException as error:
             if error.status_code != 413 or "data" not in reply:
                 raise
             await self.write(channel, member, "reply", ref=reply["ref"], error="This is too much at once. Ask for one folder or a smaller file.")
+        if kind == "change":
+            self.done(room, number)
         return kind == "change"
 
     # --- The member who asks ---

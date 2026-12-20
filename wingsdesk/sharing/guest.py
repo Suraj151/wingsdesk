@@ -520,7 +520,10 @@ class Membership:
         if self.guest.local:
             if not continuous or previous is None:
                 reply["work_mentions"]=[]
-            await self.guest.local.receive(self,reply,rows if continuous else [])
+            try:
+                await self.guest.local.receive(self,reply,rows if continuous else [])
+            except Exception as error:  # A full disk, for example. The messages below must reach the page all the same.
+                log.warning("Agents of a shared channel were left out: %s", type(error).__name__)
         self.ready.set()
         if was != self.public():
             if (was["channel"], was["owner"]) != (self.channel, self.owner):
@@ -572,7 +575,27 @@ class Membership:
             self.members, self.chars, self.allow_agents, self.agent_access = [], 0, False, None
             self.ready.set()
 
+    def went_back(self, reply):
+        """The host's numbers only grow. Lower ones: its data was replaced by an older copy, so new messages get numbers
+        that this computer has seen already and would leave out."""
+        now, before = reply["revision"], self.revision
+        return type(now) is int and type(before) is int and now < before
+
+    async def start_again(self):
+        ids = list(self.messages)
+        self.messages, self.chars, self.gone, self.complete = {}, 0, {}, False
+        self.last = self.revision = self.work_version = None
+        await self.guest.send({"type": "shared_removed", "key": self.key, "ids": ids})
+
     async def follow(self):
+        while True:
+            try:
+                return await self.keep_up()
+            except Exception as error:  # A full disk, for example. Without this nobody would ask the host again.
+                log.warning("Shared channel starts again: %s", type(error).__name__)
+                await asyncio.sleep(SURE)
+
+    async def keep_up(self):
         """One request at a time, until the person leaves, is removed, or WingsDesk closes."""
         delay = 1
         lost_at = None
@@ -584,6 +607,9 @@ class Membership:
                     reply = await self.newest()
                 else:
                     reply = await self.fetch(self.last, WAIT if self.status == "live" else 0)
+                    if self.went_back(reply):
+                        await self.start_again()
+                        continue
                 quiet = reply["end"] == self.last and reply["revision"] == self.revision
                 self.doubt, self.silent = None, False
                 await self.take(reply)

@@ -19,13 +19,15 @@ class ChangesError(Exception):
         self.status = status
 
 
-def _git(root, *args, allowed=(0,), limit=4 * 1024 * 1024):
+def _git(root, *args, allowed=(0,), limit=4 * 1024 * 1024, seconds=8, env=None):
+    from . import job_copies
+    more = env if env is not None else job_copies.guard(root) if root in job_copies.bases else {}
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_OPTIONAL_LOCKS="0", GIT_LITERAL_PATHSPECS="1", GIT_TERMINAL_PROMPT="0")
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_LITERAL_PATHSPECS="1", GIT_TERMINAL_PROMPT="0", **more)
     cmd = ["git", "--no-pager", "-c", "core.fsmonitor=false", *args]
     with subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        timer = threading.Timer(8, proc.kill)
+        timer = threading.Timer(seconds, proc.kill)
         timer.start()
         try:
             data = proc.stdout.read(limit + 1)
@@ -75,7 +77,11 @@ def _snapshot(root, agent, shared, path, scope, *, full=False):
     inside, _ = _git(root, "rev-parse", "--is-inside-work-tree", allowed=(0, 128))
     if inside.strip() != b"true":
         raise ChangesError(409, "No Git working tree")
-    head, _ = _git(root, "rev-parse", "--verify", "--quiet", "HEAD", allowed=(0, 1))
+    from . import job_copies
+    if started := job_copies.bases.get(root):  # a job's own copy: also what the agent committed there
+        head = started.encode() + b"\n"
+    else:
+        head, _ = _git(root, "rev-parse", "--verify", "--quiet", "HEAD", allowed=(0, 1))
     # The empty tree also works for repositories using SHA-256.
     base = head or _git(root, "hash-object", "-t", "tree", "--stdin")[0]
     opts = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--relative"]

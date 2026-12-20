@@ -68,6 +68,9 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
     async def test_private_and_shared(self):
         fx = self.fx
         room = fx.host.rooms["alpha"]
+        async with asyncio.timeout(5):  # what the setup wrote must have arrived before it is counted
+            while len(fx.m.messages) < sum(r == room for r, _ in fx.host.ids):
+                await asyncio.sleep(.02)
         before = len(fx.m.messages)
         for channel in ("alpha", fx.key):
             result = await bridge.chat_show_changes(**dict(self.review.tool, channel=channel))

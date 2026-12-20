@@ -11,9 +11,10 @@ import sqlite3
 from fastapi import FastAPI, HTTPException
 
 from wingsdesk import former_name
-from wingsdesk.server import background, channels, search, state, workspaces
+from wingsdesk.server import background, channels, job_copies, search, state, workspaces
 from wingsdesk.server.agents import AgentTrigger
 from wingsdesk.server.broadcast import _progress, _schedule_status
+from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.events import (
     _on_job_change, _on_registry_change, _on_rule_change, _on_schedule_change, _on_session_change, _on_store_message)
 from wingsdesk.server.hats import _load_hats
@@ -21,8 +22,8 @@ from wingsdesk.server.jobs import JobStore
 from wingsdesk.server.registry import RuntimeRegistry
 from wingsdesk.server.router import Router
 from wingsdesk.server.routes import (
-    channel_work,
-    agents, ask, cards, desktop, history, jobs, messages, overview, profile, room, rules, schedules, sessions, shared,
+    agent_tools, channel_work,
+    agents, ask, cards, desktop, history, job_copy, jobs, local_models, messages, overview, profile, room, rules, schedules, sessions, shared,
     sharing, uploads, team_work, workspace_use, ws)
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.server.schedules import ScheduleStore
@@ -54,13 +55,16 @@ search.install(app, _overview_local, lambda: state.store, lambda: state.jobs)
 team_bridge.install(app, _overview_local, lambda: (state.registry.get_all(), state.agents.get_status()),
                     lambda: state.config.get("server", {}).get("data_dir", "./data"))
 app.include_router(overview.routes)
+app.include_router(agent_tools.routes)
 app.include_router(workspace_use.routes)
 app.include_router(team_work.routes)
 app.include_router(room.routes)
 app.include_router(schedules.routes)
 app.include_router(jobs.routes)
+app.include_router(job_copy.routes)
 app.include_router(rules.routes)
 app.include_router(agents.routes)
+app.include_router(local_models.routes)
 app.include_router(sessions.routes)
 app.include_router(desktop.routes)
 app.include_router(shared.routes)
@@ -103,6 +107,11 @@ def configure(cfg: dict, session_token: str = ""):
 
     state.jobs = JobStore(str(jobs_path))
     state.jobs.on_change(_on_job_change)
+
+    try:
+        job_copies.recover(cfg)
+    except (OSError, ValueError, ChangesError, sqlite3.Error):
+        logging.getLogger(__name__).exception("The separate copies of jobs could not be put in order")
 
     state.schedules = ScheduleStore(str(Path(data_dir) / "schedules.json"))
     state.schedules.on_change(_on_schedule_change)

@@ -28,6 +28,7 @@ class Instance:
     token: str = field(default_factory=lambda: secrets.token_hex(16))
     epoch: int = 1
     state: str = "pending"   # "pending" | "active"
+    private_tools: bool = False
     registered_at: float = field(default_factory=time.time)
 
 
@@ -53,6 +54,11 @@ class RuntimeRegistry:
         with self._lock:
             for name, cfg in agents_config.items():
                 self._bases[name] = dict(cfg)
+
+    def forget(self, base: str):
+        """The owner removed this agent from the settings: nobody can register with it any more."""
+        with self._lock:
+            self._bases.pop(base, None)
 
     def on_change(self, cb):
         """Register a callback fired after any registry mutation."""
@@ -185,7 +191,7 @@ class RuntimeRegistry:
 
     # --- Registration ---
 
-    def register(self, base: str, label: str | None = None) -> dict | None:
+    def register(self, base: str, label: str | None = None, *, private_tools=False) -> dict | None:
         """Register a new instance of `base`. Returns slot info or None if unknown base.
 
         When a 2nd instance registers, slot 1 is renamed from 'base' to 'base-1'
@@ -241,7 +247,7 @@ class RuntimeRegistry:
             # recovery/reclaim still uses chat_claim, but normal startup should
             # not block on a manual confirmation step.
             state = "active"
-            inst = Instance(name=name, base=base, slot=slot, label=lbl, color=color, state=state)
+            inst = Instance(name=name, base=base, slot=slot, label=lbl, color=color, state=state, private_tools=private_tools)
             self._instances[name] = inst
             # Fresh registration (plus any slot-1 rename above) supersedes reclaimable
             # identities sharing those names/(base, slot) coordinates — including custom
@@ -520,7 +526,7 @@ class RuntimeRegistry:
         """Include pre-restart registrations only when migrating old shared rooms."""
         with self._lock:
             return {n: _inst_dict(i) for n, i in {**self._reclaimable, **self._instances}.items()
-                    if i.state == "active"}
+                    if i.state == "active" and not i.private_tools}
 
     def get_all(self) -> dict[str, dict]:
         """All registered instances as {name: {name, base, slot, label, color, state}}."""
@@ -758,6 +764,8 @@ def _inst_dict(inst: Instance, include_token: bool = False) -> dict:
         "epoch": inst.epoch,
         "registered_at": inst.registered_at,
     }
+    if inst.private_tools:
+        d["private_tools"] = True
     if include_token:
         d["token"] = inst.token
     return d
@@ -767,7 +775,7 @@ def _inst_full(inst: Instance) -> dict:
     """Full serialization incl. token + identity, for persistence/reclaim."""
     return {
         "name": inst.name, "base": inst.base, "slot": inst.slot, "label": inst.label,
-        "color": inst.color, "identity_id": inst.identity_id, "token": inst.token,
+        "color": inst.color, "identity_id": inst.identity_id, "token": inst.token, "private_tools": inst.private_tools,
         "epoch": inst.epoch, "state": inst.state, "registered_at": inst.registered_at,
     }
 
@@ -777,6 +785,7 @@ def _inst_from_dict(d: dict) -> Instance:
         name=d["name"], base=d["base"], slot=int(d["slot"]), label=d["label"],
         color=d["color"], identity_id=d.get("identity_id", uuid.uuid4().hex),
         token=d["token"], epoch=int(d.get("epoch", 1)), state=d.get("state", "active"),
+        private_tools=d.get("private_tools", False) is not False,
         registered_at=float(d.get("registered_at", time.time())),
     )
 

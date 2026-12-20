@@ -50,7 +50,10 @@ async def register_agent(request: Request):
     if work is not None and not (isinstance(work, dict) and all(isinstance(work.get(k), str) and 0 < len(work[k]) <= 200 for k in ("channel", "room"))
                                  and type(work.get("job")) is int and work["job"] >= 0):
         return JSONResponse({"error": "invalid work"}, status_code=400)
-    result = registry.register(base, label)
+    private = body.get("private_tools", False)
+    if not isinstance(private, bool) or private and work:
+        return JSONResponse({"error": "Tools require a private agent"}, status_code=400)
+    result = registry.register(base, label, private_tools=True) if private else registry.register(base, label)
     if result is None:
         return JSONResponse({"error": f"unknown base: {base}"}, status_code=400)
     from wingsdesk.server import mcp_bridge

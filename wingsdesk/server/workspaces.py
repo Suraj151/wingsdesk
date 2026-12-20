@@ -209,6 +209,9 @@ def track(config, token):
 
 def root(config, token):
     from .changes import ChangesError
+    if token.startswith("copy:"):
+        from . import job_copies
+        return job_copies.root(config, token[5:])
     with closing(database(directory(config))) as db:
         row = db.execute("SELECT folder FROM links WHERE token=?", (token,)).fetchone()
     if not row or not row[0]:

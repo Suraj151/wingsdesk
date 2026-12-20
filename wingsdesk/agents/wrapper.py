@@ -198,6 +198,15 @@ def _resolve_mcp_inject(agent: str, agent_cfg: dict) -> dict:
     return {}
 
 
+def _launch_mcp_config(agent, agent_cfg):
+    inject_cfg = _resolve_mcp_inject(agent, agent_cfg)
+    inject_cfg.pop("_tools_provider", None)
+    provider = _provider_from_command(agent_cfg.get("command", agent))
+    if (provider, inject_cfg.get("mcp_inject")) in (("claude", "flag"), ("codex", "proxy_flag")):
+        inject_cfg["_tools_provider"] = provider
+    return inject_cfg
+
+
 def _get_server_url(mcp_cfg: dict, transport: str) -> str:
     """Build the MCP server URL for the given transport."""
     if transport == "sse":
@@ -216,6 +225,7 @@ def _apply_mcp_inject(
     token: str = "",
     mcp_cfg: dict | None = None,
     project_dir: Path | None = None,
+    tools_snapshot: dict | None = None,
 ) -> tuple[list[str], dict[str, str], Path | None]:
     """Apply MCP config injection based on the resolved inject config.
 
@@ -229,6 +239,8 @@ def _apply_mcp_inject(
     launch_args: list[str] = []
     inject_env: dict[str, str] = {}
     settings_path: Path | None = None
+    from wingsdesk.agents.tool_servers import selected
+    provider = inject_cfg.get("_tools_provider")
     config_dir = data_dir / "provider-config"
     transport = inject_cfg.get("mcp_transport", "http")
     server_url = proxy_url or _get_server_url(mcp_cfg or {}, transport)
@@ -295,6 +307,8 @@ def _apply_mcp_inject(
         flag = inject_cfg.get("mcp_flag", "--mcp-config")
         merge_project = inject_cfg.get("mcp_merge_project", False)
         project_servers = _read_project_mcp_servers(project_dir) if (merge_project and project_dir) else {}
+        added = selected(data_dir, provider, reserved=project_servers) if tools_snapshot is None else tools_snapshot
+        project_servers = {**added, **project_servers}
         settings_path = _write_claude_mcp_config(
             config_dir / f"{instance_name}-mcp.json",
             server_url, token=token, project_servers=project_servers,
@@ -319,6 +333,9 @@ def _apply_mcp_inject(
                                   '-c mcp_servers.{server}.url="{url}"')
         expanded = template.format(server=SERVER_NAME, url=proxy_url or "")
         launch_args = expanded.split()
+        added = selected(data_dir, provider) if tools_snapshot is None else tools_snapshot
+        for key, entry in added.items():
+            launch_args.extend(["-c", f'mcp_servers.{key}.url={json.dumps(entry["url"])}'])
 
     return launch_args, inject_env, settings_path
 
@@ -372,6 +389,7 @@ def _build_provider_launch(
     token: str = "",
     mcp_cfg: dict | None = None,
     project_dir: Path | None = None,
+    tools_snapshot: dict | None = None,
 ) -> tuple[list[str], dict[str, str], dict[str, str], Path | None]:
     """Return provider-specific launch args/env/inject_env/settings_path.
 
@@ -380,10 +398,10 @@ def _build_provider_launch(
     because subprocess.run(env=...) only affects the tmux client binary.
     On Windows they are simply merged into the Popen env dict.
     """
-    inject_cfg = _resolve_mcp_inject(agent, agent_cfg)
+    inject_cfg = _launch_mcp_config(agent, agent_cfg)
     mcp_args, inject_env, settings_path = _apply_mcp_inject(
         inject_cfg, instance_name, data_dir, proxy_url,
-        token=token, mcp_cfg=mcp_cfg, project_dir=project_dir,
+        token=token, mcp_cfg=mcp_cfg, project_dir=project_dir, tools_snapshot=tools_snapshot,
     )
 
     launch_args = [*mcp_args, *extra_args]
@@ -392,11 +410,12 @@ def _build_provider_launch(
     return launch_args, launch_env, inject_env, settings_path
 
 
-def _register_instance(server_port: int, base: str, label: str | None = None, work: dict | None = None) -> dict:
+def _register_instance(server_port: int, base: str, label: str | None = None, work: dict | None = None, *, private_tools=False) -> dict:
     """`work`: the shared channel this terminal works for now. A new registration must not lose that limit."""
     import urllib.request
 
-    reg_body = json.dumps({"base": base, "label": label, **({"work": work} if work else {})}).encode()
+    reg_body = json.dumps({"base": base, "label": label, **({"work": work} if work else {}),
+                           **({"private_tools": True} if private_tools else {})}).encode()
     reg_req = urllib.request.Request(
         f"http://127.0.0.1:{server_port}/api/register",
         method="POST",
@@ -404,7 +423,11 @@ def _register_instance(server_port: int, base: str, label: str | None = None, wo
         headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(reg_req, timeout=5) as reg_resp:
-        return json.loads(reg_resp.read())
+        registration = json.loads(reg_resp.read())
+    if private_tools and registration.get("private_tools") is not True:
+        _leave(server_port, registration["name"], registration["token"], None)
+        raise RuntimeError("This server cannot isolate Tools. Update WingsDesk and restart the agent.")
+    return registration
 
 
 def _auth_headers(token: str, *, include_json: bool = False) -> dict[str, str]:
@@ -551,7 +574,7 @@ def _wait_for_message(queue_file):
 
 def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = False, trigger_flag=None,
                    server_port: int = 8300, agent_name: str = "", get_token_fn=None,
-                   refresh_interval: int = 1, stop_event=None, shared_work=None):
+                   refresh_interval: int = 1, stop_event=None, shared_work=None, private_tools=False):
     """Poll queue file and inject an MCP read task when triggered."""
     first_mention = True
     last_rules_epoch = 0  # 0 = unknown/cold start — will inject on first trigger
@@ -610,6 +633,12 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                         _token = get_token_fn() if get_token_fn else ""
                         rules_data = _fetch_active_rules(server_port, _token, channel, job_id)
                         scoped = any("selection_version" in e or "member_ticket" in e for e in entries)
+                        if private_tools:
+                            if scoped or channel.startswith("shared-") or (rules_data or {}).get("room"):
+                                snapshot.skip(end)
+                                break
+                            if not rules_data:
+                                break
                         if not rules_data and last_scope not in (None, "local"):
                             break
                         if scoped and (not rules_data or not rules_data.get("room")):
@@ -735,8 +764,13 @@ def main():
     server_port = config.get("server", {}).get("port", 8300)
     mcp_cfg = config.get("mcp", {})
 
+    # Pin even an empty selection. Changes after registration apply only to a new session.
+    from wingsdesk.agents.tool_servers import selected
+    inject_cfg = _launch_mcp_config(agent, agent_cfg)
+    reserved = _read_project_mcp_servers((ROOT / cwd).resolve()) if inject_cfg.get("mcp_merge_project") else {}
+    tools_snapshot = selected(data_dir, inject_cfg.get("_tools_provider"), reserved=reserved)
     try:
-        registration = _register_instance(server_port, agent, args.label)
+        registration = _register_instance(server_port, agent, args.label, private_tools=bool(tools_snapshot))
     except Exception as exc:
         print(f"  Registration failed ({exc}).")
         print("  Wrapper cannot continue without a registered identity.")
@@ -751,7 +785,6 @@ def main():
 
     # Resolve MCP injection mode to determine if a proxy is needed.
     # Keep a stable endpoint in the wrapper while the desktop server restarts.
-    inject_cfg = _resolve_mcp_inject(agent, agent_cfg)
     inject_mode = inject_cfg.get("mcp_inject", "")
     if inject_mode and inject_mode not in _VALID_INJECT_MODES:
         print(f"  Error: unknown mcp_inject mode '{inject_mode}' for agent '{agent}'.")
@@ -808,7 +841,7 @@ def main():
             _apply_mcp_inject(
                 inject_cfg, instance_name, data_dir, proxy_url,
                 token=new_token, mcp_cfg=mcp_cfg,
-                project_dir=(ROOT / cwd).resolve(),
+                project_dir=(ROOT / cwd).resolve(), tools_snapshot=tools_snapshot,
             )
         except Exception:
             pass
@@ -872,7 +905,7 @@ def main():
         env=env,
         token=assigned_token,
         mcp_cfg=mcp_cfg,
-        project_dir=project_dir,
+        project_dir=project_dir, tools_snapshot=tools_snapshot,
     )
 
     if _provider_from_command(agent_cfg.get("command", agent)) == "codex":
@@ -925,7 +958,8 @@ def main():
             except urllib.error.HTTPError as exc:
                 if exc.code == 409:
                     try:
-                        replacement = _register_instance(server_port, agent, args.label, dict(_shared_work))
+                        replacement = _register_instance(server_port, agent, args.label, dict(_shared_work),
+                                                         private_tools=bool(tools_snapshot))
                         set_runtime_identity(replacement["name"], replacement["token"])
                         _notify_recovery(data_dir, replacement["name"])
                     except Exception:
@@ -956,7 +990,7 @@ def main():
             kwargs={"is_multi_instance": _is_multi_instance, "trigger_flag": _trigger_flag,
                     "server_port": server_port, "agent_name": assigned_name,
                     "get_token_fn": get_token, "refresh_interval": _refresh_interval, "stop_event": _watcher_stop,
-                            "shared_work": _shared_work},
+                            "shared_work": _shared_work, "private_tools": bool(tools_snapshot)},
             daemon=True,
         )
         _watcher_thread.start()
@@ -971,7 +1005,7 @@ def main():
                     kwargs={"is_multi_instance": _is_multi_instance, "trigger_flag": _trigger_flag,
                             "server_port": server_port, "agent_name": assigned_name,
                             "get_token_fn": get_token, "refresh_interval": _refresh_interval, "stop_event": _watcher_stop,
-                            "shared_work": _shared_work},
+                            "shared_work": _shared_work, "private_tools": bool(tools_snapshot)},
                     daemon=True,
                 )
                 _watcher_thread.start()

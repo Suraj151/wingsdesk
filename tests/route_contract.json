@@ -1,6 +1,68 @@
 {
  "routes": [
   {
+   "path": "/api/agent-tools",
+   "kind": "APIRoute",
+   "name": "list_servers",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/agent-tools",
+   "kind": "APIRoute",
+   "name": "save",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/agent-tools/recover",
+   "kind": "APIRoute",
+   "name": "recover",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/agent-tools/test",
+   "kind": "APIRoute",
+   "name": "test_server",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/app-info",
    "kind": "APIRoute",
    "name": "app_info",
@@ -25,7 +87,8 @@
     "status": "query <class 'bool'> Query(False)",
     "scope": "query <class 'str'> Query(all)",
     "workspace": "query <class 'str'> Query()",
-    "channel": "query <class 'str'> Query()"
+    "channel": "query <class 'str'> Query()",
+    "job": "query <class 'int'> Query(0)"
    },
    "status_code": null
   },
@@ -189,6 +252,124 @@
    "status_code": null
   },
   {
+   "path": "/api/jobs/{job_id}/copy",
+   "kind": "APIRoute",
+   "name": "remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "changes": "query int | None Query(None)",
+    "seen": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy",
+   "kind": "APIRoute",
+   "name": "show",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "removing": "query <class 'bool'> Query(False)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy",
+   "kind": "APIRoute",
+   "name": "make",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "workspace": "body <class 'str'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy/bring",
+   "kind": "APIRoute",
+   "name": "preview",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy/bring",
+   "kind": "APIRoute",
+   "name": "bring",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "seen": "body <class 'str'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy/choices",
+   "kind": "APIRoute",
+   "name": "choices",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy/size",
+   "kind": "APIRoute",
+   "name": "size",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "workspace": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/jobs/{job_id}/messages",
    "kind": "APIRoute",
    "name": "get_job_messages",
@@ -250,6 +431,100 @@
     "POST"
    ],
    "guards": [],
+   "params": {
+    "name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models",
+   "kind": "APIRoute",
+   "name": "local_models",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models",
+   "kind": "APIRoute",
+   "name": "local_model_add",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models/test",
+   "kind": "APIRoute",
+   "name": "local_model_test",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models/{name}",
+   "kind": "APIRoute",
+   "name": "local_model_remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models/{name}/start",
+   "kind": "APIRoute",
+   "name": "local_model_start",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models/{name}/stop",
+   "kind": "APIRoute",
+   "name": "local_model_stop",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
    "params": {
     "name": "path <class 'str'> Path(PydanticUndefined)"
    },

@@ -21,6 +21,26 @@ Use a job for a deliverable, a rule for a recurring instruction and a pin for a 
 - **A rule.** **Edit** changes its words. **Archive** takes it out of use, and **Reactivate** brings it back. **Delete…** in **Edit**, or beside a rule in the archive, asks once. A deleted rule can’t be brought back.
 - **The channel.** When you delete a channel, its jobs move to #general as they are and its rules go to the archive.
 
+## Work in a separate copy
+
+Two agents that change the same folder can overwrite each other. Give a job its own copy of the project:
+
+1. Open the job and click **Work in a separate copy…**. Choose one of the channel’s workspaces. It needs change tracking and at least one commit. The page says how much disk space the copy needs. **Changes you have not committed yet are not in the copy**: it starts from your last commit.
+2. Click **Make the copy**. The job shows the project, the branch, the folder and the disk space. When an agent reads the job, it is told to work in that folder only. Your own folder and your branch stay as they are.
+3. **Review changes** shows everything that changed since the copy was made. **Back to the job** takes you back.
+4. **Bring into the project…** first lists the files. **Bring over** then writes them into your project as ordinary changes. Nothing is committed or pushed. You can do this again after more work; only what is new comes over.
+5. **Remove copy…** says how many changed files are not in the project yet, and asks. If the copy has commits that are nowhere else, its branch is kept and the page names it.
+
+If you and the copy changed the same file in different places, both changes are put together, and the list says so. If they don’t fit, **nothing at all is written** and the job names the files. Make such a file the same in both folders, or undo one of the two changes, and try again.
+
+- Closing a job keeps its copy. A job whose copy still has work in it can’t be deleted: remove the copy first.
+- The copy lies in WingsDesk’s own data folder, never inside your project. The history is not stored twice.
+- If somebody deletes the copy’s folder, or the project is moved, the job says so.
+- Files that Git ignores, such as build results or a local settings file, are not in the copy and don’t come over.
+- The project’s own hooks and filter programs don’t run. With Git LFS the copy has only the small placeholder files.
+- Projects with submodules, and shared channels, have no separate copies yet.
+- Some agents ask for permission before they work outside their usual folder.
+
 ## Limits and details
 
 **Who answers** below the messages chooses the agent that reads your next message. **Nobody, only a note** keeps it as a note. If you write an @name in the message, that agent answers, and the list says so before you send.

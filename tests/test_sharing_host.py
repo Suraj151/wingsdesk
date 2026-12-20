@@ -27,7 +27,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.agents = {}
         self.settings = dict(username="Maya", channels=["general", "one", "two"])
         self.enterContext(patch.multiple(state, sharing=None, store=self.store,
-            room_settings=self.settings, registry=Mock(get_all_names=lambda: ["Bot2"], get_all=lambda: self.agents),
+            room_settings=self.settings, registry=Mock(get_all_names=lambda: ["Bot2"], get_all=lambda: self.agents, get_instance=lambda name: self.agents.get(name)),
             desktop_key="owner-window", session_token="private", config={"server": {"data_dir": directory}, "agents": {"bot": {}}}))
         # A test room owns its database for exactly the lifetime of its temporary directory.
         from wingsdesk.server.routes import workspace_use

@@ -1,4 +1,5 @@
 """Letters between members' apps, and what an owner's app does with them. The host is a small stand-in here."""
+import time
 import asyncio
 import sqlite3
 import tempfile
@@ -177,6 +178,94 @@ class AccessTest(unittest.TestCase):
             await self.settle()
             self.assertEqual((await ben.view("launch"))["workspaces"][0]["sent"][0]["state"], "applied")
         self.run_(work)
+
+    # --- The app ends, or the disk is full, while a letter is handled ---
+
+    async def stopped(self, me, part, work):
+        """`me`'s app ends inside `part`, and is started again on the same data."""
+        class Killed(BaseException):
+            pass
+        app, gone = self.apps[me], lambda channel: asyncio.sleep(0)
+        collect, app.collect = app.collect, gone  # the letter waits at the host
+        with unittest.mock.patch("wingsdesk.server.workspace_access.WAIT", .05):
+            await work()
+        await asyncio.sleep(.02)
+        with unittest.mock.patch.object(app, part, side_effect=Killed), self.assertRaises(Killed):
+            await collect("launch")
+        app.db.close()
+        self.apps[me] = self.app(me, app.folder)
+        await self.apps[me].collect("launch")
+        await self.settle()
+        return self.apps[me]
+
+    async def row(self, me):
+        return (await self.apps[me].view("launch"))["workspaces"][0]
+
+    def test_a_question_and_its_answer_survive_a_stop(self):
+        async def work(maya, ben, carol):
+            await self.stopped("owner", "handle", lambda: ben.ask("launch", self.id, "owner"))
+            self.assertEqual([a["name"] for a in (await self.row("owner"))["asks"]], ["ben"])
+            await self.stopped("b", "handle", lambda: self.apps["owner"].answer("launch", self.id, "b", self.RIGHTS))
+            self.assertEqual((await self.row("b"))["copies"][0]["state"], "allowed")
+        self.run_(work)
+
+    def test_a_question_waits_while_the_disk_is_full(self):
+        async def work(maya, ben, carol):
+            with unittest.mock.patch.object(maya, "handle", side_effect=sqlite3.OperationalError("database or disk is full")):
+                await ben.ask("launch", self.id, "owner")
+                await self.settle()
+            await maya.collect("launch")
+            self.assertEqual([a["name"] for a in (await self.row("owner"))["asks"]], ["ben"])
+        self.run_(work)
+
+    def changed(self, part):
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            version = (await ben.read("launch", self.id, "owner", "a.txt"))["version"]
+            maya = await self.stopped("owner", part, lambda: ben.change(
+                "launch", self.id, "owner", [dict(path="a.txt", op="modify", version=version, text="two\n")]))
+            await maya.collect("launch")
+            return (await self.row("b"))["sent"][0], (self.shop / "a.txt").read_text(), len(maya.gate.view(self.link)["history"])
+        return self.run_(work)
+
+    def test_a_change_that_a_stop_interrupted_is_said(self):
+        sent, text, times = self.changed("handle")
+        self.assertEqual((sent["state"], text, times), ("declined", "one\n", 0))
+        self.assertIn("send it again", sent["reason"])
+
+    def test_a_change_that_was_written_before_the_stop_is_said_and_not_written_twice(self):
+        sent, text, times = self.changed("write")
+        self.assertEqual((sent["state"], text, times), ("applied", "two\n", 1))
+
+    def test_letters_arrive_after_the_host_went_back_to_an_older_copy(self):
+        async def work(maya, ben, carol):
+            old = "\n".join(self.box.db.iterdump())
+            for _ in range(3):
+                await ben.ask("launch", self.id, "owner")
+                await self.settle()
+            await maya.answer("launch", self.id, "b", None)
+            await self.settle()
+            self.box.db = sqlite3.connect(":memory:", check_same_thread=False)
+            self.box.db.executescript(old)
+            await ben.ask("launch", self.id, "owner")
+            await self.settle()
+            self.assertEqual([a["name"] for a in (await self.row("owner"))["asks"]], ["ben"])
+        self.run_(work)
+
+    def test_numbers_are_never_given_twice(self):
+        """The host went back, and others got letters first: the new one for the owner must not count as read."""
+        old = "\n".join(self.box.db.iterdump())
+        room = next(iter(r[0] for r in self.box.db.execute("SELECT room FROM members")))
+        people = [m for m in self.box.members(room) if m != "owner"]
+        read = [self.box.send(room, people[0], dict(to="owner", kind="ask", body={}))["id"] for _ in range(3)][-1]
+        self.box.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.box.db.executescript(old)
+        time.sleep(.02)  # going back takes longer than a letter
+        new = self.box.send(room, people[0], dict(to="owner", kind="ask", body={"new": 1}))["id"]
+        for _ in range(3):
+            self.box.send(room, "owner", dict(to=people[0], kind="ask", body={}))
+        self.assertEqual([l["id"] for l in self.box.fetch(room, "owner", {"after": read})], [new])
 
     def test_a_served_agent_is_remembered(self):
         app = self.apps["b"]

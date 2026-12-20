@@ -152,7 +152,11 @@ class SessionStore:
             }
             self._next_id += 1
             self._sessions.append(session)
-            self._save()
+            try:
+                self._save()
+            except OSError:
+                self._sessions.remove(session)  # or it would keep the channel busy although its start was refused
+                raise
 
         self._fire("create", session)
         return session

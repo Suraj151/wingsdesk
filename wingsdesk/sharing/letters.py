@@ -54,8 +54,13 @@ class Letters:
             if (len(raw) > SIZE or count >= WAITING or size + len(raw) > BYTES
                     or own >= WAITING // 2 or own_size + len(raw) > max(BYTES // 2, SIZE)):
                 raise HTTPException(413, "Too much is waiting for this member")
-            number = self.db.execute("INSERT INTO letters(room,sender,target,kind,body,at) VALUES(?,?,?,?,?,?)",
-                                     (room, sender, target, kind, raw, time.time())).lastrowid
+            # Never a number that was given before, also after this host went back to an older copy of its data: the other
+            # apps remember how far they read. So numbers follow the clock; AUTOINCREMENT alone would count again.
+            now = time.time()
+            last = self.db.execute("SELECT seq FROM sqlite_sequence WHERE name='letters'").fetchone()
+            number = max(int(now * 1000), last[0] + 1 if last else 1)
+            self.db.execute("INSERT INTO letters(id,room,sender,target,kind,body,at) VALUES(?,?,?,?,?,?,?)",
+                            (number, room, sender, target, kind, raw, now))
         return {"id": number}
 
     def newest(self, room, member):

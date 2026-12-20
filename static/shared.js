@@ -544,15 +544,17 @@
         $('shared-reconnect').hidden = !(stranger || long);
         const closed = !c && hosted.has(activeChannel) && hostProblem;
         note.hidden = !c && !closed;
-        $('shared-forget').hidden = !removed;
+        $('shared-forget').hidden = !(removed || long);
+        $('shared-forget').textContent = removed ? 'Remove from my list' : 'Leave channel';
         $('shared-renew').hidden = closed?.kind !== 'identity';
         const text = closed?.kind === 'identity' ? `Nobody can connect to your shared channels: the security file ${closed.file} is damaged. If you have a copy, put it back and they connect again by themselves.`
             : closed ? `Nobody can connect to your shared channels: another program uses port ${closed.port} of this computer. Close that program and they connect again by themselves.`
             : !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it. To come back, ask ${c.owner} for a new invite code.`
             : stranger ? `Another computer answered instead of ${possessive(c.owner)}. Nothing was sent to it. If ${c.owner} has a new computer or installed WingsDesk again, ask for a new invite code and use Join channel.`
+            : c.unsure && long ? `${possessive(c.owner)} computer said that you are no member of this channel, and now it can’t be reached to ask again. So the messages stay hidden. Ask ${c.owner} whether you are still in it. If not, leave the channel here.`
             : c.unsure && c.problem === 'unreachable' ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… The messages are hidden until it has confirmed that you are still a member.`
             : c.unsure ? `Checking whether you are still a member of this channel… The messages are hidden until ${possessive(c.owner)} computer has confirmed it.`
-            : long ? `${possessive(c.owner)} computer can’t be reached. Both computers must be on the same network, with WingsDesk open. Still trying… If it doesn’t come back, ask ${c.owner} for a new invite code.`
+            : long ? `${possessive(c.owner)} computer can’t be reached. Both computers must be on the same network, with WingsDesk open. Still trying… If it doesn’t come back, ask ${c.owner} whether you are still in this channel, and for a new invite code.`
             : away ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… You can send again when it is back.`
                 : 'Commands, sessions and scheduled messages work only in your own channels.';
         if ($('shared-note-text').textContent !== text) $('shared-note-text').textContent = text;
@@ -666,6 +668,20 @@
         const mine = drafts.get(activeChannel);
         drafts.delete(activeChannel);
         if (mine) toBox(mine);
+    }
+    /** A message that was not sent returns to the box of its channel, before what was written there since.
+     *  Several return in the order they were sent: the next one goes behind those that came back before. */
+    const cameBack = new Map();  // channel -> the text and the number of files that came back
+    function putBack(name, text, files = []) {
+        const now = name === activeChannel ? inBox() : drafts.get(name) || { text: '', files: [], reply: null };
+        const last = cameBack.get(name), still = last && now.text.startsWith(last.text) && now.files.length >= last.files;
+        const first = still ? last : { text: '', files: 0 }, join = (...parts) => parts.filter(t => t.trim()).join('\n\n');
+        const back = { text: join(first.text, text), files: first.files + files.length };
+        const draft = { text: join(back.text, now.text.slice(first.text.length).replace(/^\n\n/, '')),
+                        files: [...now.files.slice(0, first.files), ...files, ...now.files.slice(first.files)], reply: now.reply };
+        cameBack.set(name, back);
+        if (name === activeChannel) toBox(draft);
+        else { drafts.set(name, draft); renderChannelTabs(); }
     }
     /** Its words were scheduled after the person had gone to another channel: they are no draft any more. */
     function sentElsewhere(name, text) {
@@ -1345,6 +1361,7 @@
         $('shared-renew').onclick = renewIdentity;
         $('shared-forget').onclick = async () => {
             const key = activeChannel;
+            if (joined.get(key)?.status !== 'removed') return openMembers();  // its Leave channel asks first
             try { await ask('POST', `/api/shared/${key}/leave`, { forget: true }); } catch (e) { return showToast(e.message, 'error'); }
             setJoined([...joined.values()].filter(c => c.key !== key));
         };
@@ -1382,5 +1399,5 @@
         render();
     }
 
-    window.Shared = { canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
+    window.Shared = { canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
 })();

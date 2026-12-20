@@ -4,34 +4,80 @@
 
 WingsDesk brings Claude Code, OpenAI Codex, Gemini CLI and your teammates into one chat window. Ask one agent to fix a bug and another to review the Git diff. The chat server runs on your computer and stores private history there. Agents use their own AI services. Desktop installers are available for Linux (Ubuntu), macOS and Windows. Ubuntu 22.04 and 24.04 have been tested. The other platforms still need testing.
 
-[Install](#get-started) · [See a workflow](#from-a-bug-report-to-a-code-review) · [Detailed feature docs](#detailed-feature-docs) · [Update](#update)
+[Install](#get-started) · [Installation problems](#installation-problems) · [See a workflow](#from-a-bug-report-to-a-code-review) · [Detailed feature docs](#detailed-feature-docs) · [Update](#update)
 
 ![Two coding agents coordinating a task in WingsDesk chat](docs/images/chat.gif)
 
 ## Get started
 
-**1. Download it** into a folder you plan to keep, such as Documents.
+### Before you start
+
+| | What you need |
+|---|---|
+| Computer | Ubuntu 22.04 or 24.04 with a desktop. macOS and Windows have installers too, but we haven't tested them yet. |
+| Internet | For the first setup. It downloads several hundred megabytes. |
+| Disk space | About 3 GB free |
+| AI account | Your own account for Claude, Codex or Gemini. WingsDesk doesn't include one. |
+
+You don't need Python: setup fetches its own copy if yours is missing or too old. Use your normal account, not root or `sudo`.
+
+### 1. Download
+
+Choose a folder you plan to keep, such as Documents. WingsDesk runs from there and keeps your chats in it.
+
+**With Git** (easiest to update)
 
 ```sh
 git clone --branch dev https://github.com/Suraj151/wingsdesk.git
 cd wingsdesk
 ```
 
-**2. Install it**
+**Without Git**
 
-| Your computer | What to run |
-|---|---|
-| Ubuntu | `sh macos-linux/install_desktop.sh` |
-| macOS | double-click `macos-linux/Install Desktop.command` |
-| Windows | double-click `windows/Install Desktop.bat` |
+1. Download the [ZIP](https://github.com/Suraj151/wingsdesk/archive/refs/heads/dev.zip).
+2. Extract it completely into Documents. Don't start anything from inside the ZIP.
+3. Open the new folder `wingsdesk-dev`. You see this README and the folders `macos-linux` and `windows`.
 
-Setup offers to install Claude Code and Codex if you don't have them.
+### 2. Install
 
-**3. Start an agent.** In **WingsDesk**, click **Start an agent…** and choose **Claude**, **Codex** or **Gemini**. Sign in if asked. The same list is under **WingsDesk → Start agent**.
+**Ubuntu**
 
-**4. Ask it something.** Click **Try an example**, read the question and press Enter. Or type `@claude` and your own question. To work on your own files, click **Add a project…**.
+1. Open a terminal in the WingsDesk folder: right-click an empty spot in it and choose **Open in Terminal**.
+2. Run
+
+   ```sh
+   sh macos-linux/install_desktop.sh
+   ```
+
+3. Ubuntu 24.04 may ask `Apply this system repair? [y/N]`. Codex needs it to run commands safely. Type `y` to allow it, or press Enter to skip it. It changes system packages, so it asks for your `sudo` password. On a computer managed by your company it may not be offered: ask your administrator.
+
+**macOS**
+
+1. Install [Homebrew](https://brew.sh) if you don't have tmux. Setup uses it to get tmux, which keeps the agents running.
+2. Double-click `macos-linux/Install Desktop.command`.
+
+**Windows**
+
+Double-click `windows/Install Desktop.bat`. A black window shows the progress. Leave it open until WingsDesk appears.
+
+**On every system**, a setup window opens next:
+
+- **Install everything** fetches what is missing of Claude Code, Codex and tmux (no tmux on Windows), only for your user.
+- **Turn on approvals** (Ubuntu only) lets you answer the agents' requests in WingsDesk and asks for your password once. With **Not now** you answer them in the agent's terminal.
+
+WingsDesk then opens by itself. Next time, start it from your applications or the Start menu.
+
+### 3. Start an agent
+
+Click **Start an agent…** and choose **Claude**, **Codex** or **Gemini**. Sign in if asked. The same list is under **WingsDesk → Start agent**. Setup doesn't install Gemini CLI, so [install it](https://github.com/google-gemini/gemini-cli) first if you want to use it.
+
+### 4. Ask it something
+
+Click **Try an example**, read the question and press Enter. Or type `@claude` and your own question. To work on your own files, click **Add a project…**.
 
 ![An empty channel with the first steps](docs/images/first-steps.png)
+
+Something went wrong? See [installation problems](#installation-problems) at the end of this page.
 
 ### Other agents
 
@@ -118,22 +164,148 @@ Private room history and workspace folder links stay on your computer. A shared 
 
 ## Update
 
-For Git installs on Ubuntu or macOS, save your work, stop the agents and quit the server and app. In the installation folder, run
+Let the agents finish, then choose **WingsDesk → Quit WingsDesk…**. Closing the window with the X only hides it. Your chats and settings stay.
 
-```sh
-python3 update.py
-```
+| You have | What to do in the WingsDesk folder |
+|---|---|
+| Git on Ubuntu or macOS | Run `sh macos-linux/update.sh` |
+| Git on Windows | Run `git pull --ff-only`, then double-click `windows/Install Desktop.bat` |
+| The ZIP | Follow the steps below |
 
-If your older copy has no `update.py`, run `sh macos-linux/update.sh` instead. Both refresh the launcher and open WingsDesk.
+**Update from a ZIP**
 
-For Windows and ZIP downloads, see [updating](docs/GUIDE.md#update-an-existing-installation).
+1. Copy your WingsDesk folder as a backup.
+2. Download the new ZIP and extract it somewhere else.
+3. If you changed `config.toml`, delete the new one from the extracted folder, so it doesn't replace yours.
+4. Copy everything from the extracted folder **into your existing WingsDesk folder** and replace the old files. Don't delete your `data`, `uploads` and `.tools` folders.
+5. Run the installer for your system again.
 
-Update both computers and rerun the installer to get the network dependencies. For a manual update, keep the original installation folder, `config.toml`, `data/` and `uploads/`. Replace the application files together and rerun setup. Reopen every window and restart its agents. If you updated files while WingsDesk stayed open, use **WingsDesk → Server → Restart Server…**, reload with **Ctrl+R**, then restart the agents in each window.
+After an update, stop each agent and start it again once, so it uses the new version too. Using shared channels? Update both computers.
+
+## Move or uninstall
+
+**Move:** quit WingsDesk, move the folder and run the installer again. The shortcut still points to the old place until you do.
+
+**Uninstall**
+
+1. Stop the agents and choose **WingsDesk → Quit WingsDesk…**.
+2. If you turned on approvals, run `.tools/desktop-qt/bin/python desktop_setup.py --uninstall` in the WingsDesk folder.
+3. Delete the shortcut:
+   - Ubuntu: `~/.local/share/applications/wingsdesk-desktop.desktop`
+   - macOS: **WingsDesk** in the Applications folder of your home folder
+   - Windows: **WingsDesk** in the Start menu
+4. Delete the WingsDesk folder. **This also deletes your chats.** To keep them, first copy the folders `data` and `uploads` and the files `config.toml` and `config.local.toml`, if you have them. If you started WingsDesk with another data or upload folder, your chats are there instead.
+
+Claude Code and your other agents stay installed. Codex goes too if setup installed it into the WingsDesk folder. On Ubuntu and macOS, `~/.local/state/wingsdesk` keeps restore points with earlier messages. Delete it too if you want nothing left.
 
 ## More help
 
 - [Setup, settings and troubleshooting](docs/GUIDE.md)
 - [Desktop requirements](docs/DESKTOP.md)
 - [Shared channel administration](docs/TEAM_ROOMS.md)
+
+## Installation problems
+
+**First, try this:** run the installer again. It keeps what already works, and your chats stay.
+
+To check an installation, run this in the WingsDesk folder:
+
+```sh
+.tools/desktop-qt/bin/python desktop.py --check
+```
+
+On Windows: `.tools\desktop-qt\Scripts\python.exe desktop.py --check`
+
+### Before setup starts
+
+**`git: command not found`**
+Install Git (Ubuntu: `sudo apt install git`) or use the ZIP.
+
+**`cannot open macos-linux/install_desktop.sh`**
+The terminal is in another folder. Go to the WingsDesk folder first, for example `cd ~/Documents/wingsdesk`. From the ZIP the folder is called `wingsdesk-dev`.
+
+**`Setup needs curl or wget to download Python`**
+Run `sudo apt install curl`, then run the installer again.
+
+**`Could not set up Python automatically`**
+Setup couldn't download Python. Check the internet connection. In an office, a firewall or proxy may block `astral.sh` or `github.com`.
+
+**macOS won't open the installer, because it can't check the developer**
+Open Terminal, type `cd ` with a space, drag the WingsDesk folder into the window and press Enter. Then run `sh macos-linux/install_desktop.sh`.
+
+**Windows says it protected your PC**
+Windows can't check who made the file. Don't just skip the warning: make sure you downloaded WingsDesk from [our repository](https://github.com/Suraj151/wingsdesk/tree/dev), and on a company computer ask your administrator. Then you can allow the file under **More info**.
+
+**`Incomplete WingsDesk installation. Missing …`**
+Some files weren't copied. Extract the ZIP again and copy everything into the same folder. Keep your `config.toml`, `data` and `uploads`.
+
+### During setup
+
+**`Download failed`, or an error from `pip`**
+Check the internet connection and free disk space, then choose **Retry** or run the installer again.
+
+**`Could not load the Qt platform plugin "xcb"`, or no window appears on Ubuntu**
+Some system libraries are missing. Then run the installer again.
+
+- Ubuntu 22.04: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0 libnss3 libasound2`
+- Ubuntu 24.04: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0 libnss3 libasound2t64`
+
+**`tmux is missing`**
+Install it, then choose **Retry**. macOS: `brew install tmux`. Fedora: `sudo dnf install tmux`. Arch: `sudo pacman -S tmux`.
+
+**`apt could not download tmux`**
+Run `sudo apt update && sudo apt install tmux`, then choose **Retry**.
+
+**`The Claude Code installer failed`, or Codex can't be downloaded**
+Install [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli) yourself, then choose **Retry**. Setup finds it.
+
+**`Codex sandbox commands may fail` (Ubuntu 24.04)**
+WingsDesk works, but Codex may not be able to run commands. Run the installer again in a terminal and answer `y` to the repair. [More about this](docs/GUIDE.md#codex-sandbox-on-ubuntu-2404).
+
+**Approvals were not turned on**
+Choose **Continue**. Everything works, and you answer requests in the agent's terminal.
+
+### Starting WingsDesk
+
+**Nothing happens when I click the icon**
+The folder may have been moved or renamed. Run the installer again. If that doesn't help, start WingsDesk in a terminal from its folder to see the error.
+
+- Ubuntu and macOS: `.tools/desktop-qt/bin/python desktop.py`
+- Windows: `.tools\desktop-qt\Scripts\python.exe desktop.py`
+
+**`Required tools are not ready`**
+Claude Code, Codex or tmux was removed. Open WingsDesk again and choose **Install everything**.
+
+**WingsDesk asks whether to use the running room**
+Another WingsDesk already runs on this computer. **Use Running Room** opens the same chat. **Start Separately** opens this installation with its own chat.
+
+**`Another WingsDesk server is using the same messages and settings`**
+Close the other WingsDesk windows with **WingsDesk → Quit WingsDesk…** and open the app again.
+
+**`Server exited with code …`**
+The **Repair WingsDesk** window opens. **Go back** needs a restore point, which WingsDesk saves about half a minute after a good start. It brings back the settings from then. Messages, jobs and rules that can be read stay as they are. If a data file can't be read, WingsDesk uses the newest saved copy it has, so the latest entries may be missing. If there is no copy, it puts the damaged file aside and starts without its contents. No restore point yet? Choose **Copy report** and [ask for help](#still-stuck). [What each button does](docs/DESKTOP.md#repair-wingsdesk).
+
+**`A channel's new name could not be saved completely`**
+Free some disk space, close other WingsDesk windows and open the app again. You don't need Go back or Start fresh, and nothing of the channel is lost.
+
+**The new version isn't there after an update**
+Choose **WingsDesk → Quit WingsDesk…** and open the app again. Updated from a ZIP? Check that there is no second WingsDesk folder inside the first one.
+
+**An agent shows Offline or asks me to sign in**
+Start it under **WingsDesk → Start agent** and finish the sign-in in its terminal.
+
+### Updating
+
+**`git pull` stops because of my own changes**
+You changed files that the update changes too. `git status --short` lists your changed files. Copy the ones that the error names to a safe place outside the folder. Then take back only those, for example with `git restore config.toml`, update, and enter your changes again. If you already used `git add` on a file, run `git restore --staged --worktree config.toml` instead.
+
+**`Use a Git checkout on a branch`**
+You installed from the ZIP: follow [Update from a ZIP](#update). If you did use Git, your copy stands on a single version instead of a branch: run `git switch dev`, then update again.
+
+### Still stuck?
+
+[Open an issue](https://github.com/Suraj151/wingsdesk/issues) with your system, what you did and the exact message. In WingsDesk, **Help → Repair WingsDesk… → Copy report** collects the versions without your messages or keys. Don't post `config.toml` or server logs: they can contain keys.
+
+---
 
 WingsDesk builds on AgentChattr by Ben Curtis. [MIT license](LICENSE).

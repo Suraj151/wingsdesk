@@ -7,6 +7,7 @@ from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
 from wingsdesk.server import channels, state
+from wingsdesk.server.routes import job_copy
 
 routes = APIRouter()
 
@@ -175,6 +176,8 @@ async def delete_job(job_id: int, request: Request):
     """Delete or archive a job. ?permanent=true for real delete."""
     permanent = request.query_params.get("permanent", "").lower() == "true"
     if permanent:
+        if problem := await job_copy.before_delete(job_id):
+            return JSONResponse({"error": problem}, status_code=409)
         result = state.jobs.delete(job_id)
     else:
         result = state.jobs.update_status(job_id, "archived")

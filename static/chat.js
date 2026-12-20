@@ -829,7 +829,32 @@ function finishHistory() {
 
 // --- WebSocket ---
 
+// What was sent and has not come back in the chat yet. If the server ends before it saved a message, the words return to the box.
+const UNSEEN = 'wingsdesk-unseen';
+let unseen = [];
+function expectBack({ uid, text, channel, attachments }) {
+    if (!/^(@[\w-]+\s+)*\//.test(text)) unseen.push({ uid, text, channel, files: attachments });  // a command may never show up
+}
+/** The message with this number is in the chat, or was refused: it is not waited for any more. */
+function settled(uid) {
+    const at = uid && unseen.length ? unseen.findIndex(u => u.uid === uid) : -1;
+    return at < 0 ? null : unseen.splice(at, 1)[0];
+}
+function giveBack() {
+    const back = unseen;
+    unseen = [];
+    for (const { channel, text, files } of back) window.Shared?.putBack(channel, text, files);
+    if (back.some(u => u.channel === activeChannel)) document.getElementById('attachment-status').textContent = 'The connection broke, so this was not sent. Press Send to send it.';
+    else if (back.length) showToast(`The connection broke, so your message in #${back[0].channel} was not sent. It waits there.`, 'error');
+}
+/** Something is being written outside the message box. Loading the page again would throw it away. */
+function writingElsewhere() {
+    return [...document.querySelectorAll('textarea, input[type=text], input:not([type])')].some(i => i.id !== 'input' && !i.readOnly
+        && i.value.trim() && i.value !== i.defaultValue && i.checkVisibility());
+}
+
 function handleServerEvent(event) {
+    if (event.type === 'message') settled(event.data.uid);
     if (historyLoading && event.type === 'message' && !showingLiveDuringHistory) {
         // A new message is shown now, not after the whole history has drawn.
         showLiveDuringHistory(event);
@@ -845,11 +870,13 @@ function handleServerEvent(event) {
         // Take the whole history in before drawing it. Drawing as it arrives made the
         // connection wait on the drawing, and a new message queued behind it all.
         pendingHistory.push(...event.messages);
+        if (unseen.length) event.messages.forEach(m => settled(m.uid));
         for (const m of event.messages.slice(-50)) window.Reviews?.message(m);
         return;
     }
     if (event.type === 'history_complete') {
         historyReceived = true;
+        giveBack();
         if (!firstHistory) forgetDeleted();
         if (firstHistory && !parked.firstChild) splitHistory();
         scheduleHistoryRender();
@@ -1095,6 +1122,8 @@ function handleServerEvent(event) {
             console.log('CLEAR_DEBUG after clear (next frame), jobs-panel-children=' + _clearDbgAfter);
         });
     } else if (event.type === 'error') {
+        const refused = settled(event.unsent);
+        if (refused) window.Shared?.putBack(refused.channel, refused.text, refused.files);
         showToast(String(event.text || 'That did not work. Try again.'), 'error');
     } else if (event.type === 'reload') {
         // Server requests full page reload (e.g. after import). The page that imports waits for its answer first.
@@ -1104,6 +1133,15 @@ function handleServerEvent(event) {
 }
 
 const UNSENT = 'Reconnecting. Your message has not been sent.', AGAIN = 'Connected again. Press Send to send your message.';
+
+/** The notice stands above the message box. With a page or a dialog in front of that, it goes on top of everything. */
+function overPages(notice) {
+    const covered = !notice.hidden && !!(document.querySelector('#app-main.page-open, dialog[open]'));
+    if (!covered) return notice.removeAttribute('popover');
+    if (notice.matches('[popover]') && notice.matches(':popover-open')) notice.hidePopover();  // again, above a dialog opened since
+    notice.setAttribute('popover', 'manual');
+    notice.showPopover();
+}
 
 let lostSince = 0;
 function showConnectionLost(lost) {
@@ -1116,12 +1154,17 @@ function showConnectionLost(lost) {
         const text = long ? 'Still not connected. Your text is kept. In WingsDesk’s own window choose WingsDesk → Server → Restart Server…'
             : 'Connection lost. Trying to reconnect. Your text is kept.';
         if (notice.textContent !== text) notice.textContent = text;
+        overPages(notice);
     }
     const status = document.getElementById('attachment-status');
     if (!lost && status?.textContent === UNSENT) status.textContent = AGAIN;
 }
 
 function connectWebSocket() {
+    try {
+        unseen.push(...JSON.parse(sessionStorage.getItem(UNSEEN) || '[]'));
+        sessionStorage.removeItem(UNSEEN);
+    } catch (_) { /* no storage */ }
     if (liveAnchor && liveAnchor.isConnected) liveAnchor.remove();
     liveAnchor = null;
     liveDates = {};
@@ -1156,7 +1199,15 @@ function connectWebSocket() {
         // Auto-reload to pick up the fresh token from the new HTML page.
         if (e.code === 4003) {
             console.warn('Session token rejected (server restarted?) — reloading page...');
-            location.reload();
+            try { if (unseen.length) sessionStorage.setItem(UNSEEN, JSON.stringify(unseen)); } catch (_) { /* no storage */ }
+            if (!writingElsewhere()) return location.reload();
+            const notice = document.getElementById('connection-notice'), again = document.createElement('button');
+            again.type = 'button';
+            again.textContent = 'Reload page';
+            again.onclick = () => location.reload();
+            notice.replaceChildren('WingsDesk was started again. Copy the text you are writing on this page, because reloading clears it. Then: ', again);
+            notice.hidden = false;
+            overPages(notice);
             return;
         }
         console.log('Disconnected, reconnecting in 2s...');
@@ -3272,6 +3323,7 @@ function sendMessage() {
 
     const payload = {
         type: 'message',
+        uid: crypto.randomUUID(),  // comes back with the message, or with the answer that it was refused
         text: text,
         sender: username,
         channel: activeChannel,
@@ -3286,6 +3338,7 @@ function sendMessage() {
 
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
+        expectBack(payload);
         if (recipients) Recipients.sent(recipients);
         const status = document.getElementById('attachment-status');
         if (status.textContent === AGAIN) status.textContent = '';

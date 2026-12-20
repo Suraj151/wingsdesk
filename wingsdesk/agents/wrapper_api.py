@@ -24,6 +24,7 @@ from wingsdesk.agents.trigger_queue import pickup
 import argparse
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -126,7 +127,8 @@ def main():
         sys.exit(1)
     model = agent_cfg.get("model", "")
     api_key_env = agent_cfg.get("api_key_env", "")
-    api_key = os.environ.get(api_key_env, "") if api_key_env else ""
+    # Without line ends: an error about them would show the key in the log.
+    api_key = "".join(os.environ.get(api_key_env, "").split()) if api_key_env else ""
     temperature = agent_cfg.get("temperature")
     if temperature is not None:
         temperature = float(temperature)
@@ -180,6 +182,24 @@ def main():
         with _lock:
             return _state["working"]
 
+    # The app's own Stop, also while the model is still writing an answer. Same control file as every other agent.
+    from wingsdesk.desktop.agents import StopControl
+    control, leaving = StopControl(data_dir, get_token), threading.Event()
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # started in the background it may be switched off
+
+    def _wait_for_stop():
+        while not control.requested():
+            time.sleep(.5)
+        leaving.set()
+        print("  Stopped from WingsDesk.", flush=True)
+        if os.name == "nt":
+            import _thread
+            _thread.interrupt_main()
+        else:
+            os.kill(os.getpid(), signal.SIGINT)
+
+    threading.Thread(target=_wait_for_stop, daemon=True).start()
+
     # Heartbeat thread — same pattern as wrapper.py
     def _heartbeat():
         while True:
@@ -199,7 +219,7 @@ def main():
                     set_identity(new_name=server_name)
                     print(f"  Identity updated: {n} -> {server_name}")
             except urllib.error.HTTPError as exc:
-                if exc.code == 409:
+                if exc.code == 409 and not leaving.is_set():
                     try:
                         replacement = _register_instance(server_port, agent, args.label)
                         set_identity(replacement["name"], replacement["token"])
@@ -388,6 +408,8 @@ def main():
     except KeyboardInterrupt:
         print("\n  Shutting down...")
     finally:
+        leaving.set()
+        control.close()
         try:
             n = get_name()
             t = get_token()

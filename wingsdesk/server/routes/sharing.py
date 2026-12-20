@@ -49,7 +49,7 @@ async def shutdown():
 
 
 def _running_agents():
-    return sorted(i["label"] for i in state.registry.get_all().values() if i["state"] == "active")
+    return sorted(i["label"] for i in state.registry.get_all().values() if i["state"] == "active" and not i.get("private_tools"))
 
 
 def changed(channel):

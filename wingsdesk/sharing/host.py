@@ -4,6 +4,7 @@ import hmac
 import json
 from contextlib import contextmanager
 from hashlib import sha256
+import logging
 from pathlib import Path
 import re
 import secrets
@@ -34,6 +35,9 @@ from wingsdesk.sharing.avatars import clean_png, picture, revision
 from wingsdesk.sharing.live import Signal, clean, member_states
 from wingsdesk.sharing.relay import Relay, Publish, Answer, targeted
 from wingsdesk.sharing.safe_db import make_tables, sound
+
+log = logging.getLogger(__name__)
+
 
 class Message(Body):
     agent_id: str | None = Field(default=None, max_length=128)
@@ -387,9 +391,12 @@ class Host:
         return {"ok": True}
 
     def notice(self, channel, text):
-        msg = self.store.add("system", text, msg_type="system", channel=channel,
-                             sharing=dict(origin="system", shared_channel_id=self.rooms[channel], member_id="system"))
-        self.record(msg)
+        """What it tells has happened already, so a full disk must not turn it into an error."""
+        try:
+            self.record(self.store.add("system", text, msg_type="system", channel=channel,
+                        sharing=dict(origin="system", shared_channel_id=self.rooms[channel], member_id="system")))
+        except (OSError, sqlite3.Error):
+            log.exception("A line for a shared channel could not be saved")
 
     def record(self, msg):
         room = self.rooms.get(msg.get("channel"))

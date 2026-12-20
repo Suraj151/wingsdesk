@@ -188,3 +188,40 @@ html[data-theme="light"] body { --wait: var(--warning); }
 .waits-above { flex: none; min-height: 32px; padding: 0 12px; border: 1px solid var(--warning); border-radius: var(--radius-md); background: color-mix(in srgb, var(--warning) 22%, var(--bg-header)); color: var(--text-strong); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .waits-above:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--warning) 38%, var(--bg-header)); }
 .waits-above.floating { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 5; box-shadow: 0 4px 18px rgb(0 0 0 / .4); }
+
+/* Add agent (add-agent.js): the tabs, the form, and the rows of agents and models. */
+.ov-tabs { display: flex; gap: 4px; }
+.ov-tabs[hidden], #ov-add[hidden] { display: none; }
+#agent-overview .ov-tabs button { padding: 4px 10px; font-size: 13px; border-color: transparent; background: transparent; color: var(--text); }
+#agent-overview .ov-tabs button[aria-selected="true"], #agent-overview .add-agent-places button[aria-pressed="true"] { border-color: var(--accent-text); background: var(--accent-soft); color: var(--text-strong); font-weight: 600; }
+#agent-overview .review-main { border-color: transparent; background: var(--accent); color: var(--text-on-accent); }
+#agent-overview .review-plain:hover { background: var(--accent-hover); color: var(--text-strong); }
+#agent-overview :is(button, input, summary):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+#ov-add { margin-left: auto; }
+.add-agent-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 24px 32px; margin-top: 16px; align-items: start; }
+.add-agent-columns > * { min-width: 0; box-sizing: border-box; }
+form.add-agent-form { width: auto; max-width: 520px; }
+:is(.add-agent-form, .add-agent-known, #ov-models) h3 { margin: 0; color: var(--text-strong); font-size: 15px; font-weight: 600; }
+:is(.add-agent-form, .add-agent-known) .ov-help { margin: 4px 0 12px; }
+.add-agent-form small { display: block; color: var(--text); font-size: 12px; }
+.add-agent-form input::placeholder { color: var(--text); opacity: 1; font-style: italic; }
+.add-agent-form input[aria-invalid] { border-color: var(--error-color); }
+.add-agent-form details { margin-top: 14px; }
+.add-agent-form summary { cursor: pointer; font-size: 13px; }
+.add-agent-places, .add-agent-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-agent-form .add-agent-buttons { justify-content: flex-end; margin-top: 14px; }
+.add-agent-result { margin: 14px 0 0; padding: 8px 12px; border-left: 3px solid var(--border-strong); background: var(--bg-msg); color: var(--text-strong); font-size: 13px; }
+.add-agent-result:empty { display: none; }
+.add-agent-result[data-kind="good"] { border-color: var(--success); }
+.add-agent-result[data-kind="bad"] { border-color: var(--error-color); }
+.add-agent-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.add-agent-rows[hidden] { display: none; }
+#ov-models { margin-bottom: 20px; }
+.add-agent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-msg); }
+.add-agent-row > :first-child { flex: 1 1 200px; min-width: 0; }
+.add-agent-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--text-strong); }
+.add-agent-row :is(p, small) { margin: 0; color: var(--text); font-size: 12px; }
+.add-agent-row p { margin-top: 2px; }
+.add-agent-row .add-agent-on { color: color-mix(in srgb, var(--success) 60%, var(--text-strong)); }
+.add-agent-row .shared-error { color: color-mix(in srgb, var(--error-color) 80%, var(--text-strong)); }
+.add-agent-buttons button[aria-disabled="true"] { opacity: .5; cursor: default; }

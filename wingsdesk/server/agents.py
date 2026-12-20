@@ -33,11 +33,17 @@ class AgentTrigger:
             for name, info in instances.items()
         }
 
+    def _private_for_shared(self, name, channel, version, options):
+        from wingsdesk.server.store import reserved_channel
+        if not (version or reserved_channel(channel) or options.get("guest") or options.get("member_ticket")):
+            return False
+        return bool((self._registry.get_instance(name) or {}).get("private_tools"))
+
     async def trigger(self, agent_name: str, message: str = "", channel: str = "general",
                       job_id: int | None = None, **kwargs):
         """Write to the agent's queue file. The worker terminal picks it up."""
         version = self.selection_version(agent_name, channel) if self.selection_version else None
-        if version is False:
+        if version is False or self._private_for_shared(agent_name, channel, version, kwargs):
             return
         if self.on_normal_work and not kwargs.get("guest"):
             self.on_normal_work(agent_name)
@@ -71,7 +77,7 @@ class AgentTrigger:
                      job_id: int | None = None, **kwargs):
         """Synchronous version of trigger — writes to queue file without async."""
         version = self.selection_version(agent_name, channel) if self.selection_version else None
-        if version is False:
+        if version is False or self._private_for_shared(agent_name, channel, version, kwargs):
             return
         if self.on_normal_work and not kwargs.get("guest"):
             self.on_normal_work(agent_name)

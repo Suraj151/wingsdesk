@@ -168,6 +168,7 @@
         selected = name;
         query = search.value = '';
         rendered = '';
+        window.AddAgent?.list();
         reveal();
     }
     async function answer(name) {
@@ -880,7 +881,7 @@
         selected = null;
         rendered = '';
         reveal();
-
+        window.AddAgent?.opened();
     };
     // Hidden window: skip the poll; visibilitychange below refreshes as soon as it is shown.
     setInterval(() => { if (!document.hidden) refresh(); }, 3000);

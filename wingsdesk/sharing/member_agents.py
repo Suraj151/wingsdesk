@@ -42,7 +42,7 @@ class MemberAgents:
         return {
             f"{a['identity_id']}:{a['epoch']}": dict(name=n, label=a["label"])
             for n, a in self.instances().items()
-            if a["state"] == "active" and a.get("identity_id")
+            if a["state"] == "active" and a.get("identity_id") and not a.get("private_tools")
         }
 
     def rows(self, key):
@@ -76,9 +76,13 @@ class MemberAgents:
                     self.db.execute("DELETE FROM chosen WHERE token=?", (r["token"],))
                 self.add(key, {i: live[i]})
 
+    def private_names(self):
+        return {n for n, a in self.instances().items() if a.get("private_tools")}
+
     def public(self, m):
         live = self.running()
-        rows = self.rows(m.key)
+        private = self.private_names()
+        rows = [r for r in self.rows(m.key) if r["name"] not in private]
         added = {live.get(r["registration"], r)["name"]: r["label"] for r in rows}
         labels = {a["name"]: a["label"] for a in live.values()}
         result = dict(
@@ -99,7 +103,8 @@ class MemberAgents:
 
     def pending(self, m):
         people = {p["member_id"] for p in m.members}
-        offers = {r["offer"]: r for r in self.rows(m.key) if r["offer"]}
+        private = self.private_names()
+        offers = {r["offer"]: r for r in self.rows(m.key) if r["offer"] and r["name"] not in private}
         for a in self.inbox.get(m.key, []):
             if (
                 isinstance(a, dict)
@@ -120,13 +125,14 @@ class MemberAgents:
         self.follow(m.key)
         rows, live = self.rows(m.key), self.running()
         # A stopped agent stays offered, as offline, so a short break does not end permissions.
+        private = self.private_names()
         offers = [
             dict(
                 key=r["token"],
                 online=r["registration"] in live,
                 **live.get(r["registration"], dict(name=r["name"], label=r["label"])),
             )
-            for r in rows
+            for r in rows if r["name"] not in private
         ]
         if len({a["name"].lower() for a in offers}) != len(offers):
             offers = [a for a in offers if a["online"]]

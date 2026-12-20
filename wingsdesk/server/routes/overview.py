@@ -8,6 +8,7 @@ from fastapi.requests import Request
 from fastapi.responses import JSONResponse, Response
 
 from wingsdesk.server import state, workspaces
+from wingsdesk.server.routes import job_copy
 from wingsdesk.server.routes.sharing import guard
 from wingsdesk.server.broadcast import _broadcast, _progress
 from wingsdesk.server.security import _overview_local
@@ -17,14 +18,18 @@ routes = APIRouter()
 
 @routes.get("/api/changes")
 async def folder_changes(request: Request, agent: str = "", path: str | None = None,
-                         status: bool = False, scope: str = "all", workspace: str = "", channel: str = ""):
+                         status: bool = False, scope: str = "all", workspace: str = "", channel: str = "", job: int = 0):
     from wingsdesk.server import changes
     headers = {"Cache-Control": "no-store"}
     if not _overview_local(request):
         return JSONResponse({"error": "Local desktop required"}, status_code=403, headers=headers)
     try:
         token = None
-        if workspace:
+        if job:
+            if agent or workspace:
+                raise changes.ChangesError(400, "Specify a job only")
+            workspace, token = f"job-{job}", "copy:" + job_copy.key(job)
+        elif workspace:
             if agent or not channel:
                 raise changes.ChangesError(400, "Specify a workspace and its channel only")
             rows = await workspaces.entries(channel)

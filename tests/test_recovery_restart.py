@@ -85,6 +85,21 @@ class Killed(unittest.TestCase):
         self.server.start()
         self.assertTrue(self.server.api("GET", "/api/sharing")["channels"])
 
+    def test_a_refused_save_is_said_and_leaves_nothing_behind(self):
+        self.server.data.chmod(0o500)
+        self.addCleanup(self.server.data.chmod, 0o700)
+        with self.page() as ws:
+            ws.send(json.dumps(dict(type="channel_create", name="extra")))
+            said = []
+            with contextlib.suppress(ConnectionClosed, TimeoutError):
+                while not any(e["type"] == "error" for e in said):
+                    said.append(json.loads(ws.recv(timeout=5)))
+        self.assertIn("could not be saved", next((e["text"] for e in said if e["type"] == "error"), "nothing was said"))
+        with self.page() as ws:
+            while (event := json.loads(ws.recv(timeout=5)))["type"] != "settings":
+                pass
+        self.assertNotIn("extra", event["data"]["channels"])
+
 
 if __name__ == "__main__":
     unittest.main()
