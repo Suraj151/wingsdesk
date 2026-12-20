@@ -30,8 +30,9 @@
     border-top: 1px solid var(--border);
     padding-top: 6px;
 }
-#input-row .send-group { margin-left: 0; }
-#input-row #recipients-btn { margin-left: auto; max-width: min(210px, 27cqi); }
+#recipients-status + .send-group { margin-left: auto; }
+.recipients-note:not([hidden]) { margin-left: auto; }
+.recipients-note:not([hidden]) ~ .send-group { margin-left: 0; }
 #input-row :is(#attach-btn, #mic, #format-toggle, #format-tools button) {
     display: inline-flex;
     align-items: center;
@@ -64,12 +65,10 @@
 @container composer (max-width: 780px) {
     .composer-actions { flex-wrap: wrap; }
     #format-tools { order: 5; flex: 1 0 100%; flex-wrap: wrap; border: none; padding: 0; }
-    #input-row #recipients-btn { flex: 0 1 auto; }
-    #input-row .send-group #send { padding: 0 10px; }
+    .send-clock-word { display: none; }
 }
 @container composer (max-width: 345px) {
     #input-row :is(#attach-btn, #mic, #format-toggle) { width: 28px; }
-    #input-row #recipients-btn { padding: 0 4px; gap: 2px; max-width: 32cqi; }
     .composer-actions { gap: 2px; }
 }
 
@@ -77,8 +76,7 @@
 #input-row.one-row { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 8px; }
 .one-row .composer-actions { display: contents; }
 .one-row > #input { order: 1; flex: 1 1 0; min-height: 36px; padding-block: 8px; }
-.one-row :is(#recipients-btn, .send-group) { order: 2; }
-.one-row :is(#recipients-btn, #send, #schedule-btn) { min-height: 34px; height: 34px; }
+.one-row :is(.recipients-note, .send-group) { order: 2; }
 #input-row.one-row #sender-label { padding-block: 0; }
 /* A wide window: the message box keeps a comfortable width, and things to ask stand beside it. */
 .suggestions { display: none; }

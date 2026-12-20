@@ -9,6 +9,7 @@ A change review connects an agent’s explanation to the lines changed in a Git 
 3. Pick an explanation or a file on the left. **Changed**, **New**, **Deleted** and **Conflicting** separate different kinds of edits. The arrows move between changes. Red lines show the previous version and green lines show the current version.
 4. Expand **What changed?** at a specific edit. Use **What’s this?** for an unexplained edit. Asking a follow-up sends a message in the channel. Inspect the question and its audience first.
 5. Open **Details** to check the problem, proposed fix, tests and remaining questions. An explanation names the reporting agent. The Git diff alone cannot tell you who made an uncommitted edit.
+6. For a local text diff, choose **Mark reviewed** and then **Hide reviewed** to focus on remaining files. Choose **Show all files** to see everything again. Click **✓ Reviewed** to undo a mark. Marks stay in this browser profile and apply only to the same channel, folder and file version. Reopening after an edit shows that file as unreviewed. Shared snapshots do not include your progress.
 
 ![A change to the calculation of an order total, with its explanation open](../images/review-example.png)
 

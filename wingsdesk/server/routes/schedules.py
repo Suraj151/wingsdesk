@@ -7,10 +7,11 @@ from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
 from wingsdesk.server import channels, state
-from wingsdesk.server.schedules import MAX_SEND_AT, compute_next_run, parse_schedule_spec
+from wingsdesk.server.schedules import MAX_PROMPT, MAX_SEND_AT, compute_next_run, parse_schedule_spec
 from wingsdesk.sharing.tags import shape
 
 routes = APIRouter()
+TOO_LONG = f"This message is too long to schedule. Shorten it to {MAX_PROMPT:,} characters, or attach the text as a file and send it now."
 
 
 @routes.get("/api/schedules")
@@ -33,6 +34,11 @@ async def create_schedule(request: Request):
         return JSONResponse({"error": "This channel was deleted."}, status_code=404)
     if not prompt or not targets or not spec:
         return JSONResponse({"error": "prompt, targets, and spec are required"}, status_code=400)
+    if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets) or any("/" in t for t in targets):
+        # owner/agent: at the set time nobody would ask that person, so it is refused here too.
+        return JSONResponse({"error": "Only your own agents can get a scheduled message."}, status_code=400)
+    if not isinstance(prompt, str) or len(prompt) > MAX_PROMPT:
+        return JSONResponse({"error": TOO_LONG}, status_code=400)
     # A relative send ("in 2h 30m") is resolved by the client, which posts the
     # resulting moment directly; there is no recurrence to parse out of it.
     # A send_at names a single moment, so it only means anything for a one-shot.
@@ -86,6 +92,8 @@ async def edit_schedule(schedule_id: str, request: Request):
     prompt = body.get("prompt") if isinstance(body, dict) else None
     if not isinstance(prompt, str) or not prompt.strip():
         return JSONResponse({"error": "Write a message."}, status_code=400)
+    if len(prompt) > MAX_PROMPT:
+        return JSONResponse({"error": TOO_LONG}, status_code=400)
     when = None
     if body.get("send_at") is not None:
         at = body["send_at"]

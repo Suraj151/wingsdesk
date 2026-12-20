@@ -553,10 +553,7 @@ async def _serve_page(websocket: WebSocket):
                     continue
                 if new_name in state.room_settings["channels"]:
                     continue
-                idx = state.room_settings["channels"].index(old_name)
-                state.room_settings["channels"][idx] = new_name
-                channels.rename(old_name, new_name)
-                _save_settings()
+                channels.change_name(old_name, new_name)
                 # Tell clients to migrate DOM elements, before the new list: a page that only sees the
                 # old name gone takes the channel for deleted and leaves it.
                 rename_event = json.dumps({

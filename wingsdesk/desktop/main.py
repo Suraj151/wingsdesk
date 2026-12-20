@@ -164,6 +164,10 @@ class Server:
                 if self.child.returncode == former_name.IN_USE:
                     raise StartupError("Another WingsDesk server is using the same messages and settings. Close the other "
                                        "WingsDesk windows, choose WingsDesk → Quit… there and open the app again.")
+                if self.child.returncode == former_name.RENAME_UNFINISHED:
+                    raise StartupError("A channel’s new name could not be saved completely, and WingsDesk stops here so that nothing "
+                                       "of the channel is lost. Make sure the disk has free space, close other WingsDesk windows and "
+                                       "open the app again. Go back or Start fresh is not needed for this.")
                 raise StartupError(f"Server exited with code {self.child.returncode}. "
                                    "Choose Go back or Start fresh, or copy the report for someone who helps you.")
             if is_chat(self.port, self.data) and all(listening(p) for p in self.mcp):

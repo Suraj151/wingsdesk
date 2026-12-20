@@ -80,14 +80,12 @@ class McpBridgeAuthTests(unittest.TestCase):
         )
         self.store = MessageStore(str(Path(self.tmp.name) / "messages.jsonl"))
 
-        mcp_bridge.store = self.store
-        mcp_bridge.registry = self.registry
-        mcp_bridge.decisions = None
-        mcp_bridge.room_settings = {"channels": ["general"]}
-        mcp_bridge.config = {"images": {"upload_dir": str(Path(self.tmp.name) / "uploads")}}
-        mcp_bridge._presence.clear()
-        mcp_bridge._activity.clear()
-        mcp_bridge._cursors.clear()
+        self.enterContext(mock.patch.multiple(
+            mcp_bridge, store=self.store, registry=self.registry,
+            room_settings={"channels": ["general"]},
+            config={"images": {"upload_dir": str(Path(self.tmp.name) / "uploads")}},
+            _presence={}, _activity={}, _cursors={},
+        ))
 
     def test_chat_send_stamps_authenticated_sender(self):
         self.registry.register("codex")

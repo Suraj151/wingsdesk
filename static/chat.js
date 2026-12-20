@@ -431,12 +431,11 @@ let historyLoading = true;
 let firstHistory = true;
 let historyReceived = false;
 let pendingHistory = [];
-// The newest messages of the open channel are drawn and shown first. The older ones follow in
-// small steps, straight into `parked`, so the time until the chat shows does not grow with it.
-let earlierHistory = [];
-let earlierById = new Map();
-let earlierDates = {};
-let earlierFor = null;  // the channel that was open when the newest messages were chosen
+// Only the newest messages of the open channel are drawn. Older ones, and those of other channels, stay plain data
+// until somebody scrolls, jumps or switches to them: drawn, 3,500 messages took 165 MB more than as data.
+const undrawn = new Map();  // channel -> messages, oldest first, all older than the drawn ones of the channel
+const undrawnById = new Map();
+let drawnFor = null;  // the channel that was open when the newest messages were chosen
 let pendingLiveEvents = [];
 let historyScheduled = false;
 let historyGeneration = 0;
@@ -527,20 +526,82 @@ window.parkedMessages = parked;
 
 const rowsById = new Map();  // every row appendMessage drew; a search through the parked rows takes too long
 const onPage = row => row.isConnected || parked.contains(row);
-/** The row of one message, also while it is parked. */
-function messageRow(id) {
+/** The row of one message if it is drawn, also while it is parked. */
+function drawnRow(id) {
     const row = rowsById.get(String(id));
     return row && onPage(row) ? row : null;
 }
+/** Whether this page has the message, drawn or not. */
+const hasMessage = id => undrawnById.has(String(id)) || !!drawnRow(id);
+/** The row of one message. An undrawn one is drawn first, with everything after it in its channel. */
+function messageRow(id) {
+    const msg = undrawnById.get(String(id)), channel = msg && channelOf(msg);
+    if (msg) drawOlder(channel, undrawn.get(channel).indexOf(msg));
+    return drawnRow(id);
+}
+/** To read from only: an undrawn message is drawn aside, and nothing else with it. */
+function peekRow(id) {
+    const msg = undrawnById.get(String(id));
+    if (!msg) return drawnRow(id);
+    const aside = document.createDocumentFragment();
+    drawEarlier(() => appendMessage(msg, { history: true, aside: true, container: aside }), {});
+    rowsById.delete(String(id));
+    return aside.lastElementChild;
+}
+// The searches below find drawn messages. What they change on them, an undrawn one gets when it is drawn.
 /** Like document.querySelectorAll, with the parked messages. */
 const everywhere = selector => [...parked.querySelectorAll(selector), ...document.querySelectorAll(selector)];
 /** Every row and day divider, oldest first. */
 const messageRows = () => [...parked.children, ...document.getElementById('messages').children];
 /** Everything in the messages that fits a selector, oldest first. */
 const messageParts = selector => [...parked.querySelectorAll(selector), ...document.getElementById('messages').querySelectorAll(selector)];
-Object.assign(window, { messageRow, messageRows, messageParts, everywhere });
+Object.assign(window, { messageRow, drawnRow, hasMessage, undrawnMessages: undrawn, messageRows, messageParts, everywhere });
 
 const olderHistoryBox = () => parked.firstChild ? parked : null;
+const channelOf = msg => msg.channel || 'general';
+
+function setUndrawn(channel, messages) {
+    for (const m of undrawn.get(channel) || []) undrawnById.delete(String(m.id));
+    for (const m of messages) undrawnById.set(String(m.id), m);
+    if (messages.length) undrawn.set(channel, messages);
+    else undrawn.delete(channel);
+}
+
+/** Keeps the undrawn messages for which `stays` is true. */
+function keepUndrawn(stays) {
+    for (const [channel, messages] of [...undrawn]) if (!messages.every(stays)) setUndrawn(channel, messages.filter(stays));
+}
+
+/** An undrawn message changed: it is drawn as it is now. Returns whether it was one. */
+function changeUndrawn(msg) {
+    const old = undrawnById.get(String(msg.id));
+    if (!old) return false;
+    undrawn.get(channelOf(old))[undrawn.get(channelOf(old)).indexOf(old)] = msg;
+    undrawnById.set(String(msg.id), msg);
+    return true;
+}
+
+/** Draws the undrawn messages of a channel from the one at `from` on, and parks them above its other rows. */
+function drawOlder(channel, from) {
+    const messages = undrawn.get(channel) || [];
+    from = Math.max(0, from);
+    while (from > 0 && messages[from]?.type === 'job_created') from--;  // jobs in a row are one line
+    const chunk = messages.slice(from), batch = historyBatchRows, fragment = document.createDocumentFragment();
+    if (!chunk.length) return;
+    setUndrawn(channel, messages.slice(0, from));
+    historyBatchRows = new Map();
+    try {
+        drawEarlier(() => {
+            for (const msg of chunk) appendMessage(msg, { history: true, parked: true, container: fragment });
+        }, from ? { [channel]: getMessageDate(messages[from - 1]) } : {});
+    } finally {
+        historyBatchRows = batch;
+    }
+    for (const el of [...fragment.querySelectorAll('.job-breadcrumb')]) window._collapseJobBreadcrumbs?.(fragment, el);
+    if (deleteMode) addDeleteCircles([...fragment.querySelectorAll('.message[data-id]')], [...fragment.querySelectorAll('.job-group')]);
+    parked.prepend(fragment);
+    allShownIn = null;
+}
 
 function isActiveRow(el) {
     return el.classList.contains('message') && (el.dataset.channel || 'general') === activeChannel;
@@ -598,6 +659,10 @@ function parkAfterLive() {
 // above the view, keeping what is on screen where it was. Other channels' rows stay parked: moving
 // thousands of them along made every switch between channels slow. Each channel keeps its own order.
 function revealOlderHistory(count = HISTORY_REVEAL) {
+    let waiting = 0;
+    for (let el = parked.lastElementChild; el && waiting < count; el = el.previousElementSibling) if (isActiveRow(el)) waiting++;
+    const left = undrawn.get(activeChannel)?.length || 0;
+    if (waiting < count && left) drawOlder(activeChannel, left - (count - waiting));
     const box = olderHistoryBox();
     if (!box) return false;
     const here = el => (el.dataset.channel || 'general') === activeChannel;
@@ -631,7 +696,6 @@ function revealOlderHistory(count = HISTORY_REVEAL) {
 function revealMessage(el) {
     const box = olderHistoryBox();
     if (!el || !box || !box.contains(el)) return;
-    finishEarlierHistory();
     while (el.parentElement !== box) el = el.parentElement;
     // Bring some older rows too, so the jump does not land at the top edge, where
     // revealing more would interrupt a smooth scroll.
@@ -656,7 +720,7 @@ window.fillVisibleHistory = fillVisibleHistory;
 let revealPending = false;
 let allShownIn = null;  // the channel without parked rows, so scrolling there does not look for them each time
 function maybeRevealOnScroll(timeline) {
-    if (historyLoading || revealPending || timeline.scrollTop > timeline.clientHeight || allShownIn === activeChannel || !olderHistoryBox()) return;
+    if (historyLoading || revealPending || timeline.scrollTop > timeline.clientHeight || allShownIn === activeChannel || !olderHistoryBox() && !undrawn.has(activeChannel)) return;
     revealPending = true;
     requestAnimationFrame(() => {
         revealPending = false;
@@ -675,25 +739,33 @@ function forgetDeleted() {
         came.add(String(m.id));
         oldest[channel] = Math.min(oldest[channel] ?? Infinity, m.id);
     }
+    keepUndrawn(m => came.has(String(m.id)) || m.id < (oldest[channelOf(m)] ?? 0));
     const gone = messageRows().filter(el => /^\d+$/.test(el.dataset.id) && el.dataset.id < 1e12  // a line of this page only has the time as its number
         && el._live !== historyGeneration  // newer than the history, arrived while it was sent
         && channelList.includes(el.dataset.channel) && el.dataset.id >= (oldest[el.dataset.channel] ?? 0) && !came.has(el.dataset.id));
     if (gone.length) handleDeleteBroadcast(gone.map(el => Number(el.dataset.id)));
 }
 
+/** Takes out what is drawn later: all but the newest messages of the open channel. */
 function splitHistory() {
-    let cut = pendingHistory.length;
-    for (let kept = 0; cut > 0 && kept < HISTORY_KEEP; cut--) {
-        if ((pendingHistory[cut - 1].channel || 'general') === activeChannel) kept++;
+    const channels = new Map();
+    for (const m of pendingHistory) {
+        const channel = channelOf(m);
+        if (!channels.has(channel)) channels.set(channel, []);
+        channels.get(channel).push(m);
     }
-    while (cut > 0 && pendingHistory[cut].type === 'job_created') cut--;  // jobs in a row are one line
-    if (cut < HISTORY_KEEP) return;
-    earlierHistory = pendingHistory.splice(0, cut);
-    earlierById = new Map(earlierHistory.map(m => [String(m.id), m]));
-    earlierDates = {};
-    earlierFor = activeChannel;
-    // The day each channel has reached there, so a day gets its line once.
-    for (const m of earlierHistory) lastMessageDates[m.channel || 'general'] = getMessageDate(m);
+    for (const channel of [...undrawn.keys()]) setUndrawn(channel, []);
+    const open = channels.get(activeChannel) || [];
+    let cut = Math.max(0, open.length - HISTORY_KEEP);
+    while (cut > 0 && open[cut].type === 'job_created') cut--;  // jobs in a row are one line
+    pendingHistory = open.slice(cut);
+    channels.set(activeChannel, open.slice(0, cut));
+    for (const [channel, messages] of channels) {
+        setUndrawn(channel, messages);
+        // The day the channel has reached there, so a day gets its line once.
+        if (messages.length) lastMessageDates[channel] = getMessageDate(messages.at(-1));
+    }
+    drawnFor = activeChannel;
 }
 
 /** Draws something that is older than what the chat shows: its days and mentions are not the latest. */
@@ -703,39 +775,13 @@ function drawEarlier(draw, dates) {
     try { draw(); } finally { lastMessageDates = days; _lastMentionedAgent = mentioned; }
 }
 
-function renderEarlierBatch() {
-    const fragment = document.createDocumentFragment();
-    historyBatchRows = new Map();
-    try {
-        drawEarlier(() => {
-            for (const msg of earlierHistory.splice(0, 40)) appendMessage(msg, { history: true, parked: true, container: fragment });
-        }, earlierDates);
-    } finally {
-        historyBatchRows = null;
-    }
-    const breadcrumbs = [...fragment.querySelectorAll('.job-breadcrumb')];
-    parked.append(fragment);
-    for (const el of breadcrumbs) window._collapseJobBreadcrumbs?.(parked, el);
-}
-
-function finishEarlierHistory() {
-    while (earlierHistory.length) renderEarlierBatch();
-    earlierById.clear();
-}
-
 function renderHistoryBatch() {
     historyScheduled = false;
-    if (earlierHistory.length && !firstHistory) {
-        renderEarlierBatch();
-        return earlierHistory.length ? scheduleHistoryRender() : finishHistory();
-    }
     const fragment = document.createDocumentFragment();
     historyBatchRows = new Map();
     try {
         for (const msg of pendingHistory.splice(0, 100)) {
-            // A reply quotes its parent, also one that is drawn later.
-            const parent = earlierById.get(String(msg.reply_to));
-            if (parent) drawEarlier(() => appendMessage(parent, { history: true, container: document.createDocumentFragment() }), {});
+            if (changeUndrawn(msg)) continue;  // sent again after a lost connection
             appendMessage(msg, { history: true, container: fragment });
         }
     } finally {
@@ -758,22 +804,17 @@ function renderHistoryBatch() {
     } else if (historyReceived) {
         if (firstHistory) {
             firstHistory = false;
-            if (!earlierHistory.length) parkOlderHistory();
+            parkOlderHistory();
             container.classList.remove('loading-history');
         }
-        if (earlierHistory.length) {
-            setHistoryIndicator(false);
-            if (autoScroll) scrollToBottom(true);
-            scheduleHistoryRender();
-        } else finishHistory();
+        finishHistory();
     }
 }
 
 function finishHistory() {
     historyLoading = false;
-    earlierById.clear();
-    if (earlierFor !== null && earlierFor !== activeChannel) fillVisibleHistory();
-    earlierFor = null;
+    if (drawnFor !== null && drawnFor !== activeChannel) fillVisibleHistory();
+    drawnFor = null;
     updateEmptyChat();
     finishLiveDuringHistory();
     soundEnabled = true;
@@ -819,7 +860,7 @@ function handleServerEvent(event) {
     if (event.type === 'message_update') {
         // Re-render an updated message in-place (e.g. decision card resolved)
         const updated = event.message;
-        if (updated && updated.id != null) {
+        if (updated && updated.id != null && !changeUndrawn(updated)) {
             const existing = messageRow(updated.id);
             if (existing && updated.type === 'decision') {
                 // Update just the choices area within the bubble
@@ -832,7 +873,7 @@ function handleServerEvent(event) {
         }
     } else if (event.type === 'message') {
         window.Reviews?.message(event.data);
-        if (messageRow(event.data.id)) return;
+        if (hasMessage(event.data.id)) return;
         // Play notification sound for new messages from others (not joins, not when focused)
         if (soundEnabled && !document.hasFocus() && event.data.type !== 'join' && event.data.type !== 'leave' && event.data.type !== 'summary' && event.data.sender && event.data.sender.toLowerCase() !== username.toLowerCase()) {
             playNotificationSound(event.data.sender);
@@ -845,6 +886,7 @@ function handleServerEvent(event) {
         const newAvatar = getAvatarSvg(event.new_name);
         const newAgentKey = (resolveAgent(event.new_name.toLowerCase()) || event.new_name).toLowerCase();
         const newHat = agentHats[newAgentKey] || '';
+        for (const messages of undrawn.values()) for (const m of messages) if (m.sender === event.old_name) m.sender = event.new_name;
         // One search for the name, not several in every row of a long chat.
         const named = messageParts('.msg-sender, .join-text strong')
             .filter(e => e.textContent === event.old_name).map(e => e.closest('.message'));
@@ -880,7 +922,7 @@ function handleServerEvent(event) {
                             avatarWrap.appendChild(hatEl);
                         }
                         hatEl.dataset.agent = newAgentKey;
-                        hatEl.innerHTML = newHat;
+                        hatEl.innerHTML = hatPicture(newHat);
                     } else if (hatEl) {
                         hatEl.remove();
                     }
@@ -971,6 +1013,10 @@ function handleServerEvent(event) {
             pendingChannelSwitch = event.new_name;
         }
         // Migrate data-channel on existing DOM elements
+        const waiting = undrawn.get(event.old_name) || [];
+        setUndrawn(event.old_name, []);
+        for (const m of waiting) m.channel = event.new_name;
+        setUndrawn(event.new_name, waiting);
         for (const el of messageRows()) {
             if ((el.dataset.channel || 'general') === event.old_name) {
                 el.dataset.channel = event.new_name;
@@ -993,7 +1039,7 @@ function handleServerEvent(event) {
     } else if (event.type === 'edit') {
         // A message was edited/demoted — re-render it in place
         const updatedMsg = event.message;
-        if (updatedMsg && updatedMsg.id != null) {
+        if (updatedMsg && updatedMsg.id != null && !changeUndrawn(updatedMsg)) {
             const el = messageRow(updatedMsg.id);
             if (el) {
                 // Insert a fresh message after the old one, then remove the old
@@ -1031,6 +1077,7 @@ function handleServerEvent(event) {
                 }
             }
             toRemove.forEach(el => el.remove());
+            setUndrawn(clearChannel, []);
             // Clean up orphaned date dividers and reset tracking
             delete lastMessageDates[clearChannel];
             filterMessagesByChannel();
@@ -1038,6 +1085,7 @@ function handleServerEvent(event) {
             // Full clear (all channels)
             document.getElementById('messages').innerHTML = '';
             parked.replaceChildren();
+            keepUndrawn(() => false);
             lastMessageDate = null;
             lastMessageDates = {};
         }
@@ -1113,7 +1161,6 @@ function connectWebSocket() {
         }
         console.log('Disconnected, reconnecting in 2s...');
         soundEnabled = false;  // suppress sounds during reconnect history replay
-        finishEarlierHistory();  // the next history only fills what is missing
         historyGeneration++;
         historyScheduled = false;
         historyLoading = true;
@@ -1247,13 +1294,13 @@ const messageState = msg => `${msg.type}|${JSON.stringify(msg.metadata ?? null)}
 function addMessageTools(el, inJoined) {
     const id = el.dataset.id, statusLabel = todoStatusLabel(todos[id]);
     el.querySelector('.chat-bubble').insertAdjacentHTML('beforeend', `${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${id}); event.stopPropagation();" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`);
-    el.insertAdjacentHTML('beforeend', `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`);
+    el.insertAdjacentHTML('beforeend', `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${id}', event)">reply</button><button class="save-decision" title="Save decision" aria-label="Save decision" aria-haspopup="dialog" onclick="saveDecision(this); event.stopPropagation();"></button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`);
     el._pendingTools = false;
 }
 
 function appendMessage(msg, options = {}) {
     // History replay and a live delivery can contain the same saved message.
-    const prior = messageRow(msg.id);
+    const prior = drawnRow(msg.id);
     if (prior) {
         const card = prior.querySelector('.decision-choices');
         if (card && msg.type === 'decision' && msg.metadata?.resolved)
@@ -1392,8 +1439,8 @@ function appendMessage(msg, options = {}) {
         if (msg.reply_to !== undefined && msg.reply_to !== null) {
             // By id: a hashed lookup. A `[data-id]` selector scanned the whole document for each
             // reply (O(n^2) over history) and missed parents still in the unattached batch.
-            const parentEl = messageRow(msg.reply_to)
-                || historyBatchRows?.get(String(msg.reply_to));
+            const parentEl = historyBatchRows?.get(String(msg.reply_to))
+                || (options.aside ? null : peekRow(msg.reply_to));
             if (parentEl) {
                 const parentSender = (parentEl.querySelector('.msg-owner')?.textContent || '') + (parentEl.querySelector('.msg-sender')?.textContent || '?');
                 const parentText = parentEl.dataset.rawText || parentEl.querySelector('.msg-text')?.textContent || '';
@@ -1405,7 +1452,7 @@ function appendMessage(msg, options = {}) {
 
         const agentKey = (resolveAgent(msg.sender.toLowerCase()) || msg.sender).toLowerCase();
         const hatSvg = agentHats[agentKey] || '';
-        const hatHtml = hatSvg ? `<div class="hat-overlay" data-agent="${escapeHtml(agentKey)}">${hatSvg}</div>` : '';
+        const hatHtml = hatSvg ? `<div class="hat-overlay" data-agent="${escapeHtml(agentKey)}">${hatPicture(hatSvg)}</div>` : '';
         const avatarHtml = who ? who.avatar : `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${getAvatarSvg(msg.sender)}</div>${hatHtml}</div>`;
 
         el.dataset.rawText = msg.text;
@@ -1637,6 +1684,14 @@ function recolorMessages() {
 
 // --- Hats ---
 
+/** An agent drew this: as a picture it can run nothing, load nothing and style nothing of the page. */
+function hatPicture(svg) {
+    const t = document.createElement('template');
+    t.innerHTML = svg;
+    const drawing = t.content.querySelector('svg');
+    return drawing ? `<img alt="" src="data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(drawing))}">` : '';
+}
+
 function updateAllHats() {
     // Update hat overlays on all message avatars
     everywhere('.avatar-wrap[data-agent]').forEach(wrap => {
@@ -1651,7 +1706,7 @@ function updateAllHats() {
                 overlay.dataset.agent = agent;
                 wrap.appendChild(overlay);
             }
-            overlay.innerHTML = svg;
+            overlay.innerHTML = hatPicture(svg);
         } else {
             if (overlay) overlay.remove();
         }
@@ -2559,7 +2614,7 @@ function applySettings(data) {
 function forgetChannel(name) {
     const there = m => (m.channel || 'general') !== name;
     pendingHistory = pendingHistory.filter(there);
-    earlierHistory = earlierHistory.filter(there);
+    setUndrawn(name, []);
     for (const el of messageRows()) if (el.dataset.channel === name) {
         delete todos[el.dataset.id];
         el.remove();
@@ -3210,7 +3265,7 @@ function sendMessage() {
         return;
     }
     if (window.Shared && !Shared.filesFit(pendingAttachments)) return;
-    // Tag the agents named beside Send, unless the message already tags someone.
+    // Tag the agents this message goes to, unless the message already tags someone.
     const recipients = window.Recipients?.current(text);
     if (recipients) text = Recipients.address(text, recipients);
     window.Activity?.noteMentions(text);
@@ -3827,8 +3882,17 @@ function enterDeleteMode(initialId) {
     // Add delete-mode class — children transform right (no layout reflow)
     document.getElementById('messages').classList.add('delete-mode');
 
+    addDeleteCircles(messageParts('.message[data-id]'), everywhere('.job-group'));
+
+    // Show floating delete bar
+    showDeleteBar();
+    updateDeleteBar();
+    repositionScrollAnchor();
+}
+
+function addDeleteCircles(rows, groups) {
     // Add radio circles to all messages (not joins)
-    messageParts('.message[data-id]').forEach(el => {
+    rows.forEach(el => {
         if (el.classList.contains('join-msg') || el.classList.contains('summary-msg')) return;
         // system-msg is excluded UNLESS it's a deletable subtype (banners, breadcrumbs, drafts)
         if (el.classList.contains('system-msg')
@@ -3850,7 +3914,7 @@ function enterDeleteMode(initialId) {
     });
 
     // Add radio circles to collapsed job-groups (selects all children)
-    everywhere('.job-group').forEach(group => {
+    groups.forEach(group => {
         const ids = [...group.querySelectorAll('.job-breadcrumb[data-id]')].map(el => parseInt(el.dataset.id));
         if (ids.length === 0) return;
         const circle = document.createElement('div');
@@ -3876,11 +3940,6 @@ function enterDeleteMode(initialId) {
         });
         group.prepend(circle);
     });
-
-    // Show floating delete bar
-    showDeleteBar();
-    updateDeleteBar();
-    repositionScrollAnchor();
 }
 
 function toggleDeleteSelect(id, dragForceSelect) {
@@ -3993,8 +4052,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 function handleDeleteBroadcast(ids) {
+    const lost = new Set(ids.map(String));
+    keepUndrawn(m => !lost.has(String(m.id)));
     for (const id of ids) {
-        const el = messageRow(id);
+        const el = drawnRow(id);
         if (el) el.remove();
         // Clean from todos
         delete todos[id];
@@ -4020,7 +4081,7 @@ function renderTodosPanel() {
     const list = document.getElementById('pins-list');
     list.innerHTML = '';
 
-    const todoIds = Object.keys(todos).filter(messageRow);
+    const todoIds = Object.keys(todos).filter(hasMessage);
     if (todoIds.length === 0) {
         list.innerHTML = '<div class="pins-empty"><strong>No pinned messages</strong><span>Pin a message to find it again quickly: point at the message and click <b>pin</b>. Here you can open it, tick it as done or unpin it.</span></div>';
         return;
@@ -4030,7 +4091,7 @@ function renderTodosPanel() {
     const sorted = todoIds.map(Number).sort((a, b) => a - b);
 
     for (const id of sorted) {
-        const el = messageRow(id);
+        const el = peekRow(id);
         if (!el) continue;
 
         const status = todos[id];
@@ -4200,7 +4261,10 @@ let modalIndex = 0;    // current image index
 
 function getAllChatImages() {
     const imgs = everywhere('.msg-attachments img, .job-msg-attachments img');
-    return imgs.map(img => img.src).filter(Boolean);  // a shared picture that was not fetched has none
+    // Pictures of messages that are not drawn, by the same rule as drawn ones.
+    const older = [...undrawn.values()].flat().flatMap(m => m.attachments || [])
+        .filter(a => attachmentIsOwn(a) && attachmentIsImage(a)).map(a => new URL(a.url, location.href).href);
+    return [...older, ...imgs.map(img => img.src)].filter(Boolean);  // a shared picture that was not fetched has none
 }
 
 function openImageModal(url) {
@@ -4756,14 +4820,22 @@ function getScheduleSendAtMs() {
     return isNaN(parsed.getTime()) ? null : parsed.getTime();
 }
 
-/** Tagged names, or the agents shown beside Send when no agent is tagged. */
-const SCHEDULE_TAG = /(?<![\w.-])@\w[\w-]*/g;  // not the second half of an e-mail address
-function scheduleTargets(text) {
+/** Tagged names, or those a message without a name goes to. owner/agent is known in shared channels. */
+const SCHEDULE_TAG = /(?<![\w.-])@\w[\w-]*(?:\/\w[\w-]*)?/g;  // not the second half of an e-mail address
+const scheduleMine = tag => { const [owner, name] = tag.split('/'); return !name ? owner : owner.toLowerCase() === window.Shared?.me()?.toLowerCase() ? name : null; };
+/** Everyone this text is for, typed or not: a reply or "the agent I asked last" can name somebody else's agent too. */
+function scheduleNames(text) {
     const who = window.Recipients?.current(text);
-    if (who?.note) return new Set();  // schedules are for agents, not people
-    const targets = new Set((text.match(SCHEDULE_TAG) || []).map(m => m.slice(1)));
-    if (who && who.kind !== 'typed') for (const name of who.all ? ['all'] : who.names) targets.add(name);
-    return targets;
+    if (who?.note) return [];  // schedules are for agents, not people
+    const names = (text.match(SCHEDULE_TAG) || []).map(m => m.slice(1));
+    return who && who.kind !== 'typed' ? [...names, ...(who.all ? ['all'] : who.names)] : names;
+}
+const scheduleTargets = text => new Set(scheduleNames(text).map(scheduleMine).filter(Boolean));
+/** Why this text can't be scheduled because of who it is for, or ''. */
+function scheduleNobody(text) {
+    const other = scheduleNames(text).find(name => scheduleMine(name) === null);
+    if (other) return `@${other} belongs to somebody else. Only your own agents can get a scheduled message.`;
+    return scheduleTargets(text).size ? '' : 'No agent would get this. Type @name or @all in the message.';
 }
 
 function updateSchedulePopoverState() {
@@ -4773,11 +4845,10 @@ function updateSchedulePopoverState() {
     const submitBtn = pop.querySelector('.sched-pop-submit');
     const input = document.getElementById('input');
     const text = input ? input.value.trim() : '';
-    const targets = scheduleTargets(text);
 
-    let problem = '';
-    if (targets.size === 0) {
-        problem = 'Choose who should get it in the “To” button';
+    let problem = scheduleNobody(text);
+    if (problem) {
+        // said below
     } else if (isSchedulePopoverRelative()) {
         if (getScheduleRelativeSeconds() <= 0) {
             problem = 'Set how long from now';
@@ -4805,16 +4876,18 @@ async function submitSchedulePopover() {
 
     // Gather targets
     const targets = scheduleTargets(text);
-    let prompt = text.replace(SCHEDULE_TAG, '').trim();
+    // The names in front are added again when it is sent. One inside a sentence belongs to the sentence.
+    const prompt = text.replace(/^(?:@\w[\w-]*(?:\/\w[\w-]*)?(?![\w/-])[\s,:]*)+/, '').trim();
 
     const errEl = document.getElementById('sched-pop-error');
 
-    if (targets.size === 0) {
+    const nobody = scheduleNobody(text);
+    if (nobody) {
         // Not a silent return: the button is only disabled if the state check
         // has run since the composer last changed, so this is reachable and
         // used to look like the click did nothing at all.
         if (errEl) {
-            errEl.textContent = 'Choose who should get it in the “To” button';
+            errEl.textContent = nobody;
             errEl.classList.remove('hidden');
         }
         return;
@@ -5212,8 +5285,8 @@ function _helpCardDefs() {
         {
             id: 'hg-mentions',
             html:
-            '<div class="hg-module-title">Mentions <span class="hg-loc">To button beside Send</span></div>' +
-            '<p class="hg-module-desc">A message without a name goes to everyone in the channel. Type <strong>@</strong> to ask someone once, or use the <strong>To</strong> button to choose who answers in this channel.</p>' +
+            '<div class="hg-module-title">Mentions <span class="hg-loc">type @ in the message box</span></div>' +
+            '<p class="hg-module-desc">A message without a name goes to everyone in the channel. Type <strong>@</strong> and a name to ask only that one. A reply goes to the author of the message.</p>' +
             '<p class="hg-module-tip">The agent you name answers here in the channel.</p>'
         },
         {

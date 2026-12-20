@@ -9,6 +9,7 @@ import time
 from wingsdesk.sharing.relay import targeted
 from wingsdesk.sharing.guest import SharedError, Offline, Refused
 from wingsdesk.sharing.safe_db import make_tables, sound
+from wingsdesk.sharing.work import GUEST_JOB
 
 log = logging.getLogger(__name__)
 
@@ -236,7 +237,7 @@ class MemberAgents:
                     self.db.execute("INSERT INTO delivery VALUES(?,?,?,?)",(ticket,r["token"],writer,time.time()+60))
                     jid=w["job_id"]
                     await self.trigger(r["name"],channel=m.key,guest=True,member_ticket=ticket,job_id=jid,
-                        prompt=f"Use MCP chat_read(channel='{m.key}', job_id={jid}). Reply only in this job using chat_send(channel='{m.key}', job_id={jid}).")
+                        prompt=f"Use MCP chat_read(channel='{m.key}', job_id={jid}). Reply only in this job using chat_send(channel='{m.key}', job_id={jid}). {GUEST_JOB}")
                 for msg in rows:
                     writer = msg["member_id"]
                     if (

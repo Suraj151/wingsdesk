@@ -93,9 +93,9 @@ class LauncherTests(unittest.TestCase):
     @patch("wingsdesk.desktop.main.listening", return_value=False)
     @patch("wingsdesk.desktop.main.subprocess.Popen")
     def test_child_crash(self, popen, _):
-        popen.return_value.poll.return_value = 4
-        popen.return_value.returncode = 4
-        with self.assertRaisesRegex(d.StartupError, "code 4"):
+        popen.return_value.poll.return_value = 1
+        popen.return_value.returncode = 1
+        with self.assertRaisesRegex(d.StartupError, "code 1"):
             self.server.start()
         self.server.close()
         popen.return_value.terminate.assert_not_called()

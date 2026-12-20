@@ -62,18 +62,18 @@
         window.FirstSteps?.draw();
         window.SideLists?.draw();
     }
-    async function load(channel = activeChannel) {
+    async function load(channel = activeChannel, wait = 3000) {
         const turn = ++turns;  // an older answer must not replace a newer one
         if (loaded !== channel) workspaces = [];
         loaded = channel;
-        let found = null, busy = false;
+        let found = null, again = true;  // the host of a shared channel may be starting: ask again, more and more rarely
         try {
             const r = await fetch('/api/workspaces?channel=' + encodeURIComponent(channel), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
             if (r.ok) found = (await r.json()).workspaces || [];
-            busy = r.status === 429;
+            again = !r.ok && (r.status === 429 || r.status >= 500);
         } catch { /* the other kinds still work */ }
         if (turn !== turns) return;
-        if (busy) setTimeout(() => { if (turn === turns && channel === activeChannel) load(channel); }, 3000);
+        if (again) setTimeout(() => { if (turn === turns && channel === activeChannel) load(channel, Math.min(wait * 2, 30000)); }, wait);
         workspaces = found || workspaces;  // no answer: what was known stays in sight
         window.FirstSteps?.draw();
         window.SideLists?.draw();

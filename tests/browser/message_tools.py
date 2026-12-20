@@ -395,7 +395,7 @@ with LiveRoom() as room:
                 return (await session.call_tool("chat_set_hat", dict(sender="code-x-b", svg=svg))).content[0].text
     print("   ", asyncio.run(hat('<svg viewBox="0 0 32 16"><rect width="32" height="16" fill="red"/></svg>')))
     HAT = ".message:has(pre) .hat-overlay"
-    soon(room, f"!!document.querySelector('{HAT} rect')", "a hat is worn")
+    soon(room, f"!!document.querySelector('{HAT} img')?.naturalWidth", "a hat is worn")
     start = place(room, HAT)
     drag(room, start, (start[0] + 200, start[1]))
     soon(room, f"document.querySelector('{HAT}').style.visibility === '' && !document.querySelector('.hat-drag-ghost, .hat-trash')", "dropped beside the bin it goes back")

@@ -21,7 +21,7 @@ with LiveRoom() as room:
     for width in (1280, 800, 480, 375, 320):
         room.resize(width, 700)
         desk.wait('innerWidth===' + str(width), 'resize')
-        dims = desk.js("""['#sender-label','#input','#attach-btn','#mic','#recipients-btn','#send','#schedule-btn'].map(s=>{
+        dims = desk.js("""['#sender-label','#input','#attach-btn','#mic','#schedule-btn','#send'].map(s=>{
             const r=document.querySelector(s).getBoundingClientRect(); return [s,r.left,r.right,r.width]})""")
         check(f'controls fit {width}', all(a>=0 and b<=width and w>0 for _,a,b,w in dims), dims)
     desk.click('#format-toggle')

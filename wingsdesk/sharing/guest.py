@@ -6,6 +6,7 @@ computer only: here they pass through memory to the open pages, and nothing writ
 enter this computer's chat store, router or agents; nothing here imports them.
 """
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ import time
 from urllib.parse import quote, urlsplit
 
 import wingsdesk.sharing.network as network
+import wingsdesk.sharing.safe_db as safe_db
 import wingsdesk.sharing.tags as tagging
 from wingsdesk.team.credentials import CredentialStore
 
@@ -317,6 +319,7 @@ class Membership:
         self.messages, self.chars = {}, 0  # ID -> message, oldest first
         self.complete = False              # Memory reaches back to the first message
         self.doubt = None                  # When the host first said that this person is not a member
+        self.silent = False                # Since that doubt the host has not answered at all
         self.gone = {}                     # Removed IDs, so a late reply cannot bring one back
         self.wake, self.ready, self.older = asyncio.Event(), asyncio.Event(), asyncio.Lock()
         self.transfers = asyncio.Semaphore(TRANSFERS)
@@ -326,7 +329,8 @@ class Membership:
         self.letters = self.team = 0
 
     def public(self):
-        return {**({"problem":"identity"} if self.link.network and self.link.network.mismatch else {}),
+        return {**({"problem": "unreachable"} if self.silent else {}),
+                **({"problem":"identity"} if self.link.network and self.link.network.mismatch else {}),
                 **(self.guest.local.public(self) if self.guest.local else {}), "live":self.live_supported,"key": self.key, "channel": self.channel, "owner": self.owner,
                 "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
                 "allow_agents": self.allow_agents, "agent_tags": self.agent_tags, "agent_access": self.agent_access, "status": self.status, "unsure": self.doubt is not None}
@@ -581,7 +585,7 @@ class Membership:
                 else:
                     reply = await self.fetch(self.last, WAIT if self.status == "live" else 0)
                 quiet = reply["end"] == self.last and reply["revision"] == self.revision
-                self.doubt = None
+                self.doubt, self.silent = None, False
                 await self.take(reply)
                 await self.send_picture()
                 delay = 1
@@ -590,6 +594,7 @@ class Membership:
                 await asyncio.sleep(1 if quiet and time.monotonic() - started < 1 else .02)
                 continue
             except Refused as refused:
+                self.silent = False
                 self.refused(refused)
                 await self.guest.announce()
                 if self.status == "removed":
@@ -600,6 +605,9 @@ class Membership:
             except Offline:
                 if self.status == "live" and lost_at is None:
                     lost_at = time.monotonic()
+                if self.doubt is not None and not self.silent:  # nobody is there to ask: the person must know
+                    self.silent = True
+                    await self.guest.announce()
             except Exception as error:  # Never print the reply: only the kind of error.
                 log.warning("Shared channel stopped for a moment: %s", type(error).__name__)
             if self.status in ("live", "connecting") or self.link.network and self.link.network.mismatch:
@@ -659,11 +667,17 @@ class Guest:
     # --- saved memberships: the list holds no secret; each credential has its own private file ---
     def read_index(self):
         try:
-            if self.index.stat().st_size > 1024 * 1024:
-                return []
-            rows = json.loads(self.index.read_text("utf-8"))["channels"]
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            with self.index.open("rb") as stream:
+                raw = stream.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                raise SharedError(503, "The shared channel list is too large. Restore shared_channels.json "
+                                       "from a backup and restart WingsDesk.")
+        except FileNotFoundError:
             return []
+        try:
+            rows = json.loads(raw)["channels"]
+        except (ValueError, KeyError, TypeError, RecursionError):
+            rows = None
         good, seen = [], set()
         for row in rows if isinstance(rows, list) else []:
             if (isinstance(row, dict) and isinstance(row.get("key"), str) and KEY.fullmatch(row["key"])
@@ -672,7 +686,29 @@ class Guest:
                 seen.add(row["key"])
                 good.append(dict({k: row[k] for k in ("key", "member_id", "name", "channel", "owner")},
                                  channel_id=_id(row.get("channel_id"))))
+        if not isinstance(rows, list) or len(good) != len(rows) or len(good) > CHANNELS:
+            self.keep_damaged(raw)
         return good[:CHANNELS]
+
+    def keep_damaged(self, raw):
+        """An interrupted write can leave a partial backup with the right name."""
+        base = f"{self.index.name}.damaged-{hashlib.sha256(raw).hexdigest()[:12]}"
+        for i in range(100):
+            copy = self.index.with_name(base if not i else f"{base}-{i}")
+            try:
+                with open(copy, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            except FileExistsError:
+                if copy.is_symlink() or not copy.is_file():
+                    continue
+                with copy.open("rb") as stream:
+                    if stream.read(len(raw) + 1) != raw:
+                        continue
+            safe_db.tell("channels other people share with you")
+            return
+        raise OSError("Cannot preserve the damaged shared channel list")
 
     def write_index(self, rows):
         self.data.mkdir(parents=True, exist_ok=True)
@@ -701,19 +737,30 @@ class Guest:
         async with self.change:
             if self.opened or self.closed:
                 return
-            for row in await asyncio.to_thread(self.read_index):
+            try:
+                rows = await asyncio.to_thread(self.read_index)
+            except OSError:  # Not an empty list: the next save would lose every membership.
+                raise SharedError(503, "The list of channels other people share with you can’t be read. Check that you "
+                                       f"may open {self.index}, then start WingsDesk again.") from None
+            for row in rows:
                 try:
                     saved = await asyncio.to_thread(self.credentials(row["key"]).read)
                 except OSError:
                     self.unread.append(row)
+                    self.tell_lost(row)
                     continue
                 if not saved or not _saved_url(saved["url"]) or not _TOKEN.fullmatch(saved["token"]):
+                    self.tell_lost(row)
                     continue  # No usable credential: nobody is contacted.
                 link = await asyncio.to_thread(Link, saved["url"], saved["token"], self.transport)
                 self.all[row["key"]] = Membership(self, row["key"], link, row)
             self.opened = True
             for member in self.all.values():
                 member.start()
+
+    @staticmethod
+    def tell_lost(row):
+        safe_db.tell(f"your key for #{row['channel']} (ask {row['owner']} for a new invite code)")
 
     async def close(self):
         async with self.change:
@@ -814,9 +861,9 @@ class Guest:
                 pending = self.pending_joins.get(attempt)
                 found = pending[0] if pending else await self.ask_host(link, secret)
                 # Before the invite is used up: a second membership would show everything twice.
-                if found["channel_id"] and any(m.channel_id == found["channel_id"]
-                                               and m.status != "removed" for m in self.all.values()):
-                    raise SharedError(409, "You are already in this channel.", reason="member")
+                for known in [m for m in self.all.values() if found["channel_id"] and m.channel_id == found["channel_id"]]:
+                    if known.status != "removed" and (known.status == "live" or not await self.ended(known, url)):
+                        raise SharedError(409, "You are already in this channel.", reason="member")
                 payload = {"invite": secret, "name": name}
                 if found.get("retry_join"):
                     # Keep the key only in memory for an ambiguous network outcome.
@@ -852,6 +899,7 @@ class Guest:
                     saved = False  # No private storage here: the membership lasts until WingsDesk closes.
                 member = self.all[key] = Membership(self, key, link, row, saved)
                 self.pending_joins.pop(attempt, None)
+                self.unread = [r for r in self.unread if not r["channel_id"] or r["channel_id"] != row["channel_id"]]
             except Refused as refused:
                 raise self.explain_invite(refused) from None
             except Offline:
@@ -874,10 +922,41 @@ class Guest:
             raise SharedError(502, self.UNREACHABLE)
         return member
 
+    async def end(self, member):
+        """The host has said for certain that this person is no member any more."""
+        await member.stop()
+        member.doubt = time.monotonic() - SURE
+        member.refused(Refused(403))
+        await self.announce()
+
+    async def ended(self, member, url):
+        """Removed while this computer was away: asks at the address of a new invite, with the old key. Only the same
+        host, known by its certificate, ever gets that key."""
+        if member.link.network and url.startswith("https://"):
+            if network.Destination.decode(url, saved=True)[0].pin != member.link.network.destination.pin:
+                return False
+        elif url != member.link.url:
+            return False
+        link = await asyncio.to_thread(Link, url, member.link._token, self.transport)
+        try:
+            await link.call("GET", "/sync", params={"since": member.last or 0})
+            return False
+        except Offline:
+            return False
+        except Refused as refused:
+            if refused.status not in (401, 403, 410):
+                return False
+        finally:
+            await link.client.aclose()
+        await self.end(member)
+        return True
+
     async def reconnect(self, key, invite):
         url, _ = parse_invite(invite)
         async with self.change:
-            member = self.current(key)
+            member = self.get(key)
+            if member.status == "removed":
+                raise SharedError(403, self.REMOVED)
             old = member.link
             if not old.network or not url.startswith("https://"):
                 raise SharedError(409, "This membership needs its original connection.")
@@ -892,6 +971,12 @@ class Guest:
                     if link.network.mismatch:
                         raise SharedError(409, "Host identity does not match.", reason="identity") from None
                     raise
+                except Refused as refused:
+                    if refused.status not in (401, 403, 410):
+                        raise
+                    await self.end(member)
+                    raise SharedError(403, f"{member.owner} removed you from this channel. The code is still good: "
+                                           "close this, then choose + and Join channel.") from None
                 if result.get("channel_id") != member.channel_id:
                     raise SharedError(409, "Different channel.")
                 await member.stop()

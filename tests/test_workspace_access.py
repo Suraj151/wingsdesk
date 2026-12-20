@@ -42,10 +42,11 @@ class LettersTest(unittest.TestCase):
                      {"to": "c", "kind": "ask", "body": {"t": "x" * SIZE}}):
             with self.assertRaises(HTTPException):
                 self.box.send("r", "b", {"kind": "ask", "body": {}, **data})
-        for _ in range(WAITING):
-            self.box.send("r", "b", {"to": "c", "kind": "ask", "body": {}})
-        with self.assertRaises(HTTPException):
-            self.box.send("r", "b", {"to": "c", "kind": "ask", "body": {}})
+        for sender in ("b", "owner"):  # each may take half of the box
+            for _ in range(WAITING // 2):
+                self.box.send("r", sender, {"to": "c", "kind": "ask", "body": {}})
+            with self.assertRaises(HTTPException):
+                self.box.send("r", sender, {"to": "c", "kind": "ask", "body": {}})
 
     def test_leaving_removes_letters_and_copies(self):
         self.box.db.execute("INSERT INTO workspace_names VALUES(?,'r','shop')", ("a" * 32,))

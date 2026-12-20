@@ -2,10 +2,11 @@
 
 A new kind of thing with a `channel` gets one line in rename() and one in delete().
 """
+from contextlib import closing
 import logging
 import sqlite3
 
-from wingsdesk.server import state
+from wingsdesk.server import settings, state
 from wingsdesk.server.store import reserved_channel
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,43 @@ def _files(act, *names):
             getattr(part, act)(state.config, *names)
         except (OSError, sqlite3.Error, RuntimeError):
             log.exception("%s: %s failed", part.__name__, act)
+
+
+def change_name(old, new):
+    """The new list is saved first, with a note of what is being done. Stopped half way, the next start finishes it.
+    Without the note a shared channel would seem to be deleted then, and its members, files and jobs would go."""
+    names = state.room_settings["channels"]
+    at = names.index(old)
+    names[at], state.room_settings["renaming"] = new, [old, new]
+    try:
+        settings._save_settings()
+    except OSError:
+        names[at] = old
+        del state.room_settings["renaming"]
+        raise
+    rename(old, new)
+    del state.room_settings["renaming"]
+    settings._save_settings()
+
+
+class RenameUnfinished(RuntimeError):
+    pass
+
+
+def finish_renaming():
+    """At the start, before anything asks which channels there are."""
+    note = state.room_settings.get("renaming")
+    if not note:
+        return
+    if isinstance(note, list) and len(note) == 2 and all(isinstance(n, str) for n in note) and known(note[1]) and not known(note[0]):
+        shared = settings._settings_path().with_name("channel-sharing.sqlite3")
+        if shared.exists():
+            with closing(sqlite3.connect(shared)) as db, db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='rooms'").fetchone():
+                    db.execute("UPDATE rooms SET channel=? WHERE channel=?", (note[1], note[0]))
+        rename(*note)
+    del state.room_settings["renaming"]
+    settings._save_settings()
 
 
 def rename(old, new):

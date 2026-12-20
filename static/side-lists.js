@@ -13,8 +13,9 @@
     const open = id => !$(id).classList.contains('hidden');
     /** An agent's suggestion in an own channel is answered on its card in the chat, not on the Rules page. */
     function toProposal(rule) {
-        const card = !ruleBook.channel && rule.status === 'pending' && messageParts(`.message[data-rule="${rule.id}"]`).at(-1);
-        if (card) scrollToMessage(card.dataset.id);
+        const card = !ruleBook.channel && rule.status === 'pending' && messageParts(`.message[data-rule="${rule.id}"]`).at(-1)?.dataset
+            || !ruleBook.channel && rule.status === 'pending' && [...undrawnMessages.values()].flat().findLast(m => m.type === 'rule_proposal' && String(m.metadata?.rule_id) === String(rule.id));
+        if (card) scrollToMessage(card.id);
         return !!card;
     }
     const LISTS = {

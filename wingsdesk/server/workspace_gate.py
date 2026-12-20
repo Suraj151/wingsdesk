@@ -171,6 +171,9 @@ class Gate:
             rights = tx.rights(member)
             check(len(tx.tree.allowed(paths)) == len(paths), "Protected file", 403)
             check(any(rights[op] for op in ("create", "modify", "delete")), "You may only read here. Ask the owner if you need to change files.", 403)
+            # A queued suggestion must not become a direct write if the owner changes access in transit.
+            check(all(f.get("expected_review", rights["review"]) == rights["review"] for f in files),
+                  "Permissions changed. Reopen files and check access before sending.", 409)
             direct = rights["review"] in ("end", "full")
             items = []
             total = 0

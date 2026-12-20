@@ -1,6 +1,7 @@
 """Channel memberships and text-only guest transport. Runs on the desktop event loop."""
 import asyncio
 import hmac
+import json
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -23,8 +24,8 @@ from wingsdesk.server import refs
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
 from wingsdesk.sharing.lan import Lan
-from wingsdesk.sharing import letters, network, teamwork
-from wingsdesk.sharing.work import Actor, HostedChannel
+from wingsdesk.sharing import letters, network, safe_db, teamwork
+from wingsdesk.sharing.work import GUEST_JOB, Actor, HostedChannel
 from wingsdesk.sharing.agent_policy import AgentPolicy
 from wingsdesk.sharing.channel_agents import ChannelAgents
 from wingsdesk.sharing.avatars import clean_png, picture, revision
@@ -123,6 +124,7 @@ class Host:
         self.files = Files(directory, self.db, config or {})
         self.rates = {}
         self.ids = {}
+        self.unlisted = {}  # (member, client ID) -> its line is in the chat, but the list of shared messages could not be saved
         self.rooms = {r["channel"]: r["id"] for r in self.db.execute("SELECT * FROM rooms")}
         self.selection = ChannelAgents(self, previous or instances)
         for channel in list(self.rooms):
@@ -145,8 +147,10 @@ class Host:
                     self.ids[room, msg["id"]] = existing[1]
                     self.messages[uid] = msg
                     del known[uid]
+            # A message that is gone from a damaged chat was not deleted: its files stay for the owner.
+            damaged = "part of the chat" in safe_db.damaged
             for uid, (room, _) in known.items():
-                self.remove(room, uid)
+                self.remove(room, uid, files=not damaged)
 
     @property
     def owner(self):
@@ -199,7 +203,8 @@ class Host:
         if state.sharing is self and state.agents and state.agents.is_available(name):
             self.policy.remember(channel,name,None if writer=="owner" else writer)
             await state.agents.trigger(name,channel=channel,job_id=jid,guest=writer!="owner",
-                prompt=f"Use MCP chat_read(channel='{channel}', job_id={jid}) and reply in this job only with chat_send(channel='{channel}', job_id={jid}).")
+                prompt=f"Use MCP chat_read(channel='{channel}', job_id={jid}) and reply in this job only with chat_send(channel='{channel}', job_id={jid})."
+                       + ("" if writer=="owner" else " " + GUEST_JOB))
 
     def owner_image(self):
         try:
@@ -411,10 +416,13 @@ class Host:
                                     AND author=? AND uid IS NULL""",
                                     (uid, file.get("file_id"), room, msg["member_id"]))
                 self.bump(room)
-        self.ids[(room, msg["id"])] = self.one("SELECT id FROM feed WHERE uid=?", uid)[0]
+        row = self.one("SELECT id FROM feed WHERE uid=?", uid)
+        if row is None:
+            return  # Saved twice in the chat, after an error. Everybody has the first one.
+        self.ids[(room, msg["id"])] = row[0]
         self.messages[uid] = msg
 
-    def remove(self, room, uid):
+    def remove(self, room, uid, files=True):
         with self.db:
             self.bump(room)
             self.db.execute("UPDATE feed SET removed=(SELECT revision FROM rooms WHERE id=?) WHERE uid=?",
@@ -422,7 +430,8 @@ class Host:
         msg = self.messages.pop(uid, None)
         if msg:
             self.ids.pop((room, msg["id"]), None)
-        self.files.purge("uid=?", (uid,))
+        if files:
+            self.files.purge("uid=?", (uid,))
 
     def removed(self, ids):
         ids = set(ids)
@@ -459,6 +468,14 @@ class Host:
             raise HTTPException(429, "Please slow down")
         bucket.append(now)
 
+    def say(self, key, *args, **kwargs):
+        """Into the chat and the list of shared messages. Where only the second failed, the guest's app sends it again."""
+        msg = self.unlisted.get(key) or self.store.add(*args, **kwargs)
+        self.unlisted[key] = msg
+        self.record(msg)
+        del self.unlisted[key]
+        return msg
+
     def send(self, member, data):
         if not data.text.strip() and not data.file_ids:
             raise HTTPException(422, "Empty message")
@@ -478,17 +495,15 @@ class Host:
                 offer = self.one("SELECT * FROM offers WHERE member=? AND id=?", member["id"], data.agent_id)
                 if not offer or data.file_ids:
                     raise HTTPException(409, "Agent unavailable")
-                msg = self.store.add(offer["name"], data.text, channel=member["channel"], reply_to=reply,
+                self.say(key, offer["name"], data.text, channel=member["channel"], reply_to=reply,
                     sharing=dict(origin="agent",kind="agent",owner=member["name"],owner_member_id=member["id"],
                                  member_id=member["id"],shared_channel_id=member["room"],client_id=data.client_id))
-                self.record(msg)
                 return {"message":self.public(self.one(sql,*key),member["channel"])}
             tags = refs.check(data.refs, data.text, member["channel"], lambda: refs.workspaces(member["channel"]), refs.SHARED)
-            msg = self.store.add(member["name"], data.text, channel=member["channel"], attachments=files, reply_to=reply,
+            msg = self.say(key, member["name"], data.text, channel=member["channel"], attachments=files, reply_to=reply,
                                  metadata={"refs": tags} if tags else None,
                                  sharing=dict(origin="guest", member_id=member["id"],
                                               shared_channel_id=member["room"], client_id=data.client_id))
-            self.record(msg)
             self.policy.capture(member, msg)
             row = self.one(sql, *key)
         if row["removed"]:
@@ -586,6 +601,18 @@ class Host:
         self.db.close()
 
 
+def passes_on(body, levels=20):
+    """Whether this can be sent on to the others as JSON. One broken value would stop all that its reader asks for."""
+    try:
+        json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
+    except (ValueError, RecursionError):  # not a number, half a character, or far too deep
+        return False
+    level = [body]
+    for _ in range(levels):
+        level = [v for x in level for v in (x.values() if isinstance(x, dict) else x) if isinstance(v, (dict, list))]
+    return not level
+
+
 def guest_app(host, route=None):
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
@@ -668,7 +695,7 @@ def guest_app(host, route=None):
         m=host.auth(request)
         method,path,agent=body.get("method"),body.get("path"),body.get("agent","")
         host.rate(m,"look" if method=="GET" else "work",240)  # many quick changes must not stop the page from seeing the result
-        if method not in ("GET","POST","PATCH","DELETE") or not isinstance(path,str) or not isinstance(agent,str):
+        if method not in ("GET","POST","PATCH","DELETE") or not isinstance(path,str) or not isinstance(agent,str) or not passes_on(body):
             raise HTTPException(422,"Invalid action")
         if agent:
             offer=host.one("SELECT name FROM offers WHERE member=? AND id=?",m["id"],agent)

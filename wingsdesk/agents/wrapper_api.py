@@ -15,6 +15,8 @@ How it works:
   4. Polls the queue file for @mentions.
   5. On trigger: reads recent chat context, formats into OpenAI messages,
      POSTs to the model's /v1/chat/completions, sends reply via POST /api/send.
+     Jobs are read and answered with the same MCP tools, and limits, as every other agent.
+     A model that doesn't answer is reported in the chat, without its address or error text.
   6. On exit: deregisters cleanly.
 """
 
@@ -39,6 +41,39 @@ def _auth_headers(token: str, *, include_json: bool = False) -> dict[str, str]:
     return headers
 
 
+def use_tool(url: str, token: str, tool: str, **values) -> str:
+    """One call of the room's own MCP tools, so this agent has the same rights in jobs as any other."""
+    import asyncio
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+
+    async def call():
+        async with streamablehttp_client(url, headers=_auth_headers(token)) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(tool, values)
+                text = "\n".join(part.text for part in result.content if getattr(part, "text", None))
+                if result.isError or text.startswith("Error"):
+                    raise RuntimeError(text)
+                return text
+    return asyncio.run(asyncio.wait_for(call(), 30))
+
+
+def why(exc: Exception) -> str:
+    """What people in the chat may read. The address and the error itself stay in the terminal."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in (401, 403):
+            return "my model refused the access key"
+        if exc.code == 404:
+            return "the model name or address in my settings is wrong"
+        return "my model reported an error"
+    if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+        return "my model took too long"
+    if isinstance(exc, OSError):
+        return "my model isn't running or can't be reached"
+    return "my model's answer was empty or unreadable"
+
+
 def main():
     from wingsdesk.server.config import apply_cli_overrides, load_config
     from wingsdesk.agents.wrapper import _register_instance
@@ -57,6 +92,12 @@ def main():
         print("    cp config.local.toml.example config.local.toml")
         print("  Then uncomment and edit an [agents.NAME] section (set type = \"api\").")
         print("  Finally: python -m wingsdesk.agents.wrapper_api <name>")
+        sys.exit(1)
+
+    asked = next((a for a in sys.argv[1:] if not a.startswith("-")), "")
+    if asked in agent_names and asked not in api_agents:
+        print(f"  '{asked}' is the name of a built-in agent. Choose another name for your model in config.local.toml,")
+        print("  for example [agents.mymodel], and start it with that name.")
         sys.exit(1)
 
     parser = argparse.ArgumentParser(description="API agent wrapper for OpenAI-compatible endpoints")
@@ -225,6 +266,17 @@ def main():
         with urllib.request.urlopen(req, timeout=10) as resp:
             return json.loads(resp.read())
 
+    mcp_url = f"http://127.0.0.1:{config.get('mcp', {}).get('http_port', 8200)}/mcp"
+
+    def read_job(job_id, channel):
+        entries = json.loads(use_tool(mcp_url, get_token(), "chat_read", sender=get_name(), channel=channel, job_id=job_id))
+        head, thread = entries[0], entries[1:]
+        about = "\n".join(str(part) for part in (head.get("title"), head.get("body", head.get("text"))) if part)
+        return [dict(sender="job", text=about)] + thread[-context_messages:]
+
+    def send_to_job(text, job_id, channel):
+        use_tool(mcp_url, get_token(), "chat_send", sender=get_name(), channel=channel, job_id=job_id, message=text)
+
     # Call OpenAI-compatible chat completions API
     def call_model(messages):
         url = f"{base_url}/chat/completions"
@@ -274,31 +326,34 @@ def main():
         return messages
 
     # Handle a trigger — read context, call model, respond
-    def handle_trigger(channel="general"):
+    def handle_trigger(channel="general", job_id=None):
         my_name = get_name()
+        place = f"job {job_id}" if job_id else channel
         set_working(True)
         try:
-            chat_msgs = read_messages(channel=channel, limit=context_messages)
+            chat_msgs = read_job(job_id, channel) if job_id else read_messages(channel=channel, limit=context_messages)
             if not chat_msgs:
                 return
 
             messages = format_messages(chat_msgs)
-            print(f"  [{channel}] Calling model with {len(messages)} messages...")
+            print(f"  [{place}] Calling model with {len(messages)} messages...")
 
-            response = call_model(messages)
-            response = response.strip()
-            if not response:
-                return
+            try:
+                response = call_model(messages).strip()
+                # Strip self-prefix if the model echoes its own name
+                if response.startswith(f"{my_name}:"):
+                    response = response[len(my_name) + 1:].strip()
+                if not response:
+                    raise ValueError("empty answer")
+            except Exception as exc:
+                print(f"  [{place}] The model did not answer: {exc}")
+                response = f"I couldn't answer: {why(exc)}. Fix that on the computer I run on, then ask me again."
 
-            # Strip self-prefix if the model echoes its own name
-            prefixes = [f"{my_name}: ", f"{my_name}:"]
-            for prefix in prefixes:
-                if response.startswith(prefix):
-                    response = response[len(prefix):]
-                    break
-
-            send_message(response, channel=channel)
-            print(f"  [{channel}] Responded ({len(response)} chars)")
+            if job_id:
+                send_to_job(response, job_id, channel)
+            else:
+                send_message(response, channel=channel)
+            print(f"  [{place}] Responded ({len(response)} chars)")
             return True
         except Exception as exc:
             print(f"  Error handling trigger: {exc}")
@@ -323,9 +378,9 @@ def main():
                 with pickup(qf) as snapshot:
                     if snapshot:
                         from wingsdesk.agents.wrapper import _selected_entry
-                        for end, batch in snapshot.batches(_selected_entry, lambda item: item.get("channel", "general")):
-                            channel = batch[0].get("channel", "general")
-                            snapshot.deliver(end, lambda: handle_trigger(channel=channel))
+                        for end, batch in snapshot.batches(_selected_entry, lambda item: (item.get("channel", "general"), item.get("job_id"))):
+                            channel, job_id = batch[0].get("channel", "general"), batch[0].get("job_id")
+                            snapshot.deliver(end, lambda: handle_trigger(channel, job_id))
             except Exception as exc:
                 print(f"Queue watcher: {type(exc).__name__}. Unfinished work is retained.", flush=True)
 

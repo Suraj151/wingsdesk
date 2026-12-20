@@ -534,6 +534,24 @@ MCP instructions tell agents: if you are addressed in chat, respond in chat (don
 
 ## Advanced setup
 
+### Give your agents more tools
+
+An MCP server adds a tool to an agent, for example your issue tracker. WingsDesk has no page for this yet. Add the tool to each agent once, in a terminal, then restart the agent. Replace `my-tool` and the address with those from the tool's own guide:
+
+```bash
+claude mcp add --scope user --transport http my-tool https://example.com/mcp
+codex mcp add my-tool --url https://example.com/mcp
+```
+
+For a tool that runs on this computer, put its command after `--`:
+
+```bash
+claude mcp add --scope user my-tool -- my-command
+codex mcp add my-tool -- my-command
+```
+
+Check with `claude mcp list` and `codex mcp list`. Claude also reads `.mcp.json` in the folder it works in. Codex does not. Models added as [API agents](#api-agents-local-models) can only chat: they can't use tools or open files.
+
 ### Manual MCP registration
 
 The start scripts auto-configure MCP on launch. If you prefer to register by hand:
@@ -543,16 +561,9 @@ The start scripts auto-configure MCP on launch. If you prefer to register by han
 claude mcp add wingsdesk --transport http http://127.0.0.1:8200/mcp
 ```
 
-**Codex / other agents** — add to `.mcp.json` in your project root:
-```json
-{
-  "mcpServers": {
-    "wingsdesk": {
-      "type": "http",
-      "url": "http://127.0.0.1:8200/mcp"
-    }
-  }
-}
+**Codex:**
+```bash
+codex mcp add wingsdesk --url http://127.0.0.1:8200/mcp
 ```
 
 **Gemini** — add to `.gemini/settings.json` in your project root:
@@ -724,27 +735,27 @@ Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM 
 
 2. Edit `config.local.toml` with your model's endpoint:
    ```toml
-   [agents.qwen]
+   [agents.mymodel]
    type = "api"
    base_url = "http://localhost:8189/v1"
    model = "qwen3-4b"
    color = "#8b5cf6"
-   label = "Qwen"
+   label = "My model"
    ```
 
 3. Start the wrapper:
    ```bash
    # Windows
-   windows\start_api_agent.bat qwen
+   windows\start_api_agent.bat mymodel
 
    # Mac/Linux
-   ./macos-linux/start_api_agent.sh qwen
+   ./macos-linux/start_api_agent.sh mymodel
 
    # Or directly
-   python -m wingsdesk.agents.wrapper_api qwen
+   python -m wingsdesk.agents.wrapper_api mymodel
    ```
 
-The wrapper registers with the server, watches for @mentions, reads recent chat context, calls your model's `/v1/chat/completions` endpoint, and posts the response back. `config.local.toml` is gitignored so your local endpoints stay out of the repo.
+The wrapper registers with the server, watches for @mentions, reads recent chat context, calls your model's `/v1/chat/completions` endpoint, and posts the response back. It answers in the channel or in the job where you asked. If the model is switched off or refuses the request, the agent says so in the chat. Choose a name that `config.toml` does not use yet: an entry with the name of a built-in agent, such as `qwen`, is ignored. `config.local.toml` is gitignored so your local endpoints stay out of the repo.
 
 ### MiniMax (cloud API)
 

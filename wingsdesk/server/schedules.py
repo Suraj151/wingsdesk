@@ -24,6 +24,8 @@ _DAILY_RE = re.compile(
 # a mistake or an attack: it never fires, so the row sticks in the list forever.
 MAX_SEND_AT = 4102444800.0
 
+MAX_PROMPT = 10_000  # characters; more is refused with words, never cut
+
 
 def parse_schedule_spec(spec: str) -> tuple[int | None, str | None]:
     """Parse natural-language schedule spec.
@@ -183,7 +185,7 @@ class ScheduleStore:
         with self._lock:
             s = {
                 "id": schedule_id,
-                "prompt": prompt.strip()[:500],
+                "prompt": prompt.strip(),
                 "targets": [t.strip().lstrip("@") for t in targets if t.strip()],
                 "channel": channel or "general",
                 "interval_seconds": interval_seconds or 86400,
@@ -214,25 +216,28 @@ class ScheduleStore:
             due = [s for s in self._schedules if s.get("active") and s.get("next_run", 0) <= now]
         return [dict(s) for s in due]
 
-    def mark_run(self, schedule_id: str) -> dict | None:
-        """Mark schedule as run, advance next_run. Returns updated schedule."""
+    def still_due(self, schedule_id: str) -> dict | None:
+        """The schedule as it is now, if it is still to be sent. Others were sent since run_due(), and meanwhile
+        somebody may have paused, moved, changed or deleted this one."""
+        s = self.get(schedule_id)
+        return s if s and s.get("active") and s.get("next_run", 0) <= time.time() else None
+
+    def sent(self, schedule: dict) -> dict | None:
+        """`schedule` (from still_due) was sent: once is over, a repeating one gets its next time.
+        A new time chosen while it was being sent stays, so it is compared under the same lock that writes."""
         with self._lock:
-            for s in self._schedules:
-                if s.get("id") != schedule_id:
-                    continue
+            s = next((s for s in self._schedules if s.get("id") == schedule["id"]), None)
+            if not s or s.get("next_run") != schedule.get("next_run"):
+                return None
+            if s.get("one_shot"):
+                self._schedules.remove(s)
+            else:
                 now = time.time()
                 s["last_run"] = now
-                s["next_run"] = compute_next_run(
-                    s.get("interval_seconds", 3600),
-                    now,
-                    daily_at=s.get("daily_at"),
-                )
-                self._save()
-                result = dict(s)
-                break
-            else:
-                return None
-        self._fire("update", result)
+                s["next_run"] = compute_next_run(s.get("interval_seconds", 3600), now, daily_at=s.get("daily_at"))
+            self._save()
+            result = dict(s)
+        self._fire("delete" if result.get("one_shot") else "update", result)
         return result
 
     def update(self, schedule_id: str, prompt: str, when: dict | None = None, refs: list[dict] | None = None) -> dict | None:
@@ -244,7 +249,7 @@ class ScheduleStore:
             if not s:
                 return None
             before = dict(s)
-            s.update(when or {}, prompt=prompt.strip()[:500])
+            s.update(when or {}, prompt=prompt.strip())
             if refs is not None:
                 s.pop("refs", None)
                 if refs:

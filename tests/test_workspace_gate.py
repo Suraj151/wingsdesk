@@ -51,6 +51,15 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ChangesError):
             self.g.decide(self.link,pending["id"],["app.py"])
 
+    def test_suggestion_in_transit_cannot_become_a_direct_write(self):
+        self.grant(review="before")
+        suggestion = dict(change(), expected_review="before")
+        self.grant(review="end")
+        with self.assertRaisesRegex(ChangesError, "Permissions changed"):
+            self.g.submit(*self.a, [suggestion])
+        self.assertEqual(self.file.read_text(), "before\n")
+        self.assertEqual(self.g.submit(*self.a, [dict(change(), expected_review="end")])["status"], "applied")
+
     def test_warning(self):
         for ack in (False, "true", 1):
             with self.assertRaises(ChangesError):

@@ -1,7 +1,7 @@
 """Run with the desktop Python and Chrome. Only synthetic messages are used.
 
-Older history waits in a box outside the page (parkedMessages) so only recent rows are rendered.
-Checks: rows stay in the document, scrolling up brings older rows back without moving
+Older history stays plain data (undrawnMessages) until it is needed, and drawn rows that are out of reach wait
+in a box outside the page (parkedMessages), so only recent rows are rendered. Checks: scrolling up brings older rows back without moving
 the view, jumping to a parked message works, replies quote parents from the same batch,
 channel switch, rename and per-channel clear reach parked rows."""
 import json
@@ -56,16 +56,21 @@ def exercise(ws, url):
         deliver({type:'history', messages: rows});
         deliver({type:'history_complete'});
     """)
-    wait("!historyLoading && parkedMessages.childElementCount > 0")
+    wait("!historyLoading && undrawnMessages.size > 0")
     time.sleep(.3)
     assert not js("window.testErrors.length"), js("window.testErrors")
-    parked = js("parkedMessages.querySelectorAll('.message').length")
+    waiting = "[...undrawnMessages.values()].flat().length"
+    parked = js(waiting)
     shown = js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length")
     assert parked > 700 and 140 <= shown <= 160, (parked, shown)
-    # Every row is still in the document; lookups by id work for parked rows.
-    assert js("!!messageRow(3) && everywhere('.message[data-id]').length") == 1000
-    # Replies in history quote their parent, including parents built in the same batch.
-    assert js("messageRow(52)?.querySelector('.reply-quote')?.textContent.includes('row 51')"), js("messageRow(52)?.innerHTML.slice(0,300)")
+    # No message is missing, and none is drawn before it is needed. Looking one up for reading draws nothing else.
+    total = "everywhere('.message[data-id]').length + " + waiting
+    assert js(total) == 1000 and js("hasMessage(3) && !drawnRow(3) && !hasMessage(5000)")
+    assert js("peekRow(52).querySelector('.reply-quote')") is None and js("peekRow(52).dataset.rawText").startswith("row 52 ")
+    assert js(waiting) == parked and js("!drawnRow(52)")
+    # A reply quotes its parent, also one that is not drawn: the first row on the page.
+    first = js("+[...document.querySelectorAll('#messages > .message')].find(e => e.dataset.channel === 'general').dataset.id")
+    assert js(f"!drawnRow({first - 1}) && messageRow({first}).querySelector('.reply-quote')?.textContent.includes('row {first - 1}')"), first
     assert js("document.querySelector('#message-1000 .reply-quote')?.textContent.includes('row 999')")
     assert js("(()=>{const t=document.querySelector('#timeline'); return t.scrollHeight - t.clientHeight - t.scrollTop})()") <= 2
     print('PASS parked older rows, visible tail and reply quotes', flush=True)
@@ -78,7 +83,7 @@ def exercise(ws, url):
           t.scrollTo({top: 0, behavior: 'instant'});
           window.before = firstShown.getBoundingClientRect().top - t.getBoundingClientRect().top;""")
     time.sleep(.2)
-    wait("parkedMessages.querySelectorAll('.message').length < %d" % parked)
+    wait(waiting + " < %d" % parked)
     time.sleep(.2)
     top = js("firstShown.getBoundingClientRect().top - document.querySelector('#timeline').getBoundingClientRect().top - before")
     assert abs(top) < 4, top
@@ -86,8 +91,7 @@ def exercise(ws, url):
     print('PASS scrolling up reveals older rows in order, view kept', flush=True)
 
     # Jump to a parked message (reply quote click).
-    assert js("!!parkedMessages.querySelector('#message-151')")
-    assert js("!messageRow(151).querySelector('.msg-actions, .bubble-copy, .convert-job-pill')")
+    assert js("hasMessage(151) && !drawnRow(151)")
     js("todos[151] = 'todo'; updateTodoState(151, 'todo'); scrollToMessage(151)")
     time.sleep(.6)
     assert js("!parkedMessages.querySelector('#message-151') && document.querySelector('#message-151').offsetHeight > 0")
@@ -95,7 +99,9 @@ def exercise(ws, url):
     assert js("[...document.querySelectorAll('#messages > *')].map(e=>+e.dataset.id).filter(Boolean).every((v,i,a)=>!i||a[i-1]<v)"), 'rows out of order'
     assert js("messageRow(151).querySelector('.todo-hint').title") == "Mark done"
     assert js("['.bubble-copy', '.convert-job-pill', '.reply-btn', '.delete-btn'].every(s=>messageRow(151).querySelectorAll(s).length===1)")
-    print('PASS jump to parked message', flush=True)
+    assert js("messageRow(152).querySelector('.reply-quote').textContent.includes('row 151')")
+    assert js(total) == 1000
+    print('PASS jump to a message that was not drawn', flush=True)
 
     # Fresh page: channel switch to a channel whose rows are all parked.
     call('Page.reload', ignoreCache=True)
@@ -109,8 +115,8 @@ def exercise(ws, url):
         deliver({type:'history', messages: rows});
         deliver({type:'history_complete'});
     """)
-    wait("!historyLoading && parkedMessages.childElementCount > 0")
-    assert js("parkedMessages.querySelectorAll('.message[data-channel=side]').length") == 30
+    wait("!historyLoading && undrawnMessages.size > 0")
+    assert js("undrawnMessages.get('side').length") == 30
     js("switchChannel('side')")
     time.sleep(.3)
     assert js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='side' && e.offsetHeight>0).length") == 30
@@ -120,7 +126,7 @@ def exercise(ws, url):
     assert js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='side' && e.offsetHeight>0).length") == 0
     # Back on general, older rows are parked again: only the newest are rendered.
     assert 140 <= js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length") <= 160
-    assert js("everywhere('.message[data-id]').length") == 1000
+    assert js(total) == 1000
     print('PASS channel switch fills from parked rows', flush=True)
 
     # A jump from the pin list goes to its message. The list closes.
@@ -150,15 +156,33 @@ def exercise(ws, url):
         deliver({type:'history', messages: rows});
         deliver({type:'history_complete'});
     """)
-    wait("!historyLoading && parkedMessages.childElementCount > 0")
+    wait("!historyLoading && undrawnMessages.size > 0")
+    # What happens to a message that is not drawn shows when it is drawn.
+    js("""deliver({type:'edit', message:{...undrawnMessages.get('general').find(m => m.id === 101), text:'changed later'}});
+        deliver({type:'delete', ids:[102]});
+        deliver({type:'agent_renamed', old_name:'test', new_name:'tester'});
+        deliver({type:'message', data:undrawnMessages.get('general').find(m => m.id === 103)});""")
+    assert js("!drawnRow(101) && !hasMessage(102)")
+    assert js("[...document.querySelectorAll('#messages > .message')].filter(e => e.dataset.id === '103').length") == 0
+    js("enterDeleteMode(); messageRow(101)")
+    assert js("[messageRow(101).dataset.rawText, messageRow(101).querySelector('.msg-sender').textContent, messageRow(101).querySelectorAll('.delete-radio').length]") == ["changed later", "tester", 1]
+    js("exitDeleteMode()")
+    # The picture viewer knows the pictures of messages that are not drawn, and nothing else.
+    js("""const at = (id, attachments) => { undrawnMessages.get('general').find(m => m.id === id).attachments = attachments; };
+        at(51, [{url:'/uploads/old.png', name:'old.png'}]);
+        at(52, [{url:'/uploads/paper.pdf', name:'paper.pdf'}, {url:'http://[broken', name:'x.png'}, {url:'https://example.com/far.png', name:'far.png'}, {name:'none.png'}]);
+        at(53, [{url:'/api/shared/shared-0123456789abcdef/files/abc', kind:'image', name:'shared.png'}]);
+        deliver({type:'message', data:{id:1000.5, channel:'general', type:'chat', sender:'test', timestamp:1700600300, time:'12:00', text:'new', attachments:[{url:'/uploads/new.png', name:'new.png'}]}});""")
+    assert js("getAllChatImages().map(u => new URL(u).pathname).join()") == "/uploads/old.png,/uploads/new.png", js("getAllChatImages()")
+    js("deliver({type:'delete', ids:[1000.5]})")
     js("deliver({type:'channel_renamed', old_name:'side', new_name:'side2'})")
-    assert js("everywhere('.message[data-channel=side]').length") == 0
-    assert js("parkedMessages.querySelectorAll('.message[data-channel=side2]').length") == 30
+    assert js("undrawnMessages.has('side') || everywhere('.message[data-channel=side]').length") in (False, 0)
+    assert js("undrawnMessages.get('side2').length") == 30
     js("deliver({type:'clear', channel:'side2'})")
-    assert js("everywhere('.message[data-channel=side2]').length") == 0
-    assert js("everywhere('.message[data-id]').length") == 970
+    assert js("!undrawnMessages.has('side2') && everywhere('.message[data-channel=side2]').length") == 0
+    assert js(total) == 969
     assert not js("window.testErrors.length"), js("window.testErrors")
-    print('PASS rename and per-channel clear reach parked rows', flush=True)
+    print('PASS edit, delete, renames and clear reach messages that are not drawn', flush=True)
 
     # A long day in one channel: live messages park older rows, and the view keeps following the newest.
     shown = "[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length"
@@ -170,7 +194,7 @@ def exercise(ws, url):
         time.sleep(.03)
     time.sleep(.3)
     assert 150 <= js(shown) <= 200, (js(shown), js("[autoScroll, liveRows, historyLoading, deleteMode, document.activeElement.outerHTML.slice(0,80), getSelection().isCollapsed]"))
-    assert js("everywhere('.message[data-id]').length") == 1370
+    assert js("everywhere('.message[data-id]').length + [...undrawnMessages.values()].flat().length") == 1369
     assert js("parkedMessages.contains(messageRow(1001)) && !messageRow(1001).querySelector('.msg-actions, .bubble-copy, .convert-job-pill')")
     assert js(gap) <= 2 and js("autoScroll"), js(gap)
     # Not while older messages are being read, and not rows with selected text or keyboard focus.

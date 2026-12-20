@@ -1,12 +1,11 @@
-/* Who a chat message is for: the "To:" button beside Send, its picker, and the
+/* Who a chat message is for, the note beside Send when that is not simply everyone, and the
  * "No agent was asked" line under a message that reached nobody.
  *
  * One rule decides the recipients of the text in the composer, in this order:
  *   1. @tags typed in the message: those agents only; only people of a shared channel tagged: no agent
- *   2. a reply: its author, agent or person, for this message only (the picker can change it)
- *   3. the choice made in the picker for this channel
- *   4. the "Messages without a name" setting (Everyone unless changed)
- * Choices are kept on this device, per channel. A chosen agent that is not running keeps its place.
+ *   2. a reply: its author, agent or person, for this message only
+ *   3. the "Messages without a name" setting (Everyone unless changed)
+ * There is no choice per channel: a remembered one sent later messages to fewer agents than expected.
  */
 (function () {
     'use strict';
@@ -28,8 +27,8 @@
         memory[key] = value;
         try { localStorage.setItem(key, value); } catch (_) { /* kept until the page closes */ }
     }
-    // Choices for a channel someone else hosts name that person's agents: kept only while the page is open.
-    const away = { channels: {}, last: {}, lastAny: [] };
+    // In a channel someone else hosts these are that person's agents: kept only while the page is open.
+    const away = { last: {}, lastAny: [] };
     const offers = () => window.Shared?.offers() || [];  // other people's agents, known as owner/agent
     const guest = () => !!window.Shared?.is(activeChannel);
     function load() {
@@ -38,7 +37,7 @@
         try { saved = JSON.parse(read(KEY)); } catch (_) { /* unreadable: start again */ }
         const map = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
         saved = map(saved);
-        return { channels: map(saved.channels), last: map(saved.last), lastAny: names(saved.lastAny) };
+        return { last: map(saved.last), lastAny: names(saved.lastAny) };
     }
     function change(edit) {
         const state = load();
@@ -52,23 +51,7 @@
         return MODES.includes(value) ? value : DEFAULT;
     }
 
-    // A choice is {all: true}, {note: true} or {names: [...]}; null means none was made.
-    function clean(choice) {
-        if (choice?.all === true) return { all: true };
-        if (choice?.note === true) return { note: true };
-        const list = names(choice?.names);
-        return list.length ? { names: list } : null;
-    }
-
-    let reply = null;  // a choice for the message being written as a reply
-    function chosen() { return reply || clean(own(load().channels, activeChannel)); }
-    function choose(choice) {
-        if (reply) { reply = choice || { names: [] }; render(); return; }
-        change(state => {
-            if (choice) state.channels[activeChannel] = choice;
-            else delete state.channels[activeChannel];
-        });
-    }
+    let reply = null;  // for the message being written as a reply: {note: true, people} or {names}
 
     // --- Agents ---
 
@@ -149,11 +132,9 @@
         if (tagged) return tagged;
         const people = taggedPeople(text);
         if (people.length) return { kind: 'typed', note: true, people, names: [], missing: [] };
-        const choice = chosen();
-        const kind = reply ? 'reply' : choice ? 'picked' : 'default';
-        if (choice?.note) return { kind, note: true, people: names(choice.people), names: [], missing: [] };
-        if (choice?.all) return { kind, all: true, names: running(), missing: [] };
-        if (choice) return { kind, ...split(choice.names) };
+        const kind = reply ? 'reply' : 'default';
+        if (reply?.note) return { kind, note: true, people: names(reply.people), names: [], missing: [] };
+        if (reply) return { kind, ...split(reply.names) };
         // A structured session gives agents turns; waking everyone would break them.
         if (inSession()) return { kind, session: true, names: [], missing: [] };
         if (mode() === 'ask') return { kind, names: [], missing: [] };
@@ -181,7 +162,7 @@
         change(state => { state.last[channel] = list; if (own.length) state.lastAny = own; });
     }
 
-    // --- The button ---
+    // --- The note beside Send ---
 
     function list(all) {
         const shown = all.length > 3 ? all.slice(0, 2) : all;
@@ -206,10 +187,10 @@
         if (who.missing.length) return { text: `${guest() ? 'People only' : 'Nobody'} (${list(who.missing)} ${why(who.missing[0])})`, more: off };
         return { text: who.session ? 'Next agent in the session' : 'Nobody yet', more: who.session
             ? 'A session is running here. The agent whose turn comes next reads your message. Tag an agent to ask it now.'
-            : 'You can pick an agent here, or ask one after sending.' };
+            : 'Type @name to ask an agent, or ask one after sending.' };
     }
 
-    /** Why a chosen agent can't be asked now. */
+    /** Why an agent can't be asked now. */
     function why(name, sentence) {
         const a = offers().find(o => o.tag === name);
         if (!name.includes('/') && window.Shared && !Shared.isIn(name)) return sentence ? `${label(name)} is not in this channel.` : 'not here';
@@ -220,106 +201,29 @@
 
     let announced = null;
     function render() {
-        if (!$('recipients-btn')) return;
+        if (!$('recipients-note')) return;
         window.FirstSteps?.draw();
         renderInput();
     }
 
-    // Only the recipient summary and open menus depend on draft text.
+    // Only the note and an open schedule window depend on draft text.
     function renderInput() {
-        const button = $('recipients-btn');
-        if (!button) return;
+        const note = $('recipients-note');
+        if (!note) return;
         window.Shared?.endTyping();
         const who = current($('input').value.trim());
         const { text, more } = describe(who);
-        const state = who.kind === 'command' ? 'command' : who.people?.length ? 'some' : who.names.length ? (who.all ? 'all' : 'some') : 'none';
+        // Everyone, a command and the names typed in the message need no note.
+        const plain = who.kind === 'command' || (who.all && who.names.length > 0) || (who.kind === 'typed' && !who.missing.length);
         // Runs on every key press: writing the same text again would lay out the whole input bar.
-        const names = $('recipients-names'), title = `To: ${text}. ${more}`;
+        const names = $('recipients-names'), title = `For: ${text}. ${more}`;
         if (names.textContent !== text) names.textContent = text;
-        if (button.title !== title) button.title = button.firstElementChild.title = title;
-        if (button.dataset.state !== state) button.dataset.state = state;
+        if (note.title !== title) note.title = title;
+        if (note.hidden !== plain) note.hidden = plain;
         const spoken = `Message goes to: ${text}`;
         if (announced !== null && announced !== spoken) $('recipients-status').textContent = spoken;
         announced = spoken;
-        if (!$('recipients-menu').hidden) renderMenu();
         window.updateSchedulePopoverState?.();
-    }
-
-    // --- The picker ---
-
-    function option(value, text, checked, hint) {
-        const row = document.createElement('label');
-        row.className = 'recipient-option choice';
-        const box = document.createElement('input');
-        box.type = 'checkbox';
-        box.value = value;
-        box.checked = checked;
-        const name = document.createElement('span');
-        name.className = 'recipient-name';
-        name.textContent = text;
-        name.title = text;
-        row.append(box, name);
-        if (hint) {
-            const note = document.createElement('span');
-            note.className = 'recipient-hint';
-            note.textContent = hint;
-            row.append(note);
-        }
-        return row;
-    }
-
-    function renderMenu() {
-        const menu = $('recipients-menu');
-        const focused = menu.contains(document.activeElement) ? document.activeElement.value : null;
-        const choice = chosen();
-        const who = current('');  // what applies when nothing is tagged
-        const tagged = current($('input').value.trim());
-        const live = running();
-        // Show who will really be asked, so "agent I asked last" is ticked as well.
-        const picked = choice?.names ? split(choice.names) : who.all || who.note ? { names: [], missing: [] } : who;
-        const title = document.createElement('div');
-        title.className = 'recipients-title';
-        title.id = 'recipients-title';
-        title.textContent = reply ? 'Who should answer this reply?' : `Who should answer in #${activeChannel}?`;
-        const rows = [option('all', 'Everyone', !!who.all, window.Shared?.me() && (guest() || offers().length) ? (live.length ? `people and ${live.length} agent${live.length > 1 ? 's' : ''}` : 'people only') : live.length ? `all ${live.length} running` : 'none running')];
-        for (const name of live) rows.push(option('agent:' + name, label(name), picked.names.includes(name)));
-        for (const name of picked.missing) rows.push(option('agent:' + name, label(name), true, why(name)));
-        rows.push(option('note', who.people?.length ? `Only ${list(who.people)}, no agent` : 'Nobody, just a note', !!who.note));
-        const foot = document.createElement('div');
-        foot.className = 'recipients-foot';
-        foot.textContent = tagged.people?.length ? describe(tagged).more
-            : tagged.kind === 'typed' ? `Your message tags ${describe(tagged).text}, so only they are asked this time.`
-            : reply ? 'This choice is for this reply only.' : 'Remembered for this channel. Type @name to ask someone once.';
-        menu.replaceChildren(title, ...rows, foot);
-        if (focused !== null) (boxes().find(b => b.value === focused) || boxes()[0]).focus();
-    }
-    function boxes() { return [...$('recipients-menu').querySelectorAll('input')]; }
-
-    function pick(box) {
-        if (box.value === 'all' || box.value === 'note') {
-            const value = box.value === 'all' ? { all: true } : { note: true };
-            return choose(box.checked ? value : null);
-        }
-        const name = box.value.slice(6);
-        const saved = chosen();
-        const before = saved ? names(saved.names) : current('').all ? [] : current('').names;
-        const same = find(name, running());
-        const rest = before.filter(n => n !== name && !find(n, running()).some(x => same.includes(x)));
-        const next = box.checked ? [...rest, name] : rest;
-        choose(next.length ? { names: next } : null);
-    }
-
-    function open() {
-        $('recipients-menu').hidden = false;
-        $('recipients-btn').setAttribute('aria-expanded', 'true');
-        renderMenu();
-        (boxes().find(b => b.checked) || boxes()[0]).focus();
-    }
-    function close(focus) {
-        if ($('recipients-menu').hidden) return;
-        $('recipients-menu').hidden = true;
-        $('recipients-btn').setAttribute('aria-expanded', 'false');
-        if (focus) focus.focus();
     }
 
     // --- "No agent was asked" ---
@@ -409,42 +313,21 @@
         if (reply?.names) reply = { names: swap(reply.names) };
         for (const line of everywhere('.ask-line')) line._asked = swap(line._asked);
         change(state => {
-            for (const choice of Object.values(state.channels)) if (choice?.names) choice.names = swap(choice.names);
             for (const channel of Object.keys(state.last)) state.last[channel] = swap(state.last[channel]);
             state.lastAny = swap(state.lastAny);
         });
     }
     function renameChannel(before, after) {
         change(state => {
-            for (const map of [state.channels, state.last]) {
-                if (own(map, before) === undefined) continue;
-                map[after] = map[before];
-                delete map[before];
-            }
+            if (own(state.last, before) === undefined) return;
+            state.last[after] = state.last[before];
+            delete state.last[before];
         });
     }
 
     function init() {
-        const button = $('recipients-btn'), menu = $('recipients-menu'), setting = $('setting-default-recipients');
-        button.addEventListener('click', () => menu.hidden ? open() : close(button));
-        menu.addEventListener('change', e => pick(e.target));
-        menu.addEventListener('keydown', e => {
-            const all = boxes(), at = all.indexOf(document.activeElement);
-            const to = { ArrowDown: at + 1, ArrowUp: at - 1 + all.length, Home: 0, End: all.length - 1 }[e.key];
-            if (to !== undefined) all[to % all.length].focus();
-            else if (e.key === 'Enter') close($('input'));
-            else if (e.key === 'Escape') close(button);
-            else return;
-            e.preventDefault();
-            e.stopPropagation();
-        });
-        // Moving on, by mouse or keyboard, closes the picker.
-        document.addEventListener('mousedown', e => {
-            if (!menu.contains(e.target) && !button.contains(e.target)) close();
-        });
-        menu.addEventListener('focusout', e => {
-            if (e.relatedTarget && !menu.contains(e.relatedTarget) && e.relatedTarget !== button) close();
-        });
+        const setting = $('setting-default-recipients');
+        change(() => {});  // drops choices per channel that an earlier version remembered
         setting.value = mode();
         setting.addEventListener('change', () => { write(DEFAULT_KEY, setting.value); render(); });
         window.addEventListener('storage', e => {

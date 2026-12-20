@@ -1367,6 +1367,8 @@ def chat_set_hat(sender: str, svg: str, target: str = "", ctx: Context | None = 
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
     if err:
         return err
+    if _work_context.get(_key(_authenticated_instance(ctx))):
+        return "Error: shared work is restricted to its own channel."
     hat_owner = target.strip() if target.strip() else sender
     from wingsdesk.server import hats
     err = hats.set_agent_hat(hat_owner, svg)

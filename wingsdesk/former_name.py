@@ -31,6 +31,7 @@ MARK = ".moved-to-wingsdesk"
 # Made again at every start, or only shown for a moment. The newer one is used and the older one kept beside it.
 REMADE = re.compile(r"desktop-\d+\.key|owner-session\.key|\.moved-to-wingsdesk|claude-telemetry/[^/]+")
 IN_USE = 3  # exit code of a server whose data folder another server is using
+RENAME_UNFINISHED = 4  # ... that could not finish a channel's new name and must not tidy up before that
 log = logging.getLogger("wingsdesk.former_name")
 
 

@@ -37,10 +37,11 @@ def _foreign(svg: str) -> str:
 
 
 def _sanitize_svg(svg: str) -> str:
-    """Strip dangerous content from SVG string."""
-    svg = _re.sub(r'<script[^>]*>.*?</script>', '', svg, flags=_re.DOTALL | _re.IGNORECASE)
-    svg = _re.sub(r'\bon\w+\s*=', '', svg, flags=_re.IGNORECASE)
-    svg = _re.sub(r'javascript\s*:', '', svg, flags=_re.IGNORECASE)
+    """Strip dangerous content from SVG string. Until nothing is left: what is cut out can join its neighbours into the same again."""
+    before = None
+    while svg != before:
+        before = svg
+        svg = _re.sub(r'<script[^>]*>.*?</script>|\bon\w+\s*=|javascript\s*:', '', svg, flags=_re.DOTALL | _re.IGNORECASE)
     return svg
 
 

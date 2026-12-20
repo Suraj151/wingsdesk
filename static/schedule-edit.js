@@ -37,7 +37,7 @@
         const d = dialog('Edit scheduled message'), words = el('textarea'), kind = el('select'), time = el('div', 'schedule-when');
         let giveBack = null;
         words.value = s.prompt;
-        words.maxLength = 500;
+        words.maxLength = 10000;
         words.rows = 3;
         words.setAttribute('aria-label', 'Message');
         for (const [value, text] of [['every', 'Repeat every'], ['daily', 'Every day at'], ['once', 'Once at']]) kind.append(new Option(text, value));

@@ -38,6 +38,7 @@
             if (mine !== activeChannel || turn !== turns) return;
             data = got;
             channel = mine;
+            checkReader?.();
         } catch (e) {
             if (mine !== activeChannel || turn !== turns) return;
             if (channel !== mine) data = { workspaces: [] };
@@ -273,15 +274,22 @@
 
     // --- Reading another member's files, and changing one by hand ---
 
-    let opening = false;
+    let opening = false, checkReader = null;
+    // An open editor describes a particular grant. A changed review mode can even
+    // turn a suggestion into a direct write, so the old controls must retire.
+    function sameGrant(origin, w, c) {
+        const copy = data.workspaces.find(item => item.id === w.id)?.copies.find(item => item.member === c.member);
+        return origin === channel && origin === activeChannel && copy?.state === 'allowed'
+            && JSON.stringify(copy.rights) === JSON.stringify(c.rights);
+    }
     async function files(w, c) {
         if (opening) return;
         opening = true;
         const origin = activeChannel;
         let all;
-        const list_ = () => ask('/files', { channel, workspace: w.id, owner: c.member, folder: '' });
+        const list_ = () => ask('/files', { channel: origin, workspace: w.id, owner: c.member, folder: '' });
         try { ({ files: all } = await list_()); } catch (e) { showToast(e.message, 'error'); return; } finally { opening = false; }
-        if (origin !== activeChannel) return;
+        if (!sameGrant(origin, w, c)) return;
         const d = el('dialog', 'review-dialog'), head = el('div', 'review-head'), body = el('div', 'review-body'), side = el('nav', 'review-side'), main = el('section', 'workspace-file');
         const title = el('h2', '', `${c.name}/${w.name}`), words = el('div', 'review-words'), find = el('input', 'workspace-find'), list = el('div');
         const writes = c.rights.create || c.rights.modify || c.rights.delete;
@@ -299,7 +307,30 @@
         side.append(find, ...(c.rights.create ? [button('New file…', () => fresh())] : []), list, el('p', 'review-dim workspace-hidden', 'Files that Git ignores, and names like passwords or keys, are not shown.'));
         body.append(side, main);
         d.append(head, body);
-        let shown = null, opened = null;
+        let shown = null, opened = null, retired = false;
+        function recheck() {
+            if (retired || !d.open || sameGrant(origin, w, c)) return;
+            retired = true;
+            shown = null;
+            const message = 'Workspace access changed. Check your access before reopening files.';
+            const note = main.querySelector('.workspace-note')?.value;
+            if (!opened?.changed() && !note) {
+                d.close();
+                showToast(message, 'info');
+                return;
+            }
+            // Keep an unsent draft available to copy, without any further file actions.
+            d.querySelectorAll('dialog[open]').forEach(child => child.close());
+            side.remove();
+            main.style.gridArea = '1 / 1 / -1 / -1';
+            words.lastElementChild.textContent = message;
+            const box = main.querySelector('.workspace-text');
+            box.readOnly = true;
+            main.replaceChildren(el('p', 'review-sentence', 'Copy your unsent draft before closing.'), box);
+            if (note) main.append(el('p', 'review-sentence', note));
+            opened = { changed: () => true };
+            box.focus();
+        }
         function draw() {
             const q = find.value.toLowerCase(), hits = all.filter(f => f.path.toLowerCase().includes(q));
             list.replaceChildren(...hits.slice(0, 300).map(f => { const b = button(f.path, () => open(f.path), 'review-item' + (f.path === shown ? ' active' : '')); return b; }));
@@ -313,8 +344,8 @@
             draw();
             main.replaceChildren(el('p', 'review-empty', 'Loading…'));
             let f;
-            try { f = await ask('/read', { channel, workspace: w.id, owner: c.member, path }); } catch (e) { if (shown === path) main.replaceChildren(el('p', 'review-empty', e.message)); return; }
-            if (shown !== path) return;
+            try { f = await ask('/read', { channel: origin, workspace: w.id, owner: c.member, path }); } catch (e) { if (shown === path) main.replaceChildren(el('p', 'review-empty', e.message)); return; }
+            if (retired || shown !== path) return;
             edit(path, f.text, f.version);
         }
         /** A text box knows only one kind of line end, so the file's own kind is put back when it is sent. */
@@ -338,7 +369,7 @@
             async function put(op, b) {
                 b.disabled = true;
                 try {
-                    const r = await ask('/change', { channel, workspace: w.id, owner: c.member, note: note.value, files: [{ path, op, version, text: op === 'delete' ? '' : windows ? box.value.replace(/\n/g, '\r\n') : box.value }] });
+                    const r = await ask('/change', { channel: origin, workspace: w.id, owner: c.member, note: note.value, files: [{ path, op, version, expected_review: c.rights.review, text: op === 'delete' ? '' : windows ? box.value.replace(/\n/g, '\r\n') : box.value }] });
                     showToast(r.said || r.status === 'applied' ? r.said || (op === 'delete' ? `Deleted in ${c.name}’s copy.` : `Written to ${c.name}’s copy.`) : `${c.name} gets your suggestion.`, 'success');
                     if (op !== 'modify' && r.status === 'applied') try { ({ files: all } = await list_()); } catch { /* the old list stays */ }
                     if (shown !== path || !box.isConnected) return draw();  // another file was opened meanwhile
@@ -390,7 +421,11 @@
         d.addEventListener('close', () => d.remove());
         draw();
         main.append(el('p', 'review-empty', writes ? 'Select a file to read or change it.' : 'Select a file to read it.'));
-        if (openReader(d)) find.focus();
+        if (openReader(d)) {
+            checkReader = recheck;
+            d.addEventListener('close', () => { if (checkReader === recheck) checkReader = null; });
+            find.focus();
+        }
     }
 
     /** How many requests and suggestions for this workspace wait for this person. */

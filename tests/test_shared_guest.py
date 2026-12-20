@@ -287,6 +287,8 @@ class Channels(Case):
                 self.network.down = True
                 await asyncio.sleep(.3)
                 self.assertEqual(self.guest.all[key].status, "offline")
+                await self.until(lambda: self.guest.channels()[0].get("problem") == "unreachable")  # and it is said
+                self.assertTrue(self.guest.channels()[0]["unsure"])
                 await self.refuses(502, self.guest.history(key, None, 100))
                 # Removed in the meantime: blocked, the text is gone, and what was not sent is never sent.
                 sends = sum("/messages" in str(r) for r in self.host.requests)
@@ -697,8 +699,11 @@ class Names(unittest.TestCase):
         tree = ast.parse((ROOT / "wingsdesk/sharing/guest.py").read_text("utf-8"))
         found = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         found |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.tags"})
-        self.assertNotIn("import wingsdesk", (ROOT / "wingsdesk/sharing/tags.py").read_text("utf-8"))
+        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.safe_db", "wingsdesk.sharing.tags"})
+        for part in ("tags", "safe_db"):
+            text = (ROOT / f"wingsdesk/sharing/{part}.py").read_text("utf-8")
+            self.assertNotIn("import wingsdesk", text)
+            self.assertNotIn("from wingsdesk", text)
 
 
 if __name__ == "__main__":

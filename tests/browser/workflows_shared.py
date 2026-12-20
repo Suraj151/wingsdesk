@@ -286,11 +286,8 @@ def _(w):
 # --- Agents ---
 
 def names_to(u):
-    """What the To: list offers now."""
-    u.click("#recipients-btn")
-    found = u.texts("#recipients-menu label")
-    u.key("Escape")
-    return found
+    """The agents a message without a name reaches now."""
+    return u.js("Recipients.current('').names")
 
 
 @way(ASK, "ben asks in Members, maya allows, To: offers it; then stopped")

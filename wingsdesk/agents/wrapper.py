@@ -149,8 +149,7 @@ _BUILTIN_DEFAULTS: dict[str, dict] = {
     "codex": {
         "mcp_inject": "proxy_flag",
         "mcp_proxy_flag_template": '-c mcp_servers.{server}.url="{url}"',
-        # mcp_merge_project disabled — Codex reads .mcp.json natively,
-        # and duplicate detection is name-based only (e.g. unityMCP vs unity-mcp)
+        # mcp_merge_project is off: Codex takes its tools from its own config.toml and ignores .mcp.json
     },
     "kimi": {
         "mcp_inject": "flag",

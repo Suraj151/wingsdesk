@@ -550,6 +550,7 @@
             : closed ? `Nobody can connect to your shared channels: another program uses port ${closed.port} of this computer. Close that program and they connect again by themselves.`
             : !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it. To come back, ask ${c.owner} for a new invite code.`
             : stranger ? `Another computer answered instead of ${possessive(c.owner)}. Nothing was sent to it. If ${c.owner} has a new computer or installed WingsDesk again, ask for a new invite code and use Join channel.`
+            : c.unsure && c.problem === 'unreachable' ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… The messages are hidden until it has confirmed that you are still a member.`
             : c.unsure ? `Checking whether you are still a member of this channel… The messages are hidden until ${possessive(c.owner)} computer has confirmed it.`
             : long ? `${possessive(c.owner)} computer can’t be reached. Both computers must be on the same network, with WingsDesk open. Still trying… If it doesn’t come back, ask ${c.owner} for a new invite code.`
             : away ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… You can send again when it is back.`

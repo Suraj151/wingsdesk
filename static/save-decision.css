@@ -1,0 +1,13 @@
+.msg-actions .save-decision {
+    --message-icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'><path d='M5 3h14v18l-7-4-7 4Z M8 9l3 3 5-5'/></svg>");
+    background: transparent; color: var(--text); border: none; cursor: pointer;
+}
+#save-decision { overflow-wrap: anywhere; }
+#save-decision label { display: block; margin-top: 12px; }
+#save-decision textarea {
+    display: block; box-sizing: border-box; width: 100%; resize: vertical; margin-top: 4px;
+    background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text-strong);
+    font: inherit; padding: 8px; border-radius: var(--radius-md);
+}
+#save-decision .review-share-row { justify-content: flex-end; }
+#save-decision :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

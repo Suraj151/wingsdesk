@@ -72,12 +72,8 @@ def message_to(w, text):
 
 
 def everyone(u):
-    """Back to the first choice under To."""
-    u.click("#recipients-btn")
-    if not u.js("document.querySelector('#recipients-menu input[value=all]').checked"):
-        u.click("#recipients-menu input[value=all]")
-    u.key("Escape")
-    same("To", u.to(), "Everyone")
+    """A message without a name goes to all again."""
+    same("who gets it", u.to(), "Everyone")
 
 
 # --- Send a message to an agent ---
@@ -104,42 +100,6 @@ def _(w):
     u.type("by the mouse")
     is_asked(w, ["codex"], lambda: u.click("#send"))
     u.chat("by the mouse")
-
-
-@way(MESSAGE, "choose a name under To")
-def _(w):
-    u = w.user
-    u.click("#recipients-btn")
-    u.click("#recipients-menu input[value='agent:claude']")
-    u.key("Escape")
-    same("To", u.to(), "Claude")
-    is_asked(w, ["claude"], lambda: u.send("name clicked"))
-    u.switch("side")
-    same("the other channel keeps its own choice", u.to(), "Everyone")
-    u.switch("general")
-    same("back here it is kept", u.to(), "Claude")
-    u.start()
-    same("also after loading the page again", u.to(), "Claude")
-    u.click("#recipients-btn")
-    u.click("#recipients-menu input[value=all]")
-    same("and back", u.to(), "Everyone")
-    everyone(u)
-
-
-@way(MESSAGE, "the To: button")
-def _(w):
-    u = w.user
-    u.click("#recipients-btn")
-    u.click("#recipients-menu input[value='agent:codex']")
-    u.key("Escape")
-    same("To", u.to(), "Codex")
-    is_asked(w, ["codex"], lambda: u.send("picked under To", button=True))
-    u.click("#recipients-btn")
-    u.click("#recipients-menu input[value='note']")
-    u.key("Escape")
-    is_asked(w, [], lambda: u.send("only a note"))
-    u.chat("only a note")
-    everyone(u)
 
 
 @way(MESSAGE, "reply to an agent, and Escape takes the reply back")

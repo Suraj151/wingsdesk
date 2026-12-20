@@ -319,5 +319,35 @@ with LiveRoom() as room:
     key(room, "Escape")
     check("Escape closes the window", not room.js(f"!!{one('#schedule-popover')}"))
     check("and the clock button has the focus", room.js("document.activeElement.id") == "schedule-btn", room.js("document.activeElement.id"))
+    # A name inside a sentence stays, and a long message is kept whole.
+    clear(room)
+    long = "@codex ask @claude to check " + "every page " * 120 + "END"
+    text(room, long)
+    click(room, "#schedule-btn")
+    click(room, "#sched-relative")
+    room.js(f"{SUBMIT}.click()")
+    soon(room, "schedulesList.length === 1", "the long one is stored")
+    made = schedules(room)
+    check("a long message is kept whole, with the name in the sentence", len(made) == 1 and made[0]["prompt"] == long.removeprefix("@codex ") and sorted(made[0]["targets"]) == ["claude", "codex"], made and (len(made[0]["prompt"]), made[0]["targets"]))
+    # owner/agent: never a part of the name, and never somebody else's agent.
+    clear(room)
+    text(room, "@suraj/codex review the cart")
+    click(room, "#schedule-btn")
+    check("somebody else's agent is refused in words", room.js(f"[{ERROR}.textContent, {SUBMIT}.disabled]") == ["@suraj/codex belongs to somebody else. Only your own agents can get a scheduled message.", True], room.js(f"{ERROR}.textContent"))
+    # Not typed: a reply to that agent. The host's page offers asha's Codex in the channel.
+    text(room, "review")
+    reply = room.js("""(() => { const usable = Shared.usable; Shared.usable = c => [...usable(c), 'asha/codex']; Recipients.replyTo('asha/codex');
+        const seen = [scheduleNobody('review'), [...scheduleTargets('review')]]; updateSchedulePopoverState();
+        seen.push(document.querySelector('.sched-pop-submit').disabled); Recipients.replyTo(null); Shared.usable = usable; return seen; })()""")
+    check("a reply to somebody else's agent is refused too", reply == ["@asha/codex belongs to somebody else. Only your own agents can get a scheduled message.", [], True], reply)
+    text(room, "@suraj/codex review the cart")
+    room.js("window.__me = Shared.me; Shared.me = () => 'Suraj'; updateSchedulePopoverState(); 1")
+    check("my own agent with my name is that agent", room.js("[...scheduleTargets('@suraj/codex review the cart')]") == ["codex"])
+    room.js("document.querySelector('#sched-relative').click()")
+    room.js(f"{SUBMIT}.click()")
+    soon(room, "schedulesList.length === 1", "it is stored")
+    made = schedules(room)
+    check("with the whole text", (made[0]["targets"], made[0]["prompt"]) == (["codex"], "review the cart"), made)
+    room.js("Shared.me = window.__me; 1")
     check("no page errors, nothing ran from a message", room.js("[__errors, window.__ran ?? null]") == [[], None], room.js("__errors"))
 finish("schedules")

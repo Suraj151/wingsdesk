@@ -26,8 +26,19 @@ def parts(path):
           and "\\" not in path and ":" not in path)
     items = path.split("/")
     check(len(items) <= 64 and all(x not in ("", ".", "..") and x.casefold() not in
-          (".git", ".hg", ".svn") and len(x.encode()) <= 255 for x in items))
+          (".git", ".hg", ".svn", "commondir") and len(x.encode()) <= 255 for x in items))
     return items
+
+
+def no_repository(folder, name):
+    """Refuses a folder that is, or with a file of this name would be, Git's own: its settings can run commands here."""
+    for part in ("HEAD", "objects", "refs"):
+        if name.casefold() != part.casefold():
+            try:
+                os.stat(part, dir_fd=folder, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+    check(False, "Protected folder", 403)
 
 
 def version(text):
@@ -78,10 +89,12 @@ class Tree:
         try:
             check(identity(os.fstat(fd))[:2] == self.node, "Folder changed", 409)
             for item in names[:-1]:
+                no_repository(fd, item)
                 child = os.open(item, flags, dir_fd=fd)
                 os.close(fd)
                 fd = child
                 check(os.fstat(fd).st_dev == self.node[0], "Different filesystem", 403)
+            no_repository(fd, names[-1])
             yield fd, names[-1]
         finally:
             os.close(fd)
@@ -121,6 +134,9 @@ class Tree:
                 seen += len(names) + len(dirs)
                 check(seen <= 20000, "Choose a smaller folder", 413)
                 rel = prefix + (base[2:] + "/" if base != "." else "")
+                if "HEAD" in names and {"objects", "refs"} <= set(dirs):
+                    dirs[:] = []
+                    continue
                 dirs[:] = [d for d in dirs if d.casefold() not in (".git", ".hg", ".svn")
                            and (not SECRET.search(d) or any(x.startswith(rel + d + "/") for x in self.exceptions))]
                 for name in names:

@@ -122,6 +122,7 @@ class Access:
         if not isinstance(workspace, str):
             return False
         if kind == "answer":
+            await self.row(channel, workspace)
             rights = body.get("rights")
             clean = {k: rights.get(k) is True for k in RIGHTS} | {"review": rights.get("review") if rights.get("review") in ("end", "full") else "before"} if isinstance(rights, dict) else None
             with self.db:

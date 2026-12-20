@@ -28,3 +28,7 @@ A deleted message can’t be brought back, so WingsDesk asks first. A sent file 
 - **Wrong channel.** Click the active tab for rename controls. Use a separate window if you need separate project data.
 
 [All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Agents, models and usage](agents.md)
+
+## Save a decision
+
+Hover over a chat message or tab to its actions. Choose **Save decision** (the bookmark with a check mark). Edit the decision, explain why you chose it and optionally list alternatives. **Save Markdown** downloads a local file with the source channel, message number and sender. Attachments and other messages stay out of the file. This does not change the message or post anything. If you cancel the file picker, you can retry without losing the draft. Close or Escape discards the form after you finish.

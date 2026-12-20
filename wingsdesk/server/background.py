@@ -22,13 +22,15 @@ def _tags(schedule, text, channel):
 
 
 def _dispatch_due(schedules, store):
-    due = schedules.run_due()
-    for s in due:
+    for found in schedules.run_due():
+        s = schedules.still_due(found["id"])
+        if not s:
+            continue
         prompt = s.get("prompt", "")
         targets = s.get("targets", [])
         channel = s.get("channel", "general")
         if not prompt or not targets:
-            schedules.mark_run(s["id"])
+            schedules.sent(s)
             continue
         sender = s.get("created_by", "user")
         mention_str = " ".join(f"@{t}" for t in targets)
@@ -42,10 +44,7 @@ def _dispatch_due(schedules, store):
             channel=channel,
             **({"metadata": {"refs": tags}} if tags else {}),
         )
-        if s.get("one_shot"):
-            schedules.delete(s["id"])
-        else:
-            schedules.mark_run(s["id"])
+        schedules.sent(s)
 
 
 _shown_unread: dict = {}

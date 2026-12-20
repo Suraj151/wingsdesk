@@ -266,6 +266,39 @@
     /** How many places of a file no agent explained. A file without lines counts once, unless a step names it. */
     const bare = f => f.edits.length ? f.edits.filter(e => !e.explained).length : open.data.steps.some(s => s.path === f.path) ? 0 : 1;
     const unchecked = f => f.truncated && !f.edits.length && !f.binary;
+    const MARKS = 'wingsdesk.reviewed-files';
+    function reviewedKeys() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(MARKS));
+            return new Set(Array.isArray(saved) ? saved : []);
+        } catch { return new Set(); }
+    }
+    function progress(now, got, bar) {
+        const file = now.data.files.find(f => f.path === now.path);
+        if (!file || now.from.shared) return;
+        // A fresh read may be newer than the file list.
+        if (file.review_key !== got.review_key) {
+            file.review_key = got.review_key;
+            side();
+        }
+        if (!got.review_key) return;
+        const toggle = button('', () => {
+            const saved = reviewedKeys();
+            if (!saved.delete(got.review_key)) saved.add(got.review_key);
+            try { localStorage.setItem(MARKS, JSON.stringify([...saved].slice(-1500))); }
+            catch { showToast('Could not save review progress on this device.', 'error'); return; }
+            update();
+            side();
+        }, 'review-plain review-mark');
+        function update() {
+            const on = reviewedKeys().has(got.review_key);
+            toggle.textContent = on ? '✓ Reviewed' : 'Mark reviewed';
+            toggle.title = on ? 'Mark this file as unread' : 'Remember this version on this device';
+            toggle.setAttribute('aria-pressed', String(on));
+        }
+        update();
+        bar.append(toggle);
+    }
     function side() {
         const { data, parts, path, step } = open;
         const item = (on, act, mark, title, detail, news) => {
@@ -278,7 +311,27 @@
         };
         const news = (path, title) => open.talk.asked.some(q => q.news && q.path === path && q.title === title);
         parts.side.replaceChildren();
-        const steps = data.steps.filter(s => s.state === 'matched');
+        const saved = reviewedKeys(), reviewed = new Set(data.files.filter(f => f.review_key && saved.has(f.review_key)).map(f => f.path));
+        const finished = open.remaining && reviewed.size === data.files.length;
+        for (const arrow of open.bar?.querySelectorAll('.review-x') || []) {
+            arrow.disabled = !!finished;
+            arrow.title = finished ? 'All files reviewed. Choose Show all files to navigate again.' : arrow.getAttribute('aria-label');
+        }
+        if (reviewed.size || open.remaining) {
+            const filter = button(open.remaining ? 'Show all files' : 'Hide reviewed', () => {
+                open.remaining = !open.remaining;
+                side();
+                parts.side.querySelector('.review-filter')?.focus();
+            }, 'review-plain review-filter');
+            parts.side.append(el('span', 'review-dim', reviewed.size + ' of ' + data.files.length + ' reviewed '), filter);
+            if (finished) {
+                const done = el('p', 'review-dim', 'All files reviewed. Choose Show all files to navigate again.');
+                done.setAttribute('role', 'status');
+                parts.side.append(done);
+            }
+        }
+        const visible = f => !open.remaining || !reviewed.has(f.path);
+        const steps = data.steps.filter(s => s.state === 'matched' && visible(s));
         if (steps.length) parts.side.append(el('h3', '', data.kind === 'file' ? 'Step by step' : 'What was changed'), ...steps.map((s, i) =>
             item(s === step, () => view(s.path, s), el('span', 'review-num', String(i + 1)), s.title, `${s.path.split('/').pop()} · @${s.agent}`, news(s.path, s.title))));
         const base = f => f.path.split('/').pop();
@@ -288,7 +341,7 @@
             parts.side.append(el('h3', '', data.files.length === 1 ? 'File' : `Files (${data.files.length})`), ...data.files.map(f =>
                 item(!step && path === f.path, () => view(f.path), el('span', 'review-num', '#'), base(f), twice(f) ? f.path : '', news(f.path))));
         } else for (const name of ['Conflicting', 'Changed', 'New', 'Deleted']) {
-            const files = data.files.filter(f => kind(f) === name);
+            const files = data.files.filter(f => kind(f) === name && visible(f));
             if (!files.length) continue;
             parts.side.append(el('h3', '', `${name} files (${files.length})`));
             for (const f of files) {
@@ -298,6 +351,7 @@
                 const b = item(!step && path === f.path, () => view(f.path), mark,
                     f.path.slice(cut), [twice(f) ? f.path.slice(0, Math.max(0, cut - 1)) : '', unchecked(f) ? 'not checked' : missing ? `${missing} not explained` : ''].filter(Boolean).join(' · '), news(f.path));
                 b.title = `${f.path}\n${f.binary ? 'Not a text file' : `${many(f.additions ?? 0, 'line', 'lines')} added, ${f.deletions ?? 0} removed`}`;
+                if (reviewed.has(f.path)) b.querySelector('.review-item-words').append(el('span', 'review-dim', '✓ Reviewed'));
                 parts.side.append(b);
             }
         }
@@ -329,6 +383,7 @@
         catch (e) { if (!load.signal.aborted) wait.textContent = e.message; return; }
         if (load.signal.aborted || open !== now) return;
         if (got.outdated) parts.warn.hidden = false;
+        if (!whole) progress(now, got, bar);
         if (got.images?.old || got.images?.new) { wait.replaceWith(pictures(got.images)); return; }
         if (got.binary || !got.diff) { wait.textContent = got.missing ? 'The code of this file was not shared. Its explanations are on the left.' : got.binary ? 'This is not a text file, so there are no lines to show.' : 'This file has no changed lines now.'; return; }
         wait.remove();
@@ -395,8 +450,11 @@
         }
         const to = open.at + by;
         if (to >= 0 && to < open.total) return goTo(to);
-        const files = open.data.files, next = files[(files.findIndex(f => f.path === open.path) + by + files.length) % files.length];
-        view(next.path, by < 0 ? 'last' : 'first');
+        const files = open.data.files, at = files.findIndex(f => f.path === open.path), saved = reviewedKeys();
+        for (let n = 1; n <= files.length; n++) {
+            const next = files[(at + by * n + files.length) % files.length];
+            if (!open.remaining || !saved.has(next.review_key)) return view(next.path, by < 0 ? 'last' : 'first');
+        }
     }
 
     // --- The labels above a change. One click explains, another closes it. ---

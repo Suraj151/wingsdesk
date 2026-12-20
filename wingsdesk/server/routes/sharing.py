@@ -37,7 +37,7 @@ async def startup():
                 await host.start()
         except HTTPException:
             logging.getLogger(__name__).warning("Shared channels offline: listener unavailable")
-        except sqlite3.Error:  # read-only or locked: everything else still works
+        except Exception:  # read-only, locked, a full disk: everything else still works
             logging.getLogger(__name__).exception("Shared channels offline")
             safe_db.tell("shared channels")
 
@@ -57,6 +57,8 @@ def changed(channel):
 
 
 def current(*, create=False):
+    if state.room_settings.get("renaming"):
+        raise HTTPException(503, "A channel rename is unfinished. Restart WingsDesk to finish it.")
     if state.sharing is None and not create:
         raise HTTPException(404, "Unknown shared channel")
     if state.sharing is None:

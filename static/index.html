@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=288">
+    <link rel="stylesheet" href="/static/style.css?v=289">
     <link rel="stylesheet" href="/static/sessions.css?v=235">
     <link rel="stylesheet" href="/static/jobs.css?v=238">
     <link rel="icon" href="/static/wingsdesk.ico">
@@ -14,13 +14,14 @@
     <link rel="stylesheet" href="/static/settings-dialog.css?v=3">
     <link rel="stylesheet" href="/static/activity.css?v=4">
     <link rel="stylesheet" href="/static/help.css?v=3">
-    <link rel="stylesheet" href="/static/recipients.css?v=5">
+    <link rel="stylesheet" href="/static/recipients.css?v=6">
     <script src="/static/desktop.js?v=9"></script>
     <link rel="stylesheet" href="/static/changes.css?v=9">
     <link rel="stylesheet" href="/static/reviews.css?v=12">
-    <link rel="stylesheet" href="/static/shared.css?v=10">
+    <link rel="stylesheet" href="/static/save-decision.css?v=1">
+    <link rel="stylesheet" href="/static/shared.css?v=11">
     <link rel="stylesheet" href="/static/search.css?v=5">
-    <link rel="stylesheet" href="/static/composer.css?v=7">
+    <link rel="stylesheet" href="/static/composer.css?v=8">
 </head>
 <body>
     <div id="app">
@@ -320,20 +321,17 @@
                 </button>
                 <button type="button" id="format-toggle" aria-label="Formatting" title="Bold, lists, code and more" aria-expanded="false" aria-controls="format-tools">Aa</button>
                 <div id="format-tools" role="group" aria-label="Format message"></div>
-                <button id="recipients-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="recipients-menu">
-                    <span class="recipients-text">To: <span id="recipients-names">Everyone</span></span>
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 6.5l3-3 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </button>
-                <div id="recipients-menu" role="dialog" aria-labelledby="recipients-title" hidden></div>
+                <span id="recipients-note" class="recipients-note" hidden>For: <span id="recipients-names">Everyone</span></span>
                 <div id="recipients-status" class="recipients-sr" role="status"></div>
                 <div class="send-group">
-                    <button id="send" onclick="sendMessage()">Send</button>
-                    <button id="schedule-btn" class="send-clock" onclick="toggleSchedulePopover(event)" title="Schedule message">
+                    <button id="schedule-btn" class="send-clock" type="button" onclick="toggleSchedulePopover(event)" title="Send this message later or repeatedly" aria-label="Schedule message" aria-haspopup="dialog">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="12" cy="12" r="10"/>
                             <path d="M12 6v6.5l4 2"/>
                         </svg>
+                        <span class="send-clock-word">Schedule</span>
                     </button>
+                    <button id="send" onclick="sendMessage()">Send</button>
                 </div>
                 </div>
                 <div id="schedule-popover" class="schedule-popover hidden">
@@ -514,9 +512,9 @@
     <script src="/static/store.js?v=225"></script>
     <script src="/static/ask-once.js?v=1"></script>
     <script src="/static/card-send.js?v=2"></script>
-    <script src="/static/session-setup.js?v=11"></script>
-    <script src="/static/sessions.js?v=236"></script>
-    <script src="/static/attachments.js?v=10"></script>
+    <script src="/static/session-setup.js?v=12"></script>
+    <script src="/static/sessions.js?v=237"></script>
+    <script src="/static/attachments.js?v=11"></script>
     <script src="/static/channel-data.js?v=1"></script>
     <script src="/static/jobs.js?v=250"></script>
     <script src="/static/channels.js?v=253"></script>
@@ -527,24 +525,25 @@
     <script src="/static/voice.js?v=2"></script>
     <script src="/static/changes.js?v=16"></script>
     <script src="/static/suggestions.js?v=3"></script>
-    <script src="/static/tags.js?v=13"></script>
+    <script src="/static/tags.js?v=14"></script>
     <script src="/static/workspaces.js?v=10"></script>
-    <script src="/static/side-lists.js?v=8"></script>
+    <script src="/static/side-lists.js?v=9"></script>
     <script src="/static/code-colors.js?v=2"></script>
-    <script src="/static/reviews.js?v=9"></script>
+    <script src="/static/reviews.js?v=11"></script>
     <script src="/static/review-share.js?v=2"></script>
-    <script src="/static/workspace-use.js?v=8"></script>
+    <script src="/static/workspace-use.js?v=9"></script>
     <script src="/static/team-work.js?v=5"></script>
     <script src="/static/people.js?v=3"></script>
-    <script src="/static/shared.js?v=16"></script>
+    <script src="/static/shared.js?v=17"></script>
     <script src="/static/channel-work.js?v=3"></script>
     <script src="/static/first-steps.js?v=4"></script>
-    <script src="/static/recipients.js?v=8"></script>
-    <script src="/static/schedule-edit.js?v=2"></script>
-    <script src="/static/chat.js?v=341"></script>
+    <script src="/static/recipients.js?v=9"></script>
+    <script src="/static/schedule-edit.js?v=3"></script>
+    <script src="/static/save-decision.js?v=3"></script>
+    <script src="/static/chat.js?v=343"></script>
     <script src="/static/composer.js?v=2"></script>
     <script src="/static/editor-links.js?v=2"></script>
-    <script src="/static/search.js?v=9"></script>
+    <script src="/static/search.js?v=10"></script>
     <script src="/static/settings-dialog.js?v=9"></script>
     <dialog id="pair-welcome" aria-labelledby="pair-title" aria-describedby="pair-info pair-existing">
         <button type="button" id="pair-close" aria-label="Close pairing reminder">×</button>

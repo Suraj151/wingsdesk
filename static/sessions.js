@@ -593,7 +593,7 @@ Hub.on('session', function (event) {
 });
 
 Hub.on('message_update', function ({ message }) {
-    const el = message?.type === 'session_result' && messageRow(message.id);
+    const el = message?.type === 'session_result' && drawnRow(message.id);
     if (el) window._messageRenderers['session_result'](el, message);
 });
 

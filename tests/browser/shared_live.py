@@ -489,7 +489,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("nothing kept in the guest's page storage", MARKER not in saved and "maya" not in saved, saved)
     found = [str(p) for p in ben.tmp.rglob("*") if p.is_file() and any(w in p.read_bytes() for w in (MARKER.encode(), b"Looks good", b"from-maya"))]
     check("nothing kept in the guest's folders", not found, found)
-    maya.js("document.querySelector('#members-btn').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove').click(); document.querySelector('#members-dialog .danger').click()")
+    maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [aria-label=\"Remove ben\"]').click(); document.querySelector('#members-dialog .danger').click()")
     ben.wait("/no longer have access/.test(document.querySelector('#shared-note').innerText) && document.querySelector('#input').disabled", "removed", 600)
     ben.js("document.querySelector('#shared-forget').click()")
     ben.wait("activeChannel === 'general'", "gone")

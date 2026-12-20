@@ -48,7 +48,11 @@ class Letters:
             self.db.execute("DELETE FROM letters WHERE at<?", (time.time() - AGE,))
             count, size = self.db.execute("SELECT count(*),coalesce(sum(length(body)),0) FROM letters WHERE room=? AND target=?",
                                           (room, target)).fetchone()
-            if len(raw) > SIZE or count >= WAITING or size + len(raw) > BYTES:
+            own, own_size = self.db.execute("SELECT count(*),coalesce(sum(length(body)),0) FROM letters WHERE room=? AND target=? AND sender=?",
+                                            (room, target, sender)).fetchone()
+            # One member may take half of the box, so the others can still write.
+            if (len(raw) > SIZE or count >= WAITING or size + len(raw) > BYTES
+                    or own >= WAITING // 2 or own_size + len(raw) > max(BYTES // 2, SIZE)):
                 raise HTTPException(413, "Too much is waiting for this member")
             number = self.db.execute("INSERT INTO letters(room,sender,target,kind,body,at) VALUES(?,?,?,?,?,?)",
                                      (room, sender, target, kind, raw, time.time())).lastrowid

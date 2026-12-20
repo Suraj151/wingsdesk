@@ -20,7 +20,7 @@ from live_harness import LiveRoom
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
 THEMES = ["default", "midnight", "dimmed", "solarized", "nord", "light"]
 LABEL = "document.getElementById('recipients-names').textContent"
-MENU = "!document.getElementById('recipients-menu').hidden"
+NOTE = "document.getElementById('recipients-note').checkVisibility()"
 CONTRAST = r"""
 (() => {
   const cv = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
@@ -28,7 +28,7 @@ CONTRAST = r"""
   const lum = c => { const f = c.slice(0, 3).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]; };
   const bad = [];
   let seen = 0;
-  for (const e of document.querySelectorAll('#recipients-btn, #recipients-names, #recipients-menu *, .ask-line *')) {
+  for (const e of document.querySelectorAll('#recipients-note, #recipients-names, #schedule-btn *, .ask-line *')) {
     if (e.closest('svg') || !e.checkVisibility() || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
     const layers = [];
     for (let p = e; p; p = p.parentElement) layers.unshift(getComputedStyle(p).backgroundColor);
@@ -119,73 +119,28 @@ with LiveRoom() as room:
         page.js(f"(() => {{ const s = document.getElementById('setting-default-recipients'); s.value = '{value}';"
                 "s.dispatchEvent(new Event('change', {bubbles: true})); })()")
 
-    def choose(page, value):
-        page.js("document.getElementById('recipients-menu').hidden && document.getElementById('recipients-btn').click()")
-        page.js(f"document.querySelector('#recipients-menu input[value=\"{value}\"]').click()")
-        page.js("document.getElementById('recipients-btn').click()")
-
     ready(room)
     other = second_window(room)
     ready(other)
     room.call("Page.bringToFront")
 
-    # Untagged: everyone in the room
-    check("label says Everyone", room.js(LABEL) == "Everyone", room.js(LABEL))
+    # Untagged: everyone in the room. A choice per channel from an earlier version must not narrow it.
+    check("no note while everyone is asked", room.js(LABEL) == "Everyone" and not room.js(NOTE), room.js(LABEL))
+    room.js("localStorage.setItem('wingsdesk-recipients', JSON.stringify({channels: {general: {names: ['codex']}}, last: {general: ['claude']}, lastAny: ['claude']}))")
+    ready(room)
+    check("a choice remembered by an earlier version is gone, the last agent asked is kept", room.js(LABEL) == "Everyone"
+          and room.js("JSON.parse(localStorage.getItem('wingsdesk-recipients'))") == {"last": {"general": ["claude"]}, "lastAny": ["claude"]})
     msg, got = send(room, "hello there")
     check("an untagged message asks both agents", got == {"claude": 1, "codex": 1} and msg["text"] == "@all hello there", (msg, got))
     msg, got = send(room, "```python\nprint(1)\n```")
     check("a code block stays a code block", room.js("!!document.querySelector('.message.self:last-child pre code')"), msg)
 
-    # Picker by keyboard
-    room.js("document.getElementById('recipients-btn').focus()")
-    key(room, "Enter", 13, "\r")
-    check("Enter opens the picker on the current choice", room.js(MENU + " && document.activeElement.value") == "all")
-    key(room, "ArrowDown", 40)
-    check("arrow keys move", room.js("document.activeElement.value") == "agent:claude")
-    key(room, " ", 32, " ")
-    check("Space picks one agent", room.js(LABEL) == "Claude" and room.js("document.activeElement.value") == "agent:claude", room.js(LABEL))
-    key(room, "ArrowDown", 40)
-    key(room, " ", 32, " ")
-    check("a second agent is added", room.js(LABEL) == "Claude, Codex", room.js(LABEL))
-    shot(room, "picker-1280")
-    key(room, " ", 32, " ")
-    key(room, "Escape", 27)
-    check("Escape closes it and returns to the button",
-          room.js("document.getElementById('recipients-menu').hidden && document.activeElement.id") == "recipients-btn")
-    check("the button tells assistive technology its state",
-          room.js("document.getElementById('recipients-btn').getAttribute('aria-expanded')") == "false"
-          and "Claude" in room.js("document.getElementById('recipients-status').textContent"))
-    msg, got = send(room, "only one")
-    check("only the picked agent is asked", got == {"claude": 1, "codex": 0} and msg["text"] == "@claude only one", (msg, got))
-    other.wait(LABEL + " === 'Claude'", "choice follows in the other window")
-    print("ok: the other window shows the same choice")
-
-    # Typed tag wins for one message, even with another agent selected
+    # A typed tag wins for one message
     type_text(room, "@codex and you?")
-    check("the label shows the typed tag", room.js(LABEL) == "Codex", room.js(LABEL))
+    check("the typed name is enough, no note", room.js(LABEL) == "Codex" and not room.js(NOTE), room.js(LABEL))
     msg, got = send(room, "@codex and you?")
     check("only the tagged agent is asked", got == {"claude": 0, "codex": 1} and msg["text"] == "@codex and you?", (msg, got))
-    check("the choice is back after sending", room.js(LABEL) == "Claude", room.js(LABEL))
-
-    # Remembered per channel, over a reload and an agent restart
-    room.js("ws.send(JSON.stringify({type: 'channel_create', name: 'side'})), true")
-    room.wait("channelList.includes('side')", "channel made")
-    room.js("switchChannel('side')")
-    check("another channel keeps its own choice", room.js(LABEL) == "Everyone", room.js(LABEL))
-    room.js("switchChannel('general')")
-    ready(room)
-    check("the choice survives a reload", room.js(LABEL) == "Claude", room.js(LABEL))
-
-    # A second Claude renames the first to claude-1, and back again when it stops
-    second, token = room.register("claude")
-    agents[second] = token
-    agents["claude-1"] = agents.pop("claude")
-    room.wait("'claude-1' in agentConfig", "agent renamed")
-    room.wait(LABEL + " === 'Claude 1'", "label follows the rename")
-    room.post(f"/api/deregister/{second}", {}, agents.pop(second))
-    agents["claude"] = agents.pop("claude-1")
-    room.wait(LABEL + " === 'Claude'", "label follows the rename back")
-    check("the choice follows agent renames", room.js("JSON.parse(localStorage.getItem('wingsdesk-recipients')).channels.general.names[0]") == "claude")
+    check("everyone again after sending", room.js(LABEL) == "Everyone", room.js(LABEL))
 
     # Reply: the author, once
     room.post("/api/send", {"text": "from codex", "channel": "general"}, agents["codex"])
@@ -194,27 +149,22 @@ with LiveRoom() as room:
     time.sleep(.3)
     check("an untagged agent message wakes nobody", before == {n: len(queue(n)) for n in agents})
     room.js("[...document.querySelectorAll('.message.other')].pop().querySelector('.reply-btn').click()")
-    check("a reply goes to its author", room.js(LABEL) == "Codex", room.js(LABEL))
+    check("a reply goes to its author, and that is said", room.js(LABEL) == "Codex" and room.js(NOTE), room.js(LABEL))
+    type_text(room, "@claude and you?")
+    check("a name in a reply wins", room.js(LABEL) == "Claude" and not room.js(NOTE), room.js(LABEL))
+    type_text(room, "")
     msg, got = send(room, "thanks")
     check("the reply asks only the author", got == {"claude": 0, "codex": 1} and msg.get("reply_to") is not None, (msg, got))
-    check("the reply did not change the choice", room.js(LABEL) == "Claude", room.js(LABEL))
+    check("everyone again after the reply", room.js(LABEL) == "Everyone" and not room.js(NOTE), room.js(LABEL))
 
     # Commands take no recipients
     type_text(room, "/continue")
-    check("a command is labelled as one", room.js(LABEL) == "Command", room.js(LABEL))
+    check("a command is labelled as one", room.js(LABEL) == "Command" and not room.js(NOTE), room.js(LABEL))
     type_text(room, "")
-
-    # A note
-    choose(room, "note")
-    msg, got = send(room, "note to self")
-    check("a note asks nobody and shows no line", set(got.values()) == {0} and msg["metadata"] == {"note": True}
-          and not room.js("!!document.querySelector('.message.self:last-child .ask-line')"), (msg, got))
 
     # Nobody asked, then asked afterwards, with an attachment and two windows
     set_default(room, "ask")
-    choose(room, "all")
-    choose(room, "all")     # unticking Everyone returns to the setting
-    check("the setting applies", room.js(LABEL) == "Nobody yet", room.js(LABEL))
+    check("the setting applies", room.js(LABEL) == "Nobody yet" and room.js(NOTE), room.js(LABEL))
     room.js("uploadImage(new File(['notes'], 'notes.txt', {type: 'text/plain'}))")
     room.wait("pendingAttachments.length === 1 && !channelUploads", "file attached")
     msg, got = send(room, "please check <b>this</b>")
@@ -227,12 +177,10 @@ with LiveRoom() as room:
     shot(room, "ask-1280")
     for theme in THEMES:
         room.js(f"document.documentElement.dataset.theme = '{theme}'; document.documentElement.style.colorScheme = '{'light' if theme == 'light' else 'dark'}'")
-        room.js("document.getElementById('recipients-btn').click()")
         time.sleep(.35)
         result = room.js(CONTRAST)
-        check(f"contrast in {theme}", result["seen"] > 8 and not result["bad"], result)
+        check(f"contrast in {theme}", result["seen"] > 4 and not result["bad"], result)
         shot(room, f"theme-{theme}")
-        room.js("document.getElementById('recipients-btn').click()")
     room.js("document.documentElement.dataset.theme = 'default'")
 
     ask = f"[...{line}.querySelectorAll('button')].find(b => b.textContent === 'Ask Claude')"
@@ -255,7 +203,7 @@ with LiveRoom() as room:
     check("the other window can ask the other agent", {n: len(queue(n)) - before[n] for n in agents} == {"claude": 1, "codex": 1})
 
     # A scheduled message uses the same recipients, a typed tag wins there too
-    check("schedules follow the label", room.js("[...scheduleTargets('x')]") == []
+    check("schedules follow the same rule", room.js("[...scheduleTargets('x')]") == []
           and room.js("[...scheduleTargets('@codex x')]") == ["codex"])
     set_default(room, "last")
     check("last agent talked to", room.js(LABEL) == "Codex", room.js(LABEL))
@@ -272,38 +220,34 @@ with LiveRoom() as room:
 
     set_default(room, "ask")
     send(room, "nobody yet")
-    for width in (360, 480, 768, 1280, 1920):
+    for width in (320, 360, 480, 768, 1280, 1920):
         room.resize(width, 740)
         time.sleep(.3)
-        for opened in (False, True):
-            if opened:
-                room.js("document.getElementById('recipients-btn').click()")
-                time.sleep(.2)
-            fit = room.js("""[document.documentElement.scrollWidth <= innerWidth,
-                document.getElementById('timeline').offsetWidth <= innerWidth,
-                ...['#recipients-btn', '#send', '#recipients-menu', '.message.self:last-child .ask-line'].map(s => {
-                    const r = document.querySelector(s).getBoundingClientRect();
-                    return !r.width || r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }),
-                document.getElementById('recipients-btn').getBoundingClientRect().width >= 90]""")
-            shot(room, f"w{width}{'-picker' if opened else ''}")
-            check(f"fits at {width}px{' with the picker open' if opened else ''}", all(fit), fit)
-        room.js("document.getElementById('recipients-btn').click()")
+        fit = room.js("""[document.documentElement.scrollWidth <= innerWidth,
+            document.getElementById('timeline').offsetWidth <= innerWidth,
+            ...['#recipients-note', '#schedule-btn', '#send', '.message.self:last-child .ask-line'].map(s => {
+                const r = document.querySelector(s).getBoundingClientRect();
+                return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }),
+            document.querySelector('#schedule-btn').getBoundingClientRect().right <= document.querySelector('#send').getBoundingClientRect().left]""")
+        shot(room, f"w{width}")
+        check(f"fits at {width}px", all(fit), fit)
 
-    # Typing must not redraw the button; a tag must.
+    # Typing must not redraw the note; a tag must.
     room.resize(1280, 800)
-    choose(room, "agent:claude")
+    set_default(room, "last")
     room.js("""(() => { const i = document.getElementById('input'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); i.focus();
-        window.__changes = 0; new MutationObserver(list => { __changes += list.length; }).observe(document.getElementById('recipients-btn'),
+        window.__changes = 0; new MutationObserver(list => { __changes += list.length; }).observe(document.getElementById('recipients-note'),
             {subtree: true, childList: true, characterData: true, attributes: true}); })()""")
     for letter in "twentylettersexactly":
         key(room, letter, ord(letter.upper()), letter)
     typed = room.js("[document.getElementById('input').value, __changes]")
-    check("typing 20 letters leaves the button untouched", typed == ["twentylettersexactly", 0], typed)
+    check("typing 20 letters leaves the note untouched", typed == ["twentylettersexactly", 0], typed)
     room.js("(() => { const i = document.getElementById('input'); i.value = '@codex hello'; i.dispatchEvent(new Event('input', {bubbles: true})); })()")
-    room.wait(LABEL + " === 'Codex' && __changes > 0", "a typed tag updates the button")
-    check("typing a tag updates the button", True)
+    room.wait(LABEL + " === 'Codex' && __changes > 0", "a typed tag updates the note")
+    check("typing a tag updates the note", True)
     room.js("(() => { const i = document.getElementById('input'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); })()")
 
+    send(room, "@claude once more")
     # Stopped, then started again. The name is reserved for a while, so it comes back as another Claude.
     room.post("/api/deregister/claude", {}, agents.pop("claude"))
     room.wait(LABEL + " === 'Nobody (Claude not running)'", "stopped agent shown")

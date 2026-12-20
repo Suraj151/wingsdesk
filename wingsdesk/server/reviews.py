@@ -1,5 +1,6 @@
 """Private change reports. Store notes and fingerprints, never patches."""
 from contextlib import closing
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -167,9 +168,12 @@ def create(config, instances, agent, channel, title, problem, fix, steps, tests,
     return report["id"]
 
 
-def _match(file, steps, versions):
+def _match(file, steps, versions, scope):
     path = file["path"]
     fingerprint = file.pop("_version", None) or file.pop("fingerprint", None)
+    if fingerprint and not file.get("binary"):
+        # The browser remembers only opaque version keys, never folder names or code.
+        file["review_key"] = hashlib.sha256(json.dumps([scope, path, fingerprint]).encode()).hexdigest()
     file["outdated"] = path not in versions or versions.get(path) != fingerprint
     edits = file.setdefault("edits", [])
     file.setdefault("truncated", True)
@@ -207,12 +211,13 @@ def get(config, instances, key, path=None, *, full=False):
     root = workspaces.root(config, token) if token else _known(config, saved)
     if str(root) != saved:
         raise ChangesError(409, "Workspace folder changed. Create a fresh review.")
+    scope = (saved, token, report["channel"])
     versions = report.pop("versions")
     steps = report["steps"]
     if path is not None:
         preview = _read(root, source, path, full=full)
         steps = [s for s in steps if s["path"] == path]
-        _match(preview, steps, versions)
+        _match(preview, steps, versions, scope)
         if full:
             preview["steps"] = steps
         return preview
@@ -220,7 +225,7 @@ def get(config, instances, key, path=None, *, full=False):
     for step in steps:
         step.update(rows=[], state="outdated" if step["path"] in versions else "unmatched")
     for file in files:
-        _match(file, steps, versions)
+        _match(file, steps, versions, scope)
     report.update(files=files, folder=root.name, truncated=partial or report["truncated"],
                   outdated=branch != report.get("branch", branch) or head != report["head"] or set(versions) != {f["path"] for f in files}
                   or any(f["outdated"] for f in files))

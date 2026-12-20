@@ -4,7 +4,7 @@ Switching channels moves only the rows it shows, a message elsewhere changes one
 socket is not compressed. Run: ../../.tools/desktop-qt/bin/python speed.py"""
 from live_harness import LiveRoom
 
-IDS = "messageRows().filter(e => e.matches('.message')).filter(isActiveRow).map(e => +e.dataset.id)"
+IDS = "[...(undrawnMessages.get(activeChannel) || []), ...messageRows().filter(e => e.matches('.message') && isActiveRow(e)).map(e => ({id: +e.dataset.id}))].map(m => m.id)"
 SHOWN = "[...document.querySelectorAll('#messages > .message')].filter(e => e.offsetHeight).length"
 
 
@@ -26,17 +26,17 @@ def main():
             historyLoading = firstHistory = true; historyReceived = false;
             handleServerEvent({type: 'history', messages: Array.from({length: 3000}, (_, i) => ({
                 id: 1000 + i, channel: i % 10 === 0 ? 'side' : i < 40 && i % 13 === 1 ? 'rare' : 'general', type: 'chat',
-                sender: 'test', time: '12:00', timestamp: 1700000000 + i * 3000, text: 'row ' + i, reply_to: i === 2990 ? 1003 : undefined}))});
+                sender: 'test', time: '12:00', timestamp: 1700000000 + i * 3000, text: 'row ' + i, reply_to: i === 2991 ? 1003 : undefined}))});
             parkedMessages.replaceChildren(); document.querySelector('#messages').replaceChildren(); lastMessageDates = {};
             window.early = new Promise(done => { const look = setInterval(() => {
                 const last = document.querySelector('#message-3999');
-                if (!historyLoading || last?.offsetHeight) { clearInterval(look); done([historyLoading, messageRows().length, document.querySelector('#message-3990 .reply-quote')?.innerText]); }
+                if (!historyLoading || last?.offsetHeight) { clearInterval(look); done([historyLoading, messageRows().length, document.querySelector('#message-3991 .reply-quote')?.textContent]); }
             }, 1); });
             handleServerEvent({type: 'history_complete'});""")
         loading, drawn, quote = room.js("early")
-        check("the newest messages show while the older ones are still being drawn", loading and drawn < 1000, (loading, drawn))
+        check("only the newest messages are drawn", drawn < 400, (loading, drawn))
         check("with the quote of an older message", "row 3" in (quote or ""), quote)
-        room.wait("!historyLoading && parkedMessages.childElementCount > 0", "history drawn")
+        room.wait("!historyLoading && undrawnMessages.size > 0", "history drawn")
         for channel in ("side", "general", "rare", "side", "general"):
             room.js(f"switchChannel('{channel}')")
             shown, moved = room.js(SHOWN), room.js("document.querySelector('#messages').childElementCount")
@@ -47,6 +47,7 @@ def main():
 
         # Everything older can still be reached by scrolling up.
         room.js("switchChannel('side')")
+        room.js("new Promise(done => setTimeout(done, 300))")  # nobody scrolls in the very frame of a switch
         room.js("""{ const t = document.querySelector('#timeline'); t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100}));
             window.first = document.querySelector('#message-2000'); t.scrollTo({top: 0, behavior: 'instant'}); }""")
         room.wait(SHOWN + " === 300", "older messages of #side")

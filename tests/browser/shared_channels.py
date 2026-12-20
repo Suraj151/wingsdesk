@@ -299,7 +299,10 @@ with LiveRoom() as room:
     check("a person called Claude gets a letter, not the Claude icon", person == ["Claude", False, "C", False, True], person)
     room.wait(f"document.querySelector('#message-{KEY}-301 .person-avatar img')?.src.startsWith('blob:')", "the host's picture")
     check("day lines", room.js(f"[...document.querySelectorAll('.date-divider')].filter(e => e.dataset.channel === '{KEY}').length") == 2)
-    check("only copy and reply on a message", room.js(f"[...document.querySelectorAll('#message-{KEY}-301 button')].map(b => b.className).join()") == "bubble-copy,reply-btn")
+    check("only copy, reply and save (a file on this computer) on a message", room.js(f"[...document.querySelectorAll('#message-{KEY}-301 button')].map(b => b.className).join()") == "bubble-copy,reply-btn,save-decision")
+    room.js(f"document.querySelector('#message-{KEY}-301 .save-decision').click()")
+    source = room.js("(d => { const t = d.querySelector('p').textContent; d.close(); return t; })(document.querySelector('#save-decision'))")
+    check("the decision names the channel and the short number", "Message 301 ·" in source and KEY not in source, source)
     shot(room, "joined-1280")
     for _ in range(12):
         room.js("autoScroll = false; document.querySelector('#timeline').scrollTop = 0; document.querySelector('#timeline').dispatchEvent(new Event('scroll'))")
@@ -332,7 +335,7 @@ with LiveRoom() as room:
 
     # --- Sending ---
     check("what does not work here is hidden, with a reason", room.js(
-        "['session-new','session-new-top','recipients-btn','schedule-btn','clear-chat-btn'].every(i => !document.getElementById(i).checkVisibility()) && /only in your own channels/.test(document.querySelector('#shared-note').textContent)"))
+        "['session-new','session-new-top','recipients-note','schedule-btn','clear-chat-btn'].every(i => !document.getElementById(i).checkVisibility()) && /only in your own channels/.test(document.querySelector('#shared-note').textContent)"))
     count = room.js(f"{ACTIVE}.length")
     send(room, "Hello @asha")
     room.wait(f"{ACTIVE}.length === {count + 1} && document.querySelector('#input').value === ''", "sent message")
@@ -437,10 +440,10 @@ with LiveRoom() as room:
     put(room, "#input", "")
 
     # --- Using the host's agent: ask, wait, allowed, and the same "To:" rule as at home ---
-    check("no To button while the host shares no agents", not room.js("document.querySelector('#recipients-btn').checkVisibility()"))
+    check("no note while the host shares no agents", not room.js("document.querySelector('#recipients-note').checkVisibility()"))
     room.js("__fake.access = [{id: 'a1', name: 'codex', label: 'Codex', state: 'none'}]; __fake.list()")
     to = lambda: room.js("document.querySelector('#recipients-names').textContent")
-    check("not allowed yet: people only", room.js("document.querySelector('#recipients-btn').checkVisibility()") and to() == "People only", to())
+    check("not allowed yet: people only", room.js("document.querySelector('#recipients-note').checkVisibility()") and to() == "People only", to())
     send(room, "to people")
     room.wait(f"{ACTIVE}.at(-1).dataset.rawText === 'to people'", "sent without a tag")
     room.js("document.querySelector('#members-btn').click()")
@@ -657,7 +660,7 @@ with LiveRoom() as room:
     room.js("switchChannel('general')")
     room.js("__fake.say(__fake.make(500, 'asha', 'While you were away'))")
     check("unread count on the joined tab only", room.js("[...document.querySelectorAll('.channel-tab')].map(t => t.querySelector('.channel-unread-dot')?.textContent || '').join()") == ",1")
-    check("local composer is back", room.js("document.querySelector('#recipients-btn').checkVisibility() && document.querySelector('#shared-note').hidden && /Type a message/.test(document.querySelector('#input').placeholder)"))
+    check("local composer is back", room.js("document.querySelector('#schedule-btn').checkVisibility() && document.querySelector('#shared-note').hidden && /Type a message/.test(document.querySelector('#input').placeholder)"))
     room.js(f"switchChannel('{KEY}')")
     check("unread message is there", last(room) == "While you were away")
     room.js(f"__fake.push({{type: 'shared_removed', key: '{KEY}', ids: [500]}})")
@@ -772,7 +775,7 @@ with LiveRoom() as room:
     for text in ("@ashaben hi", "mail ben@asha.com", "asha hi"):
         check(f"not a tag of asha: {text}", who(text)[0] == "@all " + text, who(text))
     put(room, "#input", "@asha hows you ?")
-    check("the button shows the person", room.js("document.querySelector('#recipients-names').textContent") == "asha" and "no agent is asked" in room.js("document.querySelector('#recipients-btn').title"))
+    check("the person is known", room.js("document.querySelector('#recipients-names').textContent") == "asha" and "no agent is asked" in room.js("document.querySelector('#recipients-note').title"))
     check("a person can't be scheduled", room.js("scheduleTargets('@asha hi').size") == 0)
     shot(room, "host-person-1280")
 
@@ -837,12 +840,10 @@ with LiveRoom() as room:
     check("no Ask buttons under it", not last(room, "!!e.querySelector('.ask-line')"))
     room.js("document.querySelector('#message-9001 .reply-btn').click()")
     check("a reply to a person is for that person", who("fine") == ["fine", True, ""] and room.js("document.querySelector('#recipients-names').textContent") == "asha", who("fine"))
-    room.js("document.querySelector('#recipients-btn').click()")
-    check("the picker says so", "Only asha, no agent" in room.js("document.querySelector('#recipients-menu').innerText"))
+    check("and that is said", room.js("document.querySelector('#recipients-note').checkVisibility()"))
     shot(room, "host-reply-person-1280")
-    room.js("document.querySelector('#recipients-menu input[value=\"agent:claude\"]').click()")
-    check("an agent can still be picked for the reply", who("fine") == ["@maya/claude fine", False, "claude"], who("fine"))
-    room.js("document.querySelector('#recipients-btn').click(); cancelReply()")
+    check("a name in the reply still asks an agent", who("@claude fine")[2] == "claude", who("@claude fine"))
+    room.js("cancelReply()")
     check("after the reply: everyone again", who("hello")[0] == "@all hello")
     put(room, "#input", "")
     room.js("document.querySelector('#members-btn').click()")

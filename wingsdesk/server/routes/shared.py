@@ -70,7 +70,7 @@ async def open_shared_channels():
     if live is None:
         try:
             live=Live(await _guest(),lambda:state.sharing,_progress)
-        except sqlite3.Error:  # read-only or locked: everything else still works
+        except (OSError, SharedError, sqlite3.Error):  # read-only or locked: everything else still works
             logging.getLogger(__name__).exception("Channels of other people are offline")
             safe_db.tell("channels other people share with you")
 

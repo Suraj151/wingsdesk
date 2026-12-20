@@ -163,6 +163,12 @@ def configure(cfg: dict, session_token: str = ""):
 
     _load_settings()
     _load_hats()
+    try:
+        channels.finish_renaming()
+    except (OSError, sqlite3.Error) as error:
+        # Cleanup would mistake the original name for a deleted channel.
+        raise channels.RenameUnfinished("Channel rename is unfinished. Check free space and close other copies "
+                           "of WingsDesk, then restart to finish the rename.") from error
     channels.tidy()
     mark_deleted()  # results of versions that did not say that their channel is gone
 

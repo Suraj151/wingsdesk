@@ -28,6 +28,17 @@ class Reviews(unittest.TestCase):
     def create(self, **kw):
         return reviews.create(*self.args, "a", **{**self.tool, **kw})
 
+    def test_review_progress_follows_file_version_and_channel(self):
+        key = self.create()
+        def mark(report):
+            return reviews.get(*self.args, report, "script", full=True)["review_key"]
+        saved = mark(key)
+        self.assertEqual(reviews.get(*self.args, key)["files"][0]["review_key"], saved)
+        self.assertEqual(mark(self.create()), saved)
+        self.assertNotEqual(mark(self.create(channel="other")), saved)
+        self.file.write_text("edited\n")
+        self.assertNotEqual(mark(key), saved)
+
     def test_notes(self):
         key = self.create(steps=[self.step, dict(self.step, start=2)])
         result = reviews.get(*self.args, key)

@@ -766,7 +766,7 @@ main#timeline {
     justify-content: center;
 }
 
-.hat-overlay svg {
+.hat-overlay img {
     width: 100%;
     height: 100%;
 }
@@ -780,7 +780,7 @@ main#timeline {
     filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5));
 }
 
-.hat-drag-ghost svg {
+.hat-drag-ghost img {
     width: 100%;
     height: 100%;
 }
@@ -3385,30 +3385,18 @@ a.file-attachment:hover { border-color: var(--accent); }
     color: var(--text-on-accent);
     border: none;
     border-radius: var(--radius-lg);
-    padding: 0 20px;
-    min-height: 40px;
+    padding: 0 12px;
+    min-height: 32px;
     font-family: inherit;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
     transition: opacity 0.2s;
     flex-shrink: 0;
 }
 
-/* Split send + clock button */
-.send-group {
-    display: flex;
-    align-items: stretch;
-    flex-shrink: 0;
-    border-radius: var(--radius-lg);
-    overflow: hidden;
-    position: relative;
-}
-
-.send-group #send {
-    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
-    padding-right: 14px;
-}
+/* Schedule and Send, side by side. Schedule keeps its colour when there is nothing to send. */
+.send-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
 #clear-chat-btn.confirming { color: var(--error-color); border-color: var(--error-color); }
 #clear-chat-confirm {
@@ -3428,32 +3416,33 @@ a.file-attachment:hover { border-color: var(--accent); }
 #clear-chat-confirm button:hover { background: var(--white-06); }
 
 .send-clock {
-    background: var(--accent);
-    color: var(--text-on-accent);
-    border: none;
-    border-left: 1px solid rgba(255, 255, 255, 0.2);
-    padding: 0 9px;
-    cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.15s;
+    gap: 6px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0 8px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-lg);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
 }
-.send-clock:hover { background: color-mix(in srgb, var(--accent) 80%, white); }
+.send-clock:hover { background: color-mix(in srgb, var(--accent) 24%, var(--bg-header)); }
 
 #send:hover { opacity: 0.85; }
 #send:active { opacity: 0.7; }
 
-.send-group.inactive #send,
-.send-group.inactive .send-clock {
+.send-group.inactive #send {
     background: color-mix(in srgb, var(--accent) 14%, var(--bg-header));
     color: var(--text-dim);
     cursor: default;
 }
 .send-group.inactive #send:hover { opacity: 1; }
-.send-group.inactive .send-clock:hover {
-    background: color-mix(in srgb, var(--accent) 14%, var(--bg-header));
-}
 
 /* Schedule popover */
 .schedule-popover {

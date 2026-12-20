@@ -69,6 +69,37 @@ class OnScreen(unittest.TestCase):
 
 
 class RealWindow(OnScreen):
+    def test_decision_cancel_picker_and_retry(self):
+        d = self.desk
+        (d.home / "Downloads").mkdir(exist_ok=True)
+        d.start()
+        self.send("Keep the cache")
+        d.wait("!!document.querySelector('.save-decision')", "message actions")
+        d.js("document.querySelector('.save-decision').focus()")
+        d.key("Return")
+        d.click_page("#save-decision [name=reason]")
+        d.type("Avoid delays")
+        d.key("Tab")
+        d.type("Fetch again")
+        d.click_page("#save-decision .review-main")
+        d.dialog("Save file")
+        time.sleep(.3)
+        d.key("Escape")
+        d.closed("Save file")
+        self.assertEqual(d.js("[...document.querySelectorAll('#save-decision textarea')].map(t => t.value)"),
+                         ["Keep the cache", "Avoid delays", "Fetch again"])
+        self.assertFalse(list((d.home / "Downloads").glob("*.md")))
+        d.click_page("#save-decision .review-main")
+        d.dialog("Save file")
+        time.sleep(.3)
+        d.key("Return")
+        d.closed("Save file")
+        saved = until("Markdown saved", 10, lambda: next((d.home / "Downloads").glob("decision-*.md"), None))
+        for text in ("Keep the cache", "Avoid delays", "Fetch again"):
+            self.assertIn(text, saved.read_text())
+        d.click_page("#save-decision .review-plain")
+        d.wait("!document.querySelector('#save-decision')", "decision closed")
+
     def test_every_menu_entry(self):
         d = self.desk
         d.start()

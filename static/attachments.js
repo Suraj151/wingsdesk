@@ -5,6 +5,9 @@ function attachmentIsImage(att) {
     return att.kind === 'image' || (!att.kind && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(att.url || ''));
 }
 
+/** This server's own uploaded file: only these are links. */
+const attachmentIsOwn = att => /^\/uploads\/[a-zA-Z0-9_.-]+$/.test(att?.url || '');
+
 function attachmentSize(size) {
     if (!Number.isFinite(size)) return '';
     if (size < 1024) return `${size} B`;
@@ -15,7 +18,7 @@ function attachmentSize(size) {
 function attachmentMarkup(att, pending = false) {
     // Only this server's own file paths are links; filenames and types are untrusted labels.
     const shared = SHARED_FILE.test(att.url || '');
-    if (!shared && !/^\/uploads\/[a-zA-Z0-9_.-]+$/.test(att.url || '')) return '';
+    if (!shared && !attachmentIsOwn(att)) return '';
     const name = escapeHtml(att.name || 'Attachment').replace(/"/g, '&quot;');
     const url = escapeHtml(att.url);
     if (shared && att.kind === 'image') return `<img data-file="${url}" alt="${name}" onclick="openSharedPicture(this)" title="${name}">`;

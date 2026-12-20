@@ -100,7 +100,12 @@ def main():
         sys.exit(former_name.IN_USE)
     if alone and not _answers(server_cfg.get("port", 8300)):
         former_name.move_chat(chat_data)  # nobody else is writing the chat file
-    configure(config, session_token=session_token)
+    from wingsdesk.server.channels import RenameUnfinished
+    try:
+        configure(config, session_token=session_token)
+    except RenameUnfinished as exc:
+        print(f"\n  {exc}\n")
+        sys.exit(former_name.RENAME_UNFINISHED)  # the window explains it
 
     # Desktop-only UI: a fresh per-port key that only the desktop app can read.
     from wingsdesk.server import state as _app_module
@@ -246,7 +251,9 @@ def main():
     desktop_gate.write_key(port, key=_app_module.desktop_key)
     # No per-request access log: the page polls every few seconds; errors and startup lines are still logged.
     # Compressing the chat history only costs time when the page is on this computer.
-    server = uvicorn.Server(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl,
+    # A request that is still open, such as the check for updates on a slow network, must not hold up closing the app:
+    # the window waits 8 seconds and then ends the server by force.
+    server = uvicorn.Server(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl, timeout_graceful_shutdown=3,
                                            ws_per_message_deflate=host not in ("127.0.0.1", "localhost", "::1")))
     server.run(sockets=[sock])
 
