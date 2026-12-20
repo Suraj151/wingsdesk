@@ -464,9 +464,9 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 .proposal-pill { justify-self: start; }
 
 /* The window for a new session. */
-#session-launcher-modal { scroll-padding: 64px 0 84px; box-sizing: border-box; margin: auto; width: min(1080px, 95vw); max-height: 90vh; padding: 0 22px; border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--bg-elevated); color: var(--text); box-shadow: var(--shadow-lg); overflow: auto; }
+#session-launcher-modal { scroll-padding: 64px 0 84px; box-sizing: border-box; margin: auto; width: min(1080px, 95vw); max-height: 90vh; padding: 0 22px; border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--bg-header); color: var(--text); box-shadow: var(--shadow-lg); overflow: auto; }
 #session-launcher-modal::backdrop { background: rgba(0, 0, 0, .6); }
-.session-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 16px 0 8px; background: var(--bg-elevated); }
+.session-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 16px 0 8px; background: var(--bg-header); }
 .session-head h2 { margin: 0; font-size: 19px; color: var(--text-strong); }
 .session-x { width: 34px; height: 34px; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); font-size: 22px; line-height: 1; cursor: pointer; }
 .session-manage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
@@ -495,7 +495,7 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 .session-rules { max-height: 150px; overflow: auto; }
 .session-rule { display: flex; gap: 8px; padding: 5px 2px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; }
 .session-rule input { flex: none; margin-top: 2px; }
-.session-foot { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 10px; padding: 12px 0 16px; background: var(--bg-elevated); }
+.session-foot { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 10px; padding: 12px 0 16px; background: var(--bg-header); }
 .session-foot .review-warn-text { flex: 1; margin: 0; }
 .session-foot button { min-height: 36px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: none; color: var(--text-strong); font: inherit; font-size: 14px; cursor: pointer; }
 .session-foot .review-main { border-color: transparent; background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
@@ -523,7 +523,8 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 
 /* Jobs, Rules and Workspaces in the left panel (side-lists.js). Each list scrolls in itself, so all heads stay in sight. */
 .side-head { flex: none; border-top: 1px solid var(--border); margin-top: 6px; }
-.side-count:not(:empty) { padding: 0 6px; border-radius: 8px; background: var(--white-06); color: var(--text-muted); letter-spacing: 0; }
+.side-count:not(:empty) { flex: none; white-space: nowrap; padding: 0 6px; border-radius: 8px; background: var(--white-06); color: var(--text-muted); letter-spacing: 0; }
+.side-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .side-list { flex: 0 1 auto; min-height: 30px; display: flex; flex-direction: column; padding: 0 4px 4px; }
 .side-rows { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 /* Every open list keeps one full row. When even that is too much, the panel scrolls above its fixed last buttons. */
@@ -552,5 +553,6 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 .session-dock-row.needs-you .session-dock-state { color: var(--accent-text); font-weight: 600; }
 .side-item.hot small { color: var(--accent-text); font-weight: 600; }
 @media (min-height: 680px) { .side-list:has(.session-dock-none) { flex: none; } }  /* two short lines stay whole when the window has the height; Approvals, Agents and Settings come first */
+@media (max-height: 679px) { .side-list .session-dock-none { display: none; } .side-list:has(.session-dock-none) { flex: none; min-height: 0; } }  /* else its one line is cut, and "All …" says enough */
 .side-more { flex: none; display: block; width: 100%; text-align: left; background: var(--bg-header); padding: 4px 8px; border: 0; color: var(--accent-text); font: inherit; font-size: 12px; cursor: pointer; }
 :is(.side-hash, .side-name, .side-more):focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }

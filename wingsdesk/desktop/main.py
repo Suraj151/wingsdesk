@@ -132,8 +132,15 @@ class Server:
         self.guest = False
         self.service_pid = None
         self.stopping = threading.Event()
+        self.lock = threading.RLock()  # one at a time: starting, stopping, and starting again after a crash
+        self.revived = None
+        self.gone = threading.Event()  # the app closes; stopping also ends for a restart of the server
 
     def start(self, timeout=30):
+        with self.lock:
+            self._start(timeout)
+
+    def _start(self, timeout):
         if listening(self.port):
             if not is_chat(self.port, self.data):
                 raise Conflict(f"Port {self.port} is busy. Start separately on other ports or retry after closing the other app.")
@@ -154,20 +161,38 @@ class Server:
         while time.monotonic() < deadline:
             if self.child.poll() is not None:
                 log.error("Startup failed, exit code %d", self.child.returncode)
+                if self.child.returncode == former_name.IN_USE:
+                    raise StartupError("Another WingsDesk server is using the same messages and settings. Close the other "
+                                       "WingsDesk windows, choose WingsDesk → Quit… there and open the app again.")
                 raise StartupError(f"Server exited with code {self.child.returncode}. "
-                                   "Check config.toml and run run.py in a terminal for diagnostics.")
+                                   "Choose Go back or Start fresh, or copy the report for someone who helps you.")
             if is_chat(self.port, self.data) and all(listening(p) for p in self.mcp):
-                threading.Thread(target=self._monitor, args=(self.child,), daemon=True).start()
+                threading.Thread(target=self._monitor, args=(self.child, self.stopping), daemon=True).start()
                 return
             time.sleep(0.15)
         raise StartupError("The chat and the agent connections took too long to start. Open WingsDesk again.")
 
-    def _monitor(self, child):
-        while not self.stopping.wait(1):
+    def _monitor(self, child, stopping):
+        """A server that stops by itself is started again: the page is already trying to reconnect. Once a minute at
+        most, so a server that can't run is left alone."""
+        while not stopping.wait(1):
             code = child.poll()
-            if code is not None:
-                log.error("Server stopped unexpectedly, exit code %d", code)
-                return
+            if code is None:
+                continue
+            log.error("Server stopped unexpectedly, exit code %d", code)
+            with self.lock:
+                if stopping.is_set() or self.child is not child:
+                    return
+                now = time.monotonic()
+                if self.revived is not None and now - self.revived < 60:
+                    log.error("It stopped again soon after a new start, so it stays stopped")
+                    return
+                self.revived = now
+                try:
+                    self.start()
+                except StartupError as exc:
+                    log.error("Could not start it again: %s", exc)
+            return
 
     def check_mcp(self):
         for port in self.mcp:
@@ -178,7 +203,8 @@ class Server:
 
     def close(self):
         self.stopping.set()
-        child, self.child = self.child, None
+        with self.lock:
+            child, self.child = self.child, None
         if child is None or child.poll() is not None:
             return
         log.info("Stopping owned server PID %d", child.pid)
@@ -267,7 +293,11 @@ def launch(server, *, services=False):
                 from wingsdesk.desktop import actions as desktop_actions
                 desktop_actions.install(ui)
                 instance.listen(ui.show)
+                if not server.guest:
+                    from wingsdesk.desktop.repair import keep_good_start
+                    threading.Thread(target=keep_good_start, args=(server, server.gone), name="restore-point", daemon=True).start()
 
+            cleanup.callback(server.gone.set)
             webview.start(ready, gui="qt", private_mode=False,
                           storage_path=str(directory / "webview"), icon=str(ROOT / "static/wingsdesk.png"))
 
@@ -325,6 +355,7 @@ def main():
         if not args.check:
             ensure_tools(desktop_tools)  # before reading config: repair can change the room marker
         if not args.check:
+            former_name.own_folders()
             former_name.move_state()  # before reading config: the agents' folder is named there
         server = Server(load_config(ROOT))
         if args.check:
@@ -354,7 +385,15 @@ def main():
                 app = QApplication.instance() or QApplication([])
                 from wingsdesk.desktop.ui import widen_dialogs
                 widen_dialogs(app)
-                MessageBox.critical(None, "WingsDesk", message)
+                from wingsdesk.desktop import repair
+                try:
+                    again = repair.show(None, repair.place(args.data_dir), message)
+                except Exception:
+                    log.exception("The repair window failed")
+                    MessageBox.critical(None, "WingsDesk", message)
+                else:
+                    if again:
+                        repair.open_again()
         return 1
 
 

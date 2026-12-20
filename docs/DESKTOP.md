@@ -56,6 +56,19 @@ If you close the paired window with a request waiting, open Approvals in the new
 
 Choose **WingsDesk → Quick actions** or press **Ctrl+K** (**⌘K** on macOS). Filter by typing a word, then use the arrow keys and Enter. Escape closes the palette. Open Approvals for pending requests or Agent overview for status and settings. You can also open jobs or pinned tasks, start setting up a session, or choose a draft for a review, test run or handoff. A draft appends to the current message. Add the intended agent mention, check the channel and edit the request before sending it. The palette cannot approve requests or send messages.
 
+## Repair WingsDesk
+
+**Help → Repair WingsDesk…** opens by itself when the app can't start or its page doesn't load.
+
+- **Go back** uses the settings of an earlier start that worked. Messages, jobs and rules stay as they are. Only a file that can't be read any more comes from the restore point.
+- **Start fresh** puts the chat and the agent settings aside and begins empty. **Bring back…** undoes it.
+- **Copy report** has versions, unreadable files and the last starts. It has no messages and no keys.
+- **Open data folder** shows where this window's chat is stored.
+
+Half a minute after a good start the app saves a restore point: the settings, messages, jobs, rules and workspace links, not the uploaded files. They lie in `~/.local/state/wingsdesk/restore-points`, readable only by you. The newest three and the last one of four earlier days stay. A message you delete in the chat stays in them until they are replaced. What was put aside stays until you delete it there yourself.
+
+Project folders are never changed. Close other WingsDesk windows that use the same data first.
+
 ## Troubleshooting
 
 Run `.tools/desktop-qt/bin/python desktop.py --check` to check configuration and dependencies. On Windows use `.tools\desktop-qt\Scripts\python.exe desktop.py --check`. For startup errors run the same command without `--check` from a terminal. The lifecycle log under the room's `.desktop` directory records startup and exit codes. Avoid sharing raw server logs, which can contain credentials.
@@ -70,5 +83,6 @@ Use the Python environment containing the desktop dependencies to run tests from
 
 ```sh
 python -m unittest discover -s tests
+python -B -m unittest discover -s tests/desktop   # the real window on a hidden screen, about 3 minutes; needs Xvnc, metacity, ImageMagick
 WINGSDESK_TEST_LOCAL_SERVER=1 python -m unittest discover -s tests -p 'test_launcher*.py'
 ```

@@ -18,6 +18,8 @@
 let activeSession = null;
 let sessionTemplates = [];
 let activeSessionsByChannel = {};
+const endedSessions = new Set();
+let sessionNews = 0;  // an answer that was asked for before the newest event is old: ask again
 let sessionIndicatorTargetChannel = null;
 
 // ---------------------------------------------------------------------------
@@ -177,10 +179,12 @@ async function fetchSessionTemplates() {
 }
 
 async function fetchAllActiveSessions() {
+    const news = sessionNews;
     try {
         const res = await fetch('/api/sessions/active-all', { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
         if (res.ok) {
             const sessions = await res.json();
+            if (news !== sessionNews) return fetchAllActiveSessions();
             activeSessionsByChannel = {};
             (sessions || []).forEach(session => {
                 const channel = session?.channel || 'general';
@@ -196,10 +200,12 @@ async function fetchAllActiveSessions() {
 
 async function fetchActiveSession(channelName) {
     if (channelName === undefined) channelName = window.activeChannel;
+    const news = sessionNews;
     try {
         const res = await fetch(`/api/sessions/active?channel=${encodeURIComponent(channelName)}`, { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
         if (res.ok) {
             const data = await res.json();
+            if (news !== sessionNews) return fetchActiveSession(channelName);
             if (data) activeSessionsByChannel[channelName] = data;
             else delete activeSessionsByChannel[channelName];
             if (channelName !== window.activeChannel) return;
@@ -219,13 +225,16 @@ function handleSessionEvent(action, session) {
     if (!session) return;
     if (action === 'results') { SessionSetup.loadPast(); return; }  // one was renamed or taken out of the list
     const channel = session.channel || 'general';
+    sessionNews++;
 
     if (action === 'create' || action === 'update') {
+        if (endedSessions.has(session.id)) return;  // sent just before its end, arrived after it
         activeSessionsByChannel[channel] = session;
         if (channel === window.activeChannel) {
             activeSession = session;
         }
     } else if (action === 'complete' || action === 'interrupt') {
+        endedSessions.add(session.id);
         delete activeSessionsByChannel[channel];
         if (channel === window.activeChannel) {
             activeSession = null;
@@ -568,8 +577,7 @@ function highlightSessionOutput(messageId) {
 function scrollToSessionOutput(messageId) {
     const el = messageRow(messageId);
     if (el) {
-        window.revealMessage?.(el);
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        scrollToMessage(messageId);
         el.classList.add('session-output');
         el.classList.add('session-output-flash');
         setTimeout(() => el.classList.remove('session-output-flash'), 2000);
@@ -590,6 +598,7 @@ Hub.on('message_update', function ({ message }) {
 });
 
 Hub.on('channel_renamed', function (event) {
+    sessionNews++;
     // Migrate session cache key so Store watcher resolves the correct session
     if (activeSessionsByChannel[event.old_name]) {
         activeSessionsByChannel[event.new_name] = activeSessionsByChannel[event.old_name];
@@ -646,4 +655,10 @@ window.sessionTypes = () => sessionTemplates;
 window.agentsHere = _getAvailableAgents;
 window.activeSessionNow = () => activeSession;
 
-window.Sessions = { init: _sessionsInit };
+/** After a lost connection: what started or ended meanwhile. */
+function _sessionsRefresh() {
+    fetchAllActiveSessions();
+    SessionSetup.loadPast();
+}
+
+window.Sessions = { init: _sessionsInit, refresh: _sessionsRefresh };

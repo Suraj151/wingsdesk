@@ -79,6 +79,7 @@ def main():
         sys.exit(1)
 
     from wingsdesk import former_name
+    former_name.own_folders()
     former_name.move_state()
     config = load_config(ROOT)
 
@@ -90,8 +91,14 @@ def main():
     from wingsdesk.server.events import set_event_loop
     server_cfg = config.get("server", {})
     chat_data = ROOT / server_cfg.get("data_dir", "./data")
-    ownership = former_name.only_server(chat_data)  # kept until this server ends
-    if ownership.__enter__() and not _answers(server_cfg.get("port", 8300)):
+    ownership = former_name.only_server(chat_data, wait=10)  # kept until this server ends
+    alone = ownership.__enter__()
+    if alone is False:
+        # Two servers would give two messages the same number, and each would write over what the other saved.
+        print(f"\n  Another WingsDesk server is already using this data: {chat_data}")
+        print("  Close it first, or choose another folder with --data-dir.\n")
+        sys.exit(former_name.IN_USE)
+    if alone and not _answers(server_cfg.get("port", 8300)):
         former_name.move_chat(chat_data)  # nobody else is writing the chat file
     configure(config, session_token=session_token)
 

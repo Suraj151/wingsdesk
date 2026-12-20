@@ -228,6 +228,7 @@ with LiveRoom() as room:
     click(room, ".mention-item")
     check("a click takes one", room.js("document.querySelector('#input').value") == "/summary @codex ", room.js("document.querySelector('#input').value"))
     write(room, "@", over=True)
+    room.js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")  # let the menu appear under the resting mouse
     key(room, "ArrowUp")
     key(room, "Enter")
     check("Up goes round among the names", room.js("document.querySelector('#input').value") == "@all agents ", room.js("document.querySelector('#input').value"))
@@ -390,15 +391,16 @@ with LiveRoom() as room:
     start = place(room, HAT)
     drag(room, start, (start[0] + 200, start[1]))
     soon(room, f"document.querySelector('{HAT}').style.visibility === '' && !document.querySelector('.hat-drag-ghost, .hat-trash')", "dropped beside the bin it goes back")
+    start = hover(room, HAT)
     mouse(room, "mousePressed", *start)
     mouse(room, "mouseMoved", start[0] + 100, start[1])
     key(room, "Escape")
     soon(room, f"document.querySelector('{HAT}').style.visibility === '' && !document.querySelector('.hat-drag-ghost, .hat-trash')", "Escape lets go of it")
     mouse(room, "mouseReleased", start[0] + 100, start[1])
-    start = place(room, HAT)  # a new status line may have moved the messages a little
-    mouse(room, "mouseMoved", *start)  # a hand moves there before it presses
-    time.sleep(.2)
+    hover(room, HAT)
+    start = place(room, HAT)  # recheck the target after hover and layout changes
     mouse(room, "mousePressed", *start)
+    soon(room, "!!document.querySelector('.hat-trash')", "the hat drag started")
     mouse(room, "mouseMoved", start[0] - 10, start[1])
     time.sleep(.3)
     bin_at = room.js("(() => { const r = document.querySelector('.hat-trash').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")

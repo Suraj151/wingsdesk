@@ -38,7 +38,7 @@ TITLE = "WingsDesk"
 _TOKEN = re.compile(r'__SESSION_TOKEN__\s*=\s*"([0-9a-f]{16,128})"')
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _ALERTS = {"limited": "Usage limit reached", "signin": "Sign-in needed",
-           "billing": "Billing problem", "failed": "Turn failed", "context_full": "Context full",
+           "billing": "Billing problem", "failed": "Stopped with an error", "context_full": "Context full",
            "question": "Terminal question"}
 _STATES = set(_ALERTS) | {"working", "active", "tool", "busy", "idle", "approval", "offline", "unknown", "thinking", "waiting"}
 

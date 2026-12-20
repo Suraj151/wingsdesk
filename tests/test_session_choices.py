@@ -56,6 +56,16 @@ class SessionChoiceTests(unittest.TestCase):
         self.tmp_path = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         self.fixture = setup_session(self.tmp_path, self.stack)
 
+    def test_ending_while_the_next_one_is_asked_stays_ended(self):
+        sessions, _, engine, trigger, _ = self.fixture
+        session = dict(sessions.get_active('general'))
+        trigger.reset_mock()
+        sessions.interrupt(session['id'])
+        engine._trigger_current(session)  # it had started before the person pressed End
+        self.assertIsNone(sessions.get_active('general'))
+        self.assertEqual(sessions.get(session['id'])['state'], 'interrupted')
+        self.assertEqual(trigger.mock_calls, [])
+
     def test_choice_keeps_turn_then_response_advances_once(self):
         sessions, messages, engine, trigger, timers = self.fixture
         question = ask(messages)

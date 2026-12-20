@@ -13,6 +13,7 @@ from wingsdesk.sharing import safe_db
 
 class Recovery(unittest.TestCase):
     setUp = fixtures.GateTests.setUp
+    grant = fixtures.GateTests.grant
 
     @unittest.skipUnless(hasattr(os, "fork"), "POSIX")
     def test_killed_create(self):
@@ -39,6 +40,7 @@ class Recovery(unittest.TestCase):
         self.assertFalse(list(self.data.glob("gate-*.json")))
 
     def test_failure_at_directory_sync(self):
+        self.grant(review="before")
         req = self.g.submit(*self.a, [fixtures.change()])
         flush = os.fsync
         failed = False

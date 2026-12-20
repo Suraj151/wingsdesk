@@ -205,7 +205,7 @@ def show_tests(ui, parent):
     class Tests(Dialog):
         def __init__(self):
             super().__init__(parent)
-            self.setWindowTitle("Tests & Jobs")
+            self.setWindowTitle("Tests and runs")
             area = self.screen().availableGeometry()
             self.resize(min(740, int(area.width() * .9)), min(510, int(area.height() * .85)))
             self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-discovery")

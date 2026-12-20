@@ -622,6 +622,15 @@ def timeline(desk, claude):
     desk.js(open_groups)
     check("another channel's jobs are not among this one's", "Here 1" in " ".join(desk.texts(crumb)) and not any("added" in t for t in desk.texts("#messages .job-group-summary")[-1:] if t.startswith("3")),
           desk.texts("#messages .job-group-summary") + desk.texts(crumb))
+    make(desk, "Here 2")
+    desk.wait("[...document.querySelectorAll('#messages .job-group')].some(g => ['Here 1', 'Here 2'].every(t => g.textContent.includes(t)) && !g.textContent.includes('Side'))",
+              "and they don't cut this one's line in two")
+    claude.tool("chat_send", channel="general", message="Between two jobs")
+    make(desk, "Here 3")
+    desk.wait("[...document.querySelectorAll('#messages > .job-breadcrumb')].some(e => e.textContent.includes('Here 3'))", "a message starts a new line")
+    desk.js("ws.send(JSON.stringify({type: 'delete', ids: [Number([...document.querySelectorAll('#messages > .message')].find(e => e.textContent.includes('Between two jobs')).dataset.id)]}))")
+    desk.wait("[...document.querySelectorAll('#messages > .job-group')].some(g => ['Here 1', 'Here 2', 'Here 3'].every(t => g.textContent.includes(t)) && g.textContent.includes('3 jobs'))",
+              "the message between them is deleted: one line again")
     desk.go('side')
     desk.js(open_groups)
     check("they are in their own channel", desk.texts("#messages .job-group-summary") == ["3 jobs were added"] and len(desk.texts(crumb)) == 3, desk.texts("#messages .job-group-summary") + desk.texts(crumb))

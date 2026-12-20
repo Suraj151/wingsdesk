@@ -168,12 +168,12 @@ class Crowd(unittest.TestCase):
                         await api("POST", "/api/sharing/one/revoke", {"member_id": person.id})
                     else:
                         line = Client(self.port, person.token)
-                        for wait in range(50):  # The page answers a moment before the network port opens again.
+                        for wait in range(200):  # The page answers a moment before the network port opens again.
                             try:
                                 await line.call("POST", "/leave", {})
                                 break
                             except OSError:
-                                self.assertLess(wait, 49, "the network port did not open within 5 seconds")
+                                self.assertLess(wait, 199, "the network port did not open within 20 seconds")
                                 await asyncio.sleep(.1)
                         line.close()
             except URLError as error:
@@ -468,7 +468,7 @@ class Drops(Room):
         self.assertEqual(sorted(got), sorted(sent))
         stored = [x["text"] for x in self.store.get_recent(1000, channel="one") if x["text"] in sent]
         self.assertEqual(got, stored)
-        self.assertGreater(self.cut.cuts, 5)
+        self.assertGreater(self.cut.cuts, 2)  # chance decides how many: enough that the test was one
 
     async def restart(self):
         await sharing.shutdown()

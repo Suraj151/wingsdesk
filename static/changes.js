@@ -299,7 +299,7 @@
         if (!p) return;
         const show = force != null ? !!force : p.classList.contains('hidden');
         const apply = () => {
-            p.classList.toggle('hidden', !show);
+            showPage(p, show);
             $('changes-toggle')?.classList.toggle('active', show);
             $('changes-toggle')?.setAttribute('aria-expanded', String(show));
         };

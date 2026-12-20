@@ -13,6 +13,11 @@ _checked = set()
 _lock = threading.Lock()
 
 
+def tell(what):
+    if what not in damaged:
+        damaged.append(what)
+
+
 def sound(path, what):
     """Call before a database is opened for the first time. Returns the path."""
     with _lock:
@@ -20,7 +25,12 @@ def sound(path, what):
 
 
 def _sound(path, what):
-    if path in _checked or not path.exists() or not path.stat().st_size:
+    if path in _checked or not path.exists():
+        _checked.add(path)
+        return path
+    if not path.stat().st_size and not path.with_name(path.name + "-journal").exists():
+        tell(what)  # cut off to nothing: there is nothing to keep, but people must know
+        logging.getLogger(__name__).warning("%s was empty", path.name)
         _checked.add(path)
         return path
     try:
@@ -40,7 +50,7 @@ def _sound(path, what):
             file = path.with_name(path.name + part)
             if file.exists():
                 file.rename(path.with_name(f"{path.name}.damaged-{stamp}{part}"))
-        damaged.append(what)
+        tell(what)
         logging.getLogger(__name__).warning("Could not read %s. It was kept as %s.damaged-%s", path.name, path.name, stamp)
     _checked.add(path)
     return path

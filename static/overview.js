@@ -12,7 +12,7 @@
         return;
     }
     const alerts = {limited: 'Usage limit reached', signin: 'Sign-in needed', billing: 'Billing problem',
-        failed: 'Turn failed', context_full: 'Context full', question: 'Answer in terminal'};
+        failed: 'Stopped with an error', context_full: 'Context full', question: 'Answer in terminal'};
     const states = { ...alerts, approval: 'Approval in terminal',  working: 'Working', tool: 'Using a tool', idle: 'Ready', unknown: 'No recent signal',
         offline: 'Offline', active: 'Working' };
     const labels = { 'auto-review':'Automatic review', 'workspace-write':'Workspace edits', default: 'Launcher defaults', 'read-only': 'Read only', plan: 'Plan mode', acceptEdits:'Accept edits', auto:'Auto', locked:'Read only · No escalation' };
@@ -394,7 +394,7 @@
         if (alerts[a.state]) {
             const warning = el('div', stateText(a), 'ov-alert');
             warning.append(el('p', a.state === 'question' ? 'Open this agent’s terminal to answer the question.'
-                : 'Check the terminal for details before retrying.'));
+                : a.error || 'Check the terminal for details before retrying.'));
             box.append(warning);
         }
         if (a.approval) {
@@ -639,7 +639,7 @@
     }
     function announce(agents) {
         for (const a of agents) {
-            if (!(a.state === 'question' && window.pywebview?.api?.open_terminal)
+            if (!((a.state === 'question' || a.error) && window.pywebview?.api?.open_terminal)
                     && alerts[a.state] && activity.get(a.name)?.state !== a.state && typeof showToast === 'function')
                 showToast((a.label || a.name) + ' · ' + stateText(a) + '. Check the terminal.', 'error');
             if (a.account_choice && !activity.get(a.name)?.account_choice && typeof showToast === 'function')

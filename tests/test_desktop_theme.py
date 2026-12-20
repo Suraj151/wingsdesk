@@ -39,7 +39,9 @@ class OneTheme(unittest.TestCase):
         except ImportError:
             self.skipTest("needs the desktop packages")
         run = subprocess.run([sys.executable, "-B", "qa/window_theme.py"], cwd=ROOT, capture_output=True, text=True,
-                             timeout=90, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+                             timeout=90, env=dict(os.environ, QT_QPA_PLATFORM="offscreen",
+                                                  # Without a real screen Chromium's graphics process loses its context and crashes.
+                                                  QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu"))
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])
         self.assertIn("Six themes, accent, dialogs, frame", run.stdout, run.stderr[-2000:])
 

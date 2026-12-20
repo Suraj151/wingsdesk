@@ -66,7 +66,9 @@ def place(page, selector, text=None, at=.5):
 
 def _place(page, selector, text, at):
     return page.js(f"""(() => {{ const e = {one(selector, text)}; if (!e) return 'not there';
-        e.scrollIntoView({{block: 'nearest', inline: 'nearest', behavior: 'instant'}});
+        const chat = document.querySelector('#timeline'), from = chat?.scrollTop;
+                e.scrollIntoView({{block: 'nearest', inline: 'nearest', behavior: 'instant'}});
+                if (chat?.scrollTop < from) chat.dispatchEvent(new WheelEvent('wheel', {{deltaY: -1}}));  // a person would turn the wheel
         const r = e.getBoundingClientRect(), x = r.left + r.width * {at}, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
         return top && e.contains(top) ? [x, y] : 'covered by ' + (top ? top.outerHTML.slice(0, 120) : 'nothing, it is off the screen');
     }})()""")

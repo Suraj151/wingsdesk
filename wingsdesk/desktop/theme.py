@@ -734,6 +734,11 @@ class Theme(QtCore.QObject):
             QtCore.QTimer.singleShot(0, self.layout_frame)
         elif obj is self.window and kind == E.WindowStateChange:
             self.state()
+        elif (kind == E.ShortcutOverride and obj is getattr(self, 'target', None) and event.key() == Qt.Key.Key_K
+              and event.modifiers() == Qt.KeyboardModifier.ControlModifier):
+            # In a text field the web view takes Ctrl+K on Linux and deletes the rest of the line. It opens Quick actions.
+            event.ignore()
+            return True
         elif kind in (E.MouseButtonPress, E.MouseButtonDblClick) and event.button() == Qt.MouseButton.LeftButton:
             if obj is getattr(self, 'target', None):
                 self.page_press(event, kind == E.MouseButtonDblClick)

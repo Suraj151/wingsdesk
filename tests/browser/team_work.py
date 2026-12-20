@@ -98,6 +98,7 @@ def started(page):
 
 def joined(maya, ben):
     # The entry for hosting comes with the first answer about sharing.
+    maya.wait("Shared.canHost() && Shared.canJoin()", "the page knows what can be shared: before that, + makes a private channel", 400)
     maya.wait("""(() => {
         document.querySelector('#channel-add-menu')?.remove();
         [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click();

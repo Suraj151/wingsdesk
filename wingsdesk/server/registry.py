@@ -74,7 +74,8 @@ class RuntimeRegistry:
         p = self._renames_path()
         if p.exists():
             try:
-                self._renames = json.loads(p.read_text("utf-8"))
+                saved = json.loads(p.read_text("utf-8"))
+                self._renames = {a: b for a, b in saved.items() if isinstance(b, str)}
             except Exception:
                 self._renames = {}
 
@@ -129,7 +130,8 @@ class RuntimeRegistry:
         # active would make the empty post-restart presence map immortalize the ghost
         # (the crash-timeout only fires for names with last_seen > 0).
         for section in ("instances", "reclaimable"):
-            for n, d in data.get(section, {}).items():
+            rows = data.get(section) if isinstance(data, dict) else None
+            for n, d in (rows if isinstance(rows, dict) else {}).items():
                 try:
                     self._reclaimable[n] = _inst_from_dict(d)
                 except Exception:

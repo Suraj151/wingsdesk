@@ -4,6 +4,7 @@ Only files in the app's own agents' folder are ever changed, and a file is put a
 Putting one aside can only take permissions away, so the agent asks more often, never less.
 A project folder and the owner's own agent settings are named in the message and left alone.
 """
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -53,7 +54,7 @@ def _claude_problem(folder):
 
 def _put_aside(path):
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    kept = next(p for n in range(100) if not os.path.lexists(
+    kept = next(p for n in count() if not os.path.lexists(
         p := path.with_name(f"{path.name}.broken-{stamp}" + (f"-{n}" if n else ""))))
     path.rename(kept)
     return kept
@@ -71,11 +72,26 @@ def check(provider, command, args, folder, env, root, home=None):
     said = [f"{name} can't read its settings:", *("  " + line for line in problem.splitlines() if line.strip())]
     if not own_room(folder, root, home) or path.is_symlink() or not path.is_file():
         return False, said + ["Nothing was changed, because these settings are your own. Correct the file named above, then start again."]
-    if former_name._rewrite(path, former_name._chat_tools) and not look():
-        return True, [f"Repaired: {name}'s settings still had the app's former name. A copy of them is kept."]
-    kept = _put_aside(path)
-    if look():
-        kept.rename(path)  # it was not this file
-        return False, said + ["Nothing was changed, because the fault is not in WingsDesk's own file. Correct the file named above, then start again."]
+    kept = None
+    try:
+        # Check global settings before rewriting any room-specific names.
+        if provider == "codex":
+            kept = _put_aside(path)
+            try:
+                outside = look()
+            finally:
+                kept.rename(path)
+                kept = None
+            if outside:
+                return False, said + ["Nothing was changed, because the fault is not in WingsDesk's own file. Correct the file named above, then start again."]
+        if former_name._rewrite(path, former_name._tables(former_name._chat_tools, False) if provider == "codex" else former_name._chat_tools) and not look():
+            return True, [f"Repaired: {name}'s settings still had the app's former name. A copy of them is kept."]
+        kept = _put_aside(path)
+        if look():
+            kept.rename(path)
+            return False, said + [f"Could not repair {path}. Check the settings above before starting again."]
+    except OSError as exc:
+        where = f" The saved file is at {kept}." if kept else ""
+        return False, said + [f"Could not repair {path}: {exc}.{where} Check folder permissions and free space, then try again."]
     return True, said + [f"Repaired: WingsDesk put its settings for {name} aside and starts without them.",
                          f"  Kept as {kept}", f"  {name} may ask for permission more often until they are set up again."]

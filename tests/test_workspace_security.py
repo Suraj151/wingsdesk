@@ -215,19 +215,21 @@ class Trouble(Opened):
             for n in itertools.count():
                 g.submit(link, 'ben', [dict(path=p, op='modify', version=g.read(link, 'ben', p)['version'], text=f'{sys.argv[3]}.{n}\\n' * 3000) for p in ('a.txt', 'src/b.py')])
         """
-        rng = random.Random(4)
+        rng, seen = random.Random(4), set()
         for turn in range(25):
             p = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.data), self.link, str(turn)], cwd=ROOT, stdout=subprocess.PIPE)
             p.stdout.readline()
-            time.sleep(rng.random() * .08)
+            time.sleep(rng.random() * .6)  # one change takes about a tenth of a second on a busy computer
             p.send_signal(signal.SIGKILL)
             p.wait()
             p.stdout.close()
             gate = Gate(self.data)  # the app starts again
             a, b = (self.shop / "a.txt").read_text(), (self.shop / "src/b.py").read_text()
             self.assertTrue(a == b or (a, b) == ("one\n", "x = 1\n"), (turn, a[:9], b[:9]))
+            seen.add(a[:9])
             review = gate.review(self.link, "ben")
             self.assertFalse([f["path"] for f in review["files"] if f["conflict"]], turn)
+        self.assertGreater(len(seen), 5, "killed too early to prove anything")
         gate.close_review(self.link, "ben", [], ["a.txt", "src/b.py"], review["revision"])
         self.assertEqual(((self.shop / "a.txt").read_text(), (self.shop / "src/b.py").read_text()), ("one\n", "x = 1\n"))
         self.assertEqual([p.name for p in self.shop.rglob(".wd*")], [])

@@ -21,17 +21,35 @@
         return data;
     }
 
+    /** Somebody answers a question or types a name in the list: drawing it again would throw that away. */
+    const busy = () => !!$('workspace-list').querySelector('.workspace-removal, .workspace-manage input')
+        || document.activeElement?.matches('#workspace-list :is(input:not([type=checkbox], [type=radio]), textarea, select)');
+    let later = 0;
+    /** After a change from elsewhere. It waits until the person is ready. */
+    function refresh() {
+        clearTimeout(later);
+        return show('', true);
+    }
     /** Draws the list when the panel opens, and again after a change. Nothing runs while the panel is closed. */
-    async function show(problem = '') {
+    async function show(problem = '', quiet = false) {
         const box = $('workspace-list'), mine = channel = activeChannel;
         let workspaces = [];
         try { [{ workspaces }] = await Promise.all([ask('GET'), window.WorkspaceUse?.load(), window.TeamWork?.load()]); } catch (e) { problem ||= e.message; }
         if (mine !== activeChannel) return;
+        if (!problem) Tags.known(mine, workspaces);
+        if (quiet && busy()) {
+            clearTimeout(later);
+            const again = () => {
+                if ($('changes-panel').classList.contains('hidden')) return;  // opening it draws it anew
+                if (busy()) later = setTimeout(again, 500); else refresh();
+            };
+            later = setTimeout(again, 500);
+            return;
+        }
         const run = async act => {
             let wrong = '';
             channel = mine;
             try { await act(); } catch (e) { wrong = e.message; }
-            Tags.load(mine);
             await show(wrong);
         };
         const native = window.pywebview?.api?.choose_workspace_folder;
@@ -97,7 +115,12 @@
         const wrong = el('p', 'review-warn-text', problem);
         wrong.setAttribute('role', 'status');
         const add = !cards.length || making ? form(native, run) : button('New workspace…', () => { making = true; show().then(() => $('workspace-name').focus()); }, 'review-plain workspace-add');
+        const at = box.contains(document.activeElement) && document.activeElement, home = at && at.closest('section')?.getAttribute('aria-label');
         box.replaceChildren(...cards, ...(cards.length ? [] : [el('p', 'workspace-about', 'A workspace is a project. Give it a name and a folder, then ask in the chat: “@claude show the changes in #helloworldapp”.')]), add, wrong);
+        if (at && !box.contains(document.activeElement)) {  // the keyboard stays where it was
+            const same = [...box.querySelectorAll('button, input')].find(b => b.textContent === at.textContent && b.id === at.id && b.closest('section')?.getAttribute('aria-label') == home);
+            same?.focus({ preventScroll: true });
+        }
     }
 
     const everyone = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
@@ -226,5 +249,5 @@
     }
     /** The form for a new one, from the left panel. */
     async function create() { making = true; await show(); $('workspace-name')?.focus(); }
-    window.Workspaces = { current: () => chosen, show, open, hide, toChat, create, channel: switched };
+    window.Workspaces = { current: () => chosen, show, refresh, open, hide, toChat, create, channel: switched };
 })();

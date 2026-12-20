@@ -33,7 +33,7 @@
         'waiting:limited': 'Usage limit reached',
         'waiting:signin': 'Sign-in needed',
         'waiting:billing': 'Billing problem',
-        'waiting:failed': 'Turn failed: see terminal',
+        'waiting:failed': 'Stopped with an error: see terminal',
         'waiting:context_full': 'Context full',
         'waiting:question': 'Asking a question in terminal',
     };

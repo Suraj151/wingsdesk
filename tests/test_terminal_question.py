@@ -1,5 +1,10 @@
 import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -16,6 +21,86 @@ Auto mode works better when it knows your environment. Takes about a minute.
 
 enter to confirm · esc to cancel
 """
+
+
+REFUSED = """› use mcp to read #general - you're mentioned, take appropriate action and res…
+
+■ failed to load workspace requirements: invalid configuration at /home/
+ewings/.codex/config.toml:23:14
+                                             ⚠ weekly limit: 14% left · /status
+─────────────────────────────
+› Ask Codex to do anything
+─────────────────────────────
+  GPT-6.3-Astra low · ~/room · use mcp to read #general
+  ← for agents · ? for shortcuts      ⚠ 2 warnings · f2 to view
+"""
+
+
+class Errors(unittest.TestCase):
+    """20 Dec 2026: Codex refused its settings for ten minutes and the app said nothing."""
+
+    def test_the_error_is_shown_in_its_own_words(self):
+        self.assertEqual(requests.terminal_error("codex", REFUSED), "failed to load workspace requirements: "
+                         "invalid configuration at /home/ewings/.codex/config.toml:23:14")
+        self.assertEqual(requests.terminal_error("claude", "● API Error: 529 Overloaded\n\n─────\n❯ \n─────\n"), "API Error: 529 Overloaded")
+
+    def test_an_error_that_is_over_is_not_shown(self):
+        start = REFUSED.split("─────")[0]
+        for pane in (start + "› go on\n\n• Working (3s • esc to interrupt)\n" + REFUSED[len(start):],
+                     start + "› go on\n\n• Done.\n\n─────\n› Ask Codex to do anything\n",
+                     start + "• Done.\n\n─────\n› Ask Codex to do anything\n",
+                     REFUSED.replace("failed to load", "Conversation interrupted - tell the model")
+                     .replace("■ Conversation interrupted - tell the model workspace", "■ Conversation interrupted"),
+                     "the word ■ error inside a line", ""):
+            self.assertEqual(requests.terminal_error("codex", pane), "", pane)
+
+    def test_keys_stay_in_the_terminal(self):
+        pane = REFUSED.replace("workspace requirements", "token=abc")
+        self.assertEqual(requests.terminal_error("codex", pane), "Details are in its terminal.")
+
+    def test_overview_and_notification(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(overview.approvals, "screen", return_value=REFUSED), \
+                patch("wingsdesk.agents.codex_overview.snapshot", return_value={"state": "idle"}):
+            config = {"server": {"data_dir": folder}, "agents": {"codex": {"command": "codex", "cwd": folder}}}
+            names = {"codex": {"base": "codex", "label": "Codex"}}
+            row = overview.collect(config, names, {"codex": {"available": True, "label": "Codex"}})["agents"][0]
+            self.assertEqual(row["state"], "failed")
+            self.assertIn("config.toml:23:14", row["error"])
+            busy = overview.collect(config, names, {"codex": {"available": True, "busy": True}})["agents"][0]
+            self.assertNotIn("error", busy)
+        snap = ui.parse_overview({"agents": [row]})
+        self.assertEqual(ui.Notifier().changes(snap), ["Codex · Stopped with an error. Check the terminal."])
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_a_folder_left_from_an_earlier_start_hides_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            for name in ("data/tmux-codex", "usual"):
+                (folder / name).mkdir(parents=True)
+            env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+            env["TMUX_TMPDIR"] = str(folder / "usual")
+            with patch.dict(os.environ, env, clear=True):
+                subprocess.run(["tmux", "new-session", "-d", "-s", "wingsdesk-codex", "printf 'Go on? [y/n] '; sleep 30"], check=True)
+                try:
+                    until = time.monotonic() + 5
+                    while not (seen := requests.pending(folder / "data", "codex", "codex", single=True)) and time.monotonic() < until:
+                        time.sleep(.1)
+                finally:
+                    subprocess.run(["tmux", "kill-server"], check=False)
+            self.assertEqual(seen, requests.QUESTION)
+
+
+    def test_a_terminal_of_another_installation_is_never_read(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
+                patch.object(requests.subprocess, "run", return_value=SimpleNamespace(stdout=b"Go on? [y/n] ")) as run:
+            os.environ.pop("TMUX_TMPDIR", None)
+            self.assertEqual(requests.screen(folder, "claude", "codex"), "")
+            run.assert_not_called()
+            with patch("wingsdesk.desktop.terminal.target", return_value=SimpleNamespace(identity=b"1 $0 %0 2")):
+                self.assertEqual(requests.screen(folder, "codex", "codex"), "", "another program has this pane now")
+                run.side_effect = [SimpleNamespace(stdout=b"1 $0 %0 2\n"), SimpleNamespace(stdout=b"Go on? [y/n] ")]
+                self.assertEqual(requests.screen(folder, "codex", "codex"), "Go on? [y/n] ")
 
 
 class Questions(unittest.TestCase):

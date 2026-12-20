@@ -18,6 +18,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from wingsdesk.server import refs
 from wingsdesk.server.mention_watch import MentionWatch
 from wingsdesk.server.store import member_agent, reserved_channel
+from wingsdesk.server.work_store import read_json
 
 log = logging.getLogger(__name__)
 
@@ -770,8 +771,12 @@ def _load_cursors():
         return
     try:
         data = json.loads(_CURSORS_FILE.read_text("utf-8"))
+        # Numbers begin again after a fresh start or when the last messages were deleted.
+        # A position beyond the end would hide every new message from the agent until then.
+        last = store.last_id if store else None
         with _cursors_lock:
-            _cursors.update(data)
+            _cursors.update({agent: {channel: seen if last is None else min(seen, last) for channel, seen in rows.items()}
+                             for agent, rows in data.items()})
     except Exception:
         log.warning("Failed to load cursor state from %s", _CURSORS_FILE)
 
@@ -794,12 +799,10 @@ def _save_cursors():
 def _load_roles():
     """Load persisted roles from disk."""
     global _roles
-    if _ROLES_FILE is None or not _ROLES_FILE.exists():
+    if _ROLES_FILE is None:
         return
-    try:
-        _roles = json.loads(_ROLES_FILE.read_text("utf-8"))
-    except Exception:
-        log.warning("Failed to load roles from %s", _ROLES_FILE)
+    _roles = read_json(_ROLES_FILE, "agent roles", lambda roles: isinstance(roles, dict) and all(
+        isinstance(role, str) for role in roles.values())) or {}
 
 
 def _save_roles():
@@ -1515,10 +1518,11 @@ async def chat_read_review(message_id: int, channel: str, path: str = "", ctx: C
         return "Error: shared review or requested lines unavailable."
 
 
-async def chat_workspace(action: str, workspace: str, channel: str, path: str = "", files: list[dict] | None = None,
+async def chat_workspace(action: str, channel: str, workspace: str = "", path: str = "", files: list[dict] | None = None,
                          note: str = "", ctx: Context | None = None) -> str:
     """Work in another member's copy of a workspace, named owner/workspace, for example asha/shop.
-    action "files": list a folder (path, "" for the top). "read": one file, with its version. "change": suggest or
+    action "list": every member's workspace in the channel and whether you may use it. "ask": ask its owner for access
+    when your user's task needs it; say why in note. The owner chooses; until then nothing can be read. "files": list a folder (path, "" for the top). "read": one file, with its version. "change": suggest or
     make changes: files is 1 to 20 of {path, op: "create"|"modify"|"delete", version, text}, where version is the one
     from "read" ("" for a new file) and text the whole new file. note says in plain words what and why.
     The owner's app decides. "pending" means the owner is asked first. Never ask again or look for another way when it
@@ -1532,6 +1536,21 @@ async def chat_workspace(action: str, workspace: str, channel: str, path: str = 
         return "Error: authenticated shared channel agent required."
 
     async def work():
+        if action == "list":
+            _, me, people = workspace_use.who(channel)
+            result = []
+            for w in (await workspace_use.access().view(channel))["workspaces"]:
+                if w["linked"]:
+                    result.append(dict(workspace=f"{people[me]}/{w['name']}", access="local copy"))
+                elif not w["copies"]:
+                    result.append(dict(workspace=w["name"], access="no linked copy"))
+                for c in w["copies"]:
+                    rights = {"none": "ask first", "waiting": "asked, no answer yet", "declined": "the owner said no"}
+                    result.append(dict(workspace=f"{c['name']}/{w['name']}", access=rights.get(c["state"]) or
+                                       [k for k, v in (c["rights"] or {}).items() if v is True]))
+            return result
+        if not workspace_use.in_channel(inst, channel):
+            return "Error: you are not in this channel yet. Your user can add you under Members."
         if not workspace_use.only_own(inst, channel):
             return ("Error: other members can ask you too, so you can't open a member's workspace. Your user can use the "
                     "Workspaces button, or an agent that nobody else may use.")
@@ -1542,13 +1561,20 @@ async def chat_workspace(action: str, workspace: str, channel: str, path: str = 
         target = people.get(owner.lower())
         if not row or target not in row["copies"]:
             return "Error: no such copy. Give it as owner/workspace."
+        if action == "ask":
+            state = next((c["state"] for w in (await me.view(channel))["workspaces"] if w["id"] == row["id"]
+                          for c in w["copies"] if c["member"] == target), "none")
+            if state != "none":
+                return {"waiting": "Already asked. Wait for the owner.", "allowed": "You already have access. Use \"list\" to see what is allowed.",
+                        "declined": "The owner said no. Only your user can ask again, in the Workspaces panel."}[state]
+            return await me.ask(channel, row["id"], target, note)
         if action == "files":
             return await me.files(channel, row["id"], target, path)
         if action == "read":
             return await me.read(channel, row["id"], target, path)
         if action == "change":
             return await me.change(channel, row["id"], target, files, note, inst["name"])
-        return "Error: action is files, read or change."
+        return "Error: action is list, ask, files, read or change."
     try:
         result = await on_server(work, seconds=40)
     except Exception as error:

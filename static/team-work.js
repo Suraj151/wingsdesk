@@ -22,20 +22,24 @@
     const shared = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
 
     /** Asked for when something changed, never on a timer. */
+    let turns = 0;
     async function load() {
-        const mine = activeChannel;
+        const mine = activeChannel, turn = ++turns;  // an older answer must not replace a newer one
         if (!shared()) { data = none(); channel = mine; return bar(); }
         try {
             const got = await ask('?channel=' + encodeURIComponent(mine));
-            if (mine !== activeChannel) return;
+            if (turn !== turns) return;
             data = got;
             channel = mine;
-        } catch { if (channel !== mine) data = none(); }
+        } catch {
+            if (turn !== turns) return;
+            if (channel !== mine) data = none();
+        }
         bar();
     }
     async function changed(which) {
         if (which !== activeChannel) return;
-        if (!document.getElementById('changes-panel').classList.contains('hidden')) await Workspaces.show();  // loads as well
+        if (!document.getElementById('changes-panel').classList.contains('hidden')) await Workspaces.refresh();  // loads as well
         else await load();
     }
 

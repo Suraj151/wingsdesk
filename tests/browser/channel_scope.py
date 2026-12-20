@@ -73,8 +73,8 @@ def main():
         desk.wait(dot + ".includes('Its session needs you')", "the session's mark")
         shot(desk, 'marks')
         desk.go('side')
-        desk.js(sessions)
-        assert desk.js("[...document.querySelectorAll('.session-dock-row:not(.session-dock-past) strong')].map(e => e.textContent)") == ['Brainstorm']
+        # The server's own list, which is empty, may still arrive after this one.
+        desk.wait("(() => { " + sessions + "; return [...document.querySelectorAll('.session-dock-row:not(.session-dock-past) strong')].map(e => e.textContent).join() === 'Brainstorm'; })()", "only this channel's session")
         desk.wait(dot + " === ''", "the open channel needs no mark")
         # A rule moves between one channel and all of them. The page for a new one offers both.
         desk.js("toggleRulesPanel()")

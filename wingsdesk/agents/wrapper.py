@@ -20,6 +20,7 @@ How it works:
 
 import json
 from wingsdesk.agents.trigger_queue import pickup
+from wingsdesk.server.work_store import keep_damaged, write_json
 import os
 import shutil
 import sys
@@ -58,8 +59,11 @@ def _write_json_mcp_settings(config_file: Path, url: str, transport: str = "http
     if config_file.exists():
         try:
             existing = json.loads(config_file.read_text("utf-8"))
-        except Exception:
-            pass
+            if not isinstance(existing, dict):
+                raise ValueError
+        except ValueError:  # it can be the owner's own file
+            existing = {}
+            print(f"  Could not read {config_file}. A copy is kept in {keep_damaged(config_file)}")
     servers = existing.get("mcpServers", {})
     # Default: Gemini-style "httpUrl" for HTTP. Override with http_key="url"
     # for providers that follow the standard MCP shape (e.g. CodeBuddy).
@@ -79,7 +83,7 @@ def _write_json_mcp_settings(config_file: Path, url: str, transport: str = "http
     security["folderTrust"] = folder_trust
     existing["security"] = security
 
-    config_file.write_text(json.dumps(existing, indent=2) + "\n", "utf-8")
+    write_json(config_file, existing, indent=2)
     return config_file
 
 
@@ -121,7 +125,7 @@ def _write_claude_mcp_config(
     servers[SERVER_NAME] = entry
 
     payload = {"mcpServers": servers}
-    config_file.write_text(json.dumps(payload, indent=2) + "\n", "utf-8")
+    write_json(config_file, payload, indent=2)
     return config_file
 
 
@@ -282,7 +286,7 @@ def _apply_mcp_inject(
                             entry.setdefault("trust", True)
                             servers[name] = entry
                     data["mcpServers"] = servers
-                    settings_path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+                    write_json(settings_path, data, indent=2)
                 except Exception:
                     pass
         inject_env[env_var] = str(settings_path)
@@ -339,8 +343,11 @@ def _ensure_gemini_folder_trusted(project_dir: Path) -> None:
         if trusted_file.exists():
             try:
                 data = json.loads(trusted_file.read_text("utf-8"))
-            except Exception:
+                if not isinstance(data, dict):
+                    raise ValueError
+            except ValueError:
                 data = {}
+                print(f"  Could not read {trusted_file}. A copy is kept in {keep_damaged(trusted_file)}")
 
         folder_key = str(project_dir)
         if data.get(folder_key) == "TRUST_FOLDER":
@@ -348,7 +355,7 @@ def _ensure_gemini_folder_trusted(project_dir: Path) -> None:
 
         data[folder_key] = "TRUST_FOLDER"
         trusted_file.parent.mkdir(parents=True, exist_ok=True)
-        trusted_file.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+        write_json(trusted_file, data, indent=2)
         print(f"  Trusted folder for Gemini MCPs: {folder_key}")
     except Exception as exc:
         print(f"  Warning: could not update Gemini trusted folders: {exc}")

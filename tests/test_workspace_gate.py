@@ -35,10 +35,13 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ChangesError):
             self.g.files(*self.a)
         self.grant(modify=False, review="before")
+        with self.assertRaisesRegex(ChangesError, "only read"):  # read only: not even a suggestion
+            self.g.submit(*self.a,[change()])
         self.assertEqual(self.g.files(*self.a), [dict(path="app.py", size=7)])
         self.assertEqual(self.g.read(*self.a,"app.py")["version"], version("before\n"))
         with self.assertRaises(ChangesError):
             self.g.read(self.link,"other","app.py")
+        self.grant(review="before")
         pending = self.g.submit(*self.a,[change()])
         self.assertEqual(pending["status"], "pending")
         self.assertEqual(self.file.read_text(),"before\n")
@@ -63,6 +66,9 @@ class GateTests(unittest.TestCase):
         self.assertFalse((self.root/"new").exists())
 
     def test_pending_selection(self):
+        with self.assertRaises(ChangesError):  # nothing was allowed yet
+            self.g.submit(*self.a,[change()])
+        self.grant(create=True, review="before")
         r = self.g.submit(*self.a,[change(),change("new",None,"hello")])
         self.assertIn("+after",self.g.view(self.link)["requests"][0]["files"][0]["diff"])
         self.g.decide(self.link,r["id"],["app.py"],"only first")

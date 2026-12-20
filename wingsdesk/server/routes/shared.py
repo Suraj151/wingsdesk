@@ -1,13 +1,16 @@
 """Channels shared by other people, for this computer's own page. The work is in sharing/guest.py."""
 
 import json
+import logging
 from pathlib import Path
+import sqlite3
 
 from fastapi import APIRouter, Query
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import ClientDisconnect
 
+from wingsdesk.sharing import safe_db
 from wingsdesk.sharing.member_agents import MemberAgents
 from wingsdesk.sharing.guest import Offline, Refused
 from wingsdesk.server.routes.sharing import owner_window
@@ -47,11 +50,12 @@ guest: Guest | None = None
 async def _guest():
     global guest
     if guest is None:
-        guest = Guest(_data(), _send, picture=_own_picture)
-        guest.local = MemberAgents(guest,lambda: state.registry.get_all() if state.registry else {},
-                                   lambda *a,**kw: state.agents.trigger(*a,**kw))
+        new = Guest(_data(), _send, picture=_own_picture)
+        new.local = MemberAgents(new,lambda: state.registry.get_all() if state.registry else {},
+                                 lambda *a,**kw: state.agents.trigger(*a,**kw))
         from wingsdesk.server.routes import workspace_use
-        guest.local.served = workspace_use.served
+        new.local.served = workspace_use.served
+        guest = new
     opened = guest
     await opened.open()
     return opened
@@ -64,7 +68,11 @@ async def open_shared_channels():
     from wingsdesk.sharing.live import Live
     from wingsdesk.server.broadcast import _progress
     if live is None:
-        live=Live(await _guest(),lambda:state.sharing,_progress)
+        try:
+            live=Live(await _guest(),lambda:state.sharing,_progress)
+        except sqlite3.Error:  # read-only or locked: everything else still works
+            logging.getLogger(__name__).exception("Channels of other people are offline")
+            safe_db.tell("channels other people share with you")
 
 
 async def close_shared_channels():

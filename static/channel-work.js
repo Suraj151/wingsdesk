@@ -8,13 +8,14 @@
     const version = new Map();   // channel -> version shown
     const loading = new Map();   // channel -> whether to read once more after the request on its way
     const problem = new Map();   // channel -> why its jobs and rules can't be shown
-    let shown = null;
+    let shown = null, could = false;  // could: the host's computer could be reached at the last look
 
     const isShared = channel => !!window.Shared?.host(channel);
 
     async function load(channel) {
         if (loading.has(channel)) return void loading.set(channel, true);
         loading.set(channel, false);
+        let retry = false;
         try {
             const response = await fetch(`/api/channel-work/${encodeURIComponent(channel)}`, { headers: { 'X-Session-Token': window.SESSION_TOKEN }, cache: 'no-store' });
             if (!response.ok) throw response.status;
@@ -29,6 +30,7 @@
             }
         } catch (status) {
             const host = window.Shared.host(channel);
+            retry = status !== 404 && status !== 405 && window.Shared.host(channel) && (window.Shared.status(channel) ?? 'live') === 'live';  // the host is there: look again, or the list would stay empty
             problem.set(channel, status === 404 || status === 405 ? `${host}’s WingsDesk doesn’t have shared jobs and rules yet. They appear after ${host} updates.`
                 : `The jobs and rules of this channel can’t be read right now. They are kept on ${host}’s computer.`);
         }
@@ -36,6 +38,7 @@
         loading.delete(channel);
         tell();
         if (again) load(channel);
+        else if (retry) setTimeout(() => { if (channel === activeChannel && problem.has(channel)) load(channel); }, 3000);
     }
     function tell() {
         const text = isShared(activeChannel) && problem.get(activeChannel) || '';
@@ -44,13 +47,22 @@
 
     /** Another channel was opened, or this one became shared or stopped being shared. */
     function follow() {
-        const shared = isShared(activeChannel), now = `${activeChannel}|${shared}`;
-        if (now === shown) return;
+        const channel = activeChannel, shared = isShared(channel), status = window.Shared?.status(channel) ?? 'live';
+        const removed = status === 'removed', now = `${channel}|${shared}|${removed}`, back = !could && status === 'live';
+        could = status === 'live';
+        if (now === shown) {
+            if (shared && back && problem.has(channel)) load(channel);  // the host is back
+            return;
+        }
         shown = now;
         showBoard(activeChannel, shared);
         showRules(activeChannel, shared);
         tell();
-        if (shared) load(activeChannel);
+        if (shared && !removed) load(channel);
+        else if (shared) {  // what belongs to the channel goes away with the access to it
+            syncBoard(channel, []);
+            syncRules(channel, [], null, false);
+        }
     }
 
     Hub.on('channel_work', e => {

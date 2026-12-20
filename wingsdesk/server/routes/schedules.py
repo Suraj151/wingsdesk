@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from wingsdesk.server import channels, state
 from wingsdesk.server.schedules import MAX_SEND_AT, compute_next_run, parse_schedule_spec
+from wingsdesk.sharing.tags import shape
 
 routes = APIRouter()
 
@@ -63,7 +64,7 @@ async def create_schedule(request: Request):
             prompt=prompt, targets=targets, channel=channel,
             interval_seconds=interval_sec, daily_at=daily_at,
             one_shot=one_shot, send_at=send_at,
-            created_by=created_by,
+            created_by=created_by, refs=shape(body.get("refs")),
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)

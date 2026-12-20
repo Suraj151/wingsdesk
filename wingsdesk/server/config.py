@@ -118,6 +118,14 @@ def _apply_env_overrides(config: dict) -> None:
         config.setdefault(section, {})[key] = value
 
 
+def _marker(path, damaged):
+    """What the installer or the approval setup wrote. `damaged`: what to go on with if it can't be read. It must not
+    give the agents a wider folder than before."""
+    from wingsdesk.server.work_store import read_json
+    data = read_json(path, "the setup of the agents' folder", lambda marker: isinstance(marker, dict))
+    return damaged if data is None else data
+
+
 def load_config(root: Path | None = None) -> dict:
     """Load config.toml and merge config.local.toml if it exists.
 
@@ -153,14 +161,14 @@ def load_config(root: Path | None = None) -> dict:
     marker = root / "data/desktop-pairing.json"
     fresh = root / "data/desktop-install.json"
     dedicated = (not marker.is_file() and fresh.is_file() and not fresh.is_symlink()
-                 and json.loads(fresh.read_text()).get("dedicated_room") is True)
+                 and _marker(fresh, dict(dedicated_room=True)).get("dedicated_room") is True)
     if dedicated:
         # Fresh desktop install: agents left on the template default ".." use the dedicated room.
         for provider in ("claude", "codex", "gemini"):
             agent = config.get("agents", {}).get(provider)
             if agent and Path(agent.get("command", "")).stem == provider and agent.get("cwd", "..") == "..":
                 agent["cwd"] = str((root / "data/desktop-room").resolve())
-    if marker.is_file() and not json.loads(marker.read_text()).get("preserve_room"):
+    if marker.is_file() and not _marker(marker, dict(preserve_room=not (root / "data/desktop-room").is_dir())).get("preserve_room"):
         for provider in ("claude", "codex", "gemini"):
             agent = config.get("agents", {}).get(provider)
             if agent and Path(agent.get("command", "")).stem == provider:

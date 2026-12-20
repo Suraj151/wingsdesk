@@ -663,8 +663,8 @@ def guest_app(host, route=None):
     @app.post("/work")
     async def work(request: Request,body: dict):
         m=host.auth(request)
-        host.rate(m,"work",240)
         method,path,agent=body.get("method"),body.get("path"),body.get("agent","")
+        host.rate(m,"look" if method=="GET" else "work",240)  # many quick changes must not stop the page from seeing the result
         if method not in ("GET","POST","PATCH","DELETE") or not isinstance(path,str) or not isinstance(agent,str):
             raise HTTPException(422,"Invalid action")
         if agent:

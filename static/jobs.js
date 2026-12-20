@@ -258,19 +258,21 @@ function _collapseJobBreadcrumbs(container, newEl) {
     if (!newEl.classList.contains('job-breadcrumb')) return;
     // Collect consecutive job-breadcrumb elements ending with newEl
     const crumbs = [newEl];
-    let prev = newEl.previousElementSibling;
-    let existingGroup = null;
     const channel = newEl.dataset.channel;
-    while (prev && prev.dataset.channel === channel) {
+    // Rows of other channels lie in between, hidden: they don't end the line.
+    const before = el => { do el = el.previousElementSibling; while (el && el.dataset.channel !== channel); return el; };
+    let prev = before(newEl);
+    let existingGroup = null;
+    while (prev) {
         if (prev.classList.contains('job-breadcrumb')) {
             crumbs.unshift(prev);
-            prev = prev.previousElementSibling;
+            prev = before(prev);
         } else if (prev.classList.contains('job-group')) {
             // Already a collapsed group — absorb its children
             existingGroup = prev;
             const inner = [...prev.querySelectorAll('.job-breadcrumb')];
             crumbs.unshift(...inner);
-            prev = prev.previousElementSibling;
+            prev = before(prev);
             existingGroup.remove();
             break;
         } else {
@@ -322,6 +324,22 @@ function _repairJobGroup(group) {
         group.replaceWith(remaining[0]);
     } else {
         _countJobGroup(group);
+    }
+}
+
+/** After messages were deleted: counts that changed, and jobs that now follow each other become one line. */
+function _joinJobLines(container) {
+    container.querySelectorAll('.job-group').forEach(_repairJobGroup);
+    const last = new Map();  // channel -> the row before
+    for (const row of [...container.children]) {
+        const channel = row.dataset.channel, before = last.get(channel), jobs = e => !!e?.matches('.job-breadcrumb, .job-group');
+        last.set(channel, row);
+        if (!jobs(row) || !jobs(before)) continue;
+        const crumbs = row.matches('.job-group') ? [...row.querySelectorAll('.job-breadcrumb')] : [row];
+        for (const c of crumbs) c.dataset.channel = channel;
+        if (crumbs[0] !== row) row.replaceWith(...crumbs);
+        _collapseJobBreadcrumbs(container, crumbs.at(-1));
+        last.set(channel, crumbs.at(-1).closest('.job-group'));
     }
 }
 
@@ -469,7 +487,7 @@ function chooseJobReplyTarget(name) {
 function toggleJobsPanel() {
     window._preserveScroll(() => {
         const panel = document.getElementById('jobs-panel');
-        panel.classList.toggle('hidden');
+        showPage(panel);
         document.getElementById('jobs-toggle').classList.toggle('active', !panel.classList.contains('hidden'));
         if (!panel.classList.contains('hidden')) {
             // Return to list view if we were in conversation view
@@ -1807,33 +1825,34 @@ async function _doConvertToJob() {
 
     closeConvertJobModal();
 
+    const channel = window.activeChannel;
+    const instruction = `${window.username}: Please read the following message and use chat_propose_job to propose it as a job. Write a concise title (max 80 chars) and a clear body (max 500 chars) summarizing the task:\n\n---\n${rawText.substring(0, 800)}\n---`;
+    try {
+        const r = await fetch('/api/trigger-agent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+            body: JSON.stringify({
+                agent,
+                message: instruction,
+                channel,
+                source_msg_id: sourceMsgId,
+            }),
+        });
+        if (!r.ok) throw r;
+    } catch (e) {
+        return jobFailed(e, 'The agent was not asked. Please try again.');
+    }
+
     // Show status message while agent drafts the job card
     const statusMsg = {
         id: Date.now(),
         sender: 'system',
         type: 'system',
         text: `Asking @${agent} to create a job card\u2026`,
-        channel: window.activeChannel,
+        channel,
         time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     };
     if (window.appendMessage) window.appendMessage(statusMsg);
-
-    const instruction = `${window.username}: Please read the following message and use chat_propose_job to propose it as a job. Write a concise title (max 80 chars) and a clear body (max 500 chars) summarizing the task:\n\n---\n${rawText.substring(0, 800)}\n---`;
-
-    try {
-        await fetch('/api/trigger-agent', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({
-                agent,
-                message: instruction,
-                channel: window.activeChannel,
-                source_msg_id: sourceMsgId,
-            }),
-        });
-    } catch (e) {
-        console.error('Failed to trigger agent for job conversion:', e);
-    }
 }
 
 function closeConvertJobModal() {
@@ -1932,7 +1951,7 @@ async function openJobFromBreadcrumb(jobId) {
         // Force browser to compute the hidden state BEFORE removing class
         void panel.offsetHeight;
         // Remove hidden class — transition should animate from -360 to 0
-        panel.classList.remove('hidden');
+        showPage(panel, true);
         document.getElementById('jobs-toggle').classList.add('active');
         // Force reflow AFTER class change to commit the transition start
         // before openJobConversation modifies child DOM
@@ -2266,7 +2285,7 @@ window.warnDamagedBoard = function (damaged, channel = '') {
     const names = ['jobs', 'rules'].filter(name => damaged.includes(name) && !boardWarnings.has(channel + '/' + name));
     if (!names.length) return;
     names.forEach(name => boardWarnings.add(channel + '/' + name));
-    const where = channel ? 'The host saved a backup.' : 'A backup was saved beside the original file.';
+    const where = channel ? 'The host saved a backup.' : 'A copy of the damaged file is kept. To get the old ones back: Help → Repair WingsDesk… → Go back.';
     showToast('Could not load ' + names.join(' or ') + '. ' + where, 'error');
 };
 
@@ -2274,7 +2293,7 @@ Hub.on('jobs', function (event) {
     window.warnDamagedBoard(event.damaged);
     if (event.set_aside?.length && !boardWarnings.has('files')) {
         boardWarnings.add('files');
-        showToast(`Could not read: ${event.set_aside.join(', ')}. WingsDesk started without it and kept the damaged file in its data folder.`, 'error');
+        showToast(`Could not read: ${event.set_aside.join(', ')}. WingsDesk started without it and kept the damaged file. To get it back: Help → Repair WingsDesk… → Go back.`, 'error');
     }
     localBoard.jobs = event.data || [];
     if (board === localBoard) {
@@ -2331,6 +2350,7 @@ window.uploadJobImage = uploadJobImage;
 window.removeJobAttachment = removeJobAttachment;
 window.reorderJobWithinGroup = reorderJobWithinGroup;
 window._collapseJobBreadcrumbs = _collapseJobBreadcrumbs;
+window._joinJobLines = _joinJobLines;
 window.syncJobUnreadCache = syncJobUnreadCache;
 window.updateJobsBadge = updateJobsBadge;
 window.renderJobsList = renderJobsList;

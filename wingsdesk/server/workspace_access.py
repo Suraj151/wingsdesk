@@ -35,8 +35,9 @@ class Access:
         self.waiting, self.locks = {}, {}
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "workspace-letters.sqlite3"
+        sound(path, "workspace requests")
         path.touch(mode=0o600, exist_ok=True)
-        self.db = sqlite3.connect(sound(path, "workspace requests"), check_same_thread=False)
+        self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS seen(room TEXT PRIMARY KEY, number INTEGER);
@@ -209,6 +210,7 @@ class Access:
         with self.db:
             self.db.execute("INSERT INTO mine VALUES(?,?,?,'waiting','null') ON CONFLICT DO UPDATE SET state=CASE state WHEN 'allowed' THEN state ELSE 'waiting' END",
                             (room, workspace, owner))
+        await self.announce({"type": "workspace_access", "channel": channel})  # an agent may have asked, or another window
         return {"state": "waiting"}
 
     def note_sent(self, ref, channel, body, owner, state):
@@ -256,6 +258,7 @@ class Access:
             await asyncio.to_thread(self.gate.grant, link, member, rights, ack_full)
         with self.db:
             self.db.execute("DELETE FROM asks WHERE room=? AND workspace=? AND member=?", (room, workspace, member))
+        await self.announce({"type": "workspace_access", "channel": channel})
         if member in people:
             await self.write(channel, member, "answer", workspace=workspace, rights=rights)
         return {"ok": True}
@@ -274,6 +277,7 @@ class Access:
     async def decide(self, channel, workspace, request, paths, reason=""):
         link, reason = await self.linked(channel, workspace), text(reason, NOTE, "reason")
         result = await asyncio.to_thread(self.gate.decide, link, request, paths, reason)
+        await self.announce({"type": "workspace_access", "channel": channel})
         row = self.db.execute("SELECT ref,member FROM received WHERE link=? AND request=?", (link, request)).fetchone()
         if row and row["member"] in self.who(channel)[2]:
             await self.write(channel, row["member"], "result", workspace=workspace, ref=row["ref"], applied=paths, reason=reason)

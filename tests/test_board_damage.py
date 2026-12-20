@@ -27,7 +27,10 @@ class DamagedBoard(unittest.TestCase):
                     self.assertEqual(saved.read_bytes(), data)
                     self.assertEqual(len(cls(path).list_all()), 1)
                     path.write_bytes(data)
+                    self.assertEqual(cls(path).backup, saved, "the same damage is kept once")
+                    path.write_bytes(data + b"?")
                     self.assertNotEqual(cls(path).backup, saved)
+                    self.assertEqual(saved.read_bytes(), data)
 
     def test_cannot_backup(self):
         with tempfile.TemporaryDirectory() as folder:

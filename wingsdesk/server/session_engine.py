@@ -458,7 +458,8 @@ class SessionEngine:
             return
 
         # Mark waiting
-        self._store.set_waiting(session["id"], agent)
+        if not self._store.set_waiting(session["id"], agent):
+            return  # ended just now: nobody is asked any more
 
         # Assemble the prompt
         prompt = self._assemble_prompt(session, tmpl, phase, role)

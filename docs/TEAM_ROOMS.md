@@ -31,7 +31,7 @@ on your computer. A member needs your approval before they can ask one of your a
 
 ## Try collaborating with an agent
 
-Suppose the person in the second window chose the name Asha. In Asha’s window, add the running Claude agent in **Members**. In the first window find `asha/claude` and select **Allow to use**. Asha can approve or decline. After approval, send `@asha/claude please summarize our launch checklist`. The reply shows which member owns the agent.
+Suppose the person in the second window chose the name Asha. In Asha’s window, add the running Claude agent in **Members**. In the first window find `asha/claude` and select **Ask to use**. Asha can approve or decline. After approval, send `@asha/claude please summarize our launch checklist`. The reply shows which member owns the agent.
 
 ## Who can start work?
 

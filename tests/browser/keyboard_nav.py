@@ -155,10 +155,14 @@ WHERE = r"""
 def panels(room, width):
     out = []
     for name, opener, how, is_open in PANELS:
+        if name == "Changes" and width == 375:
+            opener = "#changes-toggle"
         fresh(room)
         if not room.js(f"!!document.querySelector({json.dumps(opener)}) && document.querySelector({json.dumps(opener)}).getClientRects().length > 0"):
             # At phone widths some header buttons live in an overflow menu; open programmatically then.
             if how == "key":
+                if name == "Changes":
+                    raise AssertionError(f"Workspaces unreachable at {width}px")
                 out.append(dict(panel=name, result="skip", note=f"{opener} not visible at {width}px"))
                 continue
         room.js(f"document.querySelector({json.dumps(opener)})?.focus()")

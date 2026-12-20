@@ -471,7 +471,7 @@ def exercise(ws, url):
         check_activity('offline', 'Offline')
         check_activity('unknown', 'No signal')
         for state, label in [('limited', 'Usage limit reached'), ('signin', 'Sign-in needed'),
-                             ('question', 'Answer in terminal'), ('failed', 'Turn failed')]:
+                             ('question', 'Answer in terminal'), ('failed', 'Stopped with an error')]:
             Fixture.activity = state
             evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             wait_for(f"document.querySelector('.ov-row[data-agent=codex]').textContent.includes('{label}')")

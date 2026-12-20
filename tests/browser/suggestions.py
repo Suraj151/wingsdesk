@@ -29,6 +29,7 @@ def main():
         job = call(desk, "/api/jobs", {"title": "Fix cart totals", "channel": "general", "created_by": "maya"})["id"]
         desk.wait("!!document.querySelector('.suggestion')", "suggestions")
         desk.wait("[...document.querySelectorAll('.suggestion-text')].some(e => e.textContent === 'What’s left on #Fix-cart-totals?')", "the job")
+        desk.wait("!document.body.classList.contains('chat-empty')", "its message: an empty chat has no Clear chat")
         seen = desk.js(SEEN)
         check("three are visible", len(seen) == 3, seen)
         kinds = desk.js("[...document.querySelectorAll('.suggestion-kind')].map(e => e.textContent)")

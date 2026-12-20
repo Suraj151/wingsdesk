@@ -84,7 +84,9 @@ async def trigger_agent_silent(request: Request):
         resolved = state.registry.resolve_to_instances(agent_name)
         if resolved:
             targets = resolved
+    targets = [t for t in targets if state.agents.is_available(t)]
+    if not targets:
+        return JSONResponse({"error": "That agent is not running. Start it, then try again."}, status_code=409)
     for target in targets:
-        if state.agents.is_available(target):
-            await state.agents.trigger(target, message=message, channel=channel, prompt=custom_prompt)
+        await state.agents.trigger(target, message=message, channel=channel, prompt=custom_prompt)
     return {"ok": True, "triggered": targets}

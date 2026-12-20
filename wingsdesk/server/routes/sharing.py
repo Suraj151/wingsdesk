@@ -3,6 +3,7 @@ import asyncio
 import logging
 import json
 from pathlib import Path
+import sqlite3
 
 from fastapi import APIRouter, UploadFile, Form, Depends, HTTPException, Request, Response
 from wingsdesk.server import state, gate
@@ -10,6 +11,7 @@ from wingsdesk.server.broadcast import _broadcast
 from pydantic import StrictBool
 from wingsdesk.team.service import Body
 from wingsdesk.server.security import _overview_local
+from wingsdesk.sharing import safe_db
 from wingsdesk.sharing.host import Host, InviteOptions
 from wingsdesk.team.service import Revoke
 
@@ -35,6 +37,9 @@ async def startup():
                 await host.start()
         except HTTPException:
             logging.getLogger(__name__).warning("Shared channels offline: listener unavailable")
+        except sqlite3.Error:  # read-only or locked: everything else still works
+            logging.getLogger(__name__).exception("Shared channels offline")
+            safe_db.tell("shared channels")
 
 
 async def shutdown():

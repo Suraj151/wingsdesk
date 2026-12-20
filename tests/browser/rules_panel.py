@@ -357,6 +357,7 @@ def shared(desk, claude):
     texts = lambda: [t.split("\n")[0] for t in desk.texts(TEXTS)]
     desk.click("#rules-panel .jobs-create-btn")
     desk.type(HTML)
+    desk.wait("document.querySelector('#rules-list .create-btn').textContent === 'Add rule'", "also in a form opened before the rules arrived")
     desk.click((".create-btn", "Add rule"))
     desk.wait("document.querySelector('#rules-counter').textContent === '1 active'", "added at once")
     mine = rows()[0]["id"]

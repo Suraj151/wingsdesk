@@ -60,6 +60,10 @@ def collect(cfg, instances, status):
                             pass
                 single = providers[cli] == 1
                 reason = approvals.pending(directory, name, cli, single=single)
+                error = "" if reason or info.get("busy") else approvals.terminal_error(
+                    cli, approvals.screen(directory, name, cli, single=single))
+                if error and row.get("state") not in ("limited", "signin", "billing", "context_full"):
+                    row.update(state="failed", error=error)
                 if reason == approvals.LIMIT_NOTICE:
                     row["state"] = "limited"
                     reason = None

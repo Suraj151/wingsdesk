@@ -12,6 +12,15 @@ from wingsdesk.server.broadcast import _broadcast, _progress, _schedule_status, 
 log = logging.getLogger(__name__)
 
 
+def _tags(schedule, text, channel):
+    """The # tags picked when the message was written, as far as they still stand in it and exist."""
+    if not schedule.get("refs"):
+        return []
+    from wingsdesk.server import refs
+    shared = state.sharing and state.sharing.rooms.get(channel)
+    return refs.check(schedule["refs"], text, channel, lambda: refs.workspaces(channel), refs.SHARED if shared else refs.KINDS)
+
+
 def _dispatch_due(schedules, store):
     due = schedules.run_due()
     for s in due:
@@ -24,12 +33,14 @@ def _dispatch_due(schedules, store):
         sender = s.get("created_by", "user")
         mention_str = " ".join(f"@{t}" for t in targets)
         full_text = f"{mention_str} {prompt}" if mention_str else prompt
+        tags = _tags(s, full_text, channel)
         # store.add triggers _handle_new_message via callback,
         # which routes @mentions to agents — no manual trigger needed.
         store.add(
             sender,
             full_text,
             channel=channel,
+            **({"metadata": {"refs": tags}} if tags else {}),
         )
         if s.get("one_shot"):
             schedules.delete(s["id"])
@@ -81,6 +92,14 @@ def start(data_dir):
                         "system",
                         f"{agent_name} lost the connection for a moment and is back. "
                         "If it doesn't answer, send your message again."
+                    )
+                for flag in _data_dir.glob("*_stopped"):
+                    agent_name = flag.read_text("utf-8").strip()
+                    flag.unlink()
+                    state.store.add(
+                        "system",
+                        f"{agent_name} closed twice right after it started, so it isn't started again. Choose WingsDesk → "
+                        "Start agent to try once more. If it closes again, its terminal shows the reason for 10 seconds."
                     )
             except Exception:
                 pass

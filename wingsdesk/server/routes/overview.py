@@ -1,6 +1,7 @@
 """Agent overview and changed files, for the local desktop only."""
 
 import asyncio
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.requests import Request
@@ -8,7 +9,7 @@ from fastapi.responses import JSONResponse, Response
 
 from wingsdesk.server import state, workspaces
 from wingsdesk.server.routes.sharing import guard
-from wingsdesk.server.broadcast import _progress
+from wingsdesk.server.broadcast import _broadcast, _progress
 from wingsdesk.server.security import _overview_local
 
 routes = APIRouter()
@@ -131,14 +132,23 @@ async def workspace_list(channel: str):
     return {"workspaces": await workspaces.entries(channel)}
 
 
+async def _listed(channel):
+    """Every window of this person shows the list of workspaces, also the ones that did not make the change."""
+    await _broadcast(json.dumps({"type": "workspaces", "channel": channel}))
+
+
 @routes.post("/api/workspaces", dependencies=[Depends(guard)])
 async def workspace_add(channel: str, body: dict):
-    return await workspaces.create(channel, body.get("name"), body.get("folder"))
+    made = await workspaces.create(channel, body.get("name"), body.get("folder"))
+    await _listed(channel)
+    return made
 
 
 @routes.put("/api/workspaces/{key}/link", dependencies=[Depends(guard)])
 async def workspace_link(channel: str, key: str, body: dict):
-    return await workspaces.relink(channel, key, body.get("folder"))
+    row = await workspaces.relink(channel, key, body.get("folder"))
+    await _listed(channel)
+    return row
 
 
 @routes.post("/api/workspaces/{key}/track", dependencies=[Depends(guard)])
@@ -159,6 +169,7 @@ async def workspace_unlink(channel: str, key: str):
     for row in await workspaces.entries(channel):
         if row["id"] == key:
             workspaces.link(workspaces.directory(state.config), row["link_id"], None)
+            await _listed(channel)
             return {"linked": False}
     raise HTTPException(404, "Unknown workspace")
 
@@ -166,6 +177,7 @@ async def workspace_unlink(channel: str, key: str):
 @routes.delete("/api/workspaces/{key}", dependencies=[Depends(guard)])
 async def workspace_remove(channel: str, key: str):
     await workspaces.edit(channel, key)
+    await _listed(channel)
     return {"ok": True}
 
 
@@ -176,6 +188,7 @@ async def workspace_rename(channel: str, key: str, request: Request):
     if not isinstance(new, str):
         raise HTTPException(422, "Write a name.")
     await workspaces.edit(channel, key, new)
+    await _listed(channel)
     return {"ok": True}
 
 

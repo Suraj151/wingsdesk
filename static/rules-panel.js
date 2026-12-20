@@ -77,6 +77,9 @@ function syncRules(channel, list, me, mayApprove) {
     book.mayApprove = mayApprove;
     book.rules = list.filter(r => Number.isSafeInteger(r?.id)).map(r => ({ ...r, text: String(r.text || ''), author: String(r.author || r.created_by || '') }));
     if (book !== ruleBook) return;
+    // A form opened before this answer came did not know yet what this person may do.
+    const open = document.querySelector('#rules-list .job-create-form .create-btn');
+    if (open) open.textContent = createLabel();
     renderRulesPanel();
     updateRulesBadge();
 }
@@ -116,7 +119,7 @@ function handleRuleEvent(action, rule) {
 function toggleRulesPanel() {
     window._preserveScroll(() => {
         const panel = document.getElementById('rules-panel');
-        panel.classList.toggle('hidden');
+        showPage(panel);
         document.getElementById('rules-toggle').classList.toggle('active', !panel.classList.contains('hidden'));
         if (!panel.classList.contains('hidden')) {
             // Mark all current drafts as seen
@@ -424,6 +427,8 @@ function updateRulesBadge() {
 // CRUD
 // ---------------------------------------------------------------------------
 
+const createLabel = () => ruleBook.mayApprove ? (ruleBook.channel ? 'Add rule' : 'Save draft') : 'Suggest rule';
+
 function showCreateRule() {
     const list = document.getElementById('rules-list');
     if (!list) return;
@@ -437,7 +442,7 @@ function showCreateRule() {
         ${ruleBook.channel ? '' : `<label class="rule-where">Applies in <select class="rule-create-where"><option value="${window.escapeHtml(window.activeChannel)}">#${window.escapeHtml(window.activeChannel)}</option><option value="">All channels</option></select></label>`}
         <div class="job-create-actions">
             <button class="cancel-btn" onclick="this.closest('.job-create-form').remove()">Cancel</button>
-            <button class="create-btn" onclick="submitCreateRule(this)">${ruleBook.mayApprove ? (ruleBook.channel ? 'Add rule' : 'Save draft') : 'Suggest rule'}</button>
+            <button class="create-btn" onclick="submitCreateRule(this)">${createLabel()}</button>
         </div>
     `;
     list.prepend(form);

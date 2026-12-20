@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"  # the hidden screen can lose the graphics card, and Qt then crashes at the end
 from PySide6 import QtCore, QtWidgets, QtWebEngineWidgets, QtTest
 
 app = QtWidgets.QApplication([])

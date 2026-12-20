@@ -845,7 +845,7 @@ class Guest:
                 self.local.add(member.key,selected)
             member.start()
         await self.announce()
-        return {"channel": member.public()}
+        return {"channel": member.public(), "saved": saved}
 
     def current(self, key):
         member = self.get(key)

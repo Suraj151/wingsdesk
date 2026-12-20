@@ -72,7 +72,7 @@
         });
         list.replaceChildren(...(rows.length ? rows : [el('p', 'session-dock-none', 'No session is running.')]), ...results());
         const asks = sessions.filter(needsYou).length, count = $('session-dock-count');
-        count.textContent = asks ? `${asks} need${asks === 1 ? 's' : ''} you` : rows.length || '';
+        window.SideLists?.counted(count, String(asks ? `${asks} need${asks === 1 ? 's' : ''} you` : rows.length || ''));
         count.classList.toggle('hot', !!asks);
     }
 

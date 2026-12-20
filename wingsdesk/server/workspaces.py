@@ -16,9 +16,10 @@ def directory(config):
 def database(folder):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "workspaces.sqlite3"
+    sound(path, "workspaces and their access")
     if not path.exists():
         path.touch(mode=0o600, exist_ok=True)
-    db = sqlite3.connect(sound(path, "workspaces and their access"))
+    db = sqlite3.connect(path)
     db.execute("""CREATE TABLE IF NOT EXISTS links(
         token TEXT PRIMARY KEY, scope TEXT, workspace TEXT, folder TEXT,
         UNIQUE(scope,workspace))""")

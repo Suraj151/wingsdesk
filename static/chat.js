@@ -8,6 +8,8 @@ let ws = null;
 let pendingAttachments = [];
 let channelUploads = 0;
 let autoScroll = true;
+let toEnd = false;  // the chat is on its way to the newest message
+let handAt = -Infinity;  // when a person last moved the chat, or asked for another place in it (setupScroll)
 let reconnectTimer = null;
 let username = 'user';
 let workspaceProviders = {};  // Settings only. Never add these to pills or mentions.
@@ -655,6 +657,20 @@ function maybeRevealOnScroll(timeline) {
 // Rows of the history batch being built (not yet in the document), for reply quotes.
 let historyBatchRows = null;
 
+/** After a lost connection: what was deleted meanwhile goes away here too. The history has everything from its oldest message on. */
+function forgetDeleted() {
+    const came = new Set(), oldest = {};
+    for (const m of pendingHistory) {
+        const channel = m.channel || 'general';
+        came.add(String(m.id));
+        oldest[channel] = Math.min(oldest[channel] ?? Infinity, m.id);
+    }
+    const gone = messageRows().filter(el => /^\d+$/.test(el.dataset.id) && el.dataset.id < 1e12  // a line of this page only has the time as its number
+        && el._live !== historyGeneration  // newer than the history, arrived while it was sent
+        && channelList.includes(el.dataset.channel) && el.dataset.id >= (oldest[el.dataset.channel] ?? 0) && !came.has(el.dataset.id));
+    if (gone.length) handleDeleteBroadcast(gone.map(el => Number(el.dataset.id)));
+}
+
 function splitHistory() {
     let cut = pendingHistory.length;
     for (let kept = 0; cut > 0 && kept < HISTORY_KEEP; cut--) {
@@ -755,6 +771,7 @@ function finishHistory() {
     const events = pendingLiveEvents;
     pendingLiveEvents = [];
     for (const event of events) handleServerEvent(event);
+    redrawPins();
     if (autoScroll) scrollToBottom(true);
     else maybeRevealOnScroll(document.getElementById('timeline'));
 }
@@ -782,6 +799,7 @@ function handleServerEvent(event) {
     }
     if (event.type === 'history_complete') {
         historyReceived = true;
+        if (!firstHistory) forgetDeleted();
         if (firstHistory && !parked.firstChild) splitHistory();
         scheduleHistoryRender();
         return;
@@ -876,10 +894,12 @@ function handleServerEvent(event) {
         baseColors = event.data || {};
         window.Recipients?.agentsChanged();
     } else if (event.type === 'todos') {
+        const before = todos;
         todos = {};
         for (const [id, status] of Object.entries(event.data)) {
             todos[parseInt(id)] = status;
         }
+        for (const id of Object.keys({ ...before, ...todos })) if (before[id] !== todos[id]) updateTodoState(id, todos[id] ?? null);
     } else if (event.type === 'todo_update') {
         const d = event.data;
         if (d.status === null) {
@@ -1025,13 +1045,22 @@ function handleServerEvent(event) {
     }
 }
 
-const UNSENT = 'Reconnecting. Your message has not been sent.';
+const UNSENT = 'Reconnecting. Your message has not been sent.', AGAIN = 'Connected again. Press Send to send your message.';
 
+let lostSince = 0;
 function showConnectionLost(lost) {
     const notice = document.getElementById('connection-notice');
-    if (notice) notice.hidden = !lost;
+    if (notice) {
+        notice.hidden = !lost;
+        lostSince = lost ? lostSince || Date.now() : 0;
+        // The app starts a stopped server again by itself. After half a minute that did not help.
+        const long = lost && Date.now() - lostSince > 30000;
+        const text = long ? 'Still not connected. Your text is kept. In WingsDesk’s own window choose WingsDesk → Server → Restart Server…'
+            : 'Connection lost. Trying to reconnect. Your text is kept.';
+        if (notice.textContent !== text) notice.textContent = text;
+    }
     const status = document.getElementById('attachment-status');
-    if (!lost && status?.textContent === UNSENT) status.textContent = 'Connected again. Press Send to send your message.';
+    if (!lost && status?.textContent === UNSENT) status.textContent = AGAIN;
 }
 
 function connectWebSocket() {
@@ -1054,6 +1083,8 @@ function connectWebSocket() {
         if (reconnectTimer) {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;
+            window.Sessions?.refresh();
+            window.Tags?.load();
         }
         showConnectionLost(false);
         window.Shared?.refresh();
@@ -1200,6 +1231,8 @@ function dayFloatRefresh() {
 
 // --- Messages ---
 
+const messageState = msg => `${msg.type}|${JSON.stringify(msg.metadata ?? null)}`;
+
 function appendMessage(msg, options = {}) {
     // History replay and a live delivery can contain the same saved message.
     const prior = messageRow(msg.id);
@@ -1207,6 +1240,7 @@ function appendMessage(msg, options = {}) {
         const card = prior.querySelector('.decision-choices');
         if (card && msg.type === 'decision' && msg.metadata?.resolved)
             showAnswer(card, msg.metadata.chosen, msg.metadata.custom);
+        else if (options.history && prior._state !== messageState(msg)) pendingLiveEvents.push({ type: 'edit', message: msg });  // changed while the connection was lost
         return;
     }
     const container = options.container || document.getElementById('messages');
@@ -1219,6 +1253,8 @@ function appendMessage(msg, options = {}) {
     el.id = `message-${msg.id}`;
     rowsById.set(String(msg.id), el);
     el.dataset.id = msg.id;
+    el._state = messageState(msg);
+    if (showingLiveDuringHistory) el._live = historyGeneration;
     const msgChannel = msg.channel || 'general';
     el.dataset.channel = msgChannel;
 
@@ -1265,6 +1301,7 @@ function appendMessage(msg, options = {}) {
         el.classList.add('proposal-msg');
         const meta = msg.metadata || {};
         const ruleText = escapeHtml(meta.text || msg.text || '');
+        el.dataset.rule = meta.rule_id ?? '';
         const color = getColor(msg.sender);
         const status = meta.status || 'pending';
         const isPending = status === 'pending';
@@ -1469,6 +1506,8 @@ function scrollToBottom(instant = false) {
     // Long jumps go straight to the bottom; smooth-scrolling thousands of pixels is slow.
     const far = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight > 3 * timeline.clientHeight;
     const behavior = instant || historyLoading || far ? 'instant' : 'auto';
+    toEnd = true;
+    handAt = -Infinity;  // what a person did before this no longer counts
     timeline.scrollTo({ top: timeline.scrollHeight, behavior });
     if (behavior === 'instant') {
         // Off-screen messages use an estimated height (content-visibility in desktop.css) until
@@ -2378,13 +2417,15 @@ let terminalQuestions = new Map();
 document.addEventListener('agents-overview', event => {
     const box = document.getElementById('terminal-questions');
     if (!box) return;
-    const next = new Map(event.detail.filter(a => a.state === 'question').map(a => [a.name, a.label || a.name]));
+    const next = new Map(event.detail.filter(a => a.state === 'question' || a.error).map(a => [a.name, a.state === 'question'
+        ? `${a.label || a.name} needs your answer in the terminal. `
+        : `${a.label || a.name} stopped with an error: ${a.error} `]));
     if (next.size === terminalQuestions.size && [...next].every(([n, label]) => terminalQuestions.get(n) === label)) return;
     terminalQuestions = next;
     box.replaceChildren();
     for (const [name, label] of next) {
         const row = document.createElement('div');
-        row.textContent = label + ' needs your answer in the terminal. ';
+        row.textContent = label;
         if (window.pywebview?.api?.open_terminal) {
             const open = document.createElement('button');
             open.type = 'button';
@@ -2414,7 +2455,7 @@ function updateUnreadNotice(data) {
             ? 'It is offline.'
             : info.busy
                 ? 'It is still working and will see it next.'
-                : 'It may have lost the chat connection. Reminding it automatically.'));
+                : 'It isn’t working on it. Reminding it automatically. If that doesn’t help, look at its terminal for an error.'));
     }
     const text = lines.join('\n');
     if (box.textContent === text) return;
@@ -2492,7 +2533,11 @@ function forgetChannel(name) {
     const there = m => (m.channel || 'general') !== name;
     pendingHistory = pendingHistory.filter(there);
     earlierHistory = earlierHistory.filter(there);
-    for (const el of messageRows()) if (el.dataset.channel === name) el.remove();
+    for (const el of messageRows()) if (el.dataset.channel === name) {
+        delete todos[el.dataset.id];
+        el.remove();
+    }
+    redrawPins();
     delete lastMessageDates[name];
     delete channelUnread[name];
     Hub.emit('channel_deleted', { name });
@@ -2863,7 +2908,7 @@ function updateSlashMenu(text) {
             e.preventDefault();
             selectSlashCommand(item.cmd);
         });
-        row.addEventListener('mouseenter', () => {
+        row.addEventListener('mousemove', () => {
             slashMenuIndex = i;
             menu.querySelectorAll('.slash-item').forEach((el, j) => el.classList.toggle('active', j === i));
         });
@@ -2954,7 +2999,7 @@ function updateMentionMenu() {
             e.preventDefault();
             selectMention(item.name);
         });
-        row.addEventListener('mouseenter', () => {
+        row.addEventListener('mousemove', () => {
             mentionMenuIndex = i;
             menu.querySelectorAll('.mention-item').forEach((el, j) => el.classList.toggle('active', j === i));
         });
@@ -3176,6 +3221,8 @@ function sendMessage() {
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
         if (recipients) Recipients.sent(recipients);
+        const status = document.getElementById('attachment-status');
+        if (status.textContent === AGAIN) status.textContent = '';
     }
     // Show the message just sent, even when older messages were being read.
     autoScroll = true;
@@ -3300,20 +3347,52 @@ function setupScroll() {
     const timeline = document.getElementById('timeline');
     const messages = document.getElementById('messages');
 
+    // Moving up stops the following. But the chat also moves up by itself, when a card gets shorter or the view taller:
+    // right after such a change only a person's hand or the keyboard counts.
+    let held = false, sizedAt = -Infinity;
+    const justSized = () => performance.now() - sizedAt < 700;
+    const hand = () => { handAt = performance.now(); }, byHand = () => held || performance.now() - handAt < 1500;
     timeline.addEventListener('wheel', (event) => {
-        if (event.deltaY < 0) autoScroll = false;
+        if (event.deltaY >= 0) return;
+        hand();
+        autoScroll = false;
     }, { passive: true });
+    timeline.addEventListener('touchmove', hand, { passive: true });
+    timeline.addEventListener('pointerdown', (event) => {
+        held = true;  // drags the bar or marks text; a click on a button is over before anything moves
+        if (event.target === timeline && event.offsetX >= timeline.clientWidth) hand();  // the bar reports no end
+    });
+    for (const kind of ['pointerup', 'pointercancel']) window.addEventListener(kind, () => { held = false; }, true);
+    window.addEventListener('pointermove', (event) => { if (!event.buttons) held = false; }, { passive: true, capture: true });
+    document.addEventListener('keydown', (event) => { if (event.key === 'Tab'  // brings the next button into view
+        || (['PageUp', 'ArrowUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey)
+        && !event.target.closest?.('input, textarea, select, [contenteditable]')) hand(); }, true);
+    // A smooth scroll ends where the end was when it began. Something may have grown meanwhile.
+    timeline.addEventListener('scrollend', () => {
+        const asked = toEnd;
+        toEnd = false;
+        if (autoScroll && !historyLoading && (asked || justSized()) && !byHand() && timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight > 2) scrollToBottom(true);
+    });
 
-    let lastTop = 0, lastHeight = 0;
+    let lastTop = 0, lastHeight = 0, lastView = 0;
     timeline.addEventListener('scroll', () => {
         const distFromBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
         // Only moving up stops following. The smooth scroll down to a new tall message is also far from
         // the bottom for a moment; treating that as reading history lost the next message of a burst.
-        if (distFromBottom < 60) autoScroll = true;
+        if (distFromBottom < 60) {
+            if (timeline.scrollTop > lastTop) {  // back at the end
+                if (!autoScroll && !byHand()) requestAnimationFrame(() => scrollToBottom(true));  // nobody stopped here on purpose: go all the way
+                handAt = -Infinity;
+            }
+            autoScroll = true;
+        }
         // A chat that became shorter moves up by itself (the mouse wheel still counts, above).
-        else if (timeline.scrollTop < lastTop - 1 && timeline.scrollHeight >= lastHeight && performance.now() - parkedAt > 1000) autoScroll = false;
+        // So does one whose view became taller, for example when the message box shrinks after sending.
+        else if (timeline.scrollTop < lastTop - 1 - Math.max(0, timeline.clientHeight - lastView) && timeline.scrollHeight >= lastHeight && performance.now() - parkedAt > 1000
+            && (!justSized() || byHand() || lastTop - timeline.scrollTop > timeline.clientHeight)) autoScroll = false;
         lastTop = timeline.scrollTop;
         lastHeight = timeline.scrollHeight;
+        lastView = timeline.clientHeight;
 
         if (autoScroll) {
             unreadCount = 0;
@@ -3325,6 +3404,7 @@ function setupScroll() {
 
     // Keep pinned to bottom when content changes (e.g. images load)
     const resizeObserver = new ResizeObserver(() => {
+        sizedAt = performance.now();
         requestAnimationFrame(updateEmptyChat);  // it changes the layout being observed
         if (autoScroll && !historyLoading) {
             scrollToBottom(true);
@@ -3349,6 +3429,13 @@ function updateEmptyChat() {
     const note = document.getElementById('empty-chat');
     if (note) note.hidden = historyLoading || document.getElementById('messages').offsetHeight > 0;
     window.FirstSteps?.draw();
+}
+
+/** Opens or closes one page. The chat under it shows again in the same moment, so the cursor can go straight into the message box. */
+function showPage(panel, on = panel.classList.contains('hidden')) {
+    panel.classList.toggle('hidden', !on);
+    const main = document.getElementById('app-main');
+    main.classList.toggle('page-open', !!main.querySelector(':scope > aside:not(.hidden)'));
 }
 
 // Jobs, rules, workspaces and pins open in the middle, over the chat. One at a time.
@@ -3409,6 +3496,9 @@ function setupPanelRoom() {
     grip.onpointerup = () => { grip.classList.remove('dragging'); localStorage.setItem('wingsdesk-page-width', parseInt(main.style.getPropertyValue('--page-w'))); };
     narrow.onchange = place;
     for (const a of asks) if (a) new MutationObserver(back).observe(a, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+    const empty = document.getElementById('empty-chat'), emptyOrNot = () => document.body.classList.toggle('chat-empty', !empty.hidden);
+    new MutationObserver(emptyOrNot).observe(empty, { attributes: true, attributeFilter: ['hidden'] });
+    emptyOrNot();
     place();
     /** Back to the chat, where nothing has moved. */
     window.showChat = () => { if (!beside()) window.closePages(); };
@@ -3555,6 +3645,7 @@ function scrollToMessage(msgId, instant = false) {
     window.showChat?.();
     cancelScrollRestore?.();
     autoScroll = false;
+    handAt = performance.now();
     revealMessage(el);
     // Long jumps go straight there (as scrollToBottom does): a smooth scroll over rows
     // with estimated heights (content-visibility) can stop short of the target.
@@ -3617,9 +3708,12 @@ function updateTodoState(msgId, status) {
     const hint = el.querySelector('.todo-hint');
     if (hint) hint.title = hint.textContent = todoStatusLabel(status);
 
-    // Update panel if open
-    const panel = document.getElementById('pins-panel');
-    if (!panel.classList.contains('hidden')) renderTodosPanel();
+    redrawPins();
+}
+
+/** The list of pinned messages, while it is open. */
+function redrawPins() {
+    if (!document.getElementById('pins-panel').classList.contains('hidden')) renderTodosPanel();
 }
 
 // --- Delete mode ---
@@ -3815,16 +3909,15 @@ function handleDeleteBroadcast(ids) {
         delete todos[id];
         deleteSelected.delete(id);
     }
+    window._joinJobLines?.(document.getElementById('messages'));
     if (deleteMode) updateDeleteBar();
-    // Refresh todos panel if open
-    const panel = document.getElementById('pins-panel');
-    if (panel && !panel.classList.contains('hidden')) renderTodosPanel();
+    redrawPins();
 }
 
 function togglePinsPanel() {
     _preserveScroll(() => {
         const panel = document.getElementById('pins-panel');
-        panel.classList.toggle('hidden');
+        showPage(panel);
         document.getElementById('pins-toggle').classList.toggle('active', !panel.classList.contains('hidden'));
         if (!panel.classList.contains('hidden')) {
             renderTodosPanel();
@@ -3836,7 +3929,7 @@ function renderTodosPanel() {
     const list = document.getElementById('pins-list');
     list.innerHTML = '';
 
-    const todoIds = Object.keys(todos);
+    const todoIds = Object.keys(todos).filter(messageRow);
     if (todoIds.length === 0) {
         list.innerHTML = '<div class="pins-empty"><strong>No pinned messages</strong><span>Pin a message to find it again quickly: point at the message and click <b>pin</b>. Here you can open it, tick it as done or unpin it.</span></div>';
         return;
@@ -4573,10 +4666,11 @@ function getScheduleSendAtMs() {
 }
 
 /** Tagged names, or the agents shown beside Send when no agent is tagged. */
+const SCHEDULE_TAG = /(?<![\w.-])@\w[\w-]*/g;  // not the second half of an e-mail address
 function scheduleTargets(text) {
     const who = window.Recipients?.current(text);
     if (who?.note) return new Set();  // schedules are for agents, not people
-    const targets = new Set((text.match(/@(\w[\w-]*)/g) || []).map(m => m.slice(1)));
+    const targets = new Set((text.match(SCHEDULE_TAG) || []).map(m => m.slice(1)));
     if (who && who.kind !== 'typed') for (const name of who.all ? ['all'] : who.names) targets.add(name);
     return targets;
 }
@@ -4620,7 +4714,7 @@ async function submitSchedulePopover() {
 
     // Gather targets
     const targets = scheduleTargets(text);
-    let prompt = text.replace(/@\w[\w-]*/g, '').trim();
+    let prompt = text.replace(SCHEDULE_TAG, '').trim();
 
     const errEl = document.getElementById('sched-pop-error');
 
@@ -4693,6 +4787,7 @@ async function submitSchedulePopover() {
             channel: here,
             spec: spec,
             created_by: username,
+            refs: window.Tags?.refs(text) || [],
         };
         if (!recurring) body.one_shot = true;
         if (sendAtEpoch !== null) body.send_at = sendAtEpoch;

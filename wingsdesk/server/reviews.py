@@ -17,8 +17,9 @@ def _database(config):
     directory = Path(__file__).resolve().parents[2] / config.get("server", {}).get("data_dir", "./data")
     directory.mkdir(parents=True, exist_ok=True)
     file = directory / "reviews.sqlite3"
+    sound(file, "change reviews")
     file.touch(mode=0o600, exist_ok=True)
-    db = sqlite3.connect(sound(file, "change reviews"))
+    db = sqlite3.connect(file)
     db.execute("CREATE TABLE IF NOT EXISTS reviews (id TEXT PRIMARY KEY, channel TEXT, body TEXT)")
     return db
 

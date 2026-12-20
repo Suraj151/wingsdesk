@@ -12,7 +12,7 @@
     const button = (text, act, cls = 'review-plain') => { const b = el('button', cls, text); b.type = 'button'; b.onclick = act; return b; };
     const agents = () => window.Recipients?.running() || [];
     const name = n => window.agentConfig?.[n]?.label || n;
-    const joined = () => !!window.Shared?.is(activeChannel) && !window.Shared.host(activeChannel);
+    const joined = () => !!window.Shared?.is(activeChannel);
 
     /** The button that opens the app's own "Start agent" menu. In a browser there is none, so the words say where it is. */
     function start(cls) {
@@ -55,15 +55,17 @@
     function turn() {
         const box = $('who-answers');
         if (!box) return;
-        const s = window.activeSessionNow?.(), none = !joined() && !agents().length;
+        const s = window.activeSessionNow?.(), none = !window.Shared?.is(activeChannel) && !agents().length;  // in a channel hosted elsewhere, others may answer
         const text = s ? (s.state === 'review' ? 'Your words go back to the discussion.' : s.state === 'paused' ? 'The session is paused.'
             : s.current_agent === username ? 'It is your turn in the session.' : s.current_agent ? `${name(s.current_agent)} answers next in the session.` : '')
             : none ? 'No agent is running, so nobody answers yet.' : '';
-        if (box._text === text) return;
-        box._text = text;
+        const key = text + !!window.pywebview?.api?.start_agent_menu;
+        if (box._key === key) return;
+        box._key = key;
         box.hidden = !text;
         box.replaceChildren(...(text ? [el('span', '', text)] : []), ...(text && none && !s ? [start('review-plain')] : []));
     }
 
+    window.addEventListener('pywebviewready', draw);  // the app's own menu can be opened from now on
     window.FirstSteps = { draw, start };
 })();

@@ -7,6 +7,7 @@ Never touches the user's room, data or desktop key. Use as a context manager:
 """
 import json
 import os
+import random
 import shutil
 import socket
 import subprocess
@@ -21,10 +22,17 @@ from websockets.sync.client import connect
 ROOT = Path(__file__).resolve().parents[2]
 
 
+given = set()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Below the range from which the system gives other programs theirs, so nobody takes it between this look and the start."""
+    while True:
+        port = random.SystemRandom().randrange(20000, 32000)
+        with socket.socket() as s:
+            if port not in given and s.connect_ex(("127.0.0.1", port)):
+                given.add(port)
+                return port
 
 
 class LiveRoom:
@@ -68,7 +76,11 @@ class LiveRoom:
             if self.js(expr):
                 return
             time.sleep(.05)
-        raise AssertionError(f"{what}: {expr}")
+        seen = self.js("[...document.querySelectorAll('dialog[open], .toast')].map(e => e.innerText).join(' | ').slice(0, 500)")
+        # What the page was waiting for: requests without an answer, refused ones, and the state of its connection.
+        net = self.js("""JSON.stringify({ws: typeof ws === 'undefined' ? null : ws?.readyState, host: window.Shared?.canHost(), now: Math.round(performance.now()), hidden: document.hidden,
+            asked: performance.getEntriesByType('resource').filter(e => e.initiatorType === 'fetch').slice(-14).map(e => `${e.name.split('/').slice(3).join('/').slice(0, 50)} ${Math.round(e.startTime)}+${Math.round(e.duration)} ${e.responseStatus}`)})""")
+        raise AssertionError(f"{what}: {expr}" + (f" [on the page: {seen!r}]" if seen else "") + f" {net}")
 
     def resize(self, width, height):
         self.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1,
@@ -99,7 +111,7 @@ class LiveRoom:
         if not chrome:
             raise SystemExit("Install Chrome or Chromium to run this test")
         self._tmp = tempfile.TemporaryDirectory()
-        self._profile = tempfile.TemporaryDirectory()
+        self._profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # Chrome may still be writing
         tmp = Path(self._tmp.name)
         (tmp / "data").mkdir()
         home = tmp / "home"

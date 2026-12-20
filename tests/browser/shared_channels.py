@@ -445,7 +445,7 @@ with LiveRoom() as room:
     room.wait(f"{ACTIVE}.at(-1).dataset.rawText === 'to people'", "sent without a tag")
     room.js("document.querySelector('#members-btn').click()")
     row = "[...document.querySelectorAll('#members-dialog .member-row')].at(-1)"
-    check("the host's agent with the host's name", room.js(f"{row}.innerText.replace(/\\s+/g, ' ').trim()") == "asha/codex Allow to use", room.js(f"{row}.innerText"))
+    check("the host's agent with the host's name", room.js(f"{row}.innerText.replace(/\\s+/g, ' ').trim()") == "asha/codex Ask to use", room.js(f"{row}.innerText"))
     shot(room, "agent-ask-1280")
     room.js(f"{row}.querySelector('button').click()")
     room.wait(f"/Waiting for approval/.test({row}.innerText) && !{row}.querySelector('button')", "waiting")

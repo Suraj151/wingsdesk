@@ -73,8 +73,12 @@ class Snapshot:
         self.lines = pending.read_bytes().splitlines(keepends=True)
         self.done = 0
         if self.cursor.exists():
-            state = json.loads(self.cursor.read_bytes())
-            self.done = state["done"]
+            try:
+                state = json.loads(self.cursor.read_bytes())
+                self.done = state["done"]
+            except (ValueError, KeyError, TypeError):
+                # Nobody knows what was delivered. Keep all of it aside, or the agent would never be called again.
+                state = dict(done=len(self.lines), start=0, attempt=uuid.uuid4().hex)
             if "attempt" in state:
                 self._uncertain(state)
 

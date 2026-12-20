@@ -86,6 +86,8 @@ html[data-theme="light"] body {
     --success: #04734f; --online: #087443; --pending: #984624; --on-pending: #fff; --warning: #8f4207; --error-color: #b91c1c; --danger: #b91c1c; --info: #1d4ed8;
 }
 
+html[data-theme="light"] .msg-text pre, html[data-theme="light"] .job-msg-text pre { background: rgba(0, 0, 0, 0.06); }
+
 /* Density: spacing scale and message padding. */
 html[data-density="compact"] body {
     --space-xs: 2px; --space-sm: 4px; --space-md: 8px; --space-lg: 10px; --space-xl: 16px;

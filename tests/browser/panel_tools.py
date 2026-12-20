@@ -90,7 +90,9 @@ class Desk:
                 const e = [...document.querySelectorAll({json.dumps(selector)})].find(e => e.checkVisibility()
                     && ({json.dumps(words)} === null || e.textContent.trim() === {json.dumps(words)}));
                 if (!e) return null;
+                const chat = document.querySelector('#timeline'), from = chat?.scrollTop;
                 e.scrollIntoView({{block: 'nearest', inline: 'nearest', behavior: 'instant'}});
+                if (chat?.scrollTop < from) chat.dispatchEvent(new WheelEvent('wheel', {{deltaY: -1}}));  // a person would turn the wheel
                 const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height * {part};
                 const top = document.elementFromPoint(x, y);
                 return {{x, y, hit: !!top && (e.contains(top) || top.contains(e)), top: top && (top.id || top.className || top.tagName)}};

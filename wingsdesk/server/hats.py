@@ -1,12 +1,12 @@
 """Agent hats: small SVGs saved in data/hats.json."""
 
 import asyncio
-import json
 import re as _re
 from pathlib import Path
 
 from wingsdesk.server import state
 from wingsdesk.server.broadcast import broadcast_hats
+from wingsdesk.server.work_store import read_json, write_json
 
 
 def _hats_path() -> Path:
@@ -15,18 +15,12 @@ def _hats_path() -> Path:
 
 
 def _load_hats():
-    p = _hats_path()
-    if p.exists():
-        try:
-            state.agent_hats = {name: svg for name, svg in json.loads(p.read_text("utf-8")).items() if not _foreign(svg)}
-        except Exception:
-            state.agent_hats = {}
+    saved = read_json(_hats_path(), "agent hats", lambda hats: isinstance(hats, dict) and all(isinstance(s, str) for s in hats.values()))
+    state.agent_hats = {name: svg for name, svg in (saved or {}).items() if not _foreign(svg)}
 
 
 def _save_hats():
-    p = _hats_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(state.agent_hats), "utf-8")
+    write_json(_hats_path(), state.agent_hats)
 
 
 # What a drawing is made of. Anything else has no place in a hat: the page writes it into itself, and a frame, a link

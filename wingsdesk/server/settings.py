@@ -1,11 +1,14 @@
 """Room settings: saved in data/settings.json and shown by every page."""
 
-import json
+import contextlib
+from contextlib import closing
 import re as _re
+import sqlite3
 from pathlib import Path
 
 from wingsdesk import former_name
 from wingsdesk.server import state
+from wingsdesk.server.work_store import read_json, write_json
 
 
 # Channel validation
@@ -42,14 +45,24 @@ def apply_room_subtitle(new: dict):
         state.room_settings["subtitle"] = cleaned
 
 
+def _used_channels():
+    """The channels that still have something in them. Without the saved list they would seem to be deleted: their jobs
+    and schedules would move to #general, and their sharing would end."""
+    rows = [*(state.store.get_recent(1_000_000) if state.store else ())]
+    for kept in (state.jobs, state.schedules, state.session_store):
+        rows += [row for row in (kept.list_all() if kept else ()) if not row.get("channel_deleted")]
+    names = [row.get("channel", "general") for row in rows]
+    shared = _settings_path().with_name("channel-sharing.sqlite3")
+    if shared.exists():
+        with contextlib.suppress(sqlite3.Error), closing(sqlite3.connect(shared)) as db:
+            names += [name for name, in db.execute("SELECT channel FROM rooms")]
+    return [n for n in dict.fromkeys(["general", *names]) if isinstance(n, str) and _CHANNEL_NAME_RE.match(n)]
+
+
 def _load_settings():
-    p = _settings_path()
-    if p.exists():
-        try:
-            saved = json.loads(p.read_text("utf-8"))
-            state.room_settings.update(saved)
-        except Exception:
-            pass
+    saved = read_json(_settings_path(), "settings", lambda s: isinstance(s, dict) and isinstance(s.get("channels", []), list)
+                      and all(isinstance(c, str) for c in s.get("channels", [])))
+    state.room_settings.update({"channels": _used_channels()} if saved is None else saved)
     # settings.json is hand-editable, so the file bypasses every check the
     # live update path applies. Re-normalise on load rather than trust it.
     state.room_settings["subtitle"] = normalize_room_subtitle(state.room_settings.get("subtitle")) or ""
@@ -61,9 +74,7 @@ def _load_settings():
 
 
 def _save_settings():
-    p = _settings_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(state.room_settings, indent=2), "utf-8")
+    write_json(_settings_path(), state.room_settings, indent=2)
 
 
 def _page_settings():

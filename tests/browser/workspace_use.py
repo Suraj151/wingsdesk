@@ -94,6 +94,8 @@ def folder(room, name):
 
 def allow(page, who, choice):
     says(page, "#workspace-asks", f"{who} wants to use your workspace", "the request", 600)
+    page.js("window.same = document.querySelector('#workspace-asks button'); WorkspaceUse.load().then(() => 1)")
+    assert page.js("same.isConnected"), "read again, nothing new: the button under the mouse is not replaced"
     click(page, "Choose access…", "document.querySelector('#workspace-asks')")
     page.js(f"[...document.querySelectorAll('.review-share input[type=radio]')].find(r => r.closest('label').innerText.startsWith({json.dumps(choice)})).click()")
 
@@ -116,9 +118,10 @@ with LiveRoom() as maya, LiveRoom() as ben:
         page.wait("typeof historyLoading !== 'undefined' && !historyLoading", "history")
         page.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
     # The entry for hosting comes with the first answer about sharing.
+    maya.wait("Shared.canHost() && Shared.canJoin()", "the page knows what can be shared: before that, + makes a private channel", 400)
     maya.wait("""(() => {
         document.querySelector('#channel-add-menu')?.remove();
-        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click();
+        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click();
         const ready = document.querySelectorAll('#channel-add-menu button').length === 3;
         document.querySelector('#channel-add-menu')?.remove();
         return ready; })()""", "a shared channel can be made")
@@ -144,6 +147,26 @@ with LiveRoom() as maya, LiveRoom() as ben:
     made = api(maya, "workspaces?channel=launch", {"name": "shop"})["body"]
     shop = folder(maya, "shop")
     workspaces.link(maya.tmp / "data", made["link_id"], shop)
+    side = "[...document.querySelectorAll('#side-workspace .side-name')].map(e => e.innerText.replace(/\\s+/g, ' '))"
+    check("ben's panel is closed", ben.js("document.querySelector('#changes-panel').classList.contains('hidden')"))
+    maya.js("WorkspaceUse.load()")  # what choosing the folder in the app does
+    ben.wait(f"{side}.join() === 'maya/shop Ask to use'", "ben's left panel shows maya's workspace by itself", 600)
+    maya.wait(f"{side}.join() === 'shop'", "maya sees her own name for it")
+
+    def tagged(what):
+        """Typing # and the first letters offers the workspace, whatever this member may do with it."""
+        page_open = ben.js("!document.querySelector('#changes-panel').classList.contains('hidden')")
+        if page_open:  # it lies over the chat
+            ben.js("Changes.toggle(false)")
+        ben.js("(() => { const i = document.querySelector('#input'); i.focus(); i.value = 'a test file in #sho'; i.setSelectionRange(99, 99); i.dispatchEvent(new Event('input', {bubbles: true})); })()")
+        ben.wait("[...document.querySelectorAll('#tag-menu:not(.hidden) .mention-name')].some(e => e.textContent === 'maya/shop')", "# offers it: " + what)
+        ben.js("document.querySelector('#tag-menu .tag-item').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}))")
+        got = ben.js("[document.querySelector('#input').value, Tags.refs(document.querySelector('#input').value)]")
+        check("and the tag means this workspace: " + what, got[0] == "a test file in #shop " and [r["id"] for r in got[1]] == [made["id"]], got)
+        ben.js("(() => { const i = document.querySelector('#input'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); Tags.clear(); i.blur(); })()")
+        if page_open:
+            ben.js("Changes.toggle(true)")
+    tagged("not asked yet")
     for page in (maya, ben):
         page.js("document.querySelector('#changes-toggle').click()")
     says(ben, "#workspace-list", "maya/shop", "ben sees whose copy it is", 600)
@@ -154,6 +177,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
     shot(ben, "ask")
     click(ben, "Ask to use", "document.querySelector('#workspace-list')")
     says(ben, "#workspace-list", "Waiting for maya", "ben waits")
+    ben.wait(f"{side}.join() === 'maya/shop Waiting for maya'", "the left panel says so too")
+    tagged("waiting")
     allow(maya, "ben", "Read only")
     check("one sentence says what it means", "ben can read files in shop. Nothing can be changed." in maya.js("document.querySelector('.workspace-say').innerText"), maya.js("document.querySelector('.workspace-say').innerText"))
     shot(maya, "choose")
@@ -220,6 +245,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.js("[...document.querySelectorAll('.review-share input[type=radio]')].find(r => r.closest('label').innerText.startsWith('Edit and review later')).click()")
     click(maya, "Save", "document.querySelector('.review-share')")
     says(ben, "#workspace-list", "Edit and review later", "ben may edit", 600)
+    tagged("may edit")
     ask = lambda **a: asyncio.run(tool(ben.mcp_url, agents["ben"][1], dict(workspace="maya/shop", channel=key, **a)))
     check("an agent that is not in the channel gets nothing", "Error" in ask(action="files"))
     ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#members-dialog .member-ask + button').click()")
@@ -227,6 +253,9 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.js("document.querySelector('#members-dialog').close()")
     time.sleep(1)
     listed = ask(action="files")
+    every = asyncio.run(tool(ben.mcp_url, agents["ben"][1], dict(action="list", channel=key)))
+    check("ben's own agent sees every workspace and what it may do", "maya/shop" in every and "modify" in every and "delete" not in every, every)
+    check("asking again is no new request", "already have access" in ask(action="ask"), ask(action="ask"))
     check("ben's own agent sees the files", "src/cart.py" in listed and ".env" not in listed, listed)
     got = json.loads(ask(action="read", path="README.md"))["result"]
     done = ask(action="change", note="A better first line", files=[dict(path="README.md", op="modify", version=got["version"], text="The shop\n"), dict(path="src/new.py", op="create", version="", text="x = 1\n")])
@@ -325,6 +354,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("hidden files stay hidden even so", hidden["status"] >= 400 and "never-leaves" not in json.dumps(hidden), hidden)
     click(maya, "Remove access", "document.querySelector('#workspace-list')")
     says(ben, "#workspace-list", "maya said no", "ben is told", 600)
+    tagged("declined")
     check("and nothing can be read any more", api(ben, "workspace-use/read", {**base, "path": "README.md"})["status"] >= 400)
 
     # --- Long use: windows leave nothing behind ---

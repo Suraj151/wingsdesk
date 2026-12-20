@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -61,6 +62,15 @@ class FormerName(unittest.TestCase):
                          f'[projects."{self.new}/room"]\ntrust_level = "trusted"\n[projects."/other"]\n')
         for room in (self.old / "room", self.new / "room"):
             self.assertEqual((self.slug(room) / "memory/MEMORY.md").read_text(), "remember")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permissions")
+    def test_new_folders_are_for_this_person_only(self):
+        home = self.home / "fresh"
+        home.mkdir()
+        before = os.umask(0o002)
+        self.addCleanup(os.umask, before)
+        fn.own_folders(home)
+        self.assertEqual([oct((home / p).stat().st_mode & 0o777) for p in (".local", ".local/state")], ["0o700", "0o700"])
 
     def test_moves_everything_once(self):
         self.assertTrue(self.move())
@@ -224,6 +234,31 @@ class FormerName(unittest.TestCase):
             self.assertEqual(load_config(self.root)["agents"]["codex"]["cwd"], str(self.old / "room"))
             self.move()
             self.assertEqual(load_config(self.root)["agents"]["codex"]["cwd"], str(self.new / "room"))
+
+    def test_an_entry_codex_wrote_again_is_not_doubled(self):
+        """20 Dec 2026: the same entry twice made Codex refuse its whole settings file."""
+        fn.move_state(self.home, self.root)
+        mine = self.home / ".codex/config.toml"
+        entry = '[hooks.state."{}/room/.codex/hooks.json:permission_request:0:0"]\ntrusted_hash = "{}"\n'
+        text = mine.read_text() + "\n" + entry.format(self.new, "new") + "\n" + entry.format(self.old, "old")
+        mine.write_text(text)
+        for _ in range(2):
+            fn.move_state(self.home, self.root)
+            self.assertEqual(mine.read_text(), text, "the new entry stays, the old one is left as it is")
+        tomllib.loads(mine.read_text())
+
+    def test_a_readable_file_never_becomes_unreadable(self):
+        path = self.home / "a.toml"
+        path.write_text("a = 1\nb = 2\n")
+        self.assertFalse(fn._rewrite(path, lambda text: text.replace("b", "a")))
+        self.assertEqual(path.read_text(), "a = 1\nb = 2\n")
+
+    def test_old_and_new_tool_names_together(self):
+        path = self.old / "room/.codex/config.toml"
+        path.write_text(f'[mcp_servers.{fn.NAME}.tools.chat_read]\na = 1\n[mcp_servers.wingsdesk.tools.chat_read]\na = 2\n')
+        fn.move_state(self.home, self.root)
+        got = tomllib.loads((self.new / "room/.codex/config.toml").read_text())
+        self.assertEqual(got, {"mcp_servers": {"wingsdesk": {"tools": {"chat_read": {"a": 2}}}}})
 
     def test_old_paths_are_still_found(self):
         self.move()

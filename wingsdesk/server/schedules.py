@@ -1,12 +1,13 @@
 """Schedule store — recurring prompts fired without human intervention."""
 
-import json
 import math
 import re
 import time
 import threading
 import uuid
 from pathlib import Path
+
+from wingsdesk.server.work_store import read_rows, write_json
 
 
 # Interval parsing: "every 30m", "every 1h", "every 2h", "daily at 09:00"
@@ -100,20 +101,11 @@ class ScheduleStore:
         self._load()
 
     def _load(self):
-        if not self._path.exists():
-            return
-        try:
-            raw = json.loads(self._path.read_text("utf-8"))
-            if isinstance(raw, list):
-                self._schedules = raw
-        except (json.JSONDecodeError, TypeError):
-            self._schedules = []
+        self._schedules = read_rows(self._path, "scheduled messages", lambda s: isinstance(s.get("id"), str)
+                                    and type(s.get("next_run", 0)) in (int, float))
 
     def _save(self):
-        self._path.write_text(
-            json.dumps(self._schedules, indent=2, ensure_ascii=False) + "\n",
-            "utf-8",
-        )
+        write_json(self._path, self._schedules, indent=2, ensure_ascii=False)
 
     def on_change(self, callback):
         """Register callback(action, schedule) on any change."""
@@ -150,10 +142,12 @@ class ScheduleStore:
         one_shot: bool = False,
         send_at: float | None = None,
         created_by: str = "user",
+        refs: list[dict] | None = None,
     ) -> dict:
         """Create a schedule. Either interval_seconds or daily_at must be set.
         If one_shot=True, the schedule auto-deletes after firing once.
         If send_at is provided (epoch), use it as next_run directly.
+        `refs`: the # tags picked in the message; they are checked again when it is sent.
         """
         schedule_id = str(uuid.uuid4())[:8]
         now = time.time()
@@ -201,6 +195,8 @@ class ScheduleStore:
                 "one_shot": one_shot,
                 "created_by": created_by,
             }
+            if refs:
+                s["refs"] = refs
             self._schedules.append(s)
             self._save()
         self._fire("create", s)
@@ -210,6 +206,11 @@ class ScheduleStore:
         """Return list of schedules that are due (next_run <= now). Does not update."""
         now = time.time()
         with self._lock:
+            for s in self._schedules:
+                # The clock was ahead and is right again: don't wait for the time it showed then.
+                if (s.get("last_run") or 0) > now and not s.get("one_shot"):
+                    s["next_run"] = min(s.get("next_run", 0), compute_next_run(
+                        s.get("interval_seconds", 3600), now, daily_at=s.get("daily_at")))
             due = [s for s in self._schedules if s.get("active") and s.get("next_run", 0) <= now]
         return [dict(s) for s in due]
 

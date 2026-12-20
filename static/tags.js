@@ -24,17 +24,28 @@
     const pathLabel = t => { const l = word(base(t.name).replace(/\./g, '-')); return /^\p{L}/u.test(l) ? l : `${t.type}-${l || 'x'}`; };
 
     let turns = 0;
+    /** The Workspaces page has just asked for the same list. */
+    function known(channel, list) {
+        if (channel !== activeChannel) return;
+        ++turns;
+        loaded = channel;
+        workspaces = list;
+        window.FirstSteps?.draw();
+        window.SideLists?.draw();
+    }
     async function load(channel = activeChannel) {
         const turn = ++turns;  // an older answer must not replace a newer one
         if (loaded !== channel) workspaces = [];
         loaded = channel;
-        let found = [];
+        let found = null, busy = false;
         try {
             const r = await fetch('/api/workspaces?channel=' + encodeURIComponent(channel), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
             if (r.ok) found = (await r.json()).workspaces || [];
+            busy = r.status === 429;
         } catch { /* the other kinds still work */ }
         if (turn !== turns) return;
-        workspaces = found;
+        if (busy) setTimeout(() => { if (turn === turns && channel === activeChannel) load(channel); }, 3000);
+        workspaces = found || workspaces;  // no answer: what was known stays in sight
         window.FirstSteps?.draw();
         window.SideLists?.draw();
         update();  // a # typed before the list arrived opens it now
@@ -82,7 +93,10 @@
 
     function all() {
         const shared = window.Shared?.is(activeChannel) || window.Shared?.host();
-        const list = [...workspaces.map(w => ({ type: 'workspace', id: String(w.id), name: w.name })), ...more];
+        const list = [...workspaces.map(w => {
+            const others = w.linked ? [] : window.WorkspaceUse?.copies(w.id) || [];  // only another member has it: say whose it is
+            return { type: 'workspace', id: String(w.id), name: w.name, ...(others.length === 1 ? { shows: `${others[0].owner}/${w.name}` } : {}) };
+        }), ...more];
         if (!shared) {  // another member's app has its own jobs, rules and channels
             for (const j of window.tagJobs?.() || []) list.push({ type: 'job', id: String(j.id), name: j.title });
             for (const r of window.tagRules?.() || []) list.push({ type: 'rule', id: String(r.id), name: r.text });
@@ -358,5 +372,5 @@
     function add({ type, id, name, label }) { picked.push({ type, id, name, label }); }
 
     window.tagWorkspaces = () => workspaces;
-    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, compose, insert, suggest, add };
+    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, known, compose, insert, suggest, add };
 })();

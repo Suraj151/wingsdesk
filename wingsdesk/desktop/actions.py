@@ -335,6 +335,31 @@ def install(ui):
         help_menu.addSeparator()
         help_menu.addAction("Check for updates…").triggered.connect(lambda: page_help("HelpMenu.openUpdate(true)"))
         help_menu.addAction("About WingsDesk").triggered.connect(lambda: page_help("HelpMenu.openAbout()"))
+        server = getattr(ui, "room_server", None)
+        if server is not None and not getattr(server, "guest", False):
+            def repair(error=""):
+                from wingsdesk.desktop import repair as tool
+                if getattr(ui, "server_busy", False):
+                    return
+                ui.server_busy = True
+                try:
+                    tool.show(parent, tool.place(ui.data_dir), error, server, parent.webview.reload)
+                finally:
+                    ui.server_busy = False
+            help_menu.addSeparator()
+            help_menu.addAction("Repair WingsDesk…").triggered.connect(lambda: repair())
+            native_actions["Repair WingsDesk"] = repair
+            failed = []
+            def loaded(ok):
+                if ok:
+                    failed.clear()
+                elif not getattr(ui, "server_busy", False) and not ui.quitting:
+                    failed.append(True)
+                    if len(failed) == 1:  # perhaps the server is only restarting
+                        QtCore.QTimer.singleShot(3000, parent.webview.reload)
+                    elif len(failed) == 2:
+                        repair("The chat page doesn't open.")
+            page.loadFinished.connect(loaded)
         ui.help_menu = help_menu
         ui.quick_actions = dialog
         from wingsdesk.desktop.theme import Theme

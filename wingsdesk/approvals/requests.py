@@ -171,21 +171,71 @@ def visible_request(provider, pane):
     return QUESTION if terminal_question(pane) else None
 
 
+def terminal_error(provider, pane):
+    """The error an agent stopped with, in its own words, or "". Only if nothing came after it: no new question and no work."""
+    lines = [line.strip() for line in pane[-4096:].splitlines()]
+    mark = {"codex": r"■\s*(?!Conversation interrupted)(\S.*)",
+            "claude": r"[⎿●⏺]\s*((?:API Error|Invalid API key|Error:|Please run /login)\b.*)"}.get(provider)
+    if not mark:
+        return ""
+    for i in range(len(lines) - 1, -1, -1):
+        found = re.fullmatch(mark, lines[i])
+        if found:
+            break
+    else:
+        return ""
+    words, rest = [found[1]], i + 1
+    while rest < len(lines) and lines[rest] and not re.match(r"[─━]{5,}|[›❯>•●⏺■⚠✻✽✶]", lines[rest]):
+        words.append(lines[rest])
+        rest += 1
+    below = lines[rest:]
+    prompts = [n for n, line in enumerate(below) if re.match(r"[›❯>](?:\s|$)", line)]
+    # One prompt below is the empty input line. A second one, an answer or a working line came after the error.
+    if len(prompts) > 1 or any(re.match(r"[•●⏺✻✽✶◦]", line) for line in below[:prompts[0] if prompts else None]) \
+            or re.search(r"(?i)esc (?:to )?interrupt", "\n".join(below)):
+        return ""
+    text = " ".join(words)
+    text = re.sub(r"(?<=/)\s(?=\S)|(?<=\w/)\s+", "", text)  # a path that was cut at the edge of the window
+    if re.search(r"(?i)\bsk-|bearer\s|(?:token|password|secret|api.key)\s*[=:]|[\w-]{40}", text):
+        return "Details are in its terminal."
+    return text[:300]
+
+
 def pending(directory, name, provider, *, single=False):
+    """What waits in the agent's terminal, or None."""
+    pane = screen(directory, name, provider, single=single)
+    return visible_request(provider, pane) if pane else None
+
+
+def screen(directory, name, provider, *, single=False):
+    """The visible text of this agent's terminal, or ""."""
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
-        return None
+        return ""
     root = Path(directory).resolve()
     if provider == "claude":
         from wingsdesk.agents.claude_account import active_prompt
-        screen = active_prompt(root, name)
-        if screen is not None:
-            return visible_request(provider, screen)
+        shown = active_prompt(root, name)
+        if shown is not None:
+            return shown
+    # An agent may run in its own tmux folder or in the usual one. The folder can also be left from an earlier start.
     private = root / ("tmux-" + provider)
-    env = os.environ.copy()
     if private.is_dir():
-        env.pop("TMUX", None)
-        env.pop("TMUX_PANE", None)
-        env["TMUX_TMPDIR"] = str(private)
+        own = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+        shown = _pane(root, name, provider, {**own, "TMUX_TMPDIR": str(private)}, single and provider in {"codex", "claude"})
+        if shown:
+            return shown
+    # In the usual place another WingsDesk may have an agent of the same name. Its words must never show here.
+    from wingsdesk.desktop.terminal import target
+    try:
+        owner = target(root, name).identity
+    except (OSError, ValueError):
+        owner = None  # started without the app
+        if not os.environ.get("TMUX_TMPDIR") and root != (Path(__file__).resolve().parents[2] / "data"):
+            return ""
+    return _pane(root, name, provider, os.environ.copy(), False, owner)
+
+
+def _pane(root, name, provider, env, single, owner=None):
     binary = shutil.which("tmux") or str(root.parent / ".tools/bin/tmux")
     def tmux(*args):
         return subprocess.run([binary, *args], env=env, timeout=0.5,
@@ -194,14 +244,18 @@ def pending(directory, name, provider, *, single=False):
 
     target = "wingsdesk-" + name
     try:
+        if owner:
+            # "server pid, session, pane, pane pid", as noted when the app started this agent.
+            pane = owner.split()[2].decode("ascii")
+            found = tmux("display-message", "-p", "-t", pane, "#{pid} #{session_id} #{pane_id} #{pane_pid}")
+            return tmux("capture-pane", "-p", "-J", "-t", pane) if found.strip().encode() == owner else ""
         # A chat rename leaves the wrapper's original tmux name unchanged.
         # Never guess between multiple terminals or inspect unrelated sessions.
-        if single and private.is_dir() and provider in {"codex", "claude"}:
+        if single:
             candidates = [n for n in tmux("list-sessions", "-F", "#{session_name}").splitlines()
                           if re.fullmatch("wingsdesk-" + provider + "(-[0-9]+)?", n)]
             if target not in candidates and len(candidates) == 1:
                 target = candidates[0]
-        pane = tmux("capture-pane", "-p", "-J", "-t", "=" + target + ":")
+        return tmux("capture-pane", "-p", "-J", "-t", "=" + target + ":")
     except (OSError, subprocess.SubprocessError):
-        return None
-    return visible_request(provider, pane)
+        return ""

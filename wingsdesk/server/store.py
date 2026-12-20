@@ -1,10 +1,12 @@
 """JSONL message persistence for the chat room with observer callbacks."""
 
+import contextlib
 import json
+import logging
 import os
 import time
 import uuid
-from wingsdesk.server.work_store import Store
+from wingsdesk.server.work_store import Store, read_json, safe_db
 
 # Agent disconnect lines are no longer written. The ones already in a saved
 # log stay on disk but are left out of every read, so they neither clutter the
@@ -38,31 +40,64 @@ class MessageStore(Store):
     def _load(self):
         if not self._path.exists():
             return
-        max_id = -1
-        # An unfinished letter at the end must not stop the server from starting.
-        with open(self._path, "r", encoding="utf-8", errors="replace") as f:
+        max_id, unread = -1, []
+        with open(self._path, "rb") as f:
             for i, line in enumerate(f):
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    msg = json.loads(line)
+                    # An unfinished letter at the end must not stop the server from starting.
+                    msg = json.loads(line.decode("utf-8", "replace"))
                     # Preserve persisted ID; fall back to line number for legacy data
-                    if "id" not in msg:
-                        msg["id"] = i
-                    if msg["id"] > max_id:
-                        max_id = msg["id"]
-                    self._messages.append(msg)
-                except json.JSONDecodeError:
+                    if type(msg.setdefault("id", i)) is not int:
+                        raise ValueError("Invalid message number")
+                    if not isinstance(msg.get("sender"), str) or not isinstance(msg.get("text"), str):
+                        raise ValueError("Not a message")
+                except (ValueError, AttributeError, RecursionError):
+                    unread.append(line)
                     continue
+                max_id = max(max_id, msg["id"])
+                self._messages.append(msg)
         self._next_id = max_id + 1
+        if unread:
+            self._keep_lines(unread)
         self._end_last_line()
+
+    def _keep_lines(self, lines):
+        """The chat is written anew when a message is changed or deleted. Lines that can't be read are kept beside it."""
+        kept = self._path.with_name(self._path.name + ".damaged-lines")
+        have = set(kept.read_bytes().split(b"\n")) if kept.exists() else set()
+        lines = [line for line in dict.fromkeys(lines) if line not in have]
+        if lines:
+            with open(kept, "ab") as f:
+                f.write(b"\n".join(lines) + b"\n")
+                f.flush()
+                os.fsync(f.fileno())
+            logging.getLogger(__name__).warning("%d lines of %s can't be read. Kept in %s", len(lines), self._path.name, kept)
+            safe_db.tell("part of the chat")
 
     def _end_last_line(self):
         """After a stop in the middle of adding, the next message must not join the unfinished line."""
-        with open(self._path, "rb+") as f:
-            if f.seek(0, os.SEEK_END) and (f.seek(-1, os.SEEK_END), f.read(1))[1] != b"\n":
+        with open(self._path, "rb") as f:
+            whole = not f.seek(0, os.SEEK_END) or (f.seek(-1, os.SEEK_END), f.read(1))[1] == b"\n"
+        if not whole:
+            with open(self._path, "ab") as f:
                 f.write(b"\n")
+
+    def _append(self, msg):
+        """Add the line and have it on the disk. On a full disk no half line stays behind: the next one would join it."""
+        line = memoryview((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+        with open(self._path, "ab", buffering=0) as f:
+            start = f.seek(0, os.SEEK_END)
+            try:
+                while line:
+                    line = line[f.write(line):]
+                os.fsync(f.fileno())
+            except OSError:
+                with contextlib.suppress(OSError):
+                    f.truncate(start)
+                raise
 
     def next_id(self):
         with self._lock:
@@ -101,13 +136,10 @@ class MessageStore(Store):
                 msg["reply_to"] = reply_to
             if metadata:
                 msg["metadata"] = metadata
+            if not _bulk:
+                self._append(msg)
             self._next_id += 1
             self._messages.append(msg)
-            if not _bulk:
-                with open(self._path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(msg, ensure_ascii=False) + "\n")
-                    f.flush()
-                    os.fsync(f.fileno())
 
         # Fire callbacks outside the lock (skip during bulk import)
         if not _bulk:
@@ -348,12 +380,9 @@ class MessageStore(Store):
             except Exception:
                 pass
 
-        if self._todos_path.exists():
-            try:
-                raw = json.loads(self._todos_path.read_text("utf-8"))
-                self._todos = {int(k): v for k, v in raw.items()}
-            except Exception:
-                self._todos = {}
+        raw = read_json(self._todos_path, "to-do marks", lambda marks: isinstance(marks, dict) and all(k.isdecimal() for k in marks))
+        if raw is not None:
+            self._todos = {int(k): v for k, v in raw.items()}
 
     def _save_todos(self):
         with self._snapshot(self._todos_path) as stream:

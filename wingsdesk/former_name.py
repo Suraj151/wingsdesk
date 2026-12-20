@@ -7,6 +7,7 @@ conversations, and programs that are still running, know their folder by its old
 Every settings file that is changed is first copied to <name>.before-wingsdesk.
 """
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -15,6 +16,7 @@ import re
 import shutil
 import stat
 import time
+import tomllib
 
 NAME, TITLE = "agentchattr", "AgentChattr"
 NEW = "wingsdesk"
@@ -28,6 +30,7 @@ SHORTCUT_NAMES = (f"Name={TITLE}", f"Name={TITLE} Desktop")
 MARK = ".moved-to-wingsdesk"
 # Made again at every start, or only shown for a moment. The newer one is used and the older one kept beside it.
 REMADE = re.compile(r"desktop-\d+\.key|owner-session\.key|\.moved-to-wingsdesk|claude-telemetry/[^/]+")
+IN_USE = 3  # exit code of a server whose data folder another server is using
 log = logging.getLogger("wingsdesk.former_name")
 
 
@@ -147,6 +150,32 @@ def _finish(old, new, mark):
         mark.unlink(missing_ok=True)
 
 
+def _toml(text):
+    try:
+        tomllib.loads(text)
+        return True
+    except ValueError:
+        return False
+
+
+def _tables(change, keep):
+    """Change a TOML text table by table. A table must not come twice: where the changed one is already there,
+    the old one stays as it is (keep) or goes."""
+    def apply(text):
+        parts = re.split(r"(?m)^(?=\[)", text)
+        heads = {part.partition("\n")[0].strip() for part in parts}
+        out = []
+        for part in parts:
+            head = part.partition("\n")[0].strip()
+            if change(head) != head and change(head) in heads:
+                out += [part] if keep else []
+                continue
+            out.append(change(part))
+            heads.add(change(head))
+        return "".join(out)
+    return apply
+
+
 def _rewrite(path, change):
     """Change the text of one of our own settings files, keeping a copy and its access rights."""
     try:
@@ -157,8 +186,8 @@ def _rewrite(path, change):
     except (OSError, UnicodeError):
         return False
     after = change(before)
-    if after == before:
-        return False
+    if after == before or (path.suffix == ".toml" and _toml(before) and not _toml(after)):
+        return False  # never make a readable file unreadable
     backup = path.with_name(path.name + ".before-wingsdesk")
     if not os.path.lexists(backup):
         shutil.copy2(path, backup)
@@ -186,6 +215,14 @@ def _chat_tools(text):
     return text.replace(f"mcp_servers.{NAME}.", f"mcp_servers.{NEW}.")
 
 
+def own_folders(home=None):
+    """New folders for this person only. Access keys of shared channels are kept only where nobody else can write."""
+    state = _states(Path(home or Path.home()))[1].parent
+    for folder in (state.parent, state):
+        if not os.path.lexists(folder):
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
 def move_state(home=None, root=ROOT):
     """Before the settings are read: the app's private folder, the agents' room and its settings."""
     home = Path(home or Path.home())
@@ -206,14 +243,15 @@ def move_state(home=None, root=ROOT):
             def room_settings(text):
                 return _program_paths(paths(_chat_tools(text)), root, home)
             for name in (".claude/settings.local.json", ".codex/config.toml", ".codex/hooks.json"):
-                _rewrite(room / name, room_settings)
+                _rewrite(room / name, _tables(room_settings, False) if name.endswith(".toml") else room_settings)
             # Codex remembers by its path that the owner trusts this folder.
-            _rewrite(Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml", paths)
+            # The file is the owner's: an entry that Codex has already written again for the new path is not doubled.
+            _rewrite(Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml", _tables(paths, True))
             _move_conversations(old / "room", room, home)
     elif old.is_dir() and not (old / "room").is_symlink():
         # The move was refused, so the agents stay in the old folder. Codex doesn't start with the old tool names.
         for name in (".claude/settings.local.json", ".codex/config.toml"):
-            _rewrite(old / "room" / name, _chat_tools)
+            _rewrite(old / "room" / name, _tables(_chat_tools, False) if name.endswith(".toml") else _chat_tools)
     return moved
 
 
@@ -227,7 +265,8 @@ def _move_conversations(old, new, home):
 
 @contextlib.contextmanager
 def only_server(data, wait=5):
-    """Yields whether this is the only server of this data folder. Held for as long as the server runs."""
+    """Yields whether this is the only server of this data folder. Held for as long as the server runs.
+    None: this disk has no locks, so nobody can tell."""
     data = Path(data)
     data.mkdir(parents=True, exist_ok=True)
     until = time.monotonic() + wait
@@ -242,9 +281,9 @@ def only_server(data, wait=5):
                     import fcntl
                     fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 held = True
-            except OSError:
-                held = False
-            if held or time.monotonic() >= until:
+            except OSError as error:
+                held = False if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK) else None
+            if held is not False or time.monotonic() >= until:
                 break
             time.sleep(0.1)
         yield held

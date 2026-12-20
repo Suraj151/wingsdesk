@@ -281,9 +281,15 @@ async def _serve_page(websocket: WebSocket):
                     asked = ask._running(state.router.get_targets(sender, text, channel))
                     for job_id in started if asked else []:
                         state.jobs.ask(job_id, sorted(asked))
-                msg = state.store.add(sender if not room else host.owner, text, attachments=attachments,
-                                      reply_to=reply_to, channel=channel, sharing=shared,
-                                      metadata={**(ask.mark(event, sender, text) or {}), **({"refs": tags} if tags else {})} or None)
+                try:
+                    msg = state.store.add(sender if not room else host.owner, text, attachments=attachments,
+                                          reply_to=reply_to, channel=channel, sharing=shared,
+                                          metadata={**(ask.mark(event, sender, text) or {}), **({"refs": tags} if tags else {})} or None)
+                except OSError as error:
+                    log.exception("Could not save a message")
+                    await websocket.send_json({"type": "error", "text": "Your message was not sent, because it could not be saved: "
+                                               f"{error.strerror or error}. Check free disk space, then send it again."})
+                    continue
                 if room:
                     host.record(msg)
 

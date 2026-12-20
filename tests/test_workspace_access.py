@@ -112,10 +112,14 @@ class AccessTest(unittest.TestCase):
         async def work(maya, ben, carol):
             with self.assertRaises(HTTPException):
                 await ben.read("launch", self.id, "owner", "a.txt")
+            self.events.clear()
             await ben.ask("launch", self.id, "owner")
+            self.assertIn(("b", "workspace_access"), self.events)  # an agent may have asked: ben's own page learns of it
             await self.settle()
             self.assertEqual([a["name"] for a in (await maya.view("launch"))["workspaces"][0]["asks"]], ["ben"])
+            self.events.clear()
             await maya.answer("launch", self.id, "b", self.RIGHTS)
+            self.assertIn(("owner", "workspace_access"), self.events)  # and maya's second window that it is answered
             await self.settle()
             self.assertEqual((await ben.read("launch", self.id, "owner", "a.txt"))["text"], "one\n")
             with self.assertRaises(HTTPException):

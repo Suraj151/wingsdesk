@@ -546,7 +546,9 @@ function setChannelSidebarMode(mode, persist = true) {
     const setting = document.getElementById('setting-channel-sidebar');
     if (setting && setting.value !== mode) setting.value = mode;
 
-    if (on) renderChannelSidebar();
+    if (!on) return;
+    renderChannelSidebar();
+    window.SideLists?.draw();  // it isn't drawn while the panel is hidden
 }
 
 /** Approvals, Agents and Settings stand at the bottom of the left panel. While that panel is not on the screen

@@ -31,7 +31,7 @@
     function stateText(a) {
         const s = { working: 'Working', active: 'Working', tool: 'Using a tool', idle: 'Ready', offline: 'Offline',
             unknown: 'No recent signal', approval: 'Approval in terminal', limited: 'Usage limit reached',
-            signin: 'Sign-in needed', billing: 'Billing problem', failed: 'Turn failed', context_full: 'Context full',
+            signin: 'Sign-in needed', billing: 'Billing problem', failed: 'Stopped with an error', context_full: 'Context full',
             question: 'Answer in terminal' }[a.state] || 'Unknown';
         return a.model_choice ? 'Choose model in terminal' : s;
     }
@@ -55,6 +55,14 @@
         return { box, body };
     }
 
+    function values(kind, a) {
+        return kind === 'status'
+            ? [a.label || a.name, stateText(a), a.model || '—', a.permissions || '—', pct(contextUsed(a)),
+               a.updated ? Math.max(0, Math.round(Date.now() / 1000 - a.updated)) + 's ago' : '—']
+            : [a.label || a.name, pct(contextUsed(a)), pct(used(a.session_left)), when(a.session_reset) || '—',
+               pct(used(a.weekly_left)), when(a.reset) || '—'];
+    }
+
     function table(kind, rows) {
         const t = el('table', 'local-table');
         const head = kind === 'status'
@@ -63,13 +71,8 @@
         const tr = el('tr');
         for (const h of head) tr.append(el('th', null, h));
         t.append(tr);
-        for (const a of rows) {
+        for (const cells of rows) {
             const r = el('tr');
-            const cells = kind === 'status'
-                ? [a.label || a.name, stateText(a), a.model || '—', a.permissions || '—', pct(contextUsed(a)),
-                   a.updated ? Math.max(0, Math.round(Date.now() / 1000 - a.updated)) + 's ago' : '—']
-                : [a.label || a.name, pct(contextUsed(a)), pct(used(a.session_left)), when(a.session_reset) || '—',
-                   pct(used(a.weekly_left)), when(a.reset) || '—'];
             cells.forEach((c, i) => r.append(el(i ? 'td' : 'th', null, String(c))));
             t.append(r);
         }
@@ -83,9 +86,14 @@
     function fill(c) {
         const rows = pick(c.names);
         const missing = c.names.filter(n => n !== 'all' && !agents.some(a => a.name === n));
+        // Avoid rebuilding and re-announcing an unchanged live region on each poll.
+        const cells = rows.map(a => values(c.kind, a));
+        const display = JSON.stringify([!agents.length, cells, missing]);
+        if (display === c.display) return;
+        c.display = display;
         const kids = [];
         if (!agents.length) kids.push(el('p', 'local-muted', 'Waiting for agent activity…'));
-        else if (rows.length) kids.push(table(c.kind, rows));
+        else if (rows.length) kids.push(table(c.kind, cells));
         if (missing.length) kids.push(el('p', 'local-muted', 'Not registered: @' + missing.join(', @')));
         kids.push(el('p', 'local-muted', 'Live · updates with the agent overview'));
         c.body.replaceChildren(...kids);

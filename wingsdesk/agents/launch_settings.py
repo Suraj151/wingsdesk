@@ -37,7 +37,13 @@ def path_for(directory, cli):
 
 def read(directory, cli):
     path = path_for(directory, cli)
-    settings = json.loads(path.read_text()) if path.exists() else {}
+    try:
+        settings = json.loads(path.read_text()) if path.exists() else {}
+        if not isinstance(settings, dict):
+            raise ValueError
+    except ValueError:  # never start with more rights than were chosen
+        raise ValueError(f"The model and permissions saved for {cli.capitalize()} can't be read:\n{path}\n\n"
+                         "Choose Help → Repair WingsDesk…, then Go back. Or delete this file to use the defaults.") from None
     mode, model = settings.get("preset", "default"), settings.get("model", "default")
     if mode not in MODES[cli]:
         raise ValueError("Invalid permission preset")
@@ -118,8 +124,11 @@ def room_chat_args(directory, project_dir, cli):
     if (cli not in ("claude", "codex") or not marker.is_file() or marker.is_symlink()
             or room.is_symlink() or room.resolve() != Path(project_dir).resolve()):
         return []
-    if json.loads(marker.read_text()).get("chat_access") is not True:
-        return []
+    try:
+        if json.loads(marker.read_text()).get("chat_access") is not True:
+            return []
+    except (OSError, ValueError, AttributeError):
+        return []  # can't be read: the agent asks
     if cli == "claude":
         return ["--allowedTools", *("mcp__wingsdesk__" + t for t in CHAT_TOOLS)]
     return [arg for tool in CHAT_TOOLS for arg in

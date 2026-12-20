@@ -89,8 +89,15 @@ def only_own(inst, channel):
         return False
     if host and any(agent == host.policy.key_for(inst["name"]) for _, _, agent in host.policy.permissions):
         return False
+    return in_channel(inst, channel)
+
+
+def in_channel(inst, channel):
+    """Whether its user added this agent to the shared channel."""
+    key, host = registration(inst), state.sharing
+    local = shared.guest.local if shared.guest else None
     if reserved_channel(channel):
-        return any(r["registration"] == key and r["offer"] for r in local.rows(channel))
+        return bool(local) and any(r["registration"] == key and r["offer"] for r in local.rows(channel))
     return bool(host and host.selection.includes(host.rooms.get(channel), inst["name"]))
 
 

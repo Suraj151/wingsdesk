@@ -29,8 +29,8 @@ class SharedAgentTests(unittest.IsolatedAsyncioTestCase):
         request = host.policy.rows(member)[agent]["request"]
         host.policy.decide("beta",SimpleNamespace(id=request,allow=True))
         self.assertFalse(use.only_own(self.inst,"alpha"))
-        for action in ("files","read","change"):
-            result = await bridge.chat_workspace(action,"asha/shop","alpha")
+        for action in ("ask","files","read","change"):
+            result = await bridge.chat_workspace(action,"alpha","asha/shop")
             self.assertIn("Error",result)
         use.served("codex")
         host.policy.decide("beta",SimpleNamespace(member_id=member,agent_id=agent))

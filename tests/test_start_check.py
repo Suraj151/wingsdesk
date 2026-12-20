@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wingsdesk import former_name  # noqa: E402
@@ -78,6 +79,29 @@ class StartCheck(unittest.TestCase):
     def test_no_answer_does_not_stop_the_agent(self):
         self.write(self.room, "broken")
         self.assertEqual(self.check(self.room, command=self.home / "missing"), (True, []))
+
+    def test_global_and_old(self):
+        original = f'[mcp_servers.{former_name.NAME}.tools.chat_read]\n'
+        path = self.write(self.room, original)
+        self.write(self.global_home, 'broken', 'config.toml')
+        self.assertFalse(self.check(self.room)[0])
+        self.assertEqual(path.read_text(), original)
+
+    def test_backup_collision(self):
+        p = self.write(self.room, 'broken')
+        for n in range(100):
+            p.with_name(p.name + '.broken-stamp' + (f'-{n}' if n else '')).touch()
+        with patch.object(start_check.time, 'strftime', return_value='stamp'):
+            ok, notes = self.check(self.room)
+        self.assertTrue(ok, notes)
+        self.assertEqual(len(self.kept(p)), 101)
+
+    def test_failed_backup(self):
+        self.write(self.room, 'broken')
+        with patch.object(Path, 'rename', side_effect=PermissionError('read only')):
+            ok, notes = self.check(self.room)
+        self.assertFalse(ok)
+        self.assertIn("read only", notes[-1])
 
     def test_claude(self):
         path = self.write(self.room, '{"hooks": {}}', ".claude/settings.local.json")

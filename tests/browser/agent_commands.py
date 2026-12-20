@@ -65,6 +65,19 @@ def exercise(ws, url):
         wait("document.querySelector('.local-card')?.innerText.includes('Agent 1')")
         send('/usage @all')
         wait("document.querySelectorAll('[data-kind=usage] tr').length===51")
+        assert js("""(() => {
+            const update = a => document.dispatchEvent(new CustomEvent('agents-overview', {detail: a}));
+            const body = document.querySelector('[data-kind=usage] .local-card-body');
+            const rows = [{name:'agent01', context_left:50}];
+            update(rows);
+            const table = body.querySelector('table');
+            update([{...rows[0], tool:'ignored'}]);
+            if (!table || table !== body.querySelector('table')) return false;
+            update([{name:'agent01', context_left:20}]);
+            if (body.querySelector('td').textContent !== '80%') return false;
+            update([]);
+            return !body.querySelector('table') && body.textContent.includes('Waiting');
+        })()""")
         for command in ['/compact @all', '/compact @a @b', '/compact @a extra', '/status']:
             send(command)
             assert js("document.getElementById('input').value") == command

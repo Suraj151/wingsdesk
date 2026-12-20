@@ -12,6 +12,7 @@ How it works:
   4. Ctrl+B, D to detach (agent keeps running in background)
 """
 
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -444,7 +445,8 @@ def run_agent(
     while True:
         try:
             started = time.monotonic()
-            launch = agent_cmd
+            # Without exec some shells (sh on Ubuntu) stay in front of the agent, and the app can't recognize its terminal.
+            launch = "exec " + agent_cmd
             if rapid_exit:
                 # Keep the real error visible in the retry pane without logging
                 # terminal output or redirecting the CLI's interactive stderr.
@@ -499,6 +501,9 @@ def run_agent(
             elapsed = time.monotonic() - started
             if rapid_exit and elapsed < 20:  # Includes the 10-second diagnostic hold.
                 print("  Two quick exits. Automatic restart stopped. Check the CLI error above.")
+                if queue_file:  # this window closes now: the server tells it in the chat
+                    with contextlib.suppress(OSError):
+                        Path(queue_file).with_name(f"{agent}_stopped").write_text(agent.capitalize(), "utf-8")
                 break
             rapid_exit = elapsed < 10
             print("  Restarting in 3s... (Ctrl+C to quit)")

@@ -6,6 +6,8 @@ import threading
 import logging
 from pathlib import Path
 
+from wingsdesk.server.work_store import read_rows, write_json
+
 log = logging.getLogger(__name__)
 
 RUNNING = ("active", "waiting", "paused", "review")  # review: the result is written and a person reads it
@@ -32,37 +34,24 @@ class SessionStore:
 
         # Load custom (user/agent-created) templates
         custom_path = self._path.parent / "custom_templates.json"
-        if custom_path.exists():
-            try:
-                custom = json.loads(custom_path.read_text("utf-8"))
-                for tmpl in (custom if isinstance(custom, list) else []):
-                    tid = tmpl.get("id", "")
-                    if tid:
-                        tmpl["is_custom"] = True
-                        self._templates[tid] = tmpl
-                        log.info("Loaded custom template: %s", tid)
-            except (json.JSONDecodeError, KeyError) as exc:
-                log.warning("Failed to load custom templates: %s", exc)
+        for tmpl in self._custom(custom_path):
+            tmpl["is_custom"] = True
+            self._templates[tmpl["id"]] = tmpl
+            log.info("Loaded custom template: %s", tmpl["id"])
 
     # --- Persistence ---
 
     def _load(self):
-        if not self._path.exists():
-            return
-        try:
-            raw = json.loads(self._path.read_text("utf-8"))
-            if isinstance(raw, list):
-                self._sessions = raw
-                if self._sessions:
-                    self._next_id = max(s["id"] for s in self._sessions) + 1
-        except (json.JSONDecodeError, KeyError):
-            self._sessions = []
+        self._sessions = read_rows(self._path, "sessions", lambda s: type(s.get("id")) is int
+                                   and isinstance(s.get("channel"), str) and isinstance(s.get("state"), str))
+        self._next_id = max((s["id"] for s in self._sessions), default=0) + 1
 
     def _save(self):
-        self._path.write_text(
-            json.dumps(self._sessions, indent=2, ensure_ascii=False) + "\n",
-            "utf-8",
-        )
+        write_json(self._path, self._sessions, indent=2, ensure_ascii=False)
+
+    @staticmethod
+    def _custom(path):
+        return read_rows(path, "your own session templates", lambda t: isinstance(t.get("id"), str) and t["id"])
 
     # --- Templates ---
 
@@ -89,18 +78,13 @@ class SessionStore:
 
     def save_custom_template(self, tmpl: dict) -> dict:
         custom_path = self._path.parent / "custom_templates.json"
-        custom = []
-        if custom_path.exists():
-            try:
-                custom = json.loads(custom_path.read_text("utf-8"))
-            except (json.JSONDecodeError, KeyError):
-                custom = []
+        custom = self._custom(custom_path)
 
         saved = dict(tmpl)
         saved["is_custom"] = True
         custom = [t for t in custom if t.get("id") != saved.get("id")]
         custom.append(saved)
-        custom_path.write_text(json.dumps(custom, indent=2, ensure_ascii=False) + "\n", "utf-8")
+        write_json(custom_path, custom, indent=2, ensure_ascii=False)
         self._templates[saved["id"]] = saved
         return saved
 
@@ -110,16 +94,11 @@ class SessionStore:
             return False
 
         custom_path = self._path.parent / "custom_templates.json"
-        custom = []
-        if custom_path.exists():
-            try:
-                custom = json.loads(custom_path.read_text("utf-8"))
-            except (json.JSONDecodeError, KeyError):
-                custom = []
+        custom = self._custom(custom_path)
 
         new_custom = [t for t in custom if t.get("id") != template_id]
         if len(new_custom) != len(custom):
-            custom_path.write_text(json.dumps(new_custom, indent=2, ensure_ascii=False) + "\n", "utf-8")
+            write_json(custom_path, new_custom, indent=2, ensure_ascii=False)
 
         self._templates.pop(template_id, None)
         return True
@@ -298,7 +277,7 @@ class SessionStore:
         """Mark session as waiting on a specific agent."""
         with self._lock:
             session = self._find(session_id)
-            if not session:
+            if not session or session["state"] not in RUNNING:  # ended meanwhile: it must not come back
                 return None
             session["state"] = "waiting"
             session["waiting_on"] = agent

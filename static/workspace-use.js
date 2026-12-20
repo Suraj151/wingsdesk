@@ -16,7 +16,7 @@
         full: ['Full access', 'Like “Edit and review later”, and files can be deleted too.', { read: true, create: true, modify: true, delete: true, review: 'full' }],
     };
     const TICKS = { read: 'Read files', create: 'Create files', modify: 'Change files', delete: 'Delete files' };
-    let data = { workspaces: [] }, channel = '';
+    let data = { workspaces: [] }, channel = '', asked = '';  // asked: the channel, and whether it was known as shared then
 
     async function ask(path, body) {
         const r = await fetch('/api/workspace-use' + path, { method: body ? 'POST' : 'GET', cache: 'no-store', body: body && JSON.stringify(body),
@@ -27,32 +27,35 @@
     }
     const shared = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
 
-    let soon = 0, again = 0;
+    let soon = 0, again = 0, turns = 0;
     /** What waits for this person, and everyone's copies. Asked for when something changed, never on a timer. */
     async function load() {
-        const mine = activeChannel;
+        const mine = activeChannel, turn = ++turns;  // an older answer must not replace a newer one
+        asked = `${mine}|${!!shared()}`;
         if (!shared()) { data = { workspaces: [] }; channel = mine; return bar(); }
         try {
             const got = await ask('?channel=' + encodeURIComponent(mine));
-            if (mine !== activeChannel) return;
+            if (mine !== activeChannel || turn !== turns) return;
             data = got;
             channel = mine;
         } catch (e) {
+            if (mine !== activeChannel || turn !== turns) return;
             if (channel !== mine) data = { workspaces: [] };
             // Too many requests this minute: look again soon, or an old answer would stay on the screen.
-            if (e.status === 429) { clearTimeout(again); again = setTimeout(() => changed(mine), 8000); }
+            if (e.status === 429) { clearTimeout(again); again = setTimeout(() => changed(mine), 3000); }
         }
         bar();
     }
+    const closed = () => document.getElementById('changes-panel').classList.contains('hidden');
     /** Several changes at once are one look. */
-    function came(which) {
+    function came(which, wait = 250) {
         if (which !== activeChannel) return;
         clearTimeout(soon);
-        soon = setTimeout(() => changed(which), 250);
+        soon = setTimeout(() => { if (which === activeChannel) { if (closed()) Tags.load(which); changed(which); } }, wait);
     }
     async function changed(which) {
         if (which !== activeChannel) return;
-        if (!document.getElementById('changes-panel').classList.contains('hidden')) await Workspaces.show();  // loads as well
+        if (!closed()) await Workspaces.refresh();  // loads as well
         else await load();
     }
 
@@ -71,8 +74,13 @@
 
     // --- The line above the message box: a request or a suggestion that waits for this person ---
 
+    let shown = '';
     function bar() {
         const box = document.getElementById('workspace-asks'), lines = [];
+        // The same questions stay as they are: a click on a button that is just being replaced would be lost.
+        const now = JSON.stringify([channel, data.workspaces.filter(w => w.asks.length || w.requests.length)]);
+        if (now === shown) return window.SideLists?.draw();
+        shown = now;
         for (const w of data.workspaces) {
             for (const a of w.asks) {
                 const words = el('div', 'agent-request-words');
@@ -387,7 +395,21 @@
 
     /** How many requests and suggestions for this workspace wait for this person. */
     const waiting = id => { const w = channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id)); return w ? w.asks.length + w.requests.length : 0; };
-    window.WorkspaceUse = { load, rows, changed, waiting };
+    /** The other members' copies, for the left panel: whose it is, and what this person can do with it now. */
+    const copies = id => (channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || []).map(c => ({
+        owner: c.name, note: { waiting: `Waiting for ${c.name}`, declined: `${c.name} said no`, allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask to use' }));
+    /** After a start the page learns a little later which channels are shared. */
+    function follow() { if (asked !== `${activeChannel}|${!!shared()}`) changed(activeChannel); }
+    /** Connected again: what the others did meanwhile. */
+    let first = true;
+    /** At every connection. The first one comes with the page, which has just read everything. */
+    function refresh() {
+        if (first) { first = false; return; }
+        asked = '';
+        came(activeChannel, 0);
+    }
+    window.WorkspaceUse = { load, rows, changed, waiting, copies, follow, refresh };
     Hub.on('workspace_access', e => came(e.channel));
-    Hub.on('channel_work', e => { if (shared() && !document.getElementById('changes-panel').classList.contains('hidden')) came(e.channel); });
+    Hub.on('workspaces', e => came(e.channel));  // changed in this or another window of this person
+    Hub.on('channel_work', e => { if (shared()) came(e.channel, closed() ? 1000 : 250); });  // also with the page closed: the left list shows them
 })();

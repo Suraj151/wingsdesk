@@ -1,12 +1,11 @@
 """The picture of this computer's own user: <data_dir>/profile/avatar.png. Shared channels read the same file."""
-import os
 from pathlib import Path
-import tempfile
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from wingsdesk.server import state
 from wingsdesk.server.security import _overview_local
+from wingsdesk.server.work_store import replacing
 from wingsdesk.sharing.avatars import clean_png, picture
 
 MOST = 64 * 1024
@@ -45,16 +44,8 @@ async def save(request: Request):
     image = clean_png(bytes(data))
     target = _file()
     target.parent.mkdir(parents=True, exist_ok=True)
-    # Written beside the old picture and then swapped, so a reader never sees half a file.
-    fd, name = tempfile.mkstemp(dir=target.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(image)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, target)
-    finally:
-        Path(name).unlink(missing_ok=True)
+    with replacing(target, "wb") as stream:
+        stream.write(image)
     return {"ok": True}
 
 

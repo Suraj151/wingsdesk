@@ -1,10 +1,11 @@
 """Per-channel summary store — agents write, everyone reads."""
 
-import json
 import time
 import threading
 import uuid
 from pathlib import Path
+
+from wingsdesk.server.work_store import read_json, write_json
 
 MAX_CHARS = 1000
 
@@ -18,20 +19,11 @@ class SummaryStore:
         self._load()
 
     def _load(self):
-        if not self._path.exists():
-            return
-        try:
-            raw = json.loads(self._path.read_text("utf-8"))
-            if isinstance(raw, dict):
-                self._summaries = raw
-        except (json.JSONDecodeError, KeyError):
-            self._summaries = {}
+        self._summaries = read_json(self._path, "summaries", lambda raw: isinstance(raw, dict) and all(
+            isinstance(entry, dict) for entry in raw.values())) or {}
 
     def _save(self):
-        self._path.write_text(
-            json.dumps(self._summaries, indent=2, ensure_ascii=False) + "\n",
-            "utf-8",
-        )
+        write_json(self._path, self._summaries, indent=2, ensure_ascii=False)
 
     def get(self, channel: str) -> dict | None:
         with self._lock:

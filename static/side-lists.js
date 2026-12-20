@@ -11,6 +11,12 @@
         return e;
     };
     const open = id => !$(id).classList.contains('hidden');
+    /** An agent's suggestion in an own channel is answered on its card in the chat, not on the Rules page. */
+    function toProposal(rule) {
+        const card = !ruleBook.channel && rule.status === 'pending' && messageParts(`.message[data-rule="${rule.id}"]`).at(-1);
+        if (card) scrollToMessage(card.dataset.id);
+        return !!card;
+    }
     const LISTS = {
         job: {
             none: 'No open jobs.', all: 'All jobs', kind: 'job',
@@ -25,9 +31,9 @@
             show: () => { if (!open('rules-panel')) toggleRulesPanel(); },
             items: () => {
                 // A rule that waits for a decision stands first. A draft counts until its page was opened, as on the Rules button.
-                const asks = r => r.status === 'pending' || ['draft', 'proposed'].includes(r.status) && !ruleBook.channel && !ruleBook.seen?.has(r.id);
+                const asks = r => r.status === 'pending';  // a draft was set aside by the person
                 const rules = ruleBook.here();
-                return [...rules.filter(asks).map(r => ({ id: String(r.id), name: r.text, note: 'Needs you', hot: true, act: () => {} })),
+                return [...rules.filter(asks).map(r => ({ id: String(r.id), name: r.text, note: 'Needs you', hot: true, go: () => toProposal(r), act: () => {} })),
                     ...rules.filter(r => ['active', 'approved'].includes(r.status)).map(r => ({ id: String(r.id), name: r.text, act: () => {} }))];
             },
             tag: () => !ruleBook.channel,
@@ -35,10 +41,24 @@
         workspace: {
             none: 'No workspace yet.', all: 'All workspaces', kind: 'workspace',
             show: () => { if (!open('changes-panel')) Changes.toggle(true); },
-            items: () => window.tagWorkspaces().map(w => ({ id: String(w.id), name: w.name, ...(window.WorkspaceUse?.waiting(w.id) ? { note: 'Needs you', hot: true } : {}), on: open('changes-panel') && Workspaces.current() === String(w.id), act: () => Workspaces.open(w.id) })),
+            // This person's own folder first, then every other member's copy with what can be done about it.
+            items: () => window.tagWorkspaces().flatMap(w => {
+                const id = String(w.id), copies = window.WorkspaceUse?.copies(id) || [], mine = w.linked || !copies.length;
+                const row = { id, act: () => Workspaces.open(w.id) }, on = open('changes-panel') && Workspaces.current() === id;
+                return [...(mine ? [{ ...row, name: w.name, on, ...(window.WorkspaceUse?.waiting(id) ? { note: 'Needs you', hot: true } : {}) }] : []),
+                    ...copies.map((c, i) => ({ ...row, name: `${c.owner}/${w.name}`, tag: w.name, note: c.note, on: on && !mine && !i }))];
+            }).sort((a, b) => !!b.hot - !!a.hot),
             tag: () => true,
         },
     };
+
+    /** The number is seen. The words are heard, and shown on pointing: both don't fit beside "Workspaces". */
+    function counted(count, said) {
+        if (count.textContent === said) return;
+        const [number, ...words] = said.split(' '), more = el('span', 'side-words', words.length ? ' ' + words.join(' ') : '');
+        count.replaceChildren(...(said ? [number, more] : []));
+        count.title = words.length ? said : '';
+    }
 
     function draw(kind) {
         const list = LISTS[kind], box = $('side-' + kind), items = list.items(), tag = list.tag();
@@ -46,7 +66,8 @@
         const badge = kind === 'rule' && $('rules-badge'), fresh = badge && !badge.classList.contains('hidden') ? badge.textContent : 0;
         const hot = items.filter(i => i.hot).length, count = $(`side-${kind}-count`);
         const unread = items.reduce((n, i) => n + (i.unread || 0), 0);
-        count.textContent = hot ? kind === 'job' ? `${hot} to check` : `${hot} need${hot === 1 ? 's' : ''} you` : fresh ? `${fresh} new` : unread ? `${unread} new` : items.length || '';
+        const said = String(hot ? kind === 'job' ? `${hot} to check` : `${hot} need${hot === 1 ? 's' : ''} you` : fresh ? `${fresh} new` : unread ? `${unread} new` : items.length || '');
+        counted(count, said);
         count.classList.toggle('hot', !!(hot || fresh || unread));
         const key = JSON.stringify([tag, items.map(i => [i.id, i.name, i.note, i.hot, i.on, i.unread])]);
         if (box.dataset.key === key) return;
@@ -59,7 +80,7 @@
                 hash.title = 'Put into your message';
                 hash.setAttribute('aria-label', `Put ${item.name} into your message`);
                 hash.onmousedown = e => e.preventDefault();  // the cursor stays in the message
-                hash.onclick = () => Tags.insert({ type: kind, id: item.id, name: item.name });
+                hash.onclick = () => Tags.insert({ type: kind, id: item.id, name: item.tag || item.name });
                 row.append(hash);
             }
             const name = el('button', 'side-name');
@@ -72,7 +93,7 @@
                 badge.setAttribute('aria-label', badge.title);
                 name.append(badge);
             }
-            name.onclick = () => { list.show(); item.act(); };
+            name.onclick = () => { if (!item.go?.()) { list.show(); item.act(); } };
             row.append(name);
             return row;
         });
@@ -104,5 +125,5 @@
         else if (kind === 'rule') { if (!document.querySelector('#rules-list .job-create-form')) showCreateRule(); }
         else Workspaces.create();
     }
-    window.SideLists = { draw: soon, add };
+    window.SideLists = { counted, draw: soon, add };
 })();

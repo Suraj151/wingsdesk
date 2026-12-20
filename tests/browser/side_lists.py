@@ -168,7 +168,7 @@ def main():
         worker.tool("chat_send", job_id=job, message=report, choices=[])
         desk.wait("!!document.querySelector('.job-outcome .proposal-accept')", "the result as a card")
         check("with the report", "The file opens in Excel." in desk.text(".job-outcome") and not desk.js("!!window.__bad"))
-        check("and a number on the left", desk.js("document.querySelector('#side-job-count').textContent") == "1 to check")
+        desk.wait("document.querySelector('#side-job-count').textContent === '1 to check'", "and a number on the left")
 
         # What is missing is written in the card. An older card can't close the job any more.
         desk.click((".job-outcome button", "Not finished…"))

@@ -177,8 +177,16 @@ def main():
         room.js("document.querySelector('.workspace-x').click()")
         assert room.js("document.querySelector('.workspace-sure').getBoundingClientRect().height > 0 && document.activeElement.textContent === 'Keep'")
         shot(room, "remove-question")
+        # A change from elsewhere draws the list again, but never under an open question or a half typed name.
+        room.js("window.asked = document.querySelector('.workspace-sure'); Workspaces.refresh().then(() => 1)")
+        assert room.js("asked.isConnected && document.activeElement.textContent === 'Keep'"), "the question stays while others change something"
         room.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
         assert room.js("!document.querySelector('.workspace-sure') && document.activeElement.className === 'workspace-x' && !document.querySelector('#changes-panel').classList.contains('hidden')"), "kept, and the panel stays open"
+        room.wait("!asked.isConnected && document.activeElement.className === 'workspace-x'", "drawn again afterwards, and the keyboard stays on the cross")
+        click(room, "Rename…", "document.querySelector('[aria-label=\"Workspace shop\"]')")
+        room.js("window.typed = document.activeElement; typed.value = 'half a na'; Workspaces.refresh().then(() => 1)")
+        assert room.js("typed.isConnected && document.activeElement === typed && typed.value === 'half a na'"), "the half typed name stays"
+        click(room, "Cancel", "document.querySelector('[aria-label=\"Workspace shop\"]')")
         click(room, "View changes", "document.querySelector('[aria-label=\"Workspace shop\"]')")
         room.wait("document.querySelectorAll('.changes-file').length === 1", "its changes")
         assert room.js("document.querySelector('.changes-title h3').textContent") == "Changes in shop"

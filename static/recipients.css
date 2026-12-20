@@ -28,7 +28,7 @@
 .recipient-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recipient-hint { margin-left: auto; flex: none; font-size: 12px; color: var(--text-dim); }
 
-.ask-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text); }
+:is(.ask-line, .not-asked) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text); }
 .ask-text { margin-right: 2px; }
 .ask-btn {
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;

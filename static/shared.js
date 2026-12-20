@@ -401,15 +401,20 @@
         }
     }
 
+    let hostedTurns = 0;
     async function refreshHosted() {
+        const turn = ++hostedTurns;
         try {
             const { channels } = await ask('GET', '/api/sharing');
+            if (turn !== hostedTurns) return;  // an older answer must not replace a newer one
+            canHost = true;
             const old = new Map([...hosted.keys()].map(name => [name, offers(name)]));
             hosted = new Map(channels.filter(c => c.shared).map(c => [c.channel, c]));
             for (const name of hosted.keys()) tellAccess(name, old.get(name));
-            canHost = true;
         } catch (error) {
+            if (turn !== hostedTurns) return;
             if (missing(error)) canHost = false;
+            else if (!canHost) setTimeout(refreshHosted, 3000);  // or "New shared channel" stays away until the page is loaded again
             return;
         }
         for (const [name, c] of hosted) updatePictures(name, c.members.filter(m => m.role !== 'owner'));
@@ -423,7 +428,8 @@
     /** After a change to one channel, instead of waiting for the server's news about it. */
     async function readAgain(channel) {
         if (!is(channel)) return refreshHosted();
-        setJoined((await ask('GET', '/api/shared')).channels);
+        const seen = news, { channels } = await ask('GET', '/api/shared');
+        if (seen === news) setJoined(channels);
         $('members-dialog')?.redraw?.();
     }
 
@@ -439,8 +445,10 @@
             if (seen === news) setJoined(channels);
             for (const key of before) load(key);
             window.ChannelWork?.reload();
+            window.WorkspaceUse?.refresh();
         } catch (error) {
             if (missing(error)) { canJoin = false; setJoined([]); }
+            else if (!canJoin) setTimeout(() => { if (!canJoin) refresh(); }, 3000);  // a lost first answer: or "Join channel" stays away
         }
     }
 
@@ -505,7 +513,7 @@
         const input = $('input'), head = $('channel-head');
         const c = joined.get(activeChannel), inJoined = is(activeChannel), removed = c?.status === 'removed';
         const own = hosted.has(activeChannel);
-        if (known) window.ChannelWork?.follow();
+        if (known) { window.ChannelWork?.follow(); window.WorkspaceUse?.follow(); }
         $('channel-head-name').textContent = '# ' + label(activeChannel);
         head.title = tooltip(activeChannel);
         $('channel-head-icon').hidden = !c && !own;
@@ -536,7 +544,7 @@
             : stranger ? `Another computer answered instead of ${possessive(c.owner)}. Nothing was sent to it. If ${c.owner} has a new computer or installed WingsDesk again, ask for a new invite code and use Join channel.`
             : long ? `${possessive(c.owner)} computer can’t be reached. Both computers must be on the same network, with WingsDesk open. Still trying… If it doesn’t come back, ask ${c.owner} for a new invite code.`
             : away ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… You can send again when it is back.`
-                : 'Commands, sessions, jobs and scheduled messages work only in your own channels.';
+                : 'Commands, sessions and scheduled messages work only in your own channels.';
         if ($('shared-note-text').textContent !== text) $('shared-note-text').textContent = text;
         note.classList.toggle('problem', !!(removed || away));
 
@@ -684,6 +692,35 @@
         else deliver(item);
     }
 
+    /** Under an own message: which tagged agents never got it, why, and the way to change that. */
+    function notAsked(key, message, who) {
+        const bubble = messageRow(`${key}-${message.id}`)?.querySelector('.chat-bubble');
+        const missed = offers(key).filter(a => who?.missing.includes(a.tag));
+        if (!bubble || !missed.length) return;
+        for (const a of missed) {
+            const line = el('div', 'not-asked'), text = el('span', 'ask-text');
+            line.setAttribute('role', 'status');
+            const say = words => { text.textContent = `${a.tag} was not asked. ${words}`; };
+            line.append(text);
+            if (a.state === 'allowed') say('It is offline now.');
+            else if (a.state === 'waiting') say(`${a.owner} has not answered yet whether you may use it.`);
+            else {
+                say(a.state === 'declined' ? `${a.owner} said no.` : `You need ${possessive(a.owner)} permission first.`);
+                const go = button(a.state === 'declined' ? 'Ask again' : 'Ask to use', async () => {
+                    go.disabled = true;
+                    try {
+                        await ask('POST', `${base(key)}/agents/${a.id}/request`, {});
+                        go.remove();
+                        say(`${a.owner} gets your request. After a yes, send your message again.`);
+                    } catch (error) { go.disabled = false; say(error.message); }
+                }, 'ask-btn');
+                line.append(go);
+            }
+            bubble.append(line);
+        }
+        if (autoScroll) scrollToBottom(true);
+    }
+
     /** One message outside the message box, such as a shared review. Returns its number. */
     async function post(key, text, files = []) {
         const { message } = await ask('POST', `/api/shared/${key}/messages`, { text, client_id: crypto.randomUUID(), ...(files.length && { file_ids: files }) });
@@ -706,6 +743,7 @@
             if (joined.has(key)) {
                 if (key === activeChannel) autoScroll = true;
                 add(key, message);
+                notAsked(key, message, who);
             }
         } catch (error) {
             // Everything meant for this channel comes back, in order, to this channel's own draft only.
@@ -877,7 +915,9 @@
             let channel;
             try {
                 const agents = pick ? { agents: pick.chosen() } : {};
-                ({ channel } = await ask('POST', '/api/shared/join', { invite: shown, name: mine, ...agents }));
+                let saved;
+                ({ channel, saved } = await ask('POST', '/api/shared/join', { invite: shown, name: mine, ...agents }));
+                if (saved === false) showToast(`You joined, but this computer can’t remember it: other people can write to your settings folder. After you close WingsDesk you need a new invite.`, 'error');
             } catch (e) {
                 if (e.data?.reason === 'identity') {
                     later.hidden = true;
@@ -1078,13 +1118,13 @@
         return { box, chosen: () => [...box.querySelectorAll('input:checked')].map(t => t.value) };
     }
 
-    /** "Allow to use" beside another person's agent, then that person's answer. */
+    /** "Ask to use" beside another person's agent, then that person's answer. */
     function accessButtons(channel, m, error) {
         const a = m.access, badge = (text, cls) => { const b = el('span', 'access-badge ' + cls, text); b.setAttribute('role', 'status'); return b; };
         if (!a.online) return [badge('Offline', 'waiting')];
         if (a.state === 'allowed') return [badge('✓ Allowed to use', 'allowed')];
         if (a.state === 'waiting') return [badge('Waiting for approval', 'waiting')];
-        const go = button(a.state === 'declined' ? 'Ask again' : 'Allow to use', () => during(go, async () => {
+        const go = button(a.state === 'declined' ? 'Ask again' : 'Ask to use', () => during(go, async () => {
             await ask('POST', `${base(channel)}/agents/${a.id}/request`, {});
             if (!is(channel)) await refreshHosted();
         }, error));
@@ -1310,5 +1350,5 @@
         render();
     }
 
-    window.Shared = { endTyping, is, host, me, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
+    window.Shared = { canHost: () => canHost, canJoin: () => canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
 })();

@@ -81,7 +81,7 @@ def main():
         key("ArrowUp", 38)
         key("Enter", 13)
         js("sendMessage()")
-        room.wait("!!document.querySelector('#messages .msg-tag')", "a real channel is a tag")
+        room.wait("!!document.querySelector('#messages .msg-tag')?.innerText", "a real channel is a tag, and it is drawn")
         check("the tag says its kind", js("document.querySelector('.msg-tag').innerText").replace("\n", " ") in ("Channel general", "Channelgeneral"), js("document.querySelector('.msg-tag').innerText"))
         shot("message")
         room.open_page()
