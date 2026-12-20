@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-from wingsdesk import former_name
+from wingsdesk import former_name, paths, places
 from wingsdesk.approvals.owner_setup import setup
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,8 +17,17 @@ POLICY = ROOT / "org.wingsdesk.pair.policy"
 DEST = Path("/usr/share/polkit-1/actions") / POLICY.name
 # The file an earlier release installed keeps working, so nobody has to enter a password again.
 EARLIER = DEST.with_name(former_name.POLICY + ".policy")
-MARKER = ROOT / "data/desktop-pairing.json"
-ROOM = ROOT / "data/desktop-room"
+
+
+def _data():
+    try:
+        return paths.current(ROOT).data
+    except places.RecoveryRequired:  # the start stops with this message anyway
+        return ROOT.parent / "data"
+
+
+MARKER = _data() / "desktop-pairing.json"
+ROOM = MARKER.with_name("desktop-room")
 FILES = {"codex": ".codex/hooks.json", "claude": ".claude/settings.local.json"}
 
 
@@ -222,7 +231,7 @@ def chat_access_unasked():
 
 
 async def start_panel(root):
-    if not (root / "data/desktop-pairing.json").is_file():
+    if not (paths.current(root).data / "desktop-pairing.json").is_file():
         return None
     if not installed():
         print("Desktop policy unavailable. Using terminal approvals.")

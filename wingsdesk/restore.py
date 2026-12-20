@@ -29,13 +29,13 @@ PASSING = re.compile(r"(?:registry|renames|mcp_cursors)\.json|.*_queue\.jsonl|qu
 
 class Place:
     """Where one window of the app keeps its things. `room` is the agents' own folder, or None for a project.
-    `root` is None for an extra window: the app's own settings belong to the main window."""
+    `root` has the settings files. It is None for an extra window: the app's own settings belong to the main window."""
 
-    def __init__(self, root, data, room=None, home=None):
+    def __init__(self, root, data, room=None, home=None, store=None):
         self.root, self.data = Path(root) if root else None, Path(data)
         self.room = Path(room) if room else None
         name = hashlib.sha256(os.path.normcase(str(self.data.resolve())).encode()).hexdigest()[:20]
-        self.store = Path(home or Path.home()) / ".local/state/wingsdesk/restore-points" / name
+        self.store = Path(store) if store else Path(home or Path.home()) / ".local/state/wingsdesk/restore-points" / name
 
     def path(self, name):
         head, _, rest = name.partition("/")

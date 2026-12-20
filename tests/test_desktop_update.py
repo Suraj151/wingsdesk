@@ -170,12 +170,13 @@ class Update(unittest.TestCase):
             self.assertFalse((clone / "ran").exists())
 
             subprocess.run(["git", "checkout", "--detach"], cwd=clone, check=True, capture_output=True)
-            self.assertNotEqual(subprocess.run(cmd, cwd=clone, capture_output=True).returncode, 0)
-            self.assertFalse((clone / "ran").exists())
+            # Without a branch, and in a ZIP folder, the newest version is downloaded instead.
             archive = root / "zip"
             shutil.copytree(clone / "macos-linux", archive / "macos-linux")
-            self.assertNotEqual(subprocess.run(cmd, cwd=archive, capture_output=True).returncode, 0)
-            self.assertFalse((archive / "ran").exists())
+            for copy in (clone, archive):
+                (copy / "macos-linux/install_desktop.sh").write_text('echo "$@" > ran')
+                subprocess.run(cmd, cwd=copy, check=True, capture_output=True)
+                self.assertEqual((copy / "ran").read_text().strip(), "--download --no-launch")
 
 
 class SharedChannelInstall(unittest.TestCase):

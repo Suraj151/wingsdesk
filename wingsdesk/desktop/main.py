@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-from wingsdesk import former_name
+from wingsdesk import former_name, paths
 from wingsdesk.server.config import apply_cli_overrides, load_config
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,14 +60,20 @@ class Instance:
             return None
         return self
 
-    def listen(self, show):
+    def listen(self, show, confirm_quit=None):
         def watch():
             while not self.stop.wait(0.4):
                 try:
                     self.wake.unlink()
                 except FileNotFoundError:
                     continue
-                show()
+                try:
+                    (self.directory / "confirm-quit").unlink()
+                except FileNotFoundError:
+                    show()
+                else:
+                    if confirm_quit:
+                        confirm_quit()
         threading.Thread(target=watch, name="desktop-focus", daemon=True).start()
 
     def __exit__(self, *_):
@@ -250,7 +256,7 @@ def launch(server, *, services=False):
             cleanup.callback(log.removeHandler, handler)
             cleanup.callback(server.close)
             if services:
-                if server.port != 8300 or server.mcp != (8200, 8201) or server.data != ROOT / "data":
+                if server.port != 8300 or server.mcp != (8200, 8201) or server.data != paths.current(ROOT).data.resolve():
                     raise StartupError("User services are only available for the default room.")
                 helper = former_name.service_helper()
                 subprocess.run([str(helper), "start"], cwd=ROOT, check=True, timeout=45,
@@ -296,7 +302,7 @@ def launch(server, *, services=False):
                 ui.start()
                 from wingsdesk.desktop import actions as desktop_actions
                 desktop_actions.install(ui)
-                instance.listen(ui.show)
+                instance.listen(ui.show, ui.confirm_quit)
                 if not server.guest:
                     from wingsdesk.desktop.repair import keep_good_start
                     threading.Thread(target=keep_good_start, args=(server, server.gone), name="restore-point", daemon=True).start()
@@ -361,6 +367,7 @@ def main():
         if not args.check:
             former_name.own_folders()
             former_name.move_state()  # before reading config: the agents' folder is named there
+            paths.ready(ROOT)
         server = Server(load_config(ROOT))
         if args.check:
             import webview

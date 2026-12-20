@@ -11,6 +11,7 @@ import tomllib
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
+from wingsdesk import paths
 from wingsdesk.agents import local_models as models
 from wingsdesk.server import config, state
 from wingsdesk.server.routes.sharing import guard, owner_window
@@ -24,7 +25,7 @@ _started = {}  # name: its process, when this server started it
 
 
 def _file():
-    return config.ROOT / "config.local.toml"
+    return paths.current(config.ROOT).config / "config.local.toml"
 
 
 def _data():
@@ -33,7 +34,7 @@ def _data():
 
 def _built_in():
     """The agents of config.toml, as the file has them."""
-    with open(config.ROOT / "config.toml", "rb") as stream:
+    with open(paths.current(config.ROOT).config / "config.toml", "rb") as stream:
         return tomllib.load(stream).get("agents", {})
 
 

@@ -24,6 +24,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+from wingsdesk import paths
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -138,12 +140,13 @@ def load_config(root: Path | None = None) -> dict:
     (see module docstring for the list).
     """
     root = root or ROOT
-    config_path = root / "config.toml"
+    where = paths.current(root)
+    config_path = where.config / "config.toml"
 
     with open(config_path, "rb") as f:
         config = tomllib.load(f)
 
-    local_path = root / "config.local.toml"
+    local_path = where.config / "config.local.toml"
     if local_path.exists():
         with open(local_path, "rb") as f:
             local = tomllib.load(f)
@@ -158,8 +161,14 @@ def load_config(root: Path | None = None) -> dict:
             else:
                 print(f"  Warning: Ignoring local agent '{name}' (already defined in config.toml)")
 
-    marker = root / "data/desktop-pairing.json"
-    fresh = root / "data/desktop-install.json"
+    if where.config != root:  # an installed app: the folders beside it, unless the owner chose others
+        for section, key, folder in (("server", "data_dir", where.data), ("images", "upload_dir", where.uploads)):
+            chosen = config.setdefault(section, {}).get(key)
+            if chosen is None or not Path(chosen).is_absolute():
+                config[section][key] = str(folder)
+    room = where.data / "desktop-room"
+    marker = where.data / "desktop-pairing.json"
+    fresh = where.data / "desktop-install.json"
     dedicated = (not marker.is_file() and fresh.is_file() and not fresh.is_symlink()
                  and _marker(fresh, dict(dedicated_room=True)).get("dedicated_room") is True)
     if dedicated:
@@ -167,19 +176,18 @@ def load_config(root: Path | None = None) -> dict:
         for provider in ("claude", "codex", "gemini"):
             agent = config.get("agents", {}).get(provider)
             if agent and Path(agent.get("command", "")).stem == provider and agent.get("cwd", "..") == "..":
-                agent["cwd"] = str((root / "data/desktop-room").resolve())
-    if marker.is_file() and not _marker(marker, dict(preserve_room=not (root / "data/desktop-room").is_dir())).get("preserve_room"):
+                agent["cwd"] = str(room.resolve())
+    if marker.is_file() and not _marker(marker, dict(preserve_room=not room.is_dir())).get("preserve_room"):
         for provider in ("claude", "codex", "gemini"):
             agent = config.get("agents", {}).get(provider)
             if agent and Path(agent.get("command", "")).stem == provider:
-                agent["cwd"] = str((root / "data/desktop-room").resolve())
+                agent["cwd"] = str(room.resolve())
 
     # Optional CLI for existing desktop installs with a two-agent config.
     # Never infer a writable project from the other agents' working folders.
     import shutil
     agents = config.get("agents", {})
     if "gemini" not in agents and shutil.which("gemini"):
-        room = root / "data/desktop-room"
         if not room.is_dir():
             room = Path.home() / ".local/state/wingsdesk/room"
         if room.is_dir() and not room.is_symlink():

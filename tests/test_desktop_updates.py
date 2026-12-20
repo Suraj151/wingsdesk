@@ -64,6 +64,12 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(updates.check()["state"], "unknown")
         self.fetch.assert_not_called()
 
+    def test_an_installed_app_says_one_command(self):
+        with patch.object(updates.paths, "profile", return_value=self.root), patch.object(updates.platform, "system", return_value="Linux"):
+            data = updates.info()
+        self.assertEqual(data["install"], "app")
+        self.assertIn("wingsdesk update", " ".join(data["steps"]))
+
     def test_git_instructions(self):
         (self.root / ".git").mkdir()
         for system, expected in [("Windows", "git pull --ff-only"), ("Linux", "sh macos-linux/update.sh")]:

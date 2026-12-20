@@ -32,7 +32,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-from wingsdesk import former_name
+from wingsdesk import former_name, paths
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / ".tools"
@@ -57,8 +57,10 @@ def search_dirs(home: Path | None = None) -> list[Path]:
     manager folders, then the inherited PATH. A desktop shortcut gets a minimal
     PATH, so the explicit folders matter."""
     home = home or Path.home()
-    dirs = [TOOLS / "bin", home / ".local/share/wingsdesk/.tools/bin",
-            home / ".local/share" / former_name.NAME / ".tools/bin", home / ".local/bin",
+    # An installed app doesn't rely on the tools of an earlier folder: the owner may delete it.
+    earlier = [] if paths.profile(ROOT) else [home / ".local/share/wingsdesk/.tools/bin",
+                                              home / ".local/share" / former_name.NAME / ".tools/bin"]
+    dirs = [TOOLS / "bin", *earlier, home / ".local/bin",
             home / ".npm-global/bin", home / ".bun/bin", home / ".claude/local",
             Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin"), Path("/bin")]
     if WINDOWS:

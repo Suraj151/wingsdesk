@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from wingsdesk import former_name, restore
+from wingsdesk import former_name, paths, restore
 
 ROOT = Path(__file__).resolve().parents[2]
 log = logging.getLogger("wingsdesk.desktop")
@@ -20,12 +20,13 @@ SAVE_AFTER = 30  # seconds of a working app before it counts as a good start
 def place(data=None, root=ROOT, home=None):
     """Works without config.toml being readable."""
     home = Path(home or Path.home())
-    data = Path(data or os.environ.get("WINGSDESK_DATA_DIR") or root / "data")
-    if data.resolve() != (root / "data").resolve():
+    where = paths.current(root)
+    data = Path(data or os.environ.get("WINGSDESK_DATA_DIR") or where.data)
+    if data.resolve() != where.data.resolve():
         return restore.Place(None, data, None, home)  # an extra window works in a project
-    room = next((p for p in (root / "data/desktop-room", home / ".local/state/wingsdesk/room")
+    room = next((p for p in (where.data / "desktop-room", home / ".local/state/wingsdesk/room")
                  if p.is_dir() and not p.is_symlink()), None)
-    return restore.Place(root, data, room, home)
+    return restore.Place(where.config, data, room, home, where.backups)
 
 
 def when(path):

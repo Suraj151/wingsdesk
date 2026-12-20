@@ -11,7 +11,7 @@
     'use strict';
     const headers = () => ({ 'X-Session-Token': window.__SESSION_TOKEN__ || (typeof SESSION_TOKEN === 'string' ? SESSION_TOKEN : '') });
     const DISMISS_KEY = 'wingsdesk-dismissed-update';
-    const INSTALL = { git: 'Git clone', zip: 'ZIP download' };
+    const INSTALL = { git: 'Git clone', zip: 'ZIP download', app: 'Installed app' };
     let menu, button, about, update, notice;
     let lastCheck = null;
 

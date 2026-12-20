@@ -11,7 +11,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from wingsdesk import former_name
+from wingsdesk import former_name, paths
 from wingsdesk.server.config import load_config, desktop_tools
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,7 +48,7 @@ def plan(provider, data_dir, server_url):
     folder = (ROOT / cfg.get("cwd", ".")).resolve()
     if not folder.is_dir():
         raise ValueError(f"{provider.capitalize()} can’t start because its folder doesn’t exist:\n{folder}\n\n"
-                         f"Create that folder, or write another one as cwd under [agents.{provider}] in\n{ROOT / 'config.toml'}")
+                         f"Create that folder, or write another one as cwd under [agents.{provider}] in\n{paths.current(ROOT).config / 'config.toml'}")
     if not (desktop_tools().get(cfg["command"]) or shutil.which(cfg["command"])):
         raise ValueError(f"{provider} was not found. Install it and sign in, then restart the desktop "
                          "from a terminal where the CLI is on PATH.")
@@ -266,7 +266,7 @@ def _room_service(directory, name, expected):
     row = rows.get(name, {})
     if (row.get("base") != name or row.get("token") != expected
             or sum(r.get("base") == name for r in rows.values()) != 1
-            or Path(directory).resolve() != ROOT / "data"):
+            or Path(directory).resolve() != paths.current(ROOT).data.resolve()):
         return None
     unit = former_name.service_unit(name)
     try:

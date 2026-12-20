@@ -5,6 +5,8 @@ import re
 import shutil
 import subprocess
 
+from wingsdesk import paths
+
 
 MODEL_CHOICE = "Choose whether to switch models or keep the current model in the Codex terminal."
 
@@ -230,13 +232,13 @@ def screen(directory, name, provider, *, single=False):
         owner = target(root, name).identity
     except (OSError, ValueError):
         owner = None  # started without the app
-        if not os.environ.get("TMUX_TMPDIR") and root != (Path(__file__).resolve().parents[2] / "data"):
+        if not os.environ.get("TMUX_TMPDIR") and root != paths.current().data:
             return ""
     return _pane(root, name, provider, os.environ.copy(), False, owner)
 
 
 def _pane(root, name, provider, env, single, owner=None):
-    binary = shutil.which("tmux") or str(root.parent / ".tools/bin/tmux")
+    binary = shutil.which("tmux") or str(paths.ROOT / ".tools/bin/tmux")
     def tmux(*args):
         return subprocess.run([binary, *args], env=env, timeout=0.5,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

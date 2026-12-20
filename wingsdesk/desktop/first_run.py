@@ -9,6 +9,9 @@ import sys
 from wingsdesk.desktop import deps
 
 
+TOOLS_MISSING = 3  # exit code: everything is fine, the tools are installed when WingsDesk is opened
+
+
 def prepare(progress, confirm):
     progress("Checking installed tools…")
     found = deps.detect()
@@ -57,7 +60,14 @@ def offer_approvals(no_launch=False):
 
 def main():
     if "--no-launch" in sys.argv:
-        return 0 if prepare(print, lambda names: False) else 1
+        def later(names):
+            print("Still missing:", ", ".join(names) + ". WingsDesk offers to install what is missing when you open it.")
+            return False
+        try:
+            return 0 if prepare(print, later) else TOOLS_MISSING
+        except deps.DepError as error:
+            print(error, file=sys.stderr)
+            return 1
     from PySide6.QtCore import QThread, Signal, Qt
     from PySide6.QtWidgets import (QApplication, QVBoxLayout, QLabel,
                                    QProgressBar, QPushButton, QCheckBox, QScrollArea, QWidget)

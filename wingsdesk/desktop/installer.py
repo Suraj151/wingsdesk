@@ -15,7 +15,7 @@ import sys
 import venv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from wingsdesk import former_name
+from wingsdesk import former_name, paths
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV = ROOT / ".tools" / "desktop-qt"
@@ -216,6 +216,8 @@ def shortcut(python, *, services=False, extra=()):
 def dedicated_room():
     """Fresh installs run agents in data/desktop-room instead of the parent folder (often
     Documents). Existing installs (a data folder already present) keep their room paths."""
+    if paths.profile(ROOT):
+        return False  # an installed app got its folders from install_app
     data = ROOT / "data"
     if data.exists() or data.is_symlink():
         return False
@@ -241,6 +243,9 @@ def main():
     parser.add_argument("--shortcut-only", action="store_true", help="Use the existing desktop environment")
     parser.add_argument("--user-services", action="store_true", help="Use an existing WingsDesk Linux service launcher")
     parser.add_argument("--no-launch", action="store_true", help="Verify existing tools and install without opening windows")
+    parser.add_argument("--here", action="store_true", help="For development: use this folder itself, with its own data")
+    parser.add_argument("--fresh", action="store_true", help="Start empty without asking. An earlier installation stays as it is")
+    parser.add_argument("--download", action="store_true", help="Update: fetch the newest version from GitHub and install it")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         parser.error("Use Python 3.11 or newer")
@@ -248,6 +253,9 @@ def main():
                                not former_name.service_helper().is_file()):
         parser.error("--user-services requires the existing Linux wingsdesk service launcher")
     check_sharing_files(ROOT)
+    if args.download or not (args.here or args.shortcut_only or paths.profile(ROOT)):
+        from wingsdesk.desktop import install_app
+        sys.exit(install_app.main(ROOT, args))
     python = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not args.shortcut_only:
         from wingsdesk.desktop.sandbox import check_codex
@@ -289,12 +297,20 @@ def main():
         if args.no_launch:
             setup.append("--no-launch")
         status = subprocess.run(setup, cwd=ROOT).returncode
-        if status:
-            sys.exit(status)
+        from wingsdesk.desktop.first_run import TOOLS_MISSING
+        if status and not (args.no_launch and status == TOOLS_MISSING):
+            print("Setup did not finish. Your chats and settings are safe. Run the installation again to go on.", file=sys.stderr)
+            sys.exit(status if status > 0 else 1)
     # Resolve conflicts at launch so a second install can join the live room.
     # Never silently bind the shortcut to a port without desktop approvals.
     installed = shortcut(python, services=args.user_services)
     print("Installed", installed)
+    if os.name == "posix" and paths.profile(ROOT) and not args.user_services:
+        from wingsdesk.desktop import terminal_command
+        try:
+            print("Terminal command installed at", terminal_command.install(ROOT, python))
+        except OSError as error:
+            sys.exit(f"Could not install the wingsdesk command. Check ~/.local/bin and rerun the installer. {error}")
     if sys.platform.startswith("linux") and (cache := shutil.which("update-desktop-database")):
         subprocess.run([cache, str(installed.parent)], check=False)
     if not args.no_launch and not args.shortcut_only:

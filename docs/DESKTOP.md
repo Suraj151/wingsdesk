@@ -4,32 +4,25 @@
 
 Use the [one-time setup guide](GUIDE.md#1-install-once). It checks
 the agent and terminal tools before adding a shortcut and opening the app.
-Keep the extracted folder in a permanent location. Sign in through each
+You can delete the download afterwards. Sign in through each
 provider's own terminal when prompted. Your logins are separate from setup.
 
-For an unattended check with dependencies present, add `--no-launch` to the
-Linux installer. It verifies the tools and creates the shortcut without starting
-the window. If tools are missing, run setup interactively to review installation.
+To install without any window, add `--no-launch` to the Linux installer. It
+creates the menu entry and the `wingsdesk` command as usual. If Claude Code, Codex
+or the terminal tool is missing, it says so, and WingsDesk offers to install them
+when you open it.
 
-Setup downloads Qt WebEngine and the Python dependencies into `.tools/desktop-qt`. No administrator rights are needed for the app shortcut. This is a Python source distribution. Each OS installs its own runtime packages. The shortcuts reference the project folder. Rerun setup if you move it. To remove the app, delete the WingsDesk shortcut and the desktop environment. Preserve the data folder for your chat history.
+Setup downloads Qt WebEngine and the Python dependencies into `~/.wingsdesk/app/.tools/desktop-qt`. No administrator rights are needed for the app shortcut. This is a Python source distribution. Each OS installs its own runtime packages. To remove the app, see [Uninstall](../README.md#uninstall).
 
 Linux needs a graphical desktop with Qt's platform libraries. On Ubuntu 22.04 check that `libxcb-cursor0`, `libxkbcommon-x11-0`, `libnss3` and `libasound2` are installed. On Ubuntu 24.04 the audio package is named `libasound2t64`. Avoid running as root. macOS and Linux agent wrappers also use tmux. The Windows wrappers use a console. Follow the README for CLI setup and the optional Ubuntu owner approval setup.
 
-## Refresh an existing Linux shortcut
+## Icon in Applications
 
-The Linux update script refreshes the launcher. If you updated the files manually and still see **AgentChattr Desktop** in Applications, quit the old app. Open a terminal in the updated installation folder and run this command with the desktop environment already installed.
-
-```sh
-sh macos-linux/install_desktop.sh --shortcut-only
-```
-
-For a standard launcher pointing to this installation, the installer updates the name and icon while preserving the launch command and options. An entry from before the rename gets the file name `wingsdesk-desktop.desktop`. If the launcher points to another installation, running setup here replaces it. If the shortcut is missing and you originally installed with `--user-services`, append that option to recreate it with service support.
-
-Open **WingsDesk** from Applications. If the dock still shows the old icon, unpin it and pin WingsDesk again.
+Setup and every update refresh it. Open **WingsDesk** from Applications. If the dock still shows the old icon, unpin it and pin WingsDesk again.
 
 ## Daily use
 
-Open **WingsDesk**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Open **WingsDesk → Start agent** and choose **Codex**, **Claude** or **Gemini**. Check the project folder, model and permission preset. Confirm to launch the CLI in a new terminal. Keep that terminal open. Existing terminal launchers also work. Clicking the app icon again requests that the first window come forward.
+Open **WingsDesk**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Open **WingsDesk → Start agent** and choose **Codex**, **Claude** or **Gemini**. Check the project folder, model and permission preset. Confirm to start the agent in the background. Its terminal opens from the agent's menu. Clicking the app icon again requests that the first window come forward.
 
 On Linux machines already configured with the trusted `~/.local/bin/wingsdesk start` service helper, install with `--user-services` to start that machine's server, Claude and Codex on launch. Only use this option for the default room on the original installation. Normal installs do not invoke a service helper.
 
@@ -65,13 +58,13 @@ Choose **WingsDesk → Quick actions** or press **Ctrl+K** (**⌘K** on macOS). 
 - **Copy report** has versions, unreadable files and the last starts. It has no messages and no keys.
 - **Open data folder** shows where this window's chat is stored.
 
-Half a minute after a good start the app saves a restore point: the settings, messages, jobs, rules and workspace links, not the uploaded files. They lie in `~/.local/state/wingsdesk/restore-points`, readable only by you. The newest three and the last one of four earlier days stay. A message you delete in the chat stays in them until they are replaced. What was put aside stays until you delete it there yourself.
+Half a minute after a good start the app saves a restore point: the settings, messages, jobs, rules and workspace links, not the uploaded files. They lie in `~/.wingsdesk/backups`, readable only by you. The newest three and the last one of four earlier days stay. A message you delete in the chat stays in them until they are replaced. What was put aside stays until you delete it there yourself.
 
 Project folders are never changed. Close other WingsDesk windows that use the same data first.
 
 ## Troubleshooting
 
-Run `.tools/desktop-qt/bin/python desktop.py --check` to check configuration and dependencies. On Windows use `.tools\desktop-qt\Scripts\python.exe desktop.py --check`. For startup errors run the same command without `--check` from a terminal. The lifecycle log under the room's `.desktop` directory records startup and exit codes. Avoid sharing raw server logs, which can contain credentials.
+Open a terminal in `~/.wingsdesk/app` and run `.tools/desktop-qt/bin/python desktop.py --check` to check configuration and dependencies. On Windows use `.tools\desktop-qt\Scripts\python.exe desktop.py --check`. For startup errors run the same command without `--check` from a terminal. The lifecycle log under the room's `.desktop` directory records startup and exit codes. Avoid sharing raw server logs, which can contain credentials.
 
 If the server stops unexpectedly, quit and relaunch the desktop or restart your external server. If a port is busy, check for another instance before changing ports. The defaults are 8300 for chat and 8200 and 8201 for MCP. Keep the server on IPv4 loopback. For a separate room choose a fresh data directory, upload directory and three unused ports. Pass matching flags to agent wrappers.
 

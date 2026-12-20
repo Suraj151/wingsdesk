@@ -73,15 +73,19 @@ def main():
     from wingsdesk.server.config import apply_cli_overrides, load_config
     apply_cli_overrides()
 
-    config_path = ROOT / "config.toml"
-    if not config_path.exists():
-        print(f"Error: {config_path} not found")
-        sys.exit(1)
-
     from wingsdesk import former_name
     former_name.own_folders()
     former_name.move_state()
-    config = load_config(ROOT)
+    from wingsdesk import paths, places
+    try:
+        paths.ready(ROOT)
+        config = load_config(ROOT)
+    except places.RecoveryRequired as exc:
+        print(f"\n  WingsDesk did not start, so that no chat is lost. {exc}\n")
+        sys.exit(1)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc.filename} not found")
+        sys.exit(1)
 
     # --- Security: generate a random session token (in-memory only) ---
     session_token = secrets.token_hex(32)
@@ -181,7 +185,7 @@ def main():
     @app.on_event("startup")
     async def on_startup():
         set_event_loop(asyncio.get_running_loop())
-        if (ROOT / "data/desktop-pairing.json").is_file() and host in ("localhost", "127.0.0.1") and port == 8300:
+        if (paths.current(ROOT).data / "desktop-pairing.json").is_file() and host in ("localhost", "127.0.0.1") and port == 8300:
             from wingsdesk.approvals.setup import start_panel
             app.state.owner_panel = await start_panel(ROOT)
         # Resume any sessions that were active before restart

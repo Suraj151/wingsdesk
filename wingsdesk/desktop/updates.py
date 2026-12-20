@@ -9,6 +9,8 @@ import threading
 import time
 import urllib.request
 
+from wingsdesk import paths
+
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/Suraj151/wingsdesk"
 API = "https://api.github.com/repos/Suraj151/wingsdesk/commits?sha=dev&per_page=100"
@@ -41,8 +43,13 @@ def _local():
     if git:
         origin = _git("remote", "get-url", "origin").lower().removesuffix(".git")
         supported &= origin in (REPO.lower(), "git@github.com:suraj151/wingsdesk")
+    installed = paths.profile(ROOT) is not None
     steps = ["Finish active work, close the app and back up the installation folder."]
-    if git:
+    if installed:
+        steps = ["Let the agents finish, then choose WingsDesk → Quit WingsDesk….",
+                 "Double-click windows\\Update Desktop.bat in the WingsDesk download." if platform.system() == "Windows"
+                 else "Open a terminal and run wingsdesk update. It downloads and installs the newest version."]
+    elif git:
         steps.append("Open a terminal in the installation folder. Run git status and save local changes first.")
         if not supported:
             steps.append("Verify the remote and branch with the maintainer before updating this checkout.")
@@ -56,8 +63,9 @@ def _local():
                       "Copy its contents into the existing installation folder, replacing app files. "
                       "Keep config.toml, data/ and uploads/. Avoid nesting the extracted folder.",
                       "Rerun setup if dependencies changed."])
-    steps.append("Restart any separately managed server, reopen WingsDesk if needed and check Help → About.")
-    return dict(current=_read("VERSION"), install="git" if git else "zip", revision=revision[:10],
+    steps.append("Open WingsDesk again, then stop and start each agent once." if installed else
+                 "Restart any separately managed server, reopen WingsDesk if needed and check Help → About.")
+    return dict(current=_read("VERSION"), install="app" if installed else "git" if git else "zip", revision=revision[:10],
                 branch=branch, python=platform.python_version(), repo=REPO,
                 url=REPO + ("/tree/dev" if git else "/archive/refs/heads/dev.zip"), steps=steps), revision, supported
 

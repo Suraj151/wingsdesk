@@ -6,69 +6,17 @@ The full reference. New here? Start with the short [README](../README.md).
 
 ### 1. Install once
 
-#### Choose how to get WingsDesk
+Follow [Get started](../README.md#get-started) in the README. It covers Git and ZIP on Ubuntu, macOS and Windows, and [installation problems](../README.md#installation-problems) at its end explains every message of the installer.
 
-Keep the folder in a permanent location such as **Documents**. The desktop shortcut opens the app from that folder.
+The installer copies the program into `~/.wingsdesk/app` and keeps `config`, `data`, `uploads` and `backups` beside it. The download is not needed afterwards. For development, `sh macos-linux/install_desktop.sh --here` uses the checkout itself, with its own data.
 
-- **Clone with Git** for easy updates. With Git installed, open a terminal in Documents and run the commands below. They download the desktop branch (`dev`) and open its folder. You only clone once.
-
-  ```sh
-  git clone --branch dev https://github.com/Suraj151/wingsdesk.git
-  cd wingsdesk
-  ```
-
-- **Download a ZIP** if you prefer to skip Git. Download the desktop ZIP or select **dev → Code → Download ZIP** on the [repository page](https://github.com/Suraj151/wingsdesk/tree/dev). Extract it into Documents. Open the extracted folder containing this README and the `macos-linux` and `windows` folders. You can delete the ZIP after extraction.
-
-#### Run setup from that folder
-
-**Ubuntu**
-
-1. Connect to the internet. If you used the ZIP, right-click an empty space in the extracted folder and choose **Open in Terminal**. If you cloned, keep using the terminal from the previous step.
-2. Run the installer.
-
-   ```sh
-   sh macos-linux/install_desktop.sh
-   ```
-
-3. On Ubuntu 24.04, setup tests whether Bubblewrap can start an isolated network for Codex. If prompted, review the [optional system repair](#codex-sandbox-on-ubuntu-2404).
-4. **Finish setup.** If asked, choose **Install everything** (only Claude Code, Codex and tmux, installed for your user without sudo). To review agent requests in the app, choose **Turn on approvals** and confirm in the Ubuntu password window. Choose **Not now** to answer them in the agent's terminal instead. The app opens automatically.
-
-Next time, open **WingsDesk** from Applications.
-
-**On macOS or Windows**, double-click the installer for your system.
-
-| System | Installer |
-|---|---|
-| macOS | `macos-linux/Install Desktop.command` |
-| Windows | `windows/Install Desktop.bat` |
-
-Ubuntu 22.04 and 24.04 have been tested. The macOS and Windows installers still need testing on those systems. On both, review requests in the agent's terminal. On macOS, installing tmux automatically requires Homebrew.
-
-If setup stops, check your connection and choose **Retry** or run the installer again. See the [desktop guide](DESKTOP.md) for system requirements.
+Ubuntu 22.04 and 24.04 have been tested. The macOS and Windows installers still need testing on those systems. On both, review requests in the agent's terminal. On macOS, installing tmux automatically requires Homebrew. See the [desktop guide](DESKTOP.md) for system requirements.
 
 **Every launch checks the tools.** When the app starts it checks that Claude Code, Codex and tmux are still installed. If one is missing it opens setup again, asks before installing, and shows a clear error if it cannot install.
 
 #### Update an existing installation
 
-Save drafts and let active tasks finish. For a complete update, choose **WingsDesk → Quit WingsDesk…** before replacing files (with a background service: **Server → Stop Server and Quit…**). This disconnects everyone in the room. If the server is managed externally, stop it where you started it and choose **WingsDesk → Quit WingsDesk…**.
-
-**Git clone on Ubuntu or macOS**
-
-From the original installation folder, run the following as your normal desktop user. For the first update from a version without this script, run `git pull --ff-only` first to get it.
-
-```sh
-sh macos-linux/update.sh
-```
-
-The script pulls the current branch with fast-forward only, then runs `macos-linux/install_desktop.sh` to refresh dependencies and the shortcut and open the app. Use `--user-services` if you originally installed with that flag. A failed pull stops setup. Resolve local conflicts first. If setup fails after the pull, rerun the installer directly. If the server is external, restart it separately.
-
-**Git clone on Windows** — Run `git pull --ff-only` and reopen the app. Rerun the Windows installer if dependencies changed.
-
-- **ZIP download** — Download the new ZIP every time. Back up your installation folder first. Extract the new archive separately, then copy its contents into the **same installation folder** and replace the old application files. Keep your own `config.toml`, `data/` and `uploads/`. Check that the new README replaces the old one at the same path. A nested version folder leaves the shortcut pointing to the old code.
-
-**Existing Linux shortcut** — The update script refreshes the **AgentChattr Desktop** shortcut to **WingsDesk**. If you updated with a ZIP or a plain Git pull, follow the [Linux shortcut instructions](DESKTOP.md#refresh-an-existing-linux-shortcut).
-
-If the app did not open automatically, reopen **WingsDesk** from Applications. If you manage the server separately, start it first. Pair again for approvals and check that your agents are online. Routine updates reuse the existing installation. Run setup again if the release instructions require new dependencies.
+See [Update](../README.md#update). An update replaces only `~/.wingsdesk/app`. The version before stays in `~/.wingsdesk/app.previous` until the next update.
 
 #### Codex sandbox on Ubuntu 24.04
 
@@ -110,7 +58,7 @@ If you already stopped the server and reopened the app after updating, skip thes
 | **View** | Zoom in / Zoom out / Actual size | Text size of the chat (`Ctrl++`, `Ctrl+-`, `Ctrl+0`) |
 | | Reload page (`Ctrl+R`, `F5`) | Load updated chat files without restarting anything |
 | **Help** (menu bar and `?` button in the chat) | Guide / Keyboard shortcuts | Open the in-app guide or the shortcut list |
-| | Check for updates… | Show whether a newer version exists and the update steps for a Git clone or ZIP install |
+| | Check for updates… | Show whether a newer version exists and how to update |
 | | About WingsDesk | Version, revision, branch, install type and Python version, with Copy details |
 | **Agents** (bottom of the left panel) | Search / Next launch | Find an agent by name, service or status; model and permission preset for each agent's next start |
 | **Approvals** (bottom of the left panel) | Pair / review | Pair with your system password, then allow or deny agent requests |
@@ -247,8 +195,7 @@ or **Start Separately** for this installation’s own history on other ports.
   Agents reconnect on their own once the server is back.
 - **A tool was removed or moved** — Rerun setup to verify and repair its saved path.
 - **An agent shows Offline:** start it again from the **WingsDesk** menu.
-- **Uninstall:** delete the shortcut and the `.tools/desktop-qt` folder. Your
-  chat history in `data/` is kept unless you delete it too.
+- **Uninstall:** see [Uninstall](../README.md#uninstall).
 
 See [the desktop guide](DESKTOP.md) and [agent approvals](AGENT_OVERVIEW.md) for more details.
 

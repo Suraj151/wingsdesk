@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from wingsdesk import former_name
+from wingsdesk import former_name, paths
 
 SETTINGS = {"codex": ".codex/config.toml", "claude": ".claude/settings.local.json"}
 
@@ -19,7 +19,7 @@ SETTINGS = {"codex": ".codex/config.toml", "claude": ".claude/settings.local.jso
 def own_room(folder, root, home=None):
     """Is this the folder the app made for its agents, and not one of the owner's projects?"""
     folder = Path(folder).resolve()
-    rooms = [Path(root) / "data/desktop-room", *(s / "room" for s in former_name._states(home or Path.home()))]
+    rooms = [paths.current(root).data / "desktop-room", *(s / "room" for s in former_name._states(home or Path.home()))]
     return any(room.is_dir() and room.resolve() == folder for room in rooms)
 
 

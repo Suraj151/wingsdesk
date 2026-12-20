@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import os
 
+from wingsdesk import paths
+
 NOTICE = "Claude needs an account choice. Review the session before continuing."
 TITLE = "This session belongs to another account"
 _EMAIL = r"[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+"
@@ -67,7 +69,7 @@ class Target:
             raise ValueError
         self.pane = owner.split()[2].decode("ascii")
         self.identity = owner.decode("ascii") + " claude 0 0"
-        self.binary = shutil.which("tmux") or str(self.directory.resolve().parent / ".tools/bin/tmux")
+        self.binary = shutil.which("tmux") or str(paths.ROOT / ".tools/bin/tmux")
         self.env = os.environ.copy()
         try:
             if self.identify() == self.identity:
