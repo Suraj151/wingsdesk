@@ -3,9 +3,11 @@
 import asyncio
 from collections import deque
 from datetime import datetime, timedelta, timezone
+import errno
 import hashlib
 import logging
 import os
+from pathlib import Path
 import tempfile
 from uvicorn.protocols.http.h11_impl import H11Protocol
 import secrets
@@ -16,8 +18,13 @@ from fastapi import HTTPException
 import uvicorn
 
 from wingsdesk.sharing import network
+from wingsdesk.sharing.safe_db import make_tables
 
 log = logging.getLogger(__name__)
+
+
+class Damaged(ValueError):
+    """channel.pem can't be used. Members know this computer by it, so it is never replaced without asking."""
 
 
 def identity(folder):
@@ -61,7 +68,13 @@ def identity(folder):
         finally:
             if os.path.exists(temp):
                 os.unlink(temp)
-    cert = x509.load_pem_x509_certificate(path.read_bytes())
+    data = path.read_bytes()
+    try:
+        cert = x509.load_pem_x509_certificate(data)
+        if serialization.load_pem_private_key(data, None).public_key() != cert.public_key():
+            raise ValueError("key and certificate don't match")
+    except (ValueError, TypeError) as exc:
+        raise Damaged(str(path)) from exc
     return str(path), cert.fingerprint(hashes.SHA256()).hex()
 
 
@@ -132,7 +145,7 @@ def free(address, taken):
 class Lan:
     def __init__(self, host, folder):
         self.host, self.folder = host, folder
-        host.db.executescript("""
+        make_tables(host.db, """
             CREATE TABLE IF NOT EXISTS lan_listener(port INTEGER,service TEXT);
             CREATE TABLE IF NOT EXISTS lan_invites(hash BLOB PRIMARY KEY REFERENCES invites(hash) ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS lan_members(id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE);
@@ -140,12 +153,20 @@ class Lan:
         self.lock = asyncio.Lock()
         self.watch = self.task = self.ad = None
         self.attempts = {}
+        self.until = 0
         self.routes = ()
         self.route = None
+        self.problem = None  # what the owner must know: {"kind": "identity", "file"} or {"kind": "port", "port"}
+
+    def gone(self):
+        """Somebody was removed or left. Their app asks once more before it believes that, so somebody must answer:
+        without this the port would close within seconds when it was the last member."""
+        self.until = time.monotonic() + 60
 
     def needed(self):
         return bool(
-            self.host.one("SELECT 1 FROM lan_members LIMIT 1")
+            self.task and time.monotonic() < self.until
+            or self.host.one("SELECT 1 FROM lan_members LIMIT 1")
             or self.host.one(
                 "SELECT 1 FROM lan_invites JOIN invites USING(hash) WHERE uses>0 AND expires>? LIMIT 1",
                 time.time(),
@@ -183,11 +204,20 @@ class Lan:
             async with self.lock:
                 if not self.needed():
                     await self.stop()
+                    self.report(None)
                     return
                 try:
                     await self.ensure()
                     wait, tries = .5, 0
-                except (HTTPException, OSError, ValueError, ImportError):
+                    self.report(None)
+                except (HTTPException, OSError, ValueError, ImportError) as exc:
+                    if isinstance(exc, Damaged):
+                        self.report(dict(kind="identity", file=str(exc)))
+                    elif getattr(exc, "errno", None) == errno.EADDRINUSE:
+                        if tries >= 10:  # a restart of the app needs it for a moment
+                            self.report(dict(kind="port", port=self.host.one("SELECT port FROM lan_listener")[0]))
+                    else:
+                        self.report(None)
                     # Often the port is busy only for a moment, for example after a restart. Members wait, so it is tried
                     # every second at first and every 5 seconds after a minute.
                     log.warning("Shared channel network unavailable. Retrying.")
@@ -197,6 +227,24 @@ class Lan:
                     pause = 5
             await asyncio.sleep(pause)
 
+    def report(self, problem):
+        if problem != self.problem:
+            self.problem = problem
+            for channel in list(self.host.rooms):
+                self.host.policy.changed(channel)
+
+    async def renew(self):
+        """The owner's decision: everyone must join again. The damaged file stays beside the new one."""
+        async with self.lock:
+            path = Path(self.folder) / "channel.pem"
+            try:
+                await asyncio.to_thread(identity, self.folder)
+            except Damaged:
+                await asyncio.to_thread(path.rename, path.with_name(f"channel.pem.damaged-{time.strftime('%Y%m%d-%H%M%S')}"))
+                await asyncio.to_thread(identity, self.folder)
+            self.report(None)
+        await self.start()
+
     async def invite(self, channel, options):
         async with self.lock:
             try:
@@ -204,6 +252,9 @@ class Lan:
                 result = self.host.invite(channel, options, lan=True)
             except ImportError as exc:
                 raise HTTPException(503, "Run the WingsDesk update once, then try again.") from exc
+            except Damaged as exc:
+                self.report(dict(kind="identity", file=str(exc)))
+                raise HTTPException(503, "The security file of your shared channels is damaged. The channel says what you can do.") from exc
             except (OSError, ValueError) as exc:
                 raise HTTPException(
                     503, "Could not start encrypted channel sharing. Check the network and saved port."

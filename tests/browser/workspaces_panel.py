@@ -51,7 +51,7 @@ def main():
         room.open_page()
         for name in ("claude", "codex"):
             room.register(name)
-        room.wait("document.querySelectorAll('.recipient-quick').length === 2", "both agents above the message box")
+        room.wait("document.querySelectorAll('#members-faces .agent-dot').length === 2", "both agents")
 
         # An agent's picture among the members has the colour of its tag at the top right.
         for busy, tag, state in ((True, "", "working"), (True, "ov-terminal", "waiting"), (True, "ov-problem", "problem"), (False, "", "idle")):
@@ -62,14 +62,6 @@ def main():
                 getComputedStyle(document.querySelector('#status-' + d.dataset.agent + ' .status-dot')).backgroundColor])""")
             assert dots[0][:2] == ["claude", state] and len(dots) == 2 and all(d[2] == d[3] for d in dots), dots
             shot(room, "dot-" + state)
-
-        # One click asks an agent, the next takes it back. The "To:" button says the same.
-        room.js("document.querySelector('.recipient-quick[data-agent=claude]').click()")
-        assert room.js("document.querySelector('.recipient-quick[data-agent=claude]').getAttribute('aria-pressed')") == "true"
-        assert room.js("document.querySelector('#recipients-names').textContent") == room.js("document.querySelector('.recipient-quick[data-agent=claude]').textContent.slice(1)")
-        shot(room, "names")
-        room.js("document.querySelector('.recipient-quick[data-agent=claude]').click()")
-        assert room.js("document.querySelector('#recipients-names').textContent") == "Everyone"
 
         # Nothing yet: one explanation, one field. No agents, no Git words, no error.
         room.js("document.querySelector('#changes-toggle').click()")
@@ -108,7 +100,6 @@ def main():
         assert not room.js("!!document.querySelector('#changes-panel .changes-error')")
         assert room.js("document.querySelector('.workspace-folder strong').textContent") == "plain", "which folder it is"
         assert str(plain) not in room.js("document.documentElement.innerHTML"), "no path without the desktop lookup"
-        room.wait("document.querySelector('#question-example').textContent.includes('#helloworldapp')", "a workspace example")
         # The native owner bridge alone supplies a path, even when names repeat.
         room.js("""window.pywebview.api.workspace_paths = async tokens =>
             ({[tokens[0]]: '/local/' + 'long'.repeat(28) + '/plain'})""")

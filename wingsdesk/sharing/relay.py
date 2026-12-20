@@ -9,6 +9,7 @@ import time
 from fastapi import HTTPException
 from pydantic import Field, StrictBool
 from wingsdesk.team.service import Body
+from wingsdesk.sharing.safe_db import make_tables
 
 
 class Offer(Body):
@@ -38,7 +39,7 @@ class Relay:
         self.seen = {}
         self.signals = {}
         self.stopped = {}  # member -> offers whose agent is not running now
-        host.db.executescript("""
+        make_tables(host.db, """
             CREATE TABLE IF NOT EXISTS offers(
                 id TEXT PRIMARY KEY, member TEXT REFERENCES members(id) ON DELETE CASCADE,
                 token TEXT, name TEXT, label TEXT, UNIQUE(member,token));

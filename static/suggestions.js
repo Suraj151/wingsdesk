@@ -3,7 +3,7 @@
 (function () {
     'use strict';
     const $ = id => document.getElementById(id);
-    const WIDE = 1180, EVERY = 6000, SHOWN = 3;
+    const WIDE = 1180, EVERY = 6000, SHOWN = 1;
     let items = [], at = 0, track = null, box = null, held = false, drawn = '';
     let resting = 0;
 
@@ -128,12 +128,10 @@
     function fit() {
         const footer = document.querySelector('footer'), wide = !!box && !box.hidden && footer.clientWidth >= WIDE;
         document.body.classList.toggle('wide-composer', wide);
-        if (wide) footer.style.setProperty('--strip-height', (document.querySelector('.ov-strip')?.offsetHeight || 0) + 'px');
     }
 
     const watch = new ResizeObserver(() => requestAnimationFrame(fit));
     watch.observe(document.querySelector('footer'));
-    document.addEventListener('DOMContentLoaded', () => { const strip = document.querySelector('.ov-strip'); if (strip) watch.observe(strip); });
 
     window.Suggestions = { show, fit };
 })();

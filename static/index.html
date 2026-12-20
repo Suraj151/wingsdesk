@@ -4,23 +4,23 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=286">
+    <link rel="stylesheet" href="/static/style.css?v=288">
     <link rel="stylesheet" href="/static/sessions.css?v=235">
     <link rel="stylesheet" href="/static/jobs.css?v=238">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
-    <link rel="stylesheet" href="/static/overview.css?v=24">
+    <link rel="stylesheet" href="/static/overview.css?v=25">
     <link rel="stylesheet" href="/static/desktop.css?v=14">
-    <link rel="stylesheet" href="/static/settings-dialog.css?v=2">
+    <link rel="stylesheet" href="/static/settings-dialog.css?v=3">
     <link rel="stylesheet" href="/static/activity.css?v=4">
     <link rel="stylesheet" href="/static/help.css?v=3">
-    <link rel="stylesheet" href="/static/recipients.css?v=4">
+    <link rel="stylesheet" href="/static/recipients.css?v=5">
     <script src="/static/desktop.js?v=9"></script>
     <link rel="stylesheet" href="/static/changes.css?v=9">
-    <link rel="stylesheet" href="/static/reviews.css?v=11">
-    <link rel="stylesheet" href="/static/shared.css?v=9">
+    <link rel="stylesheet" href="/static/reviews.css?v=12">
+    <link rel="stylesheet" href="/static/shared.css?v=10">
     <link rel="stylesheet" href="/static/search.css?v=5">
-    <link rel="stylesheet" href="/static/composer.css?v=6">
+    <link rel="stylesheet" href="/static/composer.css?v=7">
 </head>
 <body>
     <div id="app">
@@ -248,6 +248,11 @@
                         <line x1="4.5" y1="7" x2="11.5" y2="7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                     </svg>
                 </button>
+                <button class="settings-btn" id="clear-chat-btn" onclick="clearChat()" title="Clear chat in this channel" aria-label="Clear chat" aria-haspopup="dialog">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M13.5 2 9.2 6.8M7 5.8l3.6 3.2M7 5.8C5.6 7.4 4 8 2 8.2c1 3 3 5 6 5.8 1.6-1.2 2.5-3 2.6-5M5 12.5l1.3-1.6"/>
+                    </svg>
+                </button>
             </div>
             <button type="button" id="members-btn" aria-haspopup="dialog" title="Members"><span id="members-faces" aria-hidden="true"></span><span id="members-count"></span></button>
             <button type="button" id="invite-btn" aria-haspopup="dialog" hidden>Invite</button>
@@ -289,12 +294,8 @@
             <div id="workspace-asks" role="region" aria-label="Requests about your workspaces" hidden></div>
             <div id="team-asks" role="region" aria-label="Work that overlaps with yours" hidden></div>
             <div id="agent-requests" role="region" aria-label="Requests to use your agents" hidden></div>
-            <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
-            <div id="composer-tools">
-                <div id="who-answers" role="status" hidden></div>
-                <div id="recipients-quick" role="group" aria-label="Ask an agent"></div>
-                <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()" title="Clear chat in this channel">Clear chat</button>
-            </div>
+            <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-renew" hidden>I have no copy</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
+            <div id="who-answers" role="status" hidden></div>
             <div id="slash-menu" class="hidden"></div>
             <div id="mention-menu" class="hidden"></div>
             <div id="tag-menu" class="hidden" role="listbox" aria-label="Workspaces, jobs, rules and channels"></div>
@@ -406,12 +407,37 @@
                     </div>
                 </div>
             </div>
-            <div class="input-hint">
-                <span>Enter to send · Shift+Enter for a new line · Drop files · / commands · @ agents · # workspaces, jobs, rules</span>
-                <button type="button" id="question-example" hidden></button>
-            </div>
         </footer>
         <!-- Details open here, in the middle: the chat stays as it is underneath. -->
+        <!-- Agents, Approvals and Settings: pages in the middle too. Each keeps its <dialog>, so it can also open above a window that is in use. -->
+        <aside id="agents-page" class="tool-page hidden">
+    <dialog id="agent-overview" aria-labelledby="overview-title">
+        <div class="pins-header tool-head" data-close="overview-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="overview-title">Agents</h2><small id="overview-note" role="status"></small></div>
+        <div class="tool-body ov-layout">
+        <div class="ov-pick" id="ov-pick" hidden>
+            <input type="search" id="ov-search" placeholder="Search agents" aria-label="Search agents" aria-controls="ov-picklist" autocomplete="off">
+            <div id="ov-picklist" role="listbox" aria-label="Agents"></div>
+        </div>
+        <div id="overview-list"></div>
+        <p class="ov-help" id="ov-foot">Activity shows what happened on this computer. How full the agent’s memory is comes from its last request and is an estimate. A dash means there is no number yet.</p>
+        </div>
+    </dialog>
+        </aside>
+        <aside id="approvals-page" class="tool-page hidden">
+    <dialog id="approvals-dialog" aria-labelledby="approvals-title">
+        <div class="pins-header tool-head" data-close="approvals-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="approvals-title">Approvals <span id="ov-count"></span></h2></div>
+        <div class="tool-body">
+        <p class="ov-help">Use the buttons here for paired requests. If a request expires or needs terminal review, answer it in the agent’s terminal. Never enter a system password in this page.</p>
+        <div id="ov-terminal-list"></div>
+        <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
+        </div>
+    </dialog>
+        </aside>
+        <aside id="settings-page" class="tool-page hidden">
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+        <div class="pins-header tool-head" data-close="settings-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="settings-title">Settings</h2></div>
+    </dialog>
+        </aside>
         <aside id="pins-panel" class="hidden" aria-label="Pinned messages">
             <div class="pins-header">
                 <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><span>Pinned messages</span>
@@ -484,52 +510,42 @@
     </div>
 
     <script src="/static/vendor/marked.min.js?v=14.0.0"></script>
-    <script src="/static/core.js?v=227"></script>
+    <script src="/static/core.js?v=228"></script>
     <script src="/static/store.js?v=225"></script>
     <script src="/static/ask-once.js?v=1"></script>
     <script src="/static/card-send.js?v=2"></script>
-    <script src="/static/session-setup.js?v=10"></script>
+    <script src="/static/session-setup.js?v=11"></script>
     <script src="/static/sessions.js?v=236"></script>
     <script src="/static/attachments.js?v=10"></script>
     <script src="/static/channel-data.js?v=1"></script>
     <script src="/static/jobs.js?v=250"></script>
-    <script src="/static/channels.js?v=252"></script>
+    <script src="/static/channels.js?v=253"></script>
     <script src="/static/rules-panel.js?v=239"></script>
     <script src="/static/activity.js?v=5"></script>
     <script src="/static/help.js?v=6"></script>
     <script src="/static/agent-commands.js?v=6"></script>
     <script src="/static/voice.js?v=2"></script>
     <script src="/static/changes.js?v=16"></script>
-    <script src="/static/suggestions.js?v=2"></script>
-    <script src="/static/tags.js?v=12"></script>
+    <script src="/static/suggestions.js?v=3"></script>
+    <script src="/static/tags.js?v=13"></script>
     <script src="/static/workspaces.js?v=10"></script>
     <script src="/static/side-lists.js?v=8"></script>
     <script src="/static/code-colors.js?v=2"></script>
-    <script src="/static/reviews.js?v=8"></script>
-    <script src="/static/review-share.js?v=1"></script>
-    <script src="/static/workspace-use.js?v=7"></script>
+    <script src="/static/reviews.js?v=9"></script>
+    <script src="/static/review-share.js?v=2"></script>
+    <script src="/static/workspace-use.js?v=8"></script>
     <script src="/static/team-work.js?v=5"></script>
     <script src="/static/people.js?v=3"></script>
-    <script src="/static/shared.js?v=15"></script>
+    <script src="/static/shared.js?v=16"></script>
     <script src="/static/channel-work.js?v=3"></script>
     <script src="/static/first-steps.js?v=4"></script>
-    <script src="/static/recipients.js?v=7"></script>
-    <script src="/static/schedule-edit.js?v=1"></script>
-    <script src="/static/chat.js?v=339"></script>
+    <script src="/static/recipients.js?v=8"></script>
+    <script src="/static/schedule-edit.js?v=2"></script>
+    <script src="/static/chat.js?v=341"></script>
     <script src="/static/composer.js?v=2"></script>
     <script src="/static/editor-links.js?v=2"></script>
     <script src="/static/search.js?v=9"></script>
-    <script src="/static/settings-dialog.js?v=8"></script>
-    <dialog id="agent-overview" aria-labelledby="overview-title">
-        <div class="ov-top"><h2 id="overview-title">Agents</h2><button type="button" aria-label="Close overview" id="overview-close">×</button></div>
-        <p id="overview-note" role="status"></p>
-        <div class="ov-pick" id="ov-pick" hidden>
-            <input type="search" id="ov-search" placeholder="Search by agent name, service or status" aria-label="Search agents" aria-controls="ov-picklist" autocomplete="off">
-            <div id="ov-picklist" role="listbox" aria-label="Agents"></div>
-        </div>
-        <div id="overview-list"></div>
-        <p class="ov-help">Activity shows what happened on this computer. How full the agent’s memory is comes from its last request and is an estimate. A dash means there is no number yet.</p>
-    </dialog>
+    <script src="/static/settings-dialog.js?v=9"></script>
     <dialog id="pair-welcome" aria-labelledby="pair-title" aria-describedby="pair-info pair-existing">
         <button type="button" id="pair-close" aria-label="Close pairing reminder">×</button>
         <strong>Approvals · Not paired</strong>
@@ -542,12 +558,6 @@
             <button type="button" id="pair-now">Pair now</button>
         </div>
     </dialog>
-    <dialog id="approvals-dialog" aria-labelledby="approvals-title">
-        <div class="ov-top"><h2 id="approvals-title">Approvals <span id="ov-count"></span></h2><button type="button" aria-label="Close approvals" id="approvals-close">×</button></div>
-        <p class="ov-help">Use the buttons here for paired requests. If a request expires or needs terminal review, answer it in the agent’s terminal. Never enter a system password in this page.</p>
-        <div id="ov-terminal-list"></div>
-        <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
-    </dialog>
-    <script src="/static/overview.js?v=54"></script>
+    <script src="/static/overview.js?v=56"></script>
 </body>
 </html>

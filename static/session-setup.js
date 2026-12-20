@@ -95,7 +95,7 @@
         })];
     }
     function result(s) {
-        close();
+        if (!closeReader()) return;
         const d = win = el('dialog'), head = el('div', 'session-head'), title = el('h2', '', s.title), x = button('×', close, 'session-x'), text = el('div', 'session-result'), foot = el('div', 'session-foot');
         d.id = 'session-launcher-modal';
         title.id = 'session-title';
@@ -114,8 +114,7 @@
         }, 'review-main'));
         d.append(head, manage(s, title), el('p', 'session-hint', `${s.name} · by ${s.by} in #${s.channel} · ${new Date(s.at * 1000).toLocaleString()}`), text, foot);
         d.addEventListener('close', () => { d.remove(); if (win === d) win = null; });
-        document.body.append(d);
-        d.showModal();
+        openReader(d);
     }
 
     /** Rename… and Remove… of a result, as a workspace has them. Only the list changes. */
@@ -173,7 +172,7 @@
     /** `draft`: {tmpl, id} of an agent's proposal. Its form opens at once. */
     function show(draft) {
         if (window.Shared?.blocked('Sessions')) return;
-        close();
+        if (!closeReader()) return;
         const d = win = el('dialog');
         d.id = 'session-launcher-modal';
         d.setAttribute('aria-labelledby', 'session-title');
@@ -208,9 +207,8 @@
         }
         d.append(form);
         d.addEventListener('close', () => { d.remove(); if (win === d) win = null; });
-        d.addEventListener('mousedown', e => { if (e.target === d && !dirty(form)) close(); });
-        document.body.append(d);
-        d.showModal();
+        d.addEventListener('cancel', e => { if (dirty(form) && !confirm('Discard this session draft?')) e.preventDefault(); });
+        openReader(d);
         if (draft) fill(form, draft.tmpl, draft.id);
         else d.querySelector('.session-tmpl-card')?.focus();
     }
@@ -326,7 +324,10 @@
                 setup: { options: Object.fromEntries([...options].map(([k, c]) => [k, c.value])), workspace: space.value, job: Number(job.value) || 0,
                     channels: [...read.querySelectorAll('input:checked')].map(c => c.value), own_channel: own.checked,
                     rules: [...rules.querySelectorAll('input:checked')].map(c => Number(c.value)) } });
-            if (begun.channel !== here) enter(begun.channel);
+            if (begun.channel !== here && goal.isConnected) {
+                form.closest('dialog').close();  // the server accepted this draft
+                enter(begun.channel);
+            }
         });
         if (t.is_custom && !draftId) {
             const gone = button('Delete this type', async () => {

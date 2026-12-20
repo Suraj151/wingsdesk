@@ -141,6 +141,8 @@ with LiveRoom() as room:
     check("my text is still here", js("document.querySelector('.review-editor').value.startsWith('# mine')"))
     js("window.confirm = () => false")
     js("document.querySelector('.review-side .review-item').click()")
+    js("document.querySelector('#channel-sidebar-list .channel-sidebar-row.active').click()")
+    check("sidebar navigation respects an unsaved edit", js("document.querySelector('.review-editor').value.startsWith('# mine')"))
     check("leaving asks first", js("!!document.querySelector('.review-editor')"))
     js("window.confirm = () => true")
     desk.click((f"{DIALOG} button", "Cancel"))

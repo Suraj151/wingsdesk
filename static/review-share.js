@@ -132,6 +132,7 @@
             <span class="review-tag">Change review</span><strong>${name}</strong><span class="review-card-open">Open review</span></button>`;
     }
     async function open(card) {
+        const channel = activeChannel;
         const row = card.closest('.message'), mine = !row || row.classList.contains('self');
         const from = row?.querySelector('.msg-sender')?.textContent.trim() || '', when = row?.querySelector('.msg-time')?.textContent.trim() || '';
         card.disabled = true;
@@ -142,7 +143,9 @@
             const review = clean(await r.text());
             if (!review) throw new Error('This file is not a valid change review.');
             const copy = [review.workspace && `workspace ${review.workspace}`, review.branch && `branch ${review.branch}`, review.head && review.head.slice(0, 9)].filter(Boolean).join(', ');
-            Reviews.display(review, { file: files(review), shared: true, owner: mine ? '' : from,
+            if (channel !== activeChannel) return;
+            const draftKey = JSON.stringify([channel, row?.dataset.id, card.dataset.url]);
+            Reviews.display(review, { file: files(review), shared: true, draftKey, owner: mine ? '' : from,
                 note: `Shared by ${from || 'you'}${when ? ` at ${when}` : ''}${copy ? `, from their copy: ${copy}` : ''}. It shows the code as it was then.`.replace('from their copy', mine ? 'from your copy' : 'from their copy') });
         } catch (e) { showToast(e.message, 'error'); } finally { card.disabled = false; }
     }

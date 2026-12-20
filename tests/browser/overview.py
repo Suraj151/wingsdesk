@@ -414,7 +414,12 @@ def exercise(ws, url):
         panel = "document.querySelector('#ov-panel').contentDocument.querySelector('main')"
         wait_for(panel + "?.innerText.includes('Some details are hidden')")
         assert evaluate("Array.from(" + panel + ".querySelectorAll('button'), b => b.textContent).join('|')") == 'Deny|Use terminal|Review privately'
-        evaluate("document.querySelector('#approvals-close').click()")
+        evaluate("document.querySelector('#ov-panel').contentDocument.querySelector('main button').focus()")
+        assert evaluate("document.activeElement.id === 'ov-panel'")
+        for kind in ("keyDown", "keyUp"):
+            call("Input.dispatchKeyEvent", type=kind, key="Escape", code="Escape", windowsVirtualKeyCode=27)
+        wait_for("!document.querySelector('#approvals-dialog').open")
+        assert evaluate("document.querySelector('#approvals-toggle').classList.contains('ov-pending')")
         Fixture.masked.clear()
         Fixture.browser_pending.set()
         wait_for(panel + "?.textContent.includes('Run once')")

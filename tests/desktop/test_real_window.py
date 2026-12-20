@@ -265,6 +265,50 @@ class RealWindow(OnScreen):
         self.send("after")
         self.quit()
 
+    def start_codex(self):
+        d = self.desk
+        if not d.tmux:
+            self.skipTest("needs tmux")
+        d.start()
+        d.menu("WingsDesk", "Start agent", "Codex…")
+        window = d.dialog("Start an agent")
+        time.sleep(.4)
+        d.shot("agent-start")
+        d.click(window.x + window.width - 326, window.y + window.height - 27)
+        d.closed("Start an agent")
+        until("the stand-in runs", 30, (d.agent / "codex.starts").exists)
+
+    def test_agent_in_the_background(self):
+        d = self.desk
+        (d.agent / "codex.screen").write_text("Welcome\n\n› Ask Codex to do anything\n\n  100% context left")
+        self.start_codex()
+        pill = "document.querySelector('#agent-status .status-pill')"
+        d.wait(f"!!{pill}", "the agent is in the chat", 30)
+        time.sleep(15)
+        self.assertFalse((d.folder / "terminal.log").exists() or (d.agent / "terminal.log").exists(), "no window of its own")
+        self.assertNotIn("Terminals", d.titles())
+        d.js(f"{pill}.click()")
+        d.wait("!!document.querySelector('.pill-open-terminal')", "the menu has the entry")
+        time.sleep(.5)
+        d.shot("agent-menu")
+        d.click_page(".pill-open-terminal")
+        d.dialog("Terminals")
+        time.sleep(2)
+        d.shot("agent-menu-terminal")
+        d.close("Terminals")
+        self.assertEqual(len((d.agent / "codex.starts").read_text().splitlines()), 1, "closing the view leaves the agent running")
+
+    def test_agent_that_needs_the_owner_first(self):
+        d = self.desk
+        (d.agent / "codex.screen").write_text("Welcome to Codex\n\n  Sign in to use it\n\n› 1. Sign in with ChatGPT\n  2. Use an API key\n\n  Press enter to continue")
+        self.start_codex()
+        d.dialog("Terminals", 40)
+        time.sleep(2)
+        d.shot("agent-sign-in")
+        d.type("1")
+        d.key("Return")
+        until("the answer reaches the agent", 10, (d.agent / "codex.typed").exists)
+
     def test_agent(self):
         d = self.desk
         if not d.tmux:

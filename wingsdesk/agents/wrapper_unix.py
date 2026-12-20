@@ -168,6 +168,31 @@ def _wait_for_claude_input(identity, stop_requested):
     return False
 
 
+def _screen(pane):
+    result = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", pane], capture_output=True, timeout=TMUX_COMMAND_TIMEOUT)
+    return None if result.returncode else "".join(result.stdout.decode("utf-8", "replace").split())
+
+
+def _traces(screen, text):
+    """How often the end of the text, or the note a CLI shows for a long paste, is on the screen."""
+    if screen is None:
+        return None
+    return screen.count("".join(text.split())[-24:]) + len(re.findall(r"(?i)\[pasted(?:text|content)", screen))
+
+
+def _wait_until_shown(pane, text, before, longest):
+    """The CLI has the whole text once it shows it. One that doesn't show it gets the full time."""
+    end = time.monotonic() + longest
+    while time.monotonic() < end:
+        time.sleep(.03)
+        now = _traces(_screen(pane), text)
+        if now is None:
+            return  # the pane is gone: the caller looks whose it is before Enter
+        if now > before:
+            time.sleep(.03)
+            return
+
+
 def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, identity=None,
              wait_for_input=None) -> bool:
     """The paste-then-Enter sequence; every tmux exit status is checked."""
@@ -192,6 +217,7 @@ def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, ident
             or (identity is not None and _owned_pane(identity) != pane)):
         _drop_buffer(buffer_name)
         return False
+    before = _traces(_screen(pane), text) if delay <= .3 else None  # a longer delay was set for this agent on purpose
     pasted = subprocess.run(
         ["tmux", "paste-buffer", "-p", "-d", "-b", buffer_name, "-t", pane],
         capture_output=True, timeout=TMUX_COMMAND_TIMEOUT,
@@ -203,7 +229,11 @@ def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, ident
         return False
 
     # Scale delay with text length so longer prompts get more processing time
-    time.sleep(max(delay, len(text) * 0.001))
+    longest = max(delay, len(text) * 0.001)
+    if before is None:
+        time.sleep(longest)
+    else:
+        _wait_until_shown(pane, text, before, longest)
     # The watcher consumes its queue entry before calling inject. Hold here,
     # without ever replaying the paste, if a menu appeared during the delay.
     if wait_for_input and not wait_for_input():
@@ -347,8 +377,10 @@ def run_agent(
     inject_env=None,
     inject_delay: float = 0.3,
     stop_requested=None,
+    background=False,
 ):
-    """Run agent inside a tmux session, inject via tmux send-keys."""
+    """Run agent inside a tmux session, inject via tmux send-keys.
+    `background`: no window shows it. The app's own Terminals window can, at any time."""
     _check_tmux()
     _survive_terminal_close(queue_file, agent)
 
@@ -457,6 +489,7 @@ def run_agent(
             # session just because its name happens to match our registration.
             result = subprocess.run(
                 ["tmux", "new-session", "-d", "-P", "-F", _OWNER_FORMAT, "-s", session_name,
+                 *(["-x", "160", "-y", "48"] if background else []),  # until a window shows it, which sets its own size
                  "-c", abs_cwd, launch],
                 env=env, stdout=subprocess.PIPE,
             )
@@ -469,7 +502,12 @@ def run_agent(
                     start_watcher(deliver)
                     watching = True
                 attach = ["tmux", "-u", "attach-session", "-t", identity.split()[1].decode("ascii")]
-                if not stop_requested:
+                if background:
+                    while _owned_pane(identity):
+                        if stop_requested and stop_requested():
+                            raise KeyboardInterrupt
+                        time.sleep(.5)
+                elif not stop_requested:
                     subprocess.run(attach)
                 else:
                     with subprocess.Popen(attach) as attached:

@@ -193,6 +193,9 @@ def restart(room):
     print("ok: host away is said and the text is kept")
     with sqlite3.connect(room.tmp / "data/channel-sharing.sqlite3") as db:
         check("the network port is moved", db.execute("UPDATE lan_listener SET port=?", (free_port(),)).rowcount == 1)
+    security = room.tmp / "data/network/channel.pem"
+    good = security.read_bytes()
+    security.write_bytes(b"damaged by a full disk")
     env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", HOME=str(room.home))
     room.server = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(room.tmp / "server2.err", "w"))
     key_file = next((room.home / ".local/state/wingsdesk").glob("desktop-*.key"))
@@ -207,6 +210,18 @@ def restart(room):
         raise TimeoutError("the host did not start again")
     room.call("Network.setExtraHTTPHeaders", headers={"x-wingsdesk-desktop": key})
     ready(room)
+    # A damaged security file: the owner is told in the channel, and putting the file back is enough.
+    room.js("switchChannel('launch')")
+    NOTE = "document.querySelector('#shared-note')"
+    room.wait(f"!{NOTE}.hidden && /Nobody can connect to your shared channels.*channel\\.pem is damaged/.test({NOTE}.innerText)", "the damaged file is told", 400)
+    shots("damaged-security-file")
+    room.js("document.querySelector('#shared-renew').click()")
+    room.wait("/everyone in all your shared channels must join again/.test(document.querySelector('#renew-dialog[open]')?.innerText)", "what a new file means is said first")
+    room.js("[...document.querySelectorAll('#renew-dialog button')].find(b => b.textContent === 'Cancel').click()")
+    room.wait("!document.querySelector('#renew-dialog')", "Cancel closes it")
+    check("Cancel changes nothing", security.read_bytes() == b"damaged by a full disk")
+    security.write_bytes(good)
+    room.wait(f"{NOTE}.hidden", "the note goes away by itself with the file back", 400)
 
 
 FILE = """(async () => { const c = document.createElement('canvas'); c.width = c.height = 40; c.getContext('2d').fillRect(0, 0, 40, 20);

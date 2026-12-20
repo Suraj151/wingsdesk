@@ -174,8 +174,10 @@
     // --- The window: the changed files, and one whole file with its changes ---
 
     async function show(id) {
+        const channel = activeChannel;
         try {
             const data = await read('/' + encodeURIComponent(id)), from = { file: (path, signal) => read(`/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}&full=1`, signal) };
+            if (channel !== activeChannel) return;
             if (data.kind === 'file') from.save = (path, version, text) => save(id, path, version, text);
             else from.action = ['Share…', () => ReviewShare.choose(open.data, open.dialog)];
             display(data, from);
@@ -190,7 +192,7 @@
 
     /** One window for a review of this computer and for a shared one. `from`: {file(path, signal), action, note, owner, shared}. */
     function display(data, from) {
-        open?.dialog.close();
+        if (!closeReader()) return;
         const d = el('dialog', 'review-dialog');
         d.setAttribute('aria-labelledby', 'review-title');
         const parts = { head: el('div', 'review-head'), details: el('section', 'review-details'), side: el('nav', 'review-side'), main: el('section', 'review-file-view') };
@@ -200,16 +202,16 @@
         const body = el('div', 'review-body');
         body.append(parts.side, parts.main);
         d.append(parts.head, parts.details, body);
-        const mine = open = { data, from, dialog: d, parts, path: null, at: -1, talk: talks.get(data.id) || { asked: [], drafts: new Map() } };
-        if (data.id) talks.set(data.id, mine.talk);
+        const talkKey = data.id || from.draftKey;
+        const mine = open = { data, from, dialog: d, parts, path: null, at: -1, talk: talks.get(talkKey) || { asked: [], drafts: new Map() } };
+        if (talkKey) talks.set(talkKey, mine.talk);
         // Escape or × with unsaved words asks once.
         mine.leave = () => !mine.unsaved?.() || window.confirm('Close without saving your edit?');
         d.addEventListener('cancel', e => { if (!mine.leave()) e.preventDefault(); });
         d.addEventListener('close', () => { document.removeEventListener('selectionchange', mine.marked); mine.load?.abort(); mine.watch?.disconnect(); d.remove(); if (open === mine) open = null; });
-        document.body.append(d);
         head();
         details();
-        d.showModal();
+        openReader(d);
         if (!data.files.length) { side(); parts.main.append(el('p', 'review-empty', 'Git shows no changes in this folder now.')); return; }
         const first = data.steps.find(s => s.state === 'matched');
         view(first?.path || data.files[0].path, first);

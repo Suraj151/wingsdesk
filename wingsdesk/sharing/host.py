@@ -32,7 +32,7 @@ from wingsdesk.sharing.avatars import clean_png, picture, revision
 
 from wingsdesk.sharing.live import Signal, clean, member_states
 from wingsdesk.sharing.relay import Relay, Publish, Answer, targeted
-from wingsdesk.sharing.safe_db import sound
+from wingsdesk.sharing.safe_db import make_tables, sound
 
 class Message(Body):
     agent_id: str | None = Field(default=None, max_length=128)
@@ -89,8 +89,8 @@ class Host:
         path = Path(directory) / "channel-sharing.sqlite3"
         self.db = sqlite3.connect(sound(path, "shared channels"))
         self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
-            PRAGMA foreign_keys=ON;
+        self.db.execute("PRAGMA foreign_keys=ON")
+        make_tables(self.db, """
             CREATE TABLE IF NOT EXISTS rooms(
                 id TEXT PRIMARY KEY, channel TEXT UNIQUE, shared_from INTEGER, revision INTEGER DEFAULT 1);
             CREATE TABLE IF NOT EXISTS invites(
@@ -368,6 +368,7 @@ class Host:
                 # Otherwise a removed person could rejoin with an invite that is still open.
                 self.db.execute("DELETE FROM invites WHERE room=?", (room,))
             self.bump(room)
+        self.lan.gone()
         self.relay.signals.get(room, {}).pop(member, None)
         self.files.purge("room=? AND author=? AND uid IS NULL", (room, member))
         for key in list(self.rates):
@@ -591,6 +592,8 @@ def guest_app(host, route=None):
     @app.middleware("http")
     async def private(request, next_handler):
         if route:
+            if not host.lan.routes:  # closing: a 403 would tell the member that they were removed
+                return JSONResponse({"detail": "Closing"}, status_code=503)
             source = request.client.host if request.client else ""
             if (not network.private(source) or request.url.scheme != "https" or "origin" in request.headers
                     or request.headers.get("host") not in {f"{r.ip}:{r.port}" for r in host.lan.routes}):

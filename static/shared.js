@@ -22,7 +22,8 @@
     const joined = new Map();   // key -> channel as GET /api/shared gives it
     const views = new Map();    // key -> {loaded, loading, more, error}
     let hosted = new Map();     // local channel name -> what GET /api/sharing says about it
-    let canJoin = false, canHost = false;
+    let canJoin = null, canHost = null;  // null: not answered yet
+    let menuNews = null;  // an open "+" menu learns of the answer
     let news = 0;               // counts the lists the server sent by itself, which are always newer than an answer
     let known = false;          // the list of joined channels has arrived at least once
     const unsent = new Map();   // channel -> the last message that failed there, and its number
@@ -401,19 +402,21 @@
         }
     }
 
-    let hostedTurns = 0;
+    let hostedTurns = 0, hostProblem = null;  // why nobody can connect to the channels of this computer
     async function refreshHosted() {
         const turn = ++hostedTurns;
         try {
-            const { channels } = await ask('GET', '/api/sharing');
+            const { channels, problem } = await ask('GET', '/api/sharing');
             if (turn !== hostedTurns) return;  // an older answer must not replace a newer one
             canHost = true;
+            menuNews?.();
             const old = new Map([...hosted.keys()].map(name => [name, offers(name)]));
+            hostProblem = problem;
             hosted = new Map(channels.filter(c => c.shared).map(c => [c.channel, c]));
             for (const name of hosted.keys()) tellAccess(name, old.get(name));
         } catch (error) {
             if (turn !== hostedTurns) return;
-            if (missing(error)) canHost = false;
+            if (missing(error)) { canHost = false; menuNews?.(); }
             else if (!canHost) setTimeout(refreshHosted, 3000);  // or "New shared channel" stays away until the page is loaded again
             return;
         }
@@ -441,13 +444,14 @@
         try {
             const seen = news, { channels } = await ask('GET', '/api/shared');
             canJoin = true;
+            menuNews?.();
             const before = [...views].filter(([, v]) => v.loaded).map(([key]) => key);
             if (seen === news) setJoined(channels);
             for (const key of before) load(key);
             window.ChannelWork?.reload();
             window.WorkspaceUse?.refresh();
         } catch (error) {
-            if (missing(error)) { canJoin = false; setJoined([]); }
+            if (missing(error)) { canJoin = false; menuNews?.(); setJoined([]); }
             else if (!canJoin) setTimeout(() => { if (!canJoin) refresh(); }, 3000);  // a lost first answer: or "Join channel" stays away
         }
     }
@@ -527,26 +531,31 @@
         $('invite-btn').hidden = !own;
 
         document.body.classList.toggle('in-joined-channel', inJoined);
+        document.body.classList.toggle('membership-unsure', !!c?.unsure && !removed);
         document.body.classList.toggle('can-ask-agents', inJoined && !removed && !!(c?.agent_access?.length || agentsIn().length));
         const s = shared(activeChannel), access = JSON.stringify([s?.agent_access, s?.agents]);
         if (render.access !== access) { render.access = access; window.Recipients?.agentsChanged(); }
         requests();
-        if (!inJoined) _syncClearChatWidth();  // Send is narrower in a joined channel
         const note = $('shared-note'), away = c?.status === 'offline', stranger = away && c.problem === 'identity';
         // A short break heals by itself; only a longer one may need a new code.
         if (!away) awaySince.delete(activeChannel);
         else if (!awaySince.has(activeChannel)) { awaySince.set(activeChannel, Date.now()); setTimeout(render, AWAY_LONG); }
         const long = away && Date.now() - awaySince.get(activeChannel) >= AWAY_LONG;
         $('shared-reconnect').hidden = !(stranger || long);
-        note.hidden = !c;
+        const closed = !c && hosted.has(activeChannel) && hostProblem;
+        note.hidden = !c && !closed;
         $('shared-forget').hidden = !removed;
-        const text = !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it. To come back, ask ${c.owner} for a new invite code.`
+        $('shared-renew').hidden = closed?.kind !== 'identity';
+        const text = closed?.kind === 'identity' ? `Nobody can connect to your shared channels: the security file ${closed.file} is damaged. If you have a copy, put it back and they connect again by themselves.`
+            : closed ? `Nobody can connect to your shared channels: another program uses port ${closed.port} of this computer. Close that program and they connect again by themselves.`
+            : !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it. To come back, ask ${c.owner} for a new invite code.`
             : stranger ? `Another computer answered instead of ${possessive(c.owner)}. Nothing was sent to it. If ${c.owner} has a new computer or installed WingsDesk again, ask for a new invite code and use Join channel.`
+            : c.unsure ? `Checking whether you are still a member of this channel… The messages are hidden until ${possessive(c.owner)} computer has confirmed it.`
             : long ? `${possessive(c.owner)} computer can’t be reached. Both computers must be on the same network, with WingsDesk open. Still trying… If it doesn’t come back, ask ${c.owner} for a new invite code.`
             : away ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… You can send again when it is back.`
                 : 'Commands, sessions and scheduled messages work only in your own channels.';
         if ($('shared-note-text').textContent !== text) $('shared-note-text').textContent = text;
-        note.classList.toggle('problem', !!(removed || away));
+        note.classList.toggle('problem', !!(removed || away || closed));
 
         render.placeholder ??= input.dataset.placeholder || input.placeholder;
         input.dataset.placeholder = inJoined ? `Message #${label(activeChannel)}` : render.placeholder;
@@ -768,27 +777,35 @@
     // --- The "+" menu ---
 
     function addMenu(event) {
-        if (!canJoin && !canHost) return showChannelCreateDialog();
+        if (canJoin === false && canHost === false) return showChannelCreateDialog();
         const from = event.currentTarget;
         const menu = el('div', 'help-menu');
         menu.id = 'channel-add-menu';
         menu.setAttribute('role', 'menu');
         const close = back => {
             menu.remove();
+            menuNews = null;
             from.setAttribute('aria-expanded', 'false');
             document.removeEventListener('pointerdown', outside, true);
             if (back) from.focus();
         };
         const outside = e => { if (!menu.contains(e.target)) close(false); };
-        const choices = [['New channel', 'For you and your agents', showChannelCreateDialog],
-            canJoin && ['Join channel', 'With an invite code you received', join],
-            canHost && ['New shared channel', 'Invite other people to it', newShared]];
-        for (const [text, hint, run] of choices.filter(Boolean)) {
-            const item = button('', () => { close(false); run(); }, 'help-item add-item');
-            item.append(el('span', '', text), el('small', '', hint));
-            item.setAttribute('role', 'menuitem');
-            menu.append(item);
-        }
+        const fill = () => {
+            const at = [...menu.children].indexOf(document.activeElement);
+            const choices = [['New channel', 'For you and your agents', showChannelCreateDialog, true],
+                ['Join channel', 'With an invite code you received', join, canJoin],
+                ['New shared channel', 'Invite other people to it', newShared, canHost]];
+            menu.replaceChildren(...choices.filter(c => c[3] !== false).map(([text, hint, run, can]) => {
+                const item = button('', () => { if (item.ariaDisabled !== 'true') { close(false); run(); } }, 'help-item add-item');
+                item.append(el('span', '', text), el('small', '', can ? hint : 'Checking…'));
+                item.setAttribute('role', 'menuitem');
+                if (!can) item.ariaDisabled = 'true';
+                return item;
+            }));
+            if (at >= 0) menu.children[Math.min(at, menu.children.length - 1)].focus();
+        };
+        fill();
+        menuNews = fill;
         menu.onkeydown = e => {
             const items = [...menu.children], step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
             if (step) { e.preventDefault(); items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus(); }
@@ -1216,6 +1233,19 @@
         code.focus();
     }
 
+    /** No copy of the damaged security file is left. */
+    function renewIdentity() {
+        const { d, body } = dialog('renew-dialog', 'Make a new security file'), error = problem();
+        const go = button('Make a new file', () => during(go, async () => {
+            await ask('POST', '/api/sharing/identity/renew');
+            d.close();
+            await refreshHosted();
+            showToast('Done. Now send everyone a new invite code.');
+        }, error), 'primary');
+        body.append(el('p', 'help-lead', 'The other people know this computer by that file. With a new one, everyone in all your shared channels must join again with a new invite code. Messages, jobs and files stay. The damaged file is kept.'),
+            error, actions(button('Cancel', () => d.close()), go));
+    }
+
     /** `agents`: those chosen while the channel was made. Asked here for a channel that is not shared yet. */
     function invitePeople(agents = null) {
         const name = activeChannel, path = base(name) + '/invites';
@@ -1311,6 +1341,7 @@
         $('members-btn').onclick = openMembers;
         $('invite-btn').onclick = () => invitePeople();
         $('shared-reconnect').onclick = reconnect;
+        $('shared-renew').onclick = renewIdentity;
         $('shared-forget').onclick = async () => {
             const key = activeChannel;
             try { await ask('POST', `/api/shared/${key}/leave`, { forget: true }); } catch (e) { return showToast(e.message, 'error'); }
@@ -1320,7 +1351,7 @@
 
         const soon = () => queueMicrotask(render);  // after chat.js has taken the same event in
         for (const type of ['agents', 'settings', 'base_colors']) Hub.on(type, soon);
-        Hub.on('shared_channels', e => { news++; canJoin = true; setJoined(e.channels); $('members-dialog')?.redraw?.(); });
+        Hub.on('shared_channels', e => { news++; canJoin = true; menuNews?.(); setJoined(e.channels); $('members-dialog')?.redraw?.(); });
         Hub.on('sharing_changed', async () => { await refreshHosted(); $('members-dialog')?.redraw?.(); });
         Hub.on('shared_messages', receive);
         Hub.on('shared_removed', ({ key, ids }) => { for (const id of ids || []) messageRow(`${key}-${Number(id)}`)?.remove(); });
@@ -1350,5 +1381,5 @@
         render();
     }
 
-    window.Shared = { canHost: () => canHost, canJoin: () => canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
+    window.Shared = { canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, post, refresh, search, addMenu, init };
 })();

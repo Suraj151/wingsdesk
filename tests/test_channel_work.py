@@ -187,6 +187,95 @@ class Work(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state.jobs.list_all()[0]["messages"])
         self.assertFalse(state.rules.list_all())
 
+    async def test_an_agent_in_shared_work_never_reaches_private_channels(self):
+        """Synthetic private and shared channels. First task, changed job, reconnect, restart of the app, back to the owner."""
+        from wingsdesk.server import mcp_bridge as bridge
+        inst = self.instances["codex"]
+        state.registry.resolve_token.return_value = inst
+        state.registry.configure_mock(**{"family_instance_count.return_value": 1, "is_agent_family.return_value": False,
+                                         "is_registered.return_value": True, "is_pending.return_value": False, "get_bases.return_value": {}, "may_return.side_effect": lambda: [inst]})
+        self.enterContext(patch.object(state, "_event_loop", asyncio.get_running_loop()))
+        self.enterContext(patch.object(bridge, "_authenticated_instance", side_effect=lambda ctx: inst))
+        for name in ("_work_context", "_last_read_channel", "_last_read_job_id", "_cursors", "_empty_read_count"):
+            self.enterContext(patch.object(bridge, name, {}))
+        private_job = state.jobs.create("private job", "job", "general", "owner")["id"]
+        self.enterContext(patch.multiple(
+            bridge, _CURSORS_FILE=self.root / "cursors.json", store=state.store, jobs=state.jobs, rules=state.rules,
+            registry=state.registry, room_settings=state.room_settings,
+            summaries=Mock(get=lambda channel: dict(text="private summary"))))
+        state.store.add("Alice", "private words", channel="general")
+        state.rules.propose("private rule", "Alice", active=True, channel="general")
+        for title in ("first", "second"):
+            await self.call("alpha", "POST", "/jobs", title=title)
+
+        async def woken(channel, job=0):
+            result = await self.client.get("http://localhost/api/rules/active", params=dict(channel=channel, job_id=job),
+                                           headers={"authorization": "Bearer fake"})
+            self.assertEqual(result.status_code, 200)
+
+        async def tools():
+            run = asyncio.to_thread
+            return dict(read=await run(bridge.chat_read, "codex", channel="general"),
+                        job=await run(bridge.chat_read, "codex", job_id=private_job, channel="general"),
+                        resync=await run(bridge.chat_resync, "codex", channel="general"),
+                        summary=await run(bridge.chat_summary, "read", "codex", channel="general"),
+                        rules=await run(bridge.chat_rules, "list", "codex", channel="general"),
+                        names=await run(bridge.chat_channels),
+                        send=await run(bridge.chat_send, "codex", "from shared work", channel="general"),
+                        propose=await run(bridge.chat_propose_job, "codex", "title", channel="general"))
+
+        async def closed(when):
+            for tool, answer in (await tools()).items():
+                with self.subTest(when, tool=tool):
+                    self.assertNotIn("private", answer)
+                    self.assertNotIn("general", answer)
+                    if tool != "names":
+                        self.assertIn("Error", answer)
+            self.assertEqual(len(state.store.get_recent(50, channel="general")), before, when)
+
+        def restart():
+            bridge._work_context.clear()
+            bridge._load_cursors()
+
+        before = len(state.store.get_recent(50, channel="general"))
+        await woken("alpha")
+        await closed("first task")
+        await woken("alpha", 1)
+        await closed("a job")
+        await woken("alpha", 2)
+        await closed("another job")
+        self.assertIn("own job", await asyncio.to_thread(bridge.chat_read, "codex", job_id=1))
+        restart()  # the agent works on in its terminal and calls again with the same registration
+        await closed("restart of the app")
+        self.assertIn("own job", await asyncio.to_thread(bridge.chat_read, "codex", job_id=1))
+        self.host.settings["channels"].append("renamed")
+        self.host.rename("alpha", "renamed")
+        bridge.migrate_cursors_rename("alpha", "renamed")
+        restart()
+        self.assertEqual(bridge._work_context[bridge._key(inst)][0], "renamed")
+        await closed("renamed channel and restart")
+
+        await woken("general")
+        answers = await tools()
+        self.assertIn("private words", answers["read"])
+        self.assertIn("general", answers["names"])
+        self.assertIn("Sent", answers["send"])
+        restart()
+        self.assertIn("general", await asyncio.to_thread(bridge.chat_channels))
+
+        before = len(state.store.get_recent(50, channel="general"))
+        await woken("renamed")
+        (self.root / "work_limits.json").write_text("{damaged")
+        restart()
+        await closed("damaged file")
+        await woken("general")
+        self.assertIn("private summary", (await tools())["summary"])
+
+        # A limit that cannot be saved would be gone after a restart, so the shared task is not handed over.
+        with patch.object(bridge.os, "replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                await woken("renamed")
+
     async def test_attachment_bound_to_author_and_job(self):
         import io
         from starlette.datastructures import UploadFile

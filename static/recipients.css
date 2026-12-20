@@ -48,11 +48,3 @@
 }
 /* Above the floating day label and the jump-to-newest button. */
 footer:has(#recipients-menu:not([hidden])) { z-index: 61; }
-
-/* The running agents above the message box. */
-#recipients-quick { display: flex; flex: 1; gap: 6px; min-width: 0; overflow-x: auto; padding: 2px; scrollbar-width: none; }
-#recipients-quick::-webkit-scrollbar { display: none; }
-.recipient-quick { flex: none; max-width: 26ch; min-height: 26px; padding: 2px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--bg-subtle); color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-.recipient-quick:hover { border-color: var(--agent-color, var(--accent-text)); color: var(--text-strong); }
-.recipient-quick.active { border-color: var(--agent-color, var(--accent-text)); background: color-mix(in srgb, var(--agent-color, var(--accent)) 24%, transparent); color: var(--text-strong); }
-.recipient-quick:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }

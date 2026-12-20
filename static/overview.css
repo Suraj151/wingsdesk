@@ -5,19 +5,45 @@
 #overview-toggle, #approvals-toggle { font-size: 13px; flex: none; }
 #overview-toggle:hover, #approvals-toggle:hover, #agent-overview button:hover, #approvals-dialog button:hover { background: var(--accent); color: var(--text-on-accent); }
 #approvals-toggle.ov-pending { background: var(--warning); color: var(--bg-header); border-color: var(--warning); font-weight: 600; }
-#agent-overview, #approvals-dialog {
-    margin: auto; border-radius: 18px; border: 1px solid var(--border-strong);
-    color: var(--text-muted); background: var(--bg-header); width: min(760px, 94vw);
-    max-height: 86dvh; overflow: auto; padding: clamp(12px, 3vw, 24px);
-    font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
+/* --- Agents, Approvals and Settings as pages in the middle (toolPage in chat.js) --- */
+#app-main > .tool-page { container: tool / inline-size; background: var(--bg); }
+/* Not display:none: the same <dialog> can also open above a window that is in use. */
+#app-main > .tool-page.hidden { display: contents; }
+.tool-page > dialog { color: var(--text-muted); background: var(--bg); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; box-sizing: border-box; padding: 0; }
+.tool-page > dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.tool-page > dialog:not(:modal) { position: static; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; }
+.tool-page > dialog:modal { width: min(640px, 94vw); max-height: 86dvh; margin: auto; border: 1px solid var(--border-strong); border-radius: 18px; }
+.tool-page > dialog:modal .page-back { display: none; }
+.tool-page > dialog::backdrop { background: rgba(5,5,14,.75); }
+#app-main .tool-page .tool-head { position: relative; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 52px; padding: 8px 56px 8px 16px; background: var(--bg-header); }
+.tool-head h2 { margin: 0; color: var(--text-strong); font-size: 14px; font-weight: 600; line-height: 1.3; }
+.tool-head small { color: var(--text); font-size: var(--fs-detail); font-weight: 400; }
+.tool-body { flex: 1; min-height: 0; overflow: auto; box-sizing: border-box; width: 100%; max-width: 1240px; margin-inline: auto; padding: 20px clamp(12px, 3cqw, 28px); }
+#side-foot #app-tools button[aria-current="page"] { border-color: var(--accent-text); background: var(--accent-soft); color: var(--text-strong); font-weight: 600; }
+
+/* Wide: the agents on the left, the chosen one beside them, and what counts from the next start in its own column. */
+#approvals-dialog .tool-body { max-width: 900px; }
+#ov-foot { margin: 16px 0 0; }
+@container tool (min-width: 720px) {
+    .ov-layout { display: grid; grid-template: "pick list" auto "pick foot" 1fr / minmax(200px, 260px) minmax(0, 1fr); gap: 0 20px; }
+    .ov-layout:has(> .ov-pick[hidden]) { grid-template: "list" auto "foot" auto / minmax(0, 1fr); }
+    .ov-layout > .ov-pick { grid-area: pick; }
+    .ov-layout > #overview-list { grid-area: list; align-content: start; }
+    .ov-layout > #ov-foot { grid-area: foot; }
+    #ov-picklist { max-height: none; }
 }
-#approvals-dialog { width: min(640px, 94vw); }
-#approvals-dialog::backdrop, #agent-overview::backdrop { background: rgba(5,5,14,.75); }
+@container tool (min-width: 980px) {
+    /* Only the last row stretches: the column on the right may be higher than everything on the left. */
+    .ov-agent:has(> .ov-settings) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, 1fr); grid-template-rows: repeat(19, auto) 1fr; column-gap: 24px; align-items: start; }
+    .ov-agent:has(> .ov-settings) > * { grid-column: 1; min-width: 0; }
+    .ov-agent > .ov-settings { grid-column: 2; grid-row: 1 / span 20; padding: 0 0 0 24px; border-top: 0; border-left: 1px solid var(--border); align-self: stretch; }
+}
+.ov-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.ov-actions:empty { display: none; }
 .ov-top, .ov-line { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .ov-top h2 { font-size: 20px; letter-spacing: -.4px; margin: 0; }
-#overview-note, .ov-help, .ov-agent small { color: var(--text); font-size: 12px; }
-#overview-note { margin: 6px 0 18px; }
-#overview-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px),1fr)); gap: 12px; }
+.ov-help, .ov-agent small { color: var(--text); font-size: 12px; }
+#overview-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .ov-agent { background: var(--bg-msg); border-radius: 14px; border: 1px solid var(--border); padding: 15px; min-width: 0; }
 .ov-agent h3 { font-size: 17px; margin: 0; }
 .ov-agent .ov-live { color: var(--success); }
@@ -31,7 +57,6 @@
 .ov-help { margin: 16px 0 0; }
 @media (max-width: 620px) {
     #overview-toggle { font-size: 12px; padding: 5px; }
-    #agent-overview { max-height: 90dvh; }
 }
 
 .ov-alert:not([hidden]) {
@@ -42,7 +67,7 @@
 .ov-agent .ov-alert { margin-top: 12px; }
 .ov-alert p { margin: 6px 0 0; color: var(--text); font-size: 12px; }
 
-#ov-panel {width:100%; height: min(460px,62vh); border:0; border-radius: 12px; background: var(--bg-msg)}
+#ov-panel {width:100%; height: max(320px, 100dvh - 260px); border:0; border-radius: 12px; background: var(--bg-msg)}
 #ov-terminal-list:empty {display:none}
 #ov-terminal-list {margin: 0 0 12px; display: grid; gap: 8px}
 .ov-term-item {padding: 10px 12px; border-radius: 10px; background: var(--bg-msg); border-left: 3px solid var(--warning)}
@@ -52,10 +77,11 @@
 #live-room { width:100%; flex:1; border:none; min-height:0; }
 #ov-chat { background:var(--accent); color:var(--text-on-accent); border:0; border-radius:8px; padding:8px 12px; cursor:pointer; }
 
-.ov-strip {flex:none; display:grid; padding:4px 12px; background:var(--bg-header); border-top:1px solid var(--border); max-height:120px; overflow:auto}
-.ov-row, .ov-name {font:inherit; font-size:12px; display:flex; align-items:center; gap:8px; min-width:0; cursor:pointer; color:var(--text-muted); background:transparent; border:0; border-radius:6px; padding:4px 6px}
+/* All agents in one row while they fit, else in as few rows as they need. */
+.ov-strip {flex:none; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 330px), 1fr)); column-gap:12px; padding:2px 12px; background:var(--bg-header); border-top:1px solid var(--border); max-height:120px; overflow:auto}
+.ov-row, .ov-name {font:inherit; font-size:12px; display:flex; align-items:center; gap:8px; min-width:0; cursor:pointer; color:var(--text-muted); background:transparent; border:0; border-radius:6px; padding:2px 6px}
 .ov-row:hover, .ov-name:hover {background:var(--accent-soft)}
-.ov-row strong {flex:0 0 190px; min-width:0; text-align:left; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.ov-row strong {flex:0 1 auto; min-width:40px; max-width:50%; text-align:left; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
 .ov-row span {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
 .ov-row::before, .ov-name::before {content:""; width:7px; height:7px; flex:none; border-radius:50%; background:var(--text-dim)}
 :is(.ov-row,.ov-name):is([data-state=working],[data-state=tool],[data-state=active])::before {background:var(--success); box-shadow:0 0 7px var(--success-soft)}

@@ -11,6 +11,7 @@ import time
 from fastapi import HTTPException
 
 from wingsdesk.server.router import local_tags
+from wingsdesk.sharing.safe_db import make_tables
 
 
 class AgentPolicy:
@@ -20,12 +21,11 @@ class AgentPolicy:
         self.changed = changed
         self.served = lambda name: None  # told when an agent works for a guest
         self.pending = {}
-        host.db.execute("""CREATE TABLE IF NOT EXISTS agent_access(
+        make_tables(host.db, """CREATE TABLE IF NOT EXISTS agent_access(
             member TEXT REFERENCES members(id) ON DELETE CASCADE,
             agent TEXT, request TEXT UNIQUE, state TEXT, updated REAL,
-            PRIMARY KEY(member,agent))""")
-
-        host.db.execute("""CREATE TABLE IF NOT EXISTS guest_context(
+            PRIMARY KEY(member,agent));
+            CREATE TABLE IF NOT EXISTS guest_context(
             room TEXT REFERENCES rooms(id) ON DELETE CASCADE, agent TEXT, member TEXT,
             PRIMARY KEY(room,agent))""")
         # Agents whose latest wake-up came from a guest, and that guest's room.

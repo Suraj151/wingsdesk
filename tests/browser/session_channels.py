@@ -94,8 +94,13 @@ with LiveRoom() as room:
     readable(desk, "the options")
     desk.js("(b => [...b.children].find(c => c.textContent.startsWith('Planning')).click())(document.querySelector('.session-grid'))")
     check("another type keeps the goal", desk.js("document.querySelector('#session-goal-input').value") == "Should the shop use SQLite?")
+    desk.js("window.savedConfirm = window.confirm; window.confirm = () => false")
+    desk.key("Escape")
+    check("declining discard keeps the draft", desk.js("document.querySelector('#session-goal-input').value") == "Should the shop use SQLite?")
+    desk.js("window.confirm = () => true")
     desk.key("Escape")
     desk.wait(f"!document.querySelector('{MODAL}')", "closed")
+    desk.js("window.confirm = window.savedConfirm")
 
     choose(desk, "Planning")
     desk.fill("#session-goal-input", "Move the shop to SQLite")

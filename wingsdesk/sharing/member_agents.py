@@ -8,7 +8,7 @@ import time
 
 from wingsdesk.sharing.relay import targeted
 from wingsdesk.sharing.guest import SharedError, Offline, Refused
-from wingsdesk.sharing.safe_db import sound
+from wingsdesk.sharing.safe_db import make_tables, sound
 
 log = logging.getLogger(__name__)
 
@@ -19,8 +19,8 @@ class MemberAgents:
         guest.data.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(sound(guest.data / "member-agents.sqlite3", "agents you added to shared channels"))
         self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
-            PRAGMA foreign_keys=ON;
+        self.db.execute("PRAGMA foreign_keys=ON")
+        make_tables(self.db, """
             CREATE TABLE IF NOT EXISTS chosen(
                 token TEXT PRIMARY KEY, channel TEXT, registration TEXT, name TEXT, label TEXT, offer TEXT,
                 UNIQUE(channel, registration));

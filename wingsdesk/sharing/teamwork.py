@@ -11,6 +11,8 @@ import time
 
 from fastapi import HTTPException
 
+from wingsdesk.sharing.safe_db import make_tables
+
 ID, COMMIT = re.compile(r"[a-f0-9]{32}"), re.compile(r"[a-f0-9]{40}|[a-f0-9]{64}")
 FILES, RANGES, SIZE, SHOWN, AGE = 300, 200, 300_000, 50, 30 * 24 * 3600
 
@@ -65,7 +67,7 @@ def clean(data):
 class TeamWork:
     def __init__(self, db):
         self.db = db
-        db.executescript("""
+        make_tables(db, """
             CREATE TABLE IF NOT EXISTS team_work(room TEXT REFERENCES rooms(id) ON DELETE CASCADE, member TEXT, workspace TEXT,
                 data TEXT, at REAL, PRIMARY KEY(room,member,workspace));
             CREATE TABLE IF NOT EXISTS team_commits(id TEXT PRIMARY KEY, room TEXT REFERENCES rooms(id) ON DELETE CASCADE,

@@ -120,8 +120,8 @@
 .changes-title { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .changes-title h3 { flex: 1; min-width: 0; margin: 0; font-size: 14px; color: var(--text-strong); overflow-wrap: anywhere; }
 
-@media (max-width: 760px) {
-    .review-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+.review-dialog { container-type: inline-size; }
+@container (max-width: 760px) {
     .review-head { flex-wrap: wrap; }
     .review-words { flex-basis: 100%; }
     .review-head > .review-words { flex-basis: calc(100% - 50px); }
@@ -132,6 +132,8 @@
     .review-sentence { white-space: normal; }
     .review-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
     .review-side { max-height: 22vh; border-right: 0; border-bottom: 1px solid var(--border); }
+}
+@media (max-width: 760px) {
     #review-card { flex-wrap: wrap; max-width: calc(100% - 24px); margin: 0 12px 8px; }
     .review-card-words { flex-basis: 60%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 }

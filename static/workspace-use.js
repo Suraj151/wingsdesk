@@ -277,9 +277,11 @@
     async function files(w, c) {
         if (opening) return;
         opening = true;
+        const origin = activeChannel;
         let all;
         const list_ = () => ask('/files', { channel, workspace: w.id, owner: c.member, folder: '' });
         try { ({ files: all } = await list_()); } catch (e) { showToast(e.message, 'error'); return; } finally { opening = false; }
+        if (origin !== activeChannel) return;
         const d = el('dialog', 'review-dialog'), head = el('div', 'review-head'), body = el('div', 'review-body'), side = el('nav', 'review-side'), main = el('section', 'workspace-file');
         const title = el('h2', '', `${c.name}/${w.name}`), words = el('div', 'review-words'), find = el('input', 'workspace-find'), list = el('div');
         const writes = c.rights.create || c.rights.modify || c.rights.delete;
@@ -386,11 +388,9 @@
         }
         d.addEventListener('cancel', e => { if (e.target === d && !leave('Close without sending your change?')) e.preventDefault(); });
         d.addEventListener('close', () => d.remove());
-        document.body.append(d);
         draw();
         main.append(el('p', 'review-empty', writes ? 'Select a file to read or change it.' : 'Select a file to read it.'));
-        d.showModal();
-        find.focus();
+        if (openReader(d)) find.focus();
     }
 
     /** How many requests and suggestions for this workspace wait for this person. */

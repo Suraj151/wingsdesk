@@ -220,6 +220,8 @@ function init() {
     setupPaste();
     setupScroll();
     setupPanelRoom();
+    new ResizeObserver(() => requestAnimationFrame(composerRows)).observe(document.getElementById('input-row'));
+    new MutationObserver(composerRows).observe(document.getElementById('format-toggle'), { attributes: true, attributeFilter: ['aria-expanded'] });
     setupSettingsKeys();
     setupKeyboardShortcuts();
     RulesPanel.init();
@@ -568,7 +570,14 @@ function parkOlderHistory(live = false) {
         if (!isCollapsed && (range.intersectsNode(anchorNode) || range.intersectsNode(focusNode))) return;
         if (container.contains(active) && range.intersectsNode(active)) return;
     }
-    parked.append(range.extractContents());
+    const older = range.extractContents();
+    // A long-running chat also parks live rows and previously revealed history.
+    for (const row of older.children) {
+        if (row._pendingTools !== false) continue;  // no tools, or a different kind of card
+        for (const tool of row.querySelectorAll(':scope > .msg-actions, :scope > .chat-bubble > :is(.convert-job-pill, .bubble-copy)')) tool.remove();
+        row._pendingTools = true;
+    }
+    parked.append(older);
     for (const [id, row] of rowsById) if (!onPage(row)) rowsById.delete(id);  // deleted messages
     allShownIn = null;
 }
@@ -607,6 +616,7 @@ function revealOlderHistory(count = HISTORY_REVEAL) {
     const shown = document.createDocumentFragment();
     for (const el of rows.reverse()) {
         el.style.display = '';  // a channel switch only filters rows outside the box
+        if (el._pendingTools) addMessageTools(el, !!window.Shared?.is(el.dataset.channel));
         shown.append(el);
     }
     container.prepend(shown);
@@ -698,7 +708,7 @@ function renderEarlierBatch() {
     historyBatchRows = new Map();
     try {
         drawEarlier(() => {
-            for (const msg of earlierHistory.splice(0, 40)) appendMessage(msg, { history: true, container: fragment });
+            for (const msg of earlierHistory.splice(0, 40)) appendMessage(msg, { history: true, parked: true, container: fragment });
         }, earlierDates);
     } finally {
         historyBatchRows = null;
@@ -1233,6 +1243,14 @@ function dayFloatRefresh() {
 
 const messageState = msg => `${msg.type}|${JSON.stringify(msg.metadata ?? null)}`;
 
+// History keeps searchable text and reply targets. Build its controls only when the row is shown.
+function addMessageTools(el, inJoined) {
+    const id = el.dataset.id, statusLabel = todoStatusLabel(todos[id]);
+    el.querySelector('.chat-bubble').insertAdjacentHTML('beforeend', `${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${id}); event.stopPropagation();" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`);
+    el.insertAdjacentHTML('beforeend', `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`);
+    el._pendingTools = false;
+}
+
 function appendMessage(msg, options = {}) {
     // History replay and a live delivery can contain the same saved message.
     const prior = messageRow(msg.id);
@@ -1390,7 +1408,6 @@ function appendMessage(msg, options = {}) {
         const hatHtml = hatSvg ? `<div class="hat-overlay" data-agent="${escapeHtml(agentKey)}">${hatSvg}</div>` : '';
         const avatarHtml = who ? who.avatar : `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${getAvatarSvg(msg.sender)}</div>${hatHtml}</div>`;
 
-        const statusLabel = todoStatusLabel(todoStatus);
         el.dataset.rawText = msg.text;
         el._drawnWith = drawnWith(msg.sender, msg.text);
         const senderRole = _agentRoles[msg.sender] || '';
@@ -1401,7 +1418,9 @@ function appendMessage(msg, options = {}) {
         const ownerHtml = isSelf || (who && !owner) ? '' : `<span class="msg-owner"${who ? ' data-agent="1"' : ''}>${owner ? escapeHtml(owner) + '/' : ''}</span>`;
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
-        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`;
+        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}</div>`;
+        if (options.parked) el._pendingTools = true;
+        else addMessageTools(el, inJoined);
         if (!who) window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
         if (msg.metadata?.refs) { el.tagRefs = msg.metadata.refs; window.Tags?.decorate(el.querySelector('.msg-text'), el.tagRefs); }
         loadPictures(el);
@@ -2019,6 +2038,14 @@ function showPillPopover(pillEl, opts) {
         }
     };
 
+    if (pillEl && opts.mode !== 'pending' && window.pywebview?.api?.open_terminal && window.AgentsPanel) {
+        const open = document.createElement('button');
+        open.className = 'pill-popover-confirm pill-open-terminal';
+        open.textContent = 'Open terminal';
+        open.style.cssText = 'width:100%;margin-top:10px';
+        open.addEventListener('click', () => { closePopover(); window.AgentsPanel.answer(opts.name); });
+        popover.appendChild(open);
+    }
     if (pillEl && opts.mode !== 'pending' && window.pywebview?.api?.request_stop) {
         const stop = document.createElement('button');
         stop.className = 'pill-popover-confirm pill-stop-agent';
@@ -2554,72 +2581,54 @@ function toggleSettings() {
     }
 }
 
-function _clearClearChatConfirm() {
+function _clearClearChatConfirm(back = false) {
+    const box = document.getElementById('clear-chat-confirm');
+    if (!box) return;
+    box.remove();
     const btn = document.getElementById('clear-chat-btn');
-    const confirmEl = document.getElementById('clear-chat-confirm');
-    if (confirmEl) confirmEl.remove();
-    if (btn) {
-        btn.textContent = 'Clear chat';
-        btn.classList.remove('confirming');
-    }
-    document.removeEventListener('click', _clearChatOutsideClick, true);
+    btn.classList.remove('confirming');
+    document.removeEventListener('pointerdown', _clearChatOutsideClick, true);
+    if (back) btn.focus();
 }
 
 function _clearChatOutsideClick(e) {
-    const btn = document.getElementById('clear-chat-btn');
-    const confirmEl = document.getElementById('clear-chat-confirm');
-    if (!btn || !confirmEl) return;
-    if (!btn.contains(e.target) && !confirmEl.contains(e.target)) {
-        _clearClearChatConfirm();
-    }
+    if (!e.target.closest('#clear-chat-btn, #clear-chat-confirm')) _clearClearChatConfirm();
 }
 
+/** The icon beside the pin asks first, in a small box under it. A second click on the icon closes the question. */
 function clearChat() {
     if (window.Shared?.blocked('Clearing the chat can')) return;
-    const btn = document.getElementById('clear-chat-btn');
-    if (!btn) return;
-
-    // Second click -> execute. First click -> inline confirm, matching the
-    // End Session pattern elsewhere.
-    if (btn.classList.contains('confirming')) {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'message', text: '/clear', sender: username, channel: activeChannel }));
-        }
-        _clearClearChatConfirm();
-        document.getElementById('settings-bar').classList.add('hidden');
-        return;
-    }
-
-    btn.textContent = 'Clear chat?';
+    if (document.getElementById('clear-chat-confirm')) return _clearClearChatConfirm(true);
+    const btn = document.getElementById('clear-chat-btn'), channel = activeChannel;  // the question is about this channel, whatever is opened meanwhile
+    const box = document.createElement('div');
+    box.id = 'clear-chat-confirm';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'Clear chat');
+    const words = document.createElement('p');
+    words.textContent = `Clear all messages in #${channel}?`;
+    const button = (text, name, run) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = name;
+        b.textContent = text;
+        b.onclick = run;
+        return b;
+    };
+    const no = button('Cancel', 'ch-confirm-no', () => _clearClearChatConfirm(true));
+    const yes = button('Clear chat', 'ch-confirm-yes', () => {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'message', text: '/clear', sender: username, channel }));
+        else showToast('Not connected. Nothing was cleared.');
+        _clearClearChatConfirm(true);
+    });
+    box.append(words, no, yes);
+    box.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _clearClearChatConfirm(true); } };
+    const at = btn.getBoundingClientRect();
+    box.style.top = at.bottom + 6 + 'px';
+    box.style.right = Math.max(8, innerWidth - at.right) + 'px';
+    document.body.append(box);
     btn.classList.add('confirming');
-
-    const confirmWrap = document.createElement('span');
-    confirmWrap.id = 'clear-chat-confirm';
-    confirmWrap.className = 'session-inline-confirm';
-    confirmWrap.innerHTML = `
-        <button class="session-inline-confirm-yes ch-confirm-yes" title="Confirm clear chat">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <button class="session-inline-confirm-no ch-confirm-no" title="Cancel">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
-    `;
-    btn.parentElement.insertBefore(confirmWrap, btn);
-
-    confirmWrap.querySelector('.ch-confirm-yes').onclick = (e) => {
-        e.stopPropagation();
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'message', text: '/clear', sender: username, channel: activeChannel }));
-        }
-        _clearClearChatConfirm();
-        document.getElementById('settings-bar').classList.add('hidden');
-    };
-    confirmWrap.querySelector('.ch-confirm-no').onclick = (e) => {
-        e.stopPropagation();
-        _clearClearChatConfirm();
-    };
-
-    setTimeout(() => document.addEventListener('click', _clearChatOutsideClick, true), 0);
+    no.focus();
+    document.addEventListener('pointerdown', _clearChatOutsideClick, true);
 }
 
 function saveSettings() {
@@ -3117,6 +3126,7 @@ function setupInput() {
         input.style.height = 'auto';
         input.style.height = fitHeight = Math.min(input.scrollHeight, 120) + 'px';
         fitScroll = input.scrollHeight;
+        composerRows();
     }
     let _lastInputVal = '';
     function onInputChange() {
@@ -3154,6 +3164,7 @@ function setupInput() {
 }
 
 function updateSendButton() {
+    composerRows();
     const input = document.getElementById('input');
     // Scoped by id: a bare class selector scanned the whole chat on every keystroke.
     const group = document.querySelector('#input-row .send-group');
@@ -3431,6 +3442,60 @@ function updateEmptyChat() {
     window.FirstSteps?.draw();
 }
 
+// Reading a file or a session temporarily covers the current page. Leave that
+// page mounted so closing the reader restores its scroll, draft and selection.
+function closeReader() {
+    const d = document.querySelector('#app-main > .center-reader[open]');
+    if (!d) return true;
+    if (!d.dispatchEvent(new Event('cancel', {cancelable: true}))) return false;
+    d.close();
+    return true;
+}
+
+function openReader(d) {
+    if (!closeReader()) return false;
+    const main = document.getElementById('app-main'), opener = document.activeElement;
+    const covered = [...main.children].filter(e => !e.inert && !e.matches('dialog:modal'));
+    covered.forEach(e => e.inert = true);
+    d.classList.add('center-reader');
+    main.append(d);
+    const close = d.close.bind(d);
+    d.close = () => {
+        if (!d.open) return;
+        covered.forEach(e => e.inert = false);
+        close();
+        d.remove();
+        if (opener?.isConnected) opener.focus({preventScroll: true});
+    };
+    d.show();
+    return true;
+}
+
+/** Agents, Approvals and Settings: a <dialog> that stands as a page in the middle. `above`: over a window that is in use. */
+function toolPage(dialog) {
+    const page = dialog.closest('.tool-page');
+    const close = dialog.close;
+    dialog.close = () => { close.call(dialog); showPage(page, false); };
+    return (above = false) => {
+        if (dialog.open) return;
+        if (above) return dialog.showModal();
+        showPage(page, true);
+        dialog.show();
+    };
+}
+
+/** One row while the text is short, and the text over the buttons as soon as it needs more than a line. It goes back
+    only with an empty box, so nothing jumps while writing. */
+function composerRows() {
+    const row = document.getElementById('input-row'), input = document.getElementById('input'), one = row.classList.contains('one-row');
+    const fits = row.clientWidth >= 600 && document.getElementById('format-toggle').getAttribute('aria-expanded') !== 'true'
+        && (!input.value || one && !input.value.includes('\n') && input.scrollHeight <= 48);
+    if (fits === one) return;
+    row.classList.toggle('one-row', fits);
+    input.style.height = 'auto';
+    if (input.value) input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+}
+
 /** Opens or closes one page. The chat under it shows again in the same moment, so the cursor can go straight into the message box. */
 function showPage(panel, on = panel.classList.contains('hidden')) {
     panel.classList.toggle('hidden', !on);
@@ -3445,6 +3510,9 @@ function setupPanelRoom() {
         'rules-panel': () => toggleRulesPanel(),
         'changes-panel': () => window.Changes?.toggle(false),
         'pins-panel': () => togglePinsPanel(),
+        'agents-page': () => document.getElementById('agent-overview').close(),
+        'approvals-page': () => document.getElementById('approvals-dialog').close(),
+        'settings-page': () => window.SettingsDialog.close(),
     };
     const panels = Object.keys(close).map(id => document.getElementById(id)).filter(Boolean), isOpen = p => !p.classList.contains('hidden');
     let news = 0, opener = null, last = null;
@@ -3453,7 +3521,10 @@ function setupPanelRoom() {
     const main = document.getElementById('app-main'), narrow = matchMedia('(max-width: 900px)');
     // Beside the chat or over its whole width: one choice for all pages, remembered. A narrow window has no room for both.
     let wish = localStorage.getItem('wingsdesk-page-beside') === '1';
-    const beside = () => wish && !narrow.matches;
+    // Agents, Approvals and Settings use the whole width: they have two columns of their own.
+    const tools = { 'agents-page': 'overview-toggle', 'approvals-page': 'approvals-toggle', 'settings-page': 'settings-toggle' };
+    const tool = () => panels.find(p => tools[p.id] && isOpen(p));
+    const beside = () => wish && !narrow.matches && !tool();
     const icon = shape => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${shape}</svg>`;
     const back = () => {
         const waits = asks.some(a => a && !a.hidden && a.childElementCount);
@@ -3480,9 +3551,10 @@ function setupPanelRoom() {
         x.className = 'page-close';
         x.title = x.ariaLabel = 'Close';
         x.innerHTML = icon('<path d="M5 5l14 14M19 5L5 19"/>');
-        x.onclick = () => window.closePages();
+        x.id = b.parentElement.dataset.close || '';
+        x.onclick = () => { const d = b.closest('dialog'); if (d?.matches(':modal')) d.close(); else window.closePages(); };
         mode.onclick = () => { wish = !wish; localStorage.setItem('wingsdesk-page-beside', wish ? '1' : '0'); place(); };
-        corner.append(mode, x);
+        corner.append(...b.closest('.tool-page') ? [x] : [mode, x]);
         b.parentElement.append(corner);
     }
     const grip = document.createElement('div');
@@ -3502,9 +3574,22 @@ function setupPanelRoom() {
     place();
     /** Back to the chat, where nothing has moved. */
     window.showChat = () => { if (!beside()) window.closePages(); };
+    document.addEventListener('click', e => {
+        if (!e.target.closest('#channel-sidebar, #overview-toggle, #settings-toggle') ||
+            e.target.closest('.side-fold, .channel-sidebar-grip, #approvals-toggle, input, textarea') ||
+            !e.target.closest('button, a, [role="button"], .channel-tab')) return;
+        if (!closeReader()) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
     window.closePages = () => panels.filter(isOpen).forEach(p => close[p.id]());
     document.addEventListener('keydown', e => {
-        if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.target.matches?.('input, textarea, select') || document.querySelector('dialog[open]')) return;
+        if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('dialog:modal')) return;
+        if (main.querySelector(':scope > .center-reader[open]')) {
+            e.preventDefault();
+            closeReader();
+            return;
+        }
+        // In a field Escape belongs to the field. On these pages it also leads back, after a search has been emptied.
+        if (e.target.matches?.('input, textarea, select') && !(e.target.closest('.tool-page') && !(e.target.type === 'search' && e.target.value))) return;
         if (panels.some(isOpen)) { e.preventDefault(); window.closePages(); }
     });
     window.pageNews = () => { if (!beside() && panels.some(isOpen)) { news++; back(); } };
@@ -3516,6 +3601,12 @@ function setupPanelRoom() {
                 [...target.querySelectorAll('.page-back, .page-close')].find(b => b.checkVisibility())?.focus({ preventScroll: true });
             }
             panels.filter(p => p !== target && isOpen(p)).forEach(p => close[p.id]());
+        }
+        if (main.classList.contains('beside') !== beside()) place();
+        for (const [page, button] of Object.entries(tools)) {
+            const b = document.getElementById(button), on = tool()?.id === page;
+            b?.setAttribute('aria-expanded', on);
+            if (on) b?.setAttribute('aria-current', 'page'); else b?.removeAttribute('aria-current');
         }
         back();
         if (!panels.some(isOpen)) {
@@ -4840,7 +4931,7 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
     const pop = document.getElementById('schedule-popover');
-    if (e.key !== 'Escape' || !pop || pop.classList.contains('hidden') || document.querySelector('dialog[open]')) return;
+    if (e.key !== 'Escape' || !pop || pop.classList.contains('hidden') || document.querySelector('dialog:modal')) return;
     closeSchedulePopover();
     document.getElementById('schedule-btn').focus();
 });
@@ -5001,7 +5092,7 @@ async function resolveDecision(msgId, choice, text) {
 // Keys 1-9 select a suggestion in the latest visible question.
 document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey ||
-        !/^[1-9]$/.test(e.key) || document.querySelector('dialog[open]')) return;
+        !/^[1-9]$/.test(e.key) || document.querySelector('dialog:modal')) return;
     const t = e.target;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     const card = [...document.querySelectorAll('.decision-choices[data-decision]')].reverse()

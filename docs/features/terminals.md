@@ -4,6 +4,8 @@ Find an agent that is waiting for input without searching through separate termi
 
 ## How to use it
 
+Claude and Codex work in the background on Linux and macOS. No terminal window opens, unless the agent needs you right after its start, for example to sign in. To look at a terminal, choose the agent at the top right, then **Open terminal**.
+
 1. Look above the message field for activity such as reading, editing or waiting. Expand **+N more** to see additional agents.
 2. Click **Needs your answer**, or use **WingsDesk → Terminals** and select the named tab.
 3. Read the actual prompt. A choice of model, sign-in request and [approval](approvals.md) call for different responses. Enter your answer in the terminal.

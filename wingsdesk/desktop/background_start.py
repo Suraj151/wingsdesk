@@ -1,0 +1,106 @@
+"""Start an agent without a terminal window, and bring its terminal up only if it needs the owner.
+
+What it says on the way is kept in a private log and shown if it can't start. An agent that doesn't come to its input
+line soon has a question, for example to sign in or to trust the folder: then the app's Terminals window opens on it.
+"""
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+from qtpy import QtCore
+
+from wingsdesk.desktop.agents import ROOT, live_instances
+from wingsdesk.desktop.terminal import targets
+
+READY = 12    # seconds after its terminal is there
+GIVE_UP = 90  # nothing at all was seen by then: the chat tells about the agent from here on
+
+
+def waits_for_input(provider, screen):
+    """Is the agent at its input line, with no menu or question in front?"""
+    from wingsdesk.approvals.requests import parse_prompt
+    lines = [line.strip(" │|") for line in screen.rstrip().splitlines()[-14:]]
+    footer = " ".join(lines[-3:])
+    if parse_prompt(provider, screen) or re.search(r"(?i)\benter to (?:confirm|select|continue|submit)\b|\besc to (?:cancel|exit)\b", footer):
+        return False
+    mark = "›" if provider == "codex" else "❯"
+    return any(line.startswith(mark) and not re.match(mark + r"\s*(?:\d+\.|No\b|Yes\b)", line) for line in lines)
+
+
+def screen_of(directory, target):
+    from wingsdesk.desktop.terminal import attach_command
+    command = attach_command(directory, target)  # verifies whose terminal it is
+    tmux, socket, pane = command[0], command[3], target.identity.split()[2].decode("ascii")
+    return subprocess.run([tmux, "-S", socket, "capture-pane", "-p", "-t", pane], capture_output=True, timeout=2,
+                          check=True).stdout.decode("utf-8", "replace")
+
+
+def _log(path):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    return os.open(path, flags, 0o600)
+
+
+class BackgroundStart(QtCore.QObject):
+    def __init__(self, ui, provider, command):
+        super().__init__()
+        self.ui, self.provider, self.seen = ui, provider, None
+        self.before = set(live_instances(ui.data_dir))
+        self.log = Path(ui.data_dir) / f"{provider}-start.log"
+        out = _log(self.log)
+        try:
+            self.process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True,
+                                            env=dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor"))
+        finally:
+            os.close(out)
+        self.began = time.monotonic()
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.look)
+        self.timer.start(700)
+
+    def finish(self):
+        self.timer.stop()
+        self.ui.starting.discard(self)
+
+    def look(self):
+        if self.ui.quitting:
+            return self.finish()
+        if self.process.poll() is not None:
+            self.finish()
+            return self.failed()
+        new = next((t for t in targets(self.ui.data_dir) if t.provider == self.provider and t.name not in self.before), None)
+        now = time.monotonic()
+        if new is None:
+            if now - self.began > GIVE_UP:
+                self.finish()
+            return
+        self.seen = self.seen or now
+        try:
+            ready = waits_for_input(self.provider, screen_of(self.ui.data_dir, new))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            ready = False
+        if ready:
+            self.finish()
+        elif now - self.seen > READY:
+            self.finish()
+            self.ui.stop_bridge.terminal.emit(new.name)
+
+    def failed(self):
+        from wingsdesk.desktop.theme import MessageBox
+        try:
+            said = [line.strip() for line in self.log.read_text("utf-8", "replace").splitlines() if line.strip()]
+        except OSError:
+            said = []
+        box = MessageBox(self.ui.window.native)
+        box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        box.setWindowTitle("Agent unavailable")
+        box.setText(f"{self.provider.capitalize()} could not stay running.")
+        box.setInformativeText("It said:\n\n" + "\n".join(said[-8:])[-1200:] if said else "It said nothing. Try again, or choose Help → Repair WingsDesk.")
+        box.exec()
+
+
+def start_background(ui, provider, command):
+    if not hasattr(ui, "starting"):
+        ui.starting = set()
+    ui.starting.add(BackgroundStart(ui, provider, command))

@@ -106,10 +106,12 @@ def _(w):
     u.chat("by the mouse")
 
 
-@way(MESSAGE, "click a name above the box")
+@way(MESSAGE, "choose a name under To")
 def _(w):
     u = w.user
-    u.click((".recipient-quick", "@Claude"))
+    u.click("#recipients-btn")
+    u.click("#recipients-menu input[value='agent:claude']")
+    u.key("Escape")
     same("To", u.to(), "Claude")
     is_asked(w, ["claude"], lambda: u.send("name clicked"))
     u.switch("side")
@@ -118,8 +120,9 @@ def _(w):
     same("back here it is kept", u.to(), "Claude")
     u.start()
     same("also after loading the page again", u.to(), "Claude")
-    u.click((".recipient-quick", "@Claude"))
-    same("a second click takes it back", u.to(), "Everyone")
+    u.click("#recipients-btn")
+    u.click("#recipients-menu input[value=all]")
+    same("and back", u.to(), "Everyone")
     everyone(u)
 
 
@@ -202,14 +205,14 @@ def _(w):
     for agent in (w.claude, w.codex):
         agent.on = False
         w.room.post(f"/api/deregister/{agent.name}", {}, agent.token)
-    u.wait("!document.querySelector('.recipient-quick')", "their names go away above the box")
+    u.wait("document.querySelector('#recipients-names').textContent === 'Everyone (none running)'", "To says that nobody is there")
     u.send("who can look at this")
     u.chat("who can look at this")
     row = u.message("who can look at this")
     u.wait(f"document.querySelector(\"{row}\").innerText.includes('No agent was asked. None is running.')", "it says so")
     time.sleep(30.5)  # an agent's name is kept for it this long
     w.mend()
-    u.wait("document.querySelectorAll('.recipient-quick').length === 2", "they are offered again by themselves")
+    u.wait("document.querySelector('#recipients-names').textContent === 'Everyone'", "they are offered again by themselves")
     is_asked(w, ["codex"], lambda: u.click((row + " .ask-btn", "Ask Codex")))
     u.wait(f"document.querySelector(\"{row}\").innerText.includes('Asked Codex')", "the line changes")
     everyone(u)

@@ -6,7 +6,7 @@ import sqlite3
 import uuid
 
 from fastapi import HTTPException
-from wingsdesk.sharing.safe_db import sound
+from wingsdesk.sharing.safe_db import make_tables, sound
 
 
 def directory(config):
@@ -20,13 +20,13 @@ def database(folder):
     if not path.exists():
         path.touch(mode=0o600, exist_ok=True)
     db = sqlite3.connect(path)
-    db.execute("""CREATE TABLE IF NOT EXISTS links(
+    # link_names is a table of its own: an older version of the app can still write to links.
+    # picks: folders chosen in the app's own window and not used yet. The page knows only the token.
+    make_tables(db, """CREATE TABLE IF NOT EXISTS links(
         token TEXT PRIMARY KEY, scope TEXT, workspace TEXT, folder TEXT,
-        UNIQUE(scope,workspace))""")
-    # A table of its own: an older version of the app can still write to links.
-    db.execute("CREATE TABLE IF NOT EXISTS link_names(token TEXT PRIMARY KEY, name TEXT)")
-    # Folders chosen in the app's own window and not used yet. The page knows only the token.
-    db.execute("CREATE TABLE IF NOT EXISTS picks(id INTEGER PRIMARY KEY, token TEXT UNIQUE, folder TEXT)")
+        UNIQUE(scope,workspace));
+        CREATE TABLE IF NOT EXISTS link_names(token TEXT PRIMARY KEY, name TEXT);
+        CREATE TABLE IF NOT EXISTS picks(id INTEGER PRIMARY KEY, token TEXT UNIQUE, folder TEXT)""")
     return db
 
 

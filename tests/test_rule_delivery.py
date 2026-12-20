@@ -43,7 +43,7 @@ class RuleDelivery(unittest.TestCase):
             path = Path(folder) / 'queue'
             path.write_text('{"channel":"keep"}\n{"channel":"drop","prompt":"obsolete"}\n')
             def delay(seconds):
-                if seconds == 1:
+                if seconds == wrapper.QUEUE_CHECK:
                     stop.set()
             with patch.object(wrapper, '_fetch_role', return_value=''), patch.object(
                     wrapper, '_fetch_active_rules', return_value=None), patch.object(
@@ -70,7 +70,7 @@ class RuleDelivery(unittest.TestCase):
             queue = iter(["shop", "general", "general", "empty"])
             path.write_text('{"channel":"general"}\n')
             def delay(seconds):
-                if seconds == 1:
+                if seconds == wrapper.QUEUE_CHECK:
                     nxt = next(queue, None)
                     if nxt is None:
                         stop.set()
@@ -92,7 +92,7 @@ class RuleDelivery(unittest.TestCase):
             path = Path(folder) / "queue"
             path.write_text('{"channel":"alpha","job_id":1}\n{"channel":"beta","job_id":1}\n{"channel":"general"}\n')
             def delay(seconds):
-                if seconds == 1:
+                if seconds == wrapper.QUEUE_CHECK:
                     stop.set()
             def rules(port, token, channel, job):
                 data = dict(epoch=7, rules=["local"], refresh_interval=0)

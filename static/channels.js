@@ -295,6 +295,7 @@ function _showSidebarRenameDialog(oldName) {
 // ---------------------------------------------------------------------------
 
 function switchChannel(name) {
+    if (!closeReader()) return;
     window.HostVoice?.cancel();
     if (typeof isListening !== 'undefined' && isListening) stopVoice();
     window.showChat?.();
@@ -622,20 +623,10 @@ function _restoreSidebarState() {
 // Init
 // ---------------------------------------------------------------------------
 
-// Keep Clear Chat the same pixel width as the send-group so its left edge
-// aligns with the Send button's left edge. Pure CSS can't match another
-// element's measured width, so we sync via JS on load + resize.
-function _syncClearChatWidth() {
-    const clearBtn = document.getElementById('clear-chat-btn');
-    const sendGroup = document.querySelector('#input-row .send-group');
-    if (!clearBtn || !sendGroup) return;
-    const w = sendGroup.offsetWidth;
-    if (w > 0) clearBtn.style.width = w + 'px';
-}
-
 function _channelsInit() {
     // Also when the open channel was renamed or deleted, here or in another window.
     Store.watch('activeChannel', () => {
+        _clearClearChatConfirm();
         window.Activity?.render();
         window.Reviews?.channel();
         window.Workspaces?.channel();
@@ -650,8 +641,6 @@ function _channelsInit() {
         setting.addEventListener('change', () => setChannelSidebarMode(setting.value));
     }
 
-    requestAnimationFrame(_syncClearChatWidth);
-    window.addEventListener('resize', _syncClearChatWidth);
 }
 
 // ---------------------------------------------------------------------------

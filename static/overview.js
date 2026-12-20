@@ -1,9 +1,11 @@
 (() => {
     const dialog = document.querySelector('#agent-overview');
+    const openAgents = toolPage(dialog);
     const list = document.querySelector('#overview-list');
     const note = document.querySelector('#overview-note');
     const toggle = document.querySelector('#overview-toggle');
     const approvals = document.querySelector('#approvals-dialog');
+    const showApprovals = toolPage(approvals);
     const approvalsToggle = document.querySelector('#approvals-toggle');
     const terminalList = document.querySelector('#ov-terminal-list');
     if (window.self !== window.top) {
@@ -228,9 +230,9 @@
             const pct = Number.isFinite(left) ? 100 - left : null;
             const parts = [work];
             if (count) parts.push(count + (count === 1 ? ' worker' : ' workers'));
-            if (Number.isFinite(pct)) parts.push(Math.min(100, Math.max(0, Math.round(pct))) + '% context used');
-            if (Number.isFinite(a.session_left)) parts.push(Math.round(100 - a.session_left) + '% 5h used');
-            if (Number.isFinite(a.weekly_left)) parts.push(Math.round(100 - a.weekly_left) + '% week used');
+            if (Number.isFinite(pct)) parts.push(Math.min(100, Math.max(0, Math.round(pct))) + '% context');
+            if (Number.isFinite(a.session_left)) parts.push(Math.round(100 - a.session_left) + '% 5h');
+            if (Number.isFinite(a.weekly_left)) parts.push(Math.round(100 - a.weekly_left) + '% week');
             const line = el('button', '', 'ov-row');
             line.type = 'button';
             line.dataset.agent = a.name;
@@ -242,7 +244,7 @@
             const known = current && !/^(unknown|default|unavailable|—)$/i.test(current);
             const tag = el('strong', known ? name + ' (' + current + ')' : name);
             line.append(tag, el('span', parts.join(' · ')));
-            line.title = [tag.textContent, ...parts].join(' · ');
+            line.title = [tag.textContent, ...parts].join(' · ').replace(/% (context|5h|week)/g, '% $1 used');
             line.onclick = () => focusAgent(a.name);
             lines.push(line);
             const pill = el('button', a.label || a.name, 'ov-name');
@@ -384,13 +386,6 @@
         const head = el('div', null, 'ov-line');
         head.append(el('h3', a.label || a.name), el('b', stateText(a), a.approval ? 'ov-terminal' : busy(a.state) ? 'ov-live' : ''));
         box.append(head, el('small', ['@' + a.name, a.model, age(a.updated)].filter(Boolean).join(' · ')));
-        if (window.pywebview?.api?.open_terminal && ['claude', 'codex'].includes(a.provider) && !/Win/.test(navigator.platform)) {
-            const open = el('button', 'Open terminal');
-            open.type = 'button';
-            open.setAttribute('aria-label', `Open the terminal of ${a.label || a.name}`);
-            open.onclick = () => answer(a.name);
-            box.append(open);
-        }
         if (alerts[a.state]) {
             const warning = el('div', stateText(a), 'ov-alert');
             warning.append(el('p', a.state === 'question' ? 'Open this agent’s terminal to answer the question.'
@@ -416,6 +411,15 @@
         const line = el('div', 'Current permissions', 'ov-line');
         line.append(el('strong', permissionText(a), 'ov-permission-value'));
         box.append(line);
+        const actions = el('div', null, 'ov-actions');
+        box.append(actions);
+        if (window.pywebview?.api?.open_terminal && ['claude', 'codex'].includes(a.provider) && !/Win/.test(navigator.platform)) {
+            const open = el('button', 'Open terminal');
+            open.type = 'button';
+            open.setAttribute('aria-label', `Open the terminal of ${a.label || a.name}`);
+            open.onclick = () => answer(a.name);
+            actions.append(open);
+        }
         if (['codex', 'claude'].includes(a.provider) && a.state !== 'offline' && window.pywebview?.api?.request_permissions) {
             const change = el('button', 'Change permissions…', 'ov-permissions');
             change.type = 'button';
@@ -456,7 +460,8 @@
                     showToast('Could not open live permissions. Check the agent terminal.', 'error');
                 } finally { change.disabled = false; }
             };
-            box.append(change, feedback);
+            actions.append(change);
+            box.append(feedback);
         }
         if (['codex', 'claude'].includes(a.provider) && a.state !== 'offline' && window.pywebview?.api?.request_switch) {
             const change = el('button', 'Switch session…', 'ov-switch');
@@ -468,7 +473,7 @@
                 } catch { /* unavailable native bridge */ }
                 showToast('Session unavailable. Check the agent terminal.', 'error');
             };
-            box.append(change);
+            actions.append(change);
         }
         if (a.state !== 'offline' && window.AgentCommands) {
             for (const kind of ['compact', 'stop']) {
@@ -481,7 +486,7 @@
                     button.closest('dialog')?.close();
                     window.AgentCommands.act(kind, a.name);
                 };
-                box.append(button);
+                actions.append(button);
             }
         }
         if (a.choices?.length) box.append(controls(a));
@@ -516,7 +521,7 @@
     waits.type = 'button';
     waits.onclick = () => openApprovals(true);
     function waitsAbove() {
-        const count = terminalCount + browserCount, open = [...document.querySelectorAll('dialog[open]')].at(-1);
+        const count = terminalCount + browserCount, open = [...document.querySelectorAll(approvalsToggle.checkVisibility() ? 'dialog:modal, .review-dialog[open]' : 'dialog[open]')].at(-1);
         if (!count || !open || open === approvals || open === welcome) return waits.remove();
         const who = [...activity.values()].filter(a => a.approval).map(a => a.label || a.name);
         const text = !browserCount && who.length === 1 ? who[0] + ' waits for your approval' : count === 1 ? '1 approval waiting' : count + ' approvals waiting';
@@ -574,8 +579,8 @@
         rendered = '';
         note.textContent = 'Loading agent activity…';
         refresh(true);
-        if (!dialog.open) dialog.showModal();
-        dialog.scrollTop = 0;
+        openAgents();
+        list.closest('.tool-body').scrollTop = 0;
     }
     // Approvals live in their own window, separate from the agent overview.
     const progress = el('p', '', 'ov-help');
@@ -619,8 +624,7 @@
     function openApprovals(above = false) {
         if (!preparedAt || performance.now() - preparedAt > 600) prepareApprovals();
         preparedAt = 0;
-        if (above !== true) dialog.close();  // one window at a time, except above a window that is in use
-        if (!approvals.open) approvals.showModal();
+        showApprovals(above === true);  // a page in the middle, or above a window that is in use
         if (panelRoom && (!frame.src || frame.hidden || Date.now() - lastSeen > 5000)) connectOwner();
     }
     function renderTerminalWaits(agents) {
@@ -783,6 +787,10 @@
     }
     window.addEventListener('message', e => {
         if (e.origin !== origin || e.source !== frame.contentWindow) return;
+        if (e.data?.type === 'close-approvals') {
+            if (approvals.open && document.activeElement === frame) approvals.close();
+            return;
+        }
         if (e.data?.type === 'owner-ready') {
             lastSeen = Date.now();
             if (['code', 'waiting', 'retry', 'reconnecting'].includes(e.data.state)) finishCheck();
@@ -867,6 +875,7 @@
     }
 
     toggle.onclick = () => {
+        if (dialog.open) return dialog.close();
         // Opening from the header shows whoever needs the user first; picking an agent keeps it selected.
         selected = null;
         rendered = '';
@@ -876,13 +885,12 @@
     // Hidden window: skip the poll; visibilitychange below refreshes as soon as it is shown.
     setInterval(() => { if (!document.hidden) refresh(); }, 3000);
     refresh();
-    document.querySelector('#overview-close').onclick = () => dialog.close();
     approvalsToggle.onclick = () => {
-        openApprovals();
+        if (approvals.open) return approvals.close();
+        openApprovals(!!document.querySelector('.center-reader[open]'));
         // Give the dialog its first paint before updating unrelated agent cards.
         requestAnimationFrame(() => setTimeout(() => { if (approvals.open) refresh(); }, 0));
     };
-    document.querySelector('#approvals-close').onclick = () => approvals.close();
     document.addEventListener('visibilitychange', () => {
         refresh();
         if (document.hidden || !document.documentElement.classList.contains('desktop')) return;

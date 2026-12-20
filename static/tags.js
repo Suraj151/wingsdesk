@@ -11,6 +11,35 @@
     let picked = [];  // {type, id, name, label}: what was picked for the message being written
 
     const $ = id => document.getElementById(id);
+    let other = null;  // a dialog with a message of its own borrows the list
+    const box = () => other || $('input');
+    /** The list works for this text field, right below it, until the returned function gives it back. */
+    function borrow(field, refs) {
+        const menu = $('tag-menu'), home = menu.parentNode, next = menu.nextSibling, mine = picked;
+        hide();
+        other = field;
+        picked = (refs || []).map(r => ({ ...r }));
+        closedAt = -1;
+        field.after(menu);
+        field.addEventListener('input', update);
+        // Not at once: the dialog gets smaller, and the button being clicked would move away from the mouse.
+        field.addEventListener('blur', () => setTimeout(() => { if (other === field && document.activeElement !== field) hide(); }, 250));
+        let closedList = 0;
+        field.addEventListener('keydown', e => {
+            if (!key(e)) return;
+            e.stopPropagation();
+            if (e.key === 'Escape') closedList = performance.now();
+        });
+        // The same Escape must not close the dialog as well.
+        field.closest('dialog')?.addEventListener('cancel', e => { if (performance.now() - closedList < 300) e.preventDefault(); });
+        return () => {
+            if (other !== field) return;
+            home.insertBefore(menu, next);  // first: the dialog may be out of the page already, with the list in it
+            hide();
+            other = null;
+            picked = mine;
+        };
+    }
     const el = (tag, cls, text) => {
         const e = document.createElement(tag);
         if (cls) e.className = cls;
@@ -78,7 +107,7 @@
             pendingPath = sendWhenReady = null;
             more = found;
             exact = whole && { ...whole, space, q };
-            const input = $('input');
+            const input = box();
             const unchanged = send && channel === activeChannel && document.activeElement === input &&
                 input.value === send.text && input.selectionStart === send.end && input.selectionEnd === send.end;
             update();
@@ -110,12 +139,12 @@
         $('tag-menu').classList.add('hidden');
         shown = [];
         at = -1;
-        $('input').removeAttribute('aria-activedescendant');
+        box().removeAttribute('aria-activedescendant');
     }
 
     /** Opens for a # at the start of a word, alone or with letters: not for C#, #12 or "# title". */
     function update() {
-        const input = $('input'), before = input.value.slice(0, input.selectionStart);
+        const input = box(), before = input.value.slice(0, input.selectionStart);
         const normalize = value => value.toLowerCase().replace(/[\s_-]+/gu, ' ');
         // A picked workspace ends with a space, so "#online-shop /" means the same as "#online-shop/".
         const inside = /(?:^|[\s(])#((\p{L}[\p{L}\p{N}_-]*) ?\/([^\n#]{0,299}))$/u.exec(before);
@@ -185,13 +214,13 @@
         }), el('div', 'tag-hint', files ? '↑ ↓ and Enter, or click. A folder opens its own list. Or type the whole path.'
             : 'Click, or ↑ ↓ and Enter. Tab takes the first one.' + (shown.some(t => t.type === 'workspace') ? ' Type / after a workspace for its files.' : '')));
         menu.classList.remove('hidden');
-        const input = $('input');
+        const input = box();
         if (at >= 0) { menu.children[at].scrollIntoView({ block: 'nearest' }); input.setAttribute('aria-activedescendant', 'tag-option-' + at); }
         else input.removeAttribute('aria-activedescendant');
     }
 
     function pick(i) {
-        const t = shown[i], input = $('input');
+        const t = shown[i], input = box();
         if (t.type !== 'folder' || t.use) return put(t, input.selectionStart);
         // Into the folder: the path grows in the message box and the next list opens.
         const way = `#${word(files.name)}/${t.name}/`;
@@ -205,7 +234,7 @@
 
     /** The picked thing stands in the text from `start` to `end` as #label and travels with the message. */
     function put(t, end) {
-        const input = $('input'), text = input.value, caret = input.selectionStart;
+        const input = box(), text = input.value, caret = input.selectionStart;
         t = { ...t, label: t.label || pathLabel(t) };
         // Two picked things can't share one label: the second one says its kind.
         const label = picked.some(p => p.label === t.label && (p.type !== t.type || p.id !== t.id)) ? `${t.label}-${t.type}` : t.label;
@@ -223,7 +252,7 @@
         {w} becomes the tag. Words in [ ] are selected, so typing replaces them. */
     function compose(words, space, type = 'workspace', start = false, agent = null) {
         window.showChat?.();
-        const input = $('input'), label = word(space.name);
+        const input = box(), label = word(space.name);
         const id = String(space.id), taken = picked.some(p => p.label === label && (p.type !== type || p.id !== id));
         const tag = taken ? `${label}-${type}` : label, who = agent || window.Recipients?.current('').names?.[0] || window.Recipients?.running()[0];
         picked = picked.filter(p => p.label !== tag).concat({ type, id, name: space.name, label: tag, ...(start && { start }) });
@@ -240,7 +269,7 @@
     /** Puts one thing at the cursor, or in place of the # word being typed. What stands in the box stays. */
     function insert(t) {
         window.showChat?.();
-        const input = $('input'), here = document.activeElement === input || input.selectionStart !== 0 || input.selectionEnd !== 0;
+        const input = box(), here = document.activeElement === input || input.selectionStart !== 0 || input.selectionEnd !== 0;
         const at = here ? input.selectionStart : input.value.length;
         const prefix = input.value.slice(0, at), after = input.value.slice(here ? input.selectionEnd : at);
         const before = shown.length && prefix.slice(start) === '#' + query
@@ -261,8 +290,8 @@
     function key(e) {
         if (e.repeat && sendWhenReady && e.key === 'Enter') { e.preventDefault(); return true; }
         sendWhenReady = null;
-        if (pendingPath === lookup && at < 0 && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-            const input = $('input');
+        if (!other && pendingPath === lookup && at < 0 && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            const input = box();
             const end = input.selectionStart;
             if (end === input.selectionEnd && end === input.value.length && !e.repeat) {
                 const request = { text: input.value, end, time: performance.now() };
@@ -282,7 +311,7 @@
             draw();
         } else if (e.key === 'Tab' && !e.shiftKey) pick(at >= 0 ? at : shown[0].use && shown.length > 1 ? 1 : 0);
         else if (e.key === 'Enter' && !e.shiftKey && at >= 0) pick(at);
-        else if (e.key === 'Enter' && !e.shiftKey && files && exact?.q === query.slice(query.indexOf('/') + 1) && exact.used === exact.q.length) { put(exact, $('input').selectionStart); return false; }  // the whole path, then Enter: sends it as a tag
+        else if (e.key === 'Enter' && !e.shiftKey && files && exact?.q === query.slice(query.indexOf('/') + 1) && exact.used === exact.q.length) { put(exact, box().selectionStart); return false; }  // the whole path, then Enter: sends it as a tag
         else if (e.key === 'Escape') { closedAt = start; hide(); }
         else return false;
         e.preventDefault();
@@ -339,38 +368,16 @@
     // Suggest only items from this channel. Inserting the example never sends it.
     function suggest() {
         if (loaded !== activeChannel) load();  // also right after the start: the left panel lists the workspaces
-        const button = $('question-example');
-        if (!button) return;
-        button.hidden = true;
-        const channel = activeChannel;
         if (window.activeSessionNow?.() || window.Shared?.is(activeChannel) || window.Shared?.host()) return window.Suggestions?.show(null);
         const jobs = (window.tagJobs?.() || []).filter(j => j.channel === activeChannel && word(j.title));
         const spaces = loaded === activeChannel ? workspaces.filter(w => w.linked && word(w.name)) : [];
-        const job = jobs[0], space = spaces[0];
         const entry = (type, item, name) => ({ type, id: String(item.id), name, label: word(name), ready: !!item.ready });
         window.Suggestions?.show(jobs.slice(0, 3).map(j => entry('job', j, j.title)), spaces.slice(0, 2).map(w => entry('workspace', w, w.name)));
-        const target = job ? { type: 'job', id: String(job.id), name: job.title }
-            : space ? { type: 'workspace', id: String(space.id), name: space.name } : null;
-        const question = job ? 'What’s left on' : space ? 'How do I run' : 'What did we decide in this channel?';
-        const example = target ? question + ' #' + word(target.name) + '?' : question;
-        button.textContent = 'Try: ' + example;
-        button.classList.toggle('about-chat', !target);
-        button.title = 'Add to your draft: ' + example;
-        button.hidden = false;
-        button.onclick = () => {
-            const input = $('input');
-            if (input.value || channel !== activeChannel || window.activeSessionNow?.()) return;
-            clear();
-            if (target) picked.push({ ...target, label: word(target.name) });
-            input.value = example;
-            input.focus();
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-        };
     }
 
     // A tag for words that are written into the message box by a click.
     function add({ type, id, name, label }) { picked.push({ type, id, name, label }); }
 
     window.tagWorkspaces = () => workspaces;
-    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, known, compose, insert, suggest, add };
+    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, known, compose, insert, suggest, add, borrow };
 })();

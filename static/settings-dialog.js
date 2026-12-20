@@ -122,7 +122,7 @@
     }
     function isDesktop() { return document.documentElement.classList.contains('desktop'); }
 
-    var dialog, nav, panels = {}, search, empty, built = false, uid = 0, current = 'general';
+    var dialog, show, nav, panels = {}, search, empty, built = false, uid = 0, current = 'general';
 
     // A setting row: label, one-line note, control, and an expandable "?" paragraph.
     function row(opts) {
@@ -395,17 +395,8 @@
         if (!bar || !byId('setting-username')) return;
         built = true;
 
-        dialog = el('dialog');
-        dialog.id = 'settings-dialog';
-        dialog.setAttribute('aria-labelledby', 'settings-title');
-        var top = el('div', 'ov-top sd-top');
-        var h = el('h2', null, 'Settings');
-        h.id = 'settings-title';
-        var closeBtn = el('button', 'sd-close', '×');
-        closeBtn.type = 'button';
-        closeBtn.id = 'settings-close';
-        closeBtn.setAttribute('aria-label', 'Close settings');
-        top.append(h, closeBtn);
+        dialog = byId('settings-dialog');
+        show = window.toolPage(dialog);
         search = el('input', 'sd-search');
         search.type = 'search';
         search.id = 'settings-search';
@@ -446,8 +437,9 @@
         });
         main.appendChild(empty);
         layout.append(nav, main);
-        dialog.append(top, search, layout);
-        document.body.appendChild(dialog);
+        var page = el('div', 'tool-body sd-body');
+        page.append(search, layout);
+        dialog.append(page);
 
         SETTINGS.forEach(addMoved);
         var sounds = byId('sound-settings');
@@ -477,8 +469,6 @@
             select(tabs[next].dataset.cat, true);
         });
         search.addEventListener('input', filter);
-        closeBtn.addEventListener('click', close);
-        dialog.addEventListener('click', function (e) { if (e.target === dialog) close(); });
         dialog.addEventListener('close', function () {
             var t = byId('settings-toggle');
             if (t) { t.classList.remove('active'); t.setAttribute('aria-expanded', 'false'); }
@@ -496,7 +486,7 @@
         build();
         if (!dialog) return false;
         if (cat && panels[cat] && !panels[cat].unavailable) { search.value = ''; current = cat; }
-        if (!dialog.open) dialog.showModal();
+        if (!dialog.open) show();
         select(current);
         var t = byId('settings-toggle');
         if (t) { t.classList.add('active'); t.setAttribute('aria-expanded', 'true'); }
@@ -546,8 +536,8 @@
     // matching WingsDesk menu item.
     document.addEventListener('keydown', function (e) {
         if (e.key !== ',' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing) return;
-        var other = document.querySelector('dialog[open]');
-        if (other && other !== dialog) return;
+        var other = document.querySelector('dialog:modal');
+        if (other) return;
         e.preventDefault();
         open();
     });

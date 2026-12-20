@@ -38,7 +38,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         for target in (patch.object(Path, "home", return_value=self.root), patch.object(module, "WAIT", 1),
-                       patch.object(module, "RETRY_MAX", .05)):
+                       patch.object(module, "RETRY_MAX", .05), patch.object(module, "SURE", .1)):
             target.start()
             self.addCleanup(target.stop)
         self.host = FakeHost()
@@ -90,7 +90,7 @@ class Channels(Case):
         key = channel["key"]
         self.assertRegex(key, r"^shared-[0-9a-f]{16}$")
         self.assertIn(channel["status"], ("connecting", "live"))  # not "offline": nothing has failed
-        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_tags", "agent_access", "status", "live"})
+        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_tags", "agent_access", "status", "live", "unsure"})
         self.assertEqual([m["text"] for m in (await self.guest.history(key, None, 100))["messages"]], ["Welcome"])
         sent = (await self.guest.post(key, "Hello <b>all</b>", "c1"))["message"]
         self.assertEqual((sent["sender"], sent["text"]), ("Ravi", "Hello <b>all</b>"))
@@ -253,8 +253,58 @@ class Channels(Case):
         await self.guest.leave(key)
         room, key = await self.member(room)
         self.host.fault = JSONResponse({}, 403)
+        await self.refuses(502, self.guest.post(key, "x", "c1"))  # not believed at once
+        await self.until(lambda: self.guest.channels()[0]["status"] == "removed")
         await self.refuses(403, self.guest.post(key, "x", "c1"))
-        self.assertEqual(self.guest.channels()[0]["status"], "removed")
+
+    async def test_one_wrong_refusal_does_not_end_a_membership(self):
+        for status in (401, 403, 410):
+            with self.subTest(status):
+                room, key = await self.member()
+                self.host.say(room, "Asha", "one")
+                await self.until(lambda: self.arrived(key) == ["one"])
+                self.host.fault = JSONResponse({}, status)
+                room.bump()
+                await self.until(lambda: self.guest.all[key].status == "offline")
+                self.assertTrue(self.guest.channels()[0]["unsure"], "the page hides the text")
+                await self.refuses(502, self.guest.post(key, "two", "c1"))
+                await self.refuses(502, self.guest.history(key, None, 100))
+                self.host.fault = None
+                self.host.say(room, "Asha", "three")
+                await self.until(lambda: self.guest.all[key].status == "live" and len(self.arrived(key)) == 2)
+                await self.guest.post(key, "two", "c1")
+                await self.until(lambda: len(self.arrived(key)) == 3)
+                self.assertEqual(self.arrived(key), ["one", "three", "two"])
+                # An old doubt is forgotten: the next single refusal is a first one again.
+                await asyncio.sleep(.15)
+                self.guest.all[key].refused(Mock(status=status))
+                self.assertEqual(self.guest.all[key].status, "offline")
+                await self.until(lambda: self.guest.all[key].status == "live")
+                # Refused, then no connection: still shut, however long it takes.
+                self.host.fault = JSONResponse({}, status)
+                room.bump()
+                await self.until(lambda: self.guest.all[key].doubt is not None)
+                self.network.down = True
+                await asyncio.sleep(.3)
+                self.assertEqual(self.guest.all[key].status, "offline")
+                await self.refuses(502, self.guest.history(key, None, 100))
+                # Removed in the meantime: blocked, the text is gone, and what was not sent is never sent.
+                sends = sum("/messages" in str(r) for r in self.host.requests)
+                await self.refuses(502, self.guest.post(key, "never", "c9"))
+                self.host.fault = None
+                self.host.remove(room, self.guest.all[key].member_id)
+                self.network.down = False
+                await self.until(lambda: self.guest.all[key].status == "removed")
+                self.assertEqual(self.guest.all[key].messages, {})
+                await self.refuses(403, self.guest.post(key, "four", "c2"))
+                self.assertEqual(sum("/messages" in str(r) for r in self.host.requests), sends)
+                # Also after this person's WingsDesk was started again.
+                await self.guest.close()
+                self.guest = await self.open()
+                await self.until(lambda: self.guest.all[key].status == "removed")
+                self.assertEqual(self.guest.all[key].messages, {})
+                await self.refuses(403, self.guest.post(key, "five", "c3"))
+                await self.guest.leave(key)
 
     async def test_bad_replies_are_refused_and_the_channel_recovers(self):
         room, key = await self.member()

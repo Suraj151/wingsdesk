@@ -2,15 +2,19 @@
 
 import asyncio
 import dataclasses
+import socket
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, AsyncMock, Mock
 
+from fastapi import HTTPException
+
 from wingsdesk.server.store import MessageStore
 from wingsdesk.sharing import network
 from wingsdesk.sharing.guest import Guest, SharedError, Link, Refused, parse_invite
 from wingsdesk.sharing.host import Host, InviteOptions
+from wingsdesk.sharing.lan import identity
 
 
 class Channels(unittest.IsolatedAsyncioTestCase):
@@ -122,6 +126,24 @@ class Channels(unittest.IsolatedAsyncioTestCase):
         finally:
             await asyncio.gather(*(l.client.aclose() for l in links))
 
+    async def test_the_only_member_hears_of_the_removal(self):
+        """The network port stays open long enough for the guest's second question, also without any member left."""
+        key = (await self.guest.join(await self.invite(), "Bob"))["channel"]["key"]
+        bob = self.guest.get(key)
+        async with asyncio.timeout(10):
+            while bob.status != "live":
+                await asyncio.sleep(.02)
+            self.host.revoke("alpha", bob.member_id, cancel_invites=True)
+            while bob.doubt is None:
+                await asyncio.sleep(.01)
+            async with self.host.lan.lock:  # what the monitor does every five seconds
+                if not self.host.lan.needed():
+                    await self.host.lan.stop()
+            while bob.status != "removed":
+                await asyncio.sleep(.02)
+        self.host.lan.until = 0
+        self.assertFalse(self.host.lan.needed(), "after that it closes")
+
     async def test_route_change(self):
         invite = await self.invite()
         url, secret = parse_invite(invite)
@@ -173,6 +195,72 @@ class Channels(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.guest.preview(dest.encode(secret)))
 
 
+    async def reported(self, kind):
+        for _ in range(200):
+            if (self.host.lan.problem or {}).get("kind") == kind and (kind or self.host.lan.route):
+                return
+            await asyncio.sleep(.05)
+        self.fail(f"{self.host.lan.problem} instead of {kind}")
+
+    async def test_damaged_security_file_is_told_and_heals_with_a_copy(self):
+        await self.guest.join(await self.invite(), "Asha")
+        path = self.home / "network" / "channel.pem"
+        good, pin = path.read_bytes(), self.host.lan.pin
+        told = self.host.policy.changed = Mock()
+        await self.host.lan.close()
+        other = self.home / "other"
+        identity(other)
+        key = (other / "channel.pem").read_bytes().split(b"-----BEGIN CERTIFICATE")[0]
+        for bad in (b"", b"x" * 900, good[:300], good[good.index(b"-----BEGIN CERTIFICATE"):], key + good[good.index(b"-----BEGIN CERTIFICATE"):]):
+            path.write_bytes(bad)
+            await self.host.lan.start()
+            await self.reported("identity")
+            self.assertEqual(self.host.lan.problem["file"], str(path))
+            self.assertEqual(path.read_bytes(), bad, "never replaced without asking")
+            with self.assertRaises(HTTPException) as refused:
+                await self.invite()
+            self.assertIn("damaged", refused.exception.detail)
+            path.write_bytes(good)
+            await self.reported(None)
+            self.assertEqual(self.host.lan.pin, pin)
+            await self.host.lan.close()
+        told.assert_called_with("alpha")
+
+    async def test_new_security_file(self):
+        await self.guest.join(await self.invite(), "Asha")
+        path, pin = self.home / "network" / "channel.pem", self.host.lan.pin
+        await self.host.lan.renew()
+        self.assertEqual(identity(path.parent)[1], pin, "a good file is not replaced")
+        await self.host.lan.close()
+        path.write_bytes(b"damaged")
+        await self.host.lan.start()
+        await self.reported("identity")
+        await self.host.lan.renew()
+        await self.reported(None)
+        self.assertEqual([p.read_bytes() for p in path.parent.glob("channel.pem.damaged-*")], [b"damaged"])
+        code = await self.invite()
+        self.assertNotEqual(self.host.lan.pin, pin)
+        self.assertEqual((await self.guest.preview(code))["channel"], "alpha")
+
+    async def test_port_used_by_another_program(self):
+        await self.guest.join(await self.invite(), "Asha")
+        port = self.host.lan.route.port
+        await self.host.lan.close()
+        with socket.socket() as other:
+            other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            other.bind(("127.0.0.1", port))
+            other.listen()
+            await self.host.lan.start()
+            await asyncio.sleep(2)
+            self.assertIsNone(self.host.lan.problem, "not at once: a restart needs the port for a moment")
+            for _ in range(15):
+                await asyncio.sleep(1)
+                if self.host.lan.problem:
+                    break
+            self.assertEqual(self.host.lan.problem, dict(kind="port", port=port))
+        await self.reported(None)
+
+
 class Addresses(unittest.TestCase):
     def test_private(self):
         for value in (
@@ -189,3 +277,16 @@ class Addresses(unittest.TestCase):
             self.assertFalse(network.private(value))
         for value in ("192.168.2.1", "10.0.0.1", "172.31.255.1"):
             self.assertTrue(network.private(value))
+
+
+class Closing(unittest.IsolatedAsyncioTestCase):
+    async def test_a_host_that_closes_does_not_say_removed(self):
+        """Its list of addresses is empty by then. A 403 would end the membership on the other side."""
+        from unittest.mock import Mock
+        import httpx
+        from wingsdesk.sharing.host import guest_app
+        host = Mock()
+        host.lan.routes = ()
+        io = httpx.ASGITransport(app=guest_app(host, Mock()), client=("192.168.1.5", 5000))
+        async with httpx.AsyncClient(transport=io, base_url="https://192.168.1.4:8311") as client:
+            self.assertEqual((await client.get("/sync")).status_code, 503)

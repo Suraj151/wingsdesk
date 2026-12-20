@@ -393,10 +393,11 @@ def _build_provider_launch(
     return launch_args, launch_env, inject_env, settings_path
 
 
-def _register_instance(server_port: int, base: str, label: str | None = None) -> dict:
+def _register_instance(server_port: int, base: str, label: str | None = None, work: dict | None = None) -> dict:
+    """`work`: the shared channel this terminal works for now. A new registration must not lose that limit."""
     import urllib.request
 
-    reg_body = json.dumps({"base": base, "label": label}).encode()
+    reg_body = json.dumps({"base": base, "label": label, **({"work": work} if work else {})}).encode()
     reg_req = urllib.request.Request(
         f"http://127.0.0.1:{server_port}/api/register",
         method="POST",
@@ -533,9 +534,25 @@ def _selected_entry(queue_file, entry):
         return False
 
 
+QUEUE_CHECK = .05  # looking at one file this often costs about 0.1% of one processor core
+SETTLE = .1        # messages sent together come as one task
+
+
+def _wait_for_message(queue_file):
+    """Until something is in the queue, at most a second: then names, stops and unfinished work are looked at again."""
+    unfinished = Path(str(queue_file) + ".pending").exists()  # not delivered a moment ago: try again in a second
+    for _ in range(round(1 / QUEUE_CHECK)):
+        time.sleep(QUEUE_CHECK)
+        try:
+            if not unfinished and queue_file.stat().st_size:
+                return
+        except OSError:
+            pass
+
+
 def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = False, trigger_flag=None,
                    server_port: int = 8300, agent_name: str = "", get_token_fn=None,
-                   refresh_interval: int = 1, stop_event=None):
+                   refresh_interval: int = 1, stop_event=None, shared_work=None):
     """Poll queue file and inject an MCP read task when triggered."""
     first_mention = True
     last_rules_epoch = 0  # 0 = unknown/cold start — will inject on first trigger
@@ -559,7 +576,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                         # Signal activity BEFORE injecting — covers the thinking phase
                         if trigger_flag is not None:
                             trigger_flag[0] = True
-                        time.sleep(0.5)
+                        time.sleep(SETTLE)
 
                         # Check if this is a job/activity-scoped trigger
                         channel = "general"
@@ -652,6 +669,11 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                             continue
                         if stop_event is not None and stop_event.is_set():
                             return
+                        if shared_work is not None:
+                            if scope == "local":
+                                shared_work.clear()
+                            else:
+                                shared_work.update(channel=channel, job=job_id or 0, room=scope)
                         if snapshot.deliver(end, lambda: inject_fn(prompt.replace("\n", " "))):
                             first_mention = False
                             last_scope = scope
@@ -665,7 +687,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
         except Exception as exc:
             print(f"Queue watcher: {type(exc).__name__}. Unfinished work is retained.", flush=True)
 
-        time.sleep(1)
+        _wait_for_message(get_identity_fn()[1])
 
 
 # ---------------------------------------------------------------------------
@@ -692,6 +714,7 @@ def main():
     parser = argparse.ArgumentParser(description="Agent wrapper with chat auto-trigger")
     parser.add_argument("agent", choices=agent_names, help=f"Agent to wrap ({', '.join(agent_names)})")
     parser.add_argument("--desktop-session", help="Desktop session UUID or new")
+    parser.add_argument("--background", action="store_true", help="No terminal window: the app shows the agent's terminal")
     parser.add_argument("--no-restart", action="store_true", help="Do not restart on exit")
     parser.add_argument("--label", type=str, default=None, help="Custom display label")
     # Per-project isolation flags (must match the server's flags so wrappers
@@ -881,6 +904,8 @@ def main():
     print(f"  @{assigned_name} mentions auto-inject MCP reads")
     print(f"  Starting {command} in {cwd}...\n")
 
+    _shared_work = {}  # set by the queue watcher: the shared channel of the last task
+
     def _heartbeat():
         while True:
             current_name, _ = get_identity()
@@ -901,7 +926,7 @@ def main():
             except urllib.error.HTTPError as exc:
                 if exc.code == 409:
                     try:
-                        replacement = _register_instance(server_port, agent, args.label)
+                        replacement = _register_instance(server_port, agent, args.label, dict(_shared_work))
                         set_runtime_identity(replacement["name"], replacement["token"])
                         _notify_recovery(data_dir, replacement["name"])
                     except Exception:
@@ -931,7 +956,8 @@ def main():
             args=(get_identity, inject_fn),
             kwargs={"is_multi_instance": _is_multi_instance, "trigger_flag": _trigger_flag,
                     "server_port": server_port, "agent_name": assigned_name,
-                    "get_token_fn": get_token, "refresh_interval": _refresh_interval, "stop_event": _watcher_stop},
+                    "get_token_fn": get_token, "refresh_interval": _refresh_interval, "stop_event": _watcher_stop,
+                            "shared_work": _shared_work},
             daemon=True,
         )
         _watcher_thread.start()
@@ -945,7 +971,8 @@ def main():
                     args=(get_identity, _watcher_inject_fn),
                     kwargs={"is_multi_instance": _is_multi_instance, "trigger_flag": _trigger_flag,
                             "server_port": server_port, "agent_name": assigned_name,
-                            "get_token_fn": get_token, "refresh_interval": _refresh_interval, "stop_event": _watcher_stop},
+                            "get_token_fn": get_token, "refresh_interval": _refresh_interval, "stop_event": _watcher_stop,
+                            "shared_work": _shared_work},
                     daemon=True,
                 )
                 _watcher_thread.start()
@@ -1039,6 +1066,7 @@ def main():
         run_kwargs["enter_backend"] = agent_cfg.get("enter_backend", "console_input")
     if sys.platform != "win32":
         run_kwargs["session_name"] = unix_session_name
+        run_kwargs["background"] = args.background
 
     try:
         if args.desktop_session:

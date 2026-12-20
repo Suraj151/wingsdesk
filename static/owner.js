@@ -34,7 +34,7 @@ async function request(path, body) {
             const block = info.ok ? await info.json() : {};
             throw Object.assign(Error('Pairing canceled or unavailable. Retry after 10 seconds.'), {block});
         }
-        throw Error(r.status === 409 ? 'This request has expired.' : 'Pair again in the private panel.');
+        throw Object.assign(Error(r.status === 409 ? 'This request has expired.' : 'Pair again in the private panel.'), {over: r.status === 409});
     }
     return r.json();
 }
@@ -57,6 +57,21 @@ function privateHandoff(who) {
     document.querySelector('#private-handoff')?.remove();
     cards.before(notice);
     setTimeout(() => notice.remove(), 30000);
+}
+// The cards move up when one goes. A click that was meant for the one before must not decide the next one.
+let settled = 0;
+function moved() { settled = performance.now() + 700; }
+/** Answered in another window or the terminal, or expired: it says so and stays in its place until it is dismissed. */
+function over(box) {
+    if (box.classList.contains('over')) return;
+    box.classList.add('over');
+    box.querySelectorAll('button, textarea').forEach(b => b.disabled = true);
+    const note = item('p', 'No longer waiting: it was answered somewhere else, or its time is over. Nothing was decided here.');
+    note.setAttribute('role', 'status');
+    const dismiss = item('button', 'Dismiss');
+    dismiss.type = 'button';
+    dismiss.onclick = () => { box.remove(); moved(); };
+    box.append(note, dismiss);
 }
 function show(record) {
     const box = document.createElement('section');
@@ -105,6 +120,7 @@ function show(record) {
         title = who + ' wants to change files';
         allow = 'Apply once';
         text = input?.patch || JSON.stringify(input, null, 2) || text;
+        if (typeof data?.cwd === 'string') text += '\n\nFolder: ' + data.cwd;
     }
     const heading = item('strong', title);
     box.append(heading, item('small', 'Until ' + new Date(1000*record.deadline).toLocaleTimeString()),
@@ -133,21 +149,33 @@ function show(record) {
         const btn = item('button', label);
         btn.type = 'button';
         btn.onclick = async e => {
-            if (!e.isTrusted || record.deadline * 1000 <= Date.now()) return;
+            if (!e.isTrusted || performance.now() < settled || record.deadline * 1000 <= Date.now()) return;
             if (feedback.value && decision !== 'deny') {
                 statusLine.textContent = 'Choose Deny to send feedback, or clear it first.';
                 return;
             }
             box.querySelectorAll('button').forEach(b => b.disabled = true);
+            box.querySelector('.trouble')?.remove();
             btn.textContent = 'Sending…';
             box.setAttribute('aria-busy', 'true');
             try {
                 await request('/decide', {id:record.id, decision, feedback:feedback.value});
                 if (decision === 'review') privateHandoff(who);
                 box.remove();
+                moved();
             } catch (err) {
                 statusLine.textContent = err.message;
-                box.remove();
+                btn.textContent = label;
+                box.removeAttribute('aria-busy');
+                if (err.over) over(box);
+                else if (!box.classList.contains('over')) {
+                    box.querySelectorAll('button').forEach(b => b.disabled = false);
+                    // On the card: the line above is written anew with the next look at the list.
+                    const trouble = item('p', 'No answer to your choice (' + err.message + '). If this card stays, choose again.');
+                    trouble.className = 'trouble';
+                    trouble.setAttribute('role', 'status');
+                    btn.before(trouble);
+                }
             }
             previous = '';
             refresh();
@@ -162,6 +190,12 @@ function publish(next) {
     state = next;
     ready();
 }
+// Keyboard events inside the private frame do not bubble to the desktop.
+window.addEventListener('keydown', e => {
+    if (parent === window || e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.repeat) return;
+    e.preventDefault();
+    parent.postMessage({type:'close-approvals'}, '*');
+});
 window.addEventListener('message', e => {
     if (parent === window || e.source !== parent) return;
     if (!['http://127.0.0.1:8300','http://localhost:8300','http://127.0.0.1:8311'].includes(e.origin)) return;
@@ -240,13 +274,15 @@ async function refresh() {
         const stamp = records.map(r => r.id).join(',') || 'empty';
         if (stamp !== previous) {
             previous = stamp;
-            const kept = new Map(Array.from(cards.children, node => [node.dataset.id, node]));
-            const nodes = records.map(r => {
-                const box = kept.get(r.id) || show(r);
+            // Cards that are there stay untouched, with the cursor and the words in them. New ones go below.
+            const there = new Map(Array.from(cards.children, node => [node.dataset.id, node]));
+            for (const [id, node] of there) if (!records.some(r => String(r.id) === id)) over(node);
+            for (const r of records) {
+                if (there.has(String(r.id))) continue;
+                const box = show(r);
                 box.dataset.id = r.id;
-                return box;
-            });
-            cards.replaceChildren(...nodes);
+                cards.append(box);
+            }
             for (const record of records) {
                 if (record.tool !== 'Save launch settings') received.add(record.provider);
             }

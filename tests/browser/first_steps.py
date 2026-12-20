@@ -55,7 +55,7 @@ with LiveRoom() as room, tempfile.TemporaryDirectory() as tmp:
     # --- With agents ---
     room.register("claude")
     room.register("codex")
-    room.wait("document.querySelectorAll('.recipient-quick').length === 2", "the agents")
+    room.wait("document.querySelector('#recipients-names').textContent === 'Everyone'", "the agents")
     check("the steps follow", steps(room) == ["Ask Claude something", "Add your project"], steps(room))
     check("the line is gone", not sees(room, "#who-answers"))
     click(room, "Try an example", "#empty-chat")

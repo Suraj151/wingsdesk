@@ -45,6 +45,49 @@ class InjectTimeoutTests(unittest.TestCase):
                         self.assertNotIn('send-keys', verbs, 'no Enter after an earlier failure')
 
 
+class ShownTests(unittest.TestCase):
+    """Enter follows as soon as the CLI shows the pasted text, and never later than before."""
+    text = "use mcp to read #general - take appropriate action and respond"
+
+    def wait(self, screens, before=0, longest=1.0):
+        screens, now, seen = iter(screens), [0.0], []
+
+        def look(pane):
+            seen.append(pane)
+            screen = next(screens)
+            return screen and "".join(screen.split())
+        with mock.patch.object(wrapper_unix, "_screen", side_effect=look), \
+                mock.patch.object(wrapper_unix.time, "monotonic", side_effect=lambda: now[0]), \
+                mock.patch.object(wrapper_unix.time, "sleep", side_effect=lambda s: now.__setitem__(0, now[0] + s)):
+            wrapper_unix._wait_until_shown("%8", self.text, before, longest)
+        return round(now[0], 2)
+
+    def test_shown_text(self):
+        wrapped = self.text[:30] + "\n  " + self.text[30:]
+        self.assertEqual(self.wait(["", "> use mcp", "> " + wrapped]), .12)
+
+    def test_note_for_a_long_paste(self):
+        self.assertEqual(self.wait(["> [Pasted text #1 +20 lines]"]), .06)
+        self.assertEqual(self.wait(["> [Pasted Content 6101 chars]"]), .06)
+
+    def test_the_same_request_higher_up_does_not_count(self):
+        old = "> " + self.text + "\ndone\n> "
+        self.assertEqual(self.wait([old, old, old + self.text], before=1), .12)
+
+    def test_a_cli_that_does_not_show_it_gets_the_full_time(self):
+        self.assertAlmostEqual(self.wait(["> "] * 50), 1.0, delta=.04)
+
+    def test_gone_pane(self):
+        self.assertEqual(self.wait([None]), .03)
+
+    def test_a_longer_delay_chosen_for_an_agent_is_kept(self):
+        with mock.patch.multiple(wrapper_unix, _pane_id=lambda s: "%8", _wait_until_shown=mock.Mock(side_effect=AssertionError)), \
+                mock.patch.object(wrapper_unix.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                mock.patch.object(wrapper_unix.time, "sleep") as sleep:
+            self.assertTrue(wrapper_unix.inject("short", tmux_session="room", delay=1.0))
+        sleep.assert_called_once_with(1.0)
+
+
 class CodexQuestionTests(unittest.TestCase):
     """Enter on an open Codex question would answer it for the owner."""
     owner = b"123 $4 %8 901"
@@ -68,6 +111,7 @@ class CodexQuestionTests(unittest.TestCase):
 
         with mock.patch.object(wrapper_unix, "_owned_pane", return_value="%8"), \
                 mock.patch.object(wrapper_unix.subprocess, "run", side_effect=tmux), \
+                mock.patch.multiple(wrapper_unix, _screen=lambda pane: "", _wait_until_shown=mock.Mock()), \
                 mock.patch.object(wrapper_unix.time, "sleep"):
             ok = wrapper_unix.inject("mention", tmux_session="room", identity=self.owner,
                                      wait_for_input=lambda: wrapper_unix._wait_for_model_choice(self.owner, stop))
@@ -144,6 +188,7 @@ class ClaudeMenuTests(unittest.TestCase):
 
         with mock.patch.object(wrapper_unix, "_owned_pane", return_value="%8"), \
                 mock.patch.object(wrapper_unix.subprocess, "run", side_effect=tmux), \
+                mock.patch.multiple(wrapper_unix, _screen=lambda pane: "", _wait_until_shown=mock.Mock()), \
                 mock.patch.object(wrapper_unix.time, "sleep"):
             ok = wrapper_unix.inject("mention", tmux_session="room", identity=self.owner,
                                      wait_for_input=guard)

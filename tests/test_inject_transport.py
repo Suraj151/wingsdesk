@@ -144,6 +144,13 @@ class InjectTransportTests(unittest.TestCase):
                          f"stream must be one framed paste then Enter; reads={sizes}")
         self.assertIs(ok, True, "inject must report delivery")
 
+    def test_longest_wake_up_in_other_scripts(self):
+        for length in (8000, 8001):
+            payload = ("पंख 🪽 «zwei» żółć 漢字 " * 600)[:length - 4] + " end"
+            ok, data, _ = self._run("bracketed", payload)
+            self.assertEqual(data, OPEN + payload.encode("utf-8") + CLOSE + b"\r")
+            self.assertIs(ok, True)
+
     def test_plain_pane_receives_raw_bytes_then_enter(self):
         payload = _payload()
         ok, data, sizes = self._run("plain", payload)

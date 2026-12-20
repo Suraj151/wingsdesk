@@ -171,6 +171,8 @@ class JoinedChannel(SharedChannel):
         super().check(actor, method, path, data)
         if actor.id != self.member.member_id or self.member.status == "removed":
             raise HTTPException(403, "Membership unavailable")
+        if self.member.doubt is not None:
+            raise HTTPException(502, self.member.guest.UNREACHABLE)
 
     async def run(self, channel, actor, method, path, data):
         self.check(actor, method, path, data)

@@ -46,11 +46,22 @@ async def register_agent(request: Request):
     label = body.get("label")
     if not base:
         return JSONResponse({"error": "base is required"}, status_code=400)
+    work = body.get("work")
+    if work is not None and not (isinstance(work, dict) and all(isinstance(work.get(k), str) and 0 < len(work[k]) <= 200 for k in ("channel", "room"))
+                                 and type(work.get("job")) is int and work["job"] >= 0):
+        return JSONResponse({"error": "invalid work"}, status_code=400)
     result = registry.register(base, label)
     if result is None:
         return JSONResponse({"error": f"unknown base: {base}"}, status_code=400)
-    # Touch presence so the instance doesn't immediately time out
     from wingsdesk.server import mcp_bridge
+    if work:
+        # Its terminal is in the middle of work for a shared channel: the new registration has the same limit.
+        try:
+            mcp_bridge.bind_work(result, work["channel"], work["job"], work["room"])
+        except OSError:
+            registry.deregister(result["name"])
+            return JSONResponse({"error": "the limit of the shared work can't be saved"}, status_code=503)
+    # Touch presence so the instance doesn't immediately time out
     with mcp_bridge._presence_lock:
         mcp_bridge._presence[result["name"]] = __import__("time").time()
     # If slot 1 was renamed (e.g. "claude" → "claude-1"), migrate state

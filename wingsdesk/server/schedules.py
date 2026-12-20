@@ -235,15 +235,20 @@ class ScheduleStore:
         self._fire("update", result)
         return result
 
-    def update(self, schedule_id: str, prompt: str, when: dict | None = None) -> dict | None:
+    def update(self, schedule_id: str, prompt: str, when: dict | None = None, refs: list[dict] | None = None) -> dict | None:
         """Change the words, and the time when `when` is given: {interval_seconds, daily_at, one_shot, next_run}.
-        A paused schedule stays paused. Without a new time the next run stays where it was."""
+        A paused schedule stays paused. Without a new time the next run stays where it was.
+        `refs`: the # tags in the new words; None leaves them as they are."""
         with self._lock:
             s = next((s for s in self._schedules if s.get("id") == schedule_id), None)
             if not s:
                 return None
             before = dict(s)
             s.update(when or {}, prompt=prompt.strip()[:500])
+            if refs is not None:
+                s.pop("refs", None)
+                if refs:
+                    s["refs"] = refs
             try:
                 self._save()
             except OSError:

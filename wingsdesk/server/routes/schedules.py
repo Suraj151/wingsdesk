@@ -98,7 +98,7 @@ async def edit_schedule(schedule_id: str, request: Request):
             return JSONResponse({"error": "Choose a time."}, status_code=400)
         when = dict(one_shot=False, interval_seconds=interval, daily_at=daily, next_run=compute_next_run(interval, None, daily))
     try:
-        result = state.schedules.update(schedule_id, prompt, when)
+        result = state.schedules.update(schedule_id, prompt, when, shape(body["refs"]) if "refs" in body else None)
     except OSError:
         return JSONResponse({"error": "Could not save. Nothing was changed."}, status_code=507)
     if not result:

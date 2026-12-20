@@ -25,7 +25,7 @@ class QueueRecovery(unittest.TestCase):
     def poll(self, inject=None, interrupt=False):
         stop = threading.Event()
         def pause(seconds):
-            if seconds == 1 or interrupt:
+            if seconds == wrapper.QUEUE_CHECK or interrupt:
                 stop.set()
         def accept(text):
             self.seen.append(text)

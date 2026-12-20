@@ -12,7 +12,7 @@ import sqlite3
 import time
 
 from fastapi import HTTPException
-from wingsdesk.sharing.safe_db import sound
+from wingsdesk.sharing.safe_db import make_tables, sound
 
 log = logging.getLogger(__name__)
 WAIT = 25        # Seconds for another member's app to answer
@@ -39,7 +39,7 @@ class Access:
         path.touch(mode=0o600, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
+        make_tables(self.db, """
             CREATE TABLE IF NOT EXISTS seen(room TEXT PRIMARY KEY, number INTEGER);
             CREATE TABLE IF NOT EXISTS asks(room TEXT, workspace TEXT, member TEXT, note TEXT, at REAL,
                 PRIMARY KEY(room,workspace,member));

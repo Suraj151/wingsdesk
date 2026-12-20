@@ -73,22 +73,27 @@
     .composer-actions { gap: 2px; }
 }
 
-/* A wide window: the message box keeps a comfortable width, and things to ask stand beside it and beside the agents' status. */
+/* A short text stands in one row with the buttons (composerRows in chat.js). */
+#input-row.one-row { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 8px; }
+.one-row .composer-actions { display: contents; }
+.one-row > #input { order: 1; flex: 1 1 0; min-height: 36px; padding-block: 8px; }
+.one-row :is(#recipients-btn, .send-group) { order: 2; }
+.one-row :is(#recipients-btn, #send, #schedule-btn) { min-height: 34px; height: 34px; }
+#input-row.one-row #sender-label { padding-block: 0; }
+/* A wide window: the message box keeps a comfortable width, and things to ask stand beside it. */
 .suggestions { display: none; }
 body.wide-composer {
     --composer-width: min(1000px, 64%);
-    --suggestion-step: 42px;
+    --suggestion-step: 32px;
 }
 body.wide-composer footer > :not(.suggestions, #slash-menu, #mention-menu, #tag-menu) { max-width: var(--composer-width); }
-body.wide-composer .ov-strip > * { max-width: calc(var(--composer-width) + 4px); }
-body.wide-composer #question-example { display: none; }
 body.wide-composer .suggestions:not([hidden]) {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 0;
     position: absolute;
-    top: 14px;  /* the title stands level with Clear chat */
-    bottom: calc(8px - var(--strip-height, 0px));
+    top: 6px;
+    bottom: 0;
     right: 16px;
     left: calc(16px + min(1000px, (100% - 32px) * .64) + 24px);
 }
@@ -96,7 +101,7 @@ body.wide-composer .suggestions:not([hidden]) {
 .suggestions-head span { margin-right: auto; }
 .suggestions-arrow {
     width: 26px;
-    height: 26px;
+    height: 20px;
     border: 0;
     border-radius: 6px;
     background: transparent;
@@ -105,15 +110,15 @@ body.wide-composer .suggestions:not([hidden]) {
     cursor: pointer;
 }
 .suggestions-arrow:is(:hover, :focus-visible) { background: var(--accent-soft); color: var(--accent-text); }
-.suggestions-view { height: calc(3 * var(--suggestion-step) - 6px); overflow: hidden; }
+.suggestions-view { height: calc(2 * var(--suggestion-step) - 4px); overflow: hidden; }
 .suggestions-track.sliding { transition: transform .3s ease; }
 .suggestion {
     display: flex;
     align-items: center;
     gap: 10px;
     width: 100%;
-    height: calc(var(--suggestion-step) - 6px);
-    margin-bottom: 6px;
+    height: calc(var(--suggestion-step) - 4px);
+    margin-bottom: 4px;
     padding: 0 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius-md);

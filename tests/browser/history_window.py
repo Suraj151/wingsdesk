@@ -87,11 +87,14 @@ def exercise(ws, url):
 
     # Jump to a parked message (reply quote click).
     assert js("!!parkedMessages.querySelector('#message-151')")
-    js("scrollToMessage(151)")
+    assert js("!messageRow(151).querySelector('.msg-actions, .bubble-copy, .convert-job-pill')")
+    js("todos[151] = 'todo'; updateTodoState(151, 'todo'); scrollToMessage(151)")
     time.sleep(.6)
     assert js("!parkedMessages.querySelector('#message-151') && document.querySelector('#message-151').offsetHeight > 0")
     assert js("(()=>{const r=document.querySelector('#message-151').getBoundingClientRect(), t=document.querySelector('#timeline').getBoundingClientRect(); return r.bottom > t.top && r.top < t.bottom})()")
     assert js("[...document.querySelectorAll('#messages > *')].map(e=>+e.dataset.id).filter(Boolean).every((v,i,a)=>!i||a[i-1]<v)"), 'rows out of order'
+    assert js("messageRow(151).querySelector('.todo-hint').title") == "Mark done"
+    assert js("['.bubble-copy', '.convert-job-pill', '.reply-btn', '.delete-btn'].every(s=>messageRow(151).querySelectorAll(s).length===1)")
     print('PASS jump to parked message', flush=True)
 
     # Fresh page: channel switch to a channel whose rows are all parked.
@@ -168,6 +171,7 @@ def exercise(ws, url):
     time.sleep(.3)
     assert 150 <= js(shown) <= 200, (js(shown), js("[autoScroll, liveRows, historyLoading, deleteMode, document.activeElement.outerHTML.slice(0,80), getSelection().isCollapsed]"))
     assert js("everywhere('.message[data-id]').length") == 1370
+    assert js("parkedMessages.contains(messageRow(1001)) && !messageRow(1001).querySelector('.msg-actions, .bubble-copy, .convert-job-pill')")
     assert js(gap) <= 2 and js("autoScroll"), js(gap)
     # Not while older messages are being read, and not rows with selected text or keyboard focus.
     js("{ const t = document.querySelector('#timeline'); t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100})); t.scrollBy({top: -3000, behavior: 'instant'}); }")

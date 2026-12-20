@@ -34,6 +34,7 @@ FILE_BYTES = 100 * 1024 * 1024                 # The host sets the normal limit;
 FILE_TIME, TRANSFERS = 600, 4                  # Seconds for one upload; transfers at once for each membership
 PICTURE_BYTES, PICTURE_SIDE = 64 * 1024, 128   # A person's own picture (PNG)
 WAIT, TIMEOUT, RETRY_MAX = 15, 8, 60           # Seconds
+SURE = 3  # seconds between the first refusal and believing it
 HIGHEST = 2 ** 53 - 1                          # Larger numbers change in JavaScript
 _SECRET = re.compile(r"[A-Za-z0-9_-]{16,128}")
 _TOKEN = re.compile(r"[\x21-\x7e]{16,512}")
@@ -315,6 +316,7 @@ class Membership:
         self.last = self.revision = None   # Newest message seen; the host's version of the channel
         self.messages, self.chars = {}, 0  # ID -> message, oldest first
         self.complete = False              # Memory reaches back to the first message
+        self.doubt = None                  # When the host first said that this person is not a member
         self.gone = {}                     # Removed IDs, so a late reply cannot bring one back
         self.wake, self.ready, self.older = asyncio.Event(), asyncio.Event(), asyncio.Lock()
         self.transfers = asyncio.Semaphore(TRANSFERS)
@@ -327,7 +329,7 @@ class Membership:
         return {**({"problem":"identity"} if self.link.network and self.link.network.mismatch else {}),
                 **(self.guest.local.public(self) if self.guest.local else {}), "live":self.live_supported,"key": self.key, "channel": self.channel, "owner": self.owner,
                 "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
-                "allow_agents": self.allow_agents, "agent_tags": self.agent_tags, "agent_access": self.agent_access, "status": self.status}
+                "allow_agents": self.allow_agents, "agent_tags": self.agent_tags, "agent_access": self.agent_access, "status": self.status, "unsure": self.doubt is not None}
 
     def row(self):
         return {"key": self.key, "member_id": self.member_id, "name": self.name, "channel": self.channel,
@@ -441,6 +443,8 @@ class Membership:
                 raise SharedError(502, Guest.UNREACHABLE) from None
         if self.status == "removed":
             return {"messages": [], "more": False}
+        if self.doubt is not None:
+            raise SharedError(502, Guest.UNREACHABLE)
         rows = [m for m in self.messages.values() if before is None or m["id"] < before]
         more = len(rows) > limit or not self.complete
         rows = rows[-limit:]
@@ -457,6 +461,8 @@ class Membership:
                 self.refused(refused)
                 if self.status == "removed":
                     return {"messages": [], "more": False}
+                if not rows:
+                    raise SharedError(502, Guest.UNREACHABLE) from None
         return {"messages": rows, "more": more}
 
     # --- keeping up ---
@@ -543,7 +549,16 @@ class Membership:
         self.picture = (picture,)
 
     def refused(self, refused):
+        """One refusal is not enough: a host that is just starting, or another program on its port, may give one.
+        Only a refusal that is still there SURE seconds later ends the reading. Until then: offline."""
         if refused.status in (401, 403, 410):
+            if self.doubt is None:
+                self.doubt = time.monotonic()
+            if time.monotonic() - self.doubt < SURE:
+                self.status = "offline"
+                if self.guest.local:
+                    self.guest.local.reset(self.key)
+                return
             # The credential stays until the person removes the channel: another program that answers on
             # this port for a while must not be able to end a membership.
             self.status = "removed"
@@ -566,6 +581,7 @@ class Membership:
                 else:
                     reply = await self.fetch(self.last, WAIT if self.status == "live" else 0)
                 quiet = reply["end"] == self.last and reply["revision"] == self.revision
+                self.doubt = None
                 await self.take(reply)
                 await self.send_picture()
                 delay = 1
@@ -575,9 +591,12 @@ class Membership:
                 continue
             except Refused as refused:
                 self.refused(refused)
+                await self.guest.announce()
                 if self.status == "removed":
-                    await self.guest.announce()
                     return
+                if self.doubt is not None:
+                    await asyncio.sleep(SURE)
+                    continue
             except Offline:
                 if self.status == "live" and lost_at is None:
                     lost_at = time.monotonic()
@@ -851,6 +870,8 @@ class Guest:
         member = self.get(key)
         if member.status == "removed":
             raise SharedError(403, self.REMOVED)
+        if member.doubt is not None:  # nothing goes out or is shown until the host has confirmed the membership
+            raise SharedError(502, self.UNREACHABLE)
         return member
 
     async def reconnect(self, key, invite):
@@ -916,6 +937,9 @@ class Guest:
                 await member.stop()
                 member.refused(refused)
                 await self.announce()
+                if member.status != "removed":
+                    member.start()  # asks again and finds out
+                    raise SharedError(502, self.UNREACHABLE) from None
                 raise SharedError(403, self.REMOVED) from None
             if refused.status == 404 and (files or reply_to):
                 raise SharedError(404, "The attached file or the message you reply to is no longer available.") from None

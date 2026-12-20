@@ -35,6 +35,7 @@
 
     function open(s) {
         const d = dialog('Edit scheduled message'), words = el('textarea'), kind = el('select'), time = el('div', 'schedule-when');
+        let giveBack = null;
         words.value = s.prompt;
         words.maxLength = 500;
         words.rows = 3;
@@ -60,7 +61,7 @@
         const before = read();
         d.append(el('p', 'review-dim', `For ${(s.targets || []).map(t => '@' + t).join(', ')} in #${s.channel}` + (s.active === false ? '. It is paused and stays paused.' : '')), words, time);
         const save = foot(d, 'Save', () => {
-            const body = { prompt: words.value };
+            const body = { prompt: words.value, ...(giveBack && { refs: Tags.refs(words.value) }) };
             if (kind.value === 'every' && !(parseInt(count.value) >= 1)) throw new Error('Choose a number from 1.');
             if (kind.value !== was || read() !== before) {  // the same time keeps its next run
                 if (kind.value === 'once') body.send_at = new Date(date.value).getTime() / 1000;
@@ -68,8 +69,10 @@
             }
             return ask(s.id, 'PATCH', body);
         });
-        words.oninput = () => { save.disabled = !words.value.trim(); };
+        words.addEventListener('input', () => { save.disabled = !words.value.trim(); });
         d.showModal();
+        if (s.channel === activeChannel) giveBack = window.Tags?.borrow(words, s.refs);  // the list knows the things of the open channel
+        d.addEventListener('close', () => giveBack?.());
         words.focus();
     }
 

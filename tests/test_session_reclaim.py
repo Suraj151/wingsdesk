@@ -53,6 +53,26 @@ class SessionReclaimTests(unittest.TestCase):
         self.assertIsNone(self.reg.resolve_token(token),
                           "deliberately deregistered token must stay stale, not reactivate")
 
+    def test_a_closed_agent_started_again_at_once_has_its_name(self):
+        self.reg.register("codex")
+        self.reg.deregister("codex")
+        self.assertEqual(self.reg.register("codex")["name"], "codex")
+        self.assertEqual(self.reg.register("codex")["name"], "codex-2")  # the first one is live
+        self.reg.deregister("codex-2")
+        self.assertEqual(self.reg.register("codex")["name"], "codex-2")
+
+    def test_the_name_of_an_agent_that_may_come_back_is_kept(self):
+        token = self.reg.register("codex")["token"]
+        self.reg.deregister("codex", reclaimable=True)
+        self.assertEqual(self.reg.register("codex")["name"], "codex-2")
+        self.assertEqual(self.reg.resolve_token(token)["name"], "codex")
+
+    def test_agents_that_may_return_are_known_right_after_a_start(self):
+        first = self.reg.register("codex")["identity_id"]
+        again = RuntimeRegistry(data_dir=self.tmp)
+        self.assertEqual(again.get_all(), {})
+        self.assertEqual([i["identity_id"] for i in again.may_return()], [first])
+
     def test_fresh_registration_supersedes_reclaimable(self):
         """A fresh relaunch (new token) must win; the old token must NOT reactivate."""
         first = self.reg.register("codex")

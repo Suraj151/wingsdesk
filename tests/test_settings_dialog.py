@@ -32,9 +32,9 @@ class SettingsDialogMarkupTests(unittest.TestCase):
         self.assertLess(chat, dialog)
 
     def test_dialog_markup_is_built(self):
-        for needle in ("dialog.id = 'settings-dialog'", "'aria-labelledby', 'settings-title'",
-                       "search.id = 'settings-search'", "'role', 'tablist'", "'role', 'tabpanel'",
-                       "'aria-expanded'", "'aria-controls'", "showModal()"):
+        self.assertRegex(self.html, r'<aside id="settings-page"[^>]*>\s*<dialog id="settings-dialog" aria-labelledby="settings-title">')
+        for needle in ("search.id = 'settings-search'", "'role', 'tablist'", "'role', 'tabpanel'",
+                       "'aria-expanded'", "'aria-controls'", "toolPage(dialog)"):
             self.assertIn(needle, self.js)
 
     def test_every_strip_control_id_still_exists(self):
@@ -84,7 +84,7 @@ class SettingsDialogMarkupTests(unittest.TestCase):
         self.assertNotRegex(self.css, r"animation[\w-]*\s*:")
 
     def test_narrow_layout_stacks(self):
-        self.assertRegex(self.css, r"@media \(max-width: 620px\)[^@]*grid-template-columns: minmax\(0, 1fr\)")
+        self.assertRegex(self.css, r"@container tool \(max-width: 620px\)[^@]*grid-template-columns: minmax\(0, 1fr\)")
 
 
 class DesktopMenuTests(unittest.TestCase):

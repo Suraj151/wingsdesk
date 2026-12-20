@@ -13,6 +13,7 @@ import uuid
 from . import changes, workspaces
 from .changes import ChangesError
 from .workspace_files import MAX, Tree, check, parts, version
+from wingsdesk.sharing.safe_db import make_tables
 
 log = logging.getLogger(__name__)
 FLAGS = ("read", "create", "modify", "delete")
@@ -46,7 +47,7 @@ class Gate:
     def __init__(self, data_dir):
         self.data = Path(data_dir).resolve()
         with closing(workspaces.database(self.data)) as db:
-            db.executescript("""
+            make_tables(db, """
             CREATE TABLE IF NOT EXISTS gate_records(
                 link TEXT, root TEXT, kind TEXT, member TEXT, id TEXT PRIMARY KEY, data TEXT);
             CREATE INDEX IF NOT EXISTS gate_lookup ON gate_records(link,root,kind,member);

@@ -257,7 +257,7 @@ class RuntimeRegistry:
         return result
 
     def deregister(self, name: str, reclaimable: bool = False) -> dict | None:
-        """Remove an instance. Name is reserved for GRACE_PERIOD seconds.
+        """Remove an instance. Its name is free at once, or kept for GRACE_PERIOD seconds if its agent may come back.
 
         `reclaimable` decides whether the token survives:
           - True  — sleep / crash-timeout path: keep the instance (and its token)
@@ -278,8 +278,8 @@ class RuntimeRegistry:
             inst_removed = self._instances[name]
             base = inst_removed.base
             del self._instances[name]
-            self._reserved[name] = time.time()
             if reclaimable:
+                self._reserved[name] = time.time()
                 self._reclaimable[name] = inst_removed  # token recoverable on reconnect (sleep)
 
             # If family drops to 1 instance with a numbered name, rename back to base
@@ -526,6 +526,11 @@ class RuntimeRegistry:
         """All registered instances as {name: {name, base, slot, label, color, state}}."""
         with self._lock:
             return {n: _inst_dict(i) for n, i in self._instances.items()}
+
+    def may_return(self) -> list[dict]:
+        """Every agent that can use its token now or later: right after a start of the server none is live yet."""
+        with self._lock:
+            return [_inst_dict(i) for i in (*self._instances.values(), *self._reclaimable.values())]
 
     def get_agent_config(self) -> dict[str, dict]:
         """For WebSocket 'agents' message: {name: {color, label, base, state}}."""

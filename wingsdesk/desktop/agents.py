@@ -166,6 +166,7 @@ def edit_folders(parent, current, project, room):
 
 
 def terminal(provider, project=None, additional=(), session=None):
+    """(command, flags) for a start. Claude and Codex run in the background: the app's Terminals window shows them."""
     if provider not in PROVIDERS:
         raise ValueError("Unknown agent")
     python = Path(sys.executable)
@@ -191,6 +192,8 @@ def terminal(provider, project=None, additional=(), session=None):
         preserved = [key + "=" + os.environ[key] for key in ("WINGSDESK_WORKSPACE", "TMUX_TMPDIR")
                      if os.environ.get(key)]
         cmd = ["env", "-u", "TMUX", "-u", "TMUX_PANE", *preserved, *cmd]
+    if provider in ("codex", "claude"):
+        return [*cmd, "--background"], None
     return in_window(cmd)
 
 
@@ -532,11 +535,14 @@ def add_agents(menu, ui):
             box = MessageBox(parent)
             box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
             box.setWindowTitle("Start an agent")
-            box.setText(f"Start {provider.capitalize()} in a new terminal?")
+            hidden = os.name != "nt" and provider != "gemini"
+            box.setText(f"Start {provider.capitalize()}?" if hidden else f"Start {provider.capitalize()} in a new terminal?")
             duplicate = any(r.get("base") == provider for r in live_instances(ui.data_dir).values()) or any(
                 a.name == provider and a.state != "offline" for a in ui.snapshot.agents)
             details = (f"Folder    {folder}\nModel    {model}\nPermissions    {preset}\n\n"
-                       "A separate terminal opens. Check it: it may ask you to sign in or to allow something.")
+                       + (f"{provider.capitalize()} works in the background. If it needs you, its terminal opens here. "
+                          "You can open it yourself: choose the agent at the top right, then Open terminal." if hidden else
+                          "A separate terminal opens. Check it: it may ask you to sign in or to allow something."))
             if provider == "gemini":
                 details += "\n\nGemini asks in its terminal whether it may use this folder and its tools."
                 if preset == "auto_edit":
@@ -590,7 +596,11 @@ def add_agents(menu, ui):
                 cmd, flags = terminal(provider, project, additional, session=session)
             else:
                 cmd, flags = terminal(provider, project, additional) if additional else terminal(provider, project)
-            subprocess.Popen(cmd, cwd=ROOT, creationflags=flags)
+            if flags is None:
+                from wingsdesk.desktop.background_start import start_background
+                start_background(ui, provider, cmd)
+            else:
+                subprocess.Popen(cmd, cwd=ROOT, creationflags=flags)
         except (ValueError, OSError, KeyError) as exc:
             MessageBox.warning(parent, "Agent unavailable", str(exc))
 

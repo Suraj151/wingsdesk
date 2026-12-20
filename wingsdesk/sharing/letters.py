@@ -9,6 +9,8 @@ import time
 
 from fastapi import HTTPException
 
+from wingsdesk.sharing.safe_db import make_tables
+
 SIZE, WAITING, BYTES = 3_000_000, 200, 12_000_000   # One letter; for one addressee: letters and bytes
 AGE = 7 * 24 * 3600
 KIND = re.compile(r"[a-z]{2,16}")
@@ -18,7 +20,7 @@ ID = re.compile(r"[a-f0-9]{32}")
 class Letters:
     def __init__(self, db):
         self.db = db
-        db.executescript("""
+        make_tables(db, """
             CREATE TABLE IF NOT EXISTS workspace_names(
                 id TEXT PRIMARY KEY, scope TEXT, name TEXT COLLATE NOCASE, UNIQUE(scope,name));
             CREATE TABLE IF NOT EXISTS letters(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT, sender TEXT,

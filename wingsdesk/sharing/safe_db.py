@@ -18,6 +18,17 @@ def tell(what):
         damaged.append(what)
 
 
+def make_tables(db, script):
+    """Makes the missing tables in one step. One by one, each of them waits for the disk, and on a busy disk the first
+    start of a new installation stood still for seconds. An error leaves none of them half made."""
+    try:
+        db.executescript("BEGIN;" + script + ";COMMIT;")
+    except BaseException:
+        if db.in_transaction:
+            db.rollback()
+        raise
+
+
 def sound(path, what):
     """Call before a database is opened for the first time. Returns the path."""
     with _lock:

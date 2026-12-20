@@ -1088,6 +1088,20 @@
    "status_code": null
   },
   {
+   "path": "/api/sharing/identity/renew",
+   "kind": "APIRoute",
+   "name": "renew_identity",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/sharing/{channel}",
    "kind": "APIRoute",
    "name": "info",

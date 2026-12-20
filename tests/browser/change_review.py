@@ -85,11 +85,20 @@ def main():
         room.wait("!document.querySelector('#review-card').hidden", "the card")
         check("the card names the newest review and who explained it", "Closing a terminal window" in text("#review-card") and "@claude" in text("#review-card"), text("#review-card"))
         shot("card")
+        js("document.querySelector('#input').value = 'Draft before reviewing'")
         js("window.__errors = []; addEventListener('error', e => __errors.push(e.message)); addEventListener('unhandledrejection', e => __errors.push(String(e.reason?.stack || e.reason)))")
         js("document.querySelector('#review-card .review-main').click()")
         time.sleep(.7)
         check("no page errors", js("__errors.length") == 0, js("__errors.join()"))
         room.wait("document.querySelectorAll('.review-lines .changes-line').length === 18", "the file")
+        check("review fills the center, sidebar stays interactive", js("""(() => {
+            const main = document.querySelector('#app-main').getBoundingClientRect();
+            const d = document.querySelector('#app-main > .review-dialog[open]:not(:modal)');
+            const b = document.querySelector('#channel-sidebar .channel-sidebar-row');
+            const r = b.getBoundingClientRect(), v = d.getBoundingClientRect();
+            return r.width > 0 && r.right <= v.left + 1 && Math.abs(main.width-v.width)<1 && Math.abs(main.height-v.height)<1
+                && b.contains(document.elementFromPoint(r.left + 10, r.top + 5));
+        })()"""))
         check("one sentence on top, details closed", "right order" in text(".review-head") and js("document.querySelector('#review-details').hidden"))
         js("document.querySelector('.review-head .review-plain').click()")
         check("details: problem, tests, questions, and what no longer fits", all(w in text("#review-details") for w in ("sometimes crashed", "reported by @claude", "3 of 3", "Escape", "Was here once")), text("#review-details"))
@@ -174,6 +183,7 @@ def main():
         room.call("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
         js("document.querySelector('.review-head .review-x').click()")
         room.wait("!document.querySelector('.review-dialog')", "closed")
+        check("chat draft survives", js("document.querySelector('#input').value === 'Draft before reviewing'"))
         js("document.querySelector('#review-card .review-x').click()")
         check("a hidden card stays hidden", js("document.querySelector('#review-card').hidden"))
         js("Reviews.refresh()")
@@ -184,7 +194,22 @@ def main():
         shot("list")
         js("document.querySelector('#review-list .review-item').click()")
         room.wait("!!document.querySelector('.review-dialog')", "opened from the list")
-        js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+        js("document.querySelector('.review-dialog .review-x').click()")
+        check("close restores Workspaces", js("document.querySelector('#changes-panel:not(.hidden):not([inert])') !== null"))
+        js("""toggleJobsPanel();
+            const jobTag = document.createElement('div');
+            jobTag.textContent = '#changes';
+            document.querySelector('#jobs-panel').append(jobTag);
+            Tags.decorate(jobTag, [{label:'changes', type:'review', id:'r1', name:'Changes'}]);
+            jobTag.querySelector('button').click()""")
+        room.wait("!!document.querySelector('.review-dialog .review-item')", "review from job tag")
+        js(f"{steps}[1].click()")
+        room.wait(f"{field}.some(f => f.value === 'An unsent thought')", "review draft survives reopening from a job")
+        for kind in ('keyDown', 'keyUp'):
+            room.call('Input.dispatchKeyEvent', type=kind, key='Escape', code='Escape', windowsVirtualKeyCode=27)
+        room.wait("!document.querySelector('.review-dialog')", "Escape closes the review")
+        check("Escape preserves the jobs page", js("!!document.querySelector('#jobs-panel:not(.hidden):not([inert])')"))
+        js("jobTag.remove(); toggleJobsPanel()")
 
         # Sharing: choose, see exactly what is sent, send; then the card in the chat.
         js("window.__fresh = true; Reviews.show('r1')")

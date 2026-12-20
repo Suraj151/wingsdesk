@@ -661,7 +661,7 @@ header h1 {
 .first-steps li > div { flex: 1 1 240px; }
 .first-steps strong { display: block; color: var(--text-strong); font-size: 14px; }
 .first-where { color: var(--text-dim); font-size: 12px; }
-#who-answers { display: flex; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--text-dim); font-size: 12px; }
+#who-answers { margin-bottom: 6px; display: flex; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--text-dim); font-size: 12px; }
 #who-answers[hidden] { display: none; }
 #empty-chat[hidden] { display: none; }
 
@@ -3218,20 +3218,12 @@ pre:hover .code-copy-btn { opacity: 1; }
 
 footer {
     position: relative;
-    padding: 12px 16px;
+    padding: 8px 16px;
     background: var(--bg-header);
     border-top: none;
     box-shadow: 0 -1px 8px rgba(0, 0, 0, 0.3);
     flex-shrink: 0;
     z-index: 7;  /* its menus open over the chat and the day label */
-}
-
-#composer-tools {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-bottom: 8px;
 }
 
 #attachments {
@@ -3418,35 +3410,22 @@ a.file-attachment:hover { border-color: var(--accent); }
     padding-right: 14px;
 }
 
-#clear-chat-btn.ghost-btn {
-    background: var(--bg-subtle);
-    border: 1px solid var(--border);
-    color: var(--text-dim);
-    border-radius: var(--radius-md);
-    padding: 3px 14px;
-    font-size: 12px;
-    font-weight: 600;
-    font-family: inherit;
-    cursor: pointer;
-    transition: background 0.12s, color 0.12s, border-color 0.12s;
-    flex-shrink: 0;
-    white-space: nowrap;
+#clear-chat-btn.confirming { color: var(--error-color); border-color: var(--error-color); }
+#clear-chat-confirm {
+    position: fixed;
+    z-index: 70;
+    width: min(260px, calc(100vw - 16px));
+    padding: 12px;
+    text-align: right;
+    background: var(--bg-elevated, var(--bg));
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
 }
-#clear-chat-btn.ghost-btn:hover {
-    background: var(--white-06);
-    color: var(--text);
-    border-color: var(--accent);
-}
-
-#clear-chat-btn.ghost-btn.confirming {
-    background: var(--error-soft);
-    border-color: var(--error-color);
-    color: var(--error-color);
-}
-
-#clear-chat-confirm.session-inline-confirm {
-    margin-right: 6px;
-}
+#clear-chat-confirm p { margin: 0 0 10px; text-align: left; overflow-wrap: anywhere; }
+#clear-chat-confirm button { margin-left: 8px; padding: 6px 12px; font: inherit; font-size: 13px; color: var(--text); background: none; border: 1px solid var(--border-strong); border-radius: var(--radius-md); cursor: pointer; }
+#clear-chat-confirm .ch-confirm-yes { color: var(--error-color); border-color: var(--error-color); }
+#clear-chat-confirm button:hover { background: var(--white-06); }
 
 .send-clock {
     background: var(--accent);
@@ -3670,33 +3649,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 }
 .sched-pop-submit:hover { opacity: 0.85; }
 
-#question-example {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font: inherit;
-    font-weight: 600;
-    color: var(--accent-text);
-    background: var(--accent-soft);
-    border: 0;
-    border-radius: var(--radius-md);
-    padding: 3px 8px;
-    cursor: pointer;
-}
-#question-example:is(:hover, :focus-visible) { text-decoration: underline; }
-footer:has(#input:not(:placeholder-shown)) #question-example { visibility: hidden; }
-body.chat-empty :is(#question-example.about-chat, #clear-chat-btn:not(.confirming)) { display: none; }  /* nothing was decided yet, and there is nothing to clear */
-.input-hint {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    font-size: 11px;
-    color: var(--text-dim);
-    margin-top: 6px;
-}
-
+body.chat-empty #clear-chat-btn { display: none; }  /* nothing to clear */
 /* --- Schedule strip (composer-adjacent) --- */
 
 #schedules-bar {
@@ -4546,7 +4499,6 @@ body.chat-empty :is(#question-example.about-chat, #clear-chat-btn:not(.confirmin
     #agent-status { display: none; }
 }
 @media (max-width: 620px), (max-height: 680px) {
-    .input-hint { display: none; }
     #app .ov-strip { max-height: 74px; }
     footer { padding: 8px 12px; }
 }
@@ -4587,11 +4539,20 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
 
 /* --- Details in the middle (jobs, rules, workspaces, pins) --- */
 /* They lie over the chat. Nothing in the chat moves, so its place and the message being written stay. */
+#app-main > dialog.center-reader {
+    position: absolute; inset: 0; z-index: 40; box-sizing: border-box;
+    width: 100%; height: 100%; max-width: none; max-height: none;
+    margin: 0; border: 0; border-radius: 0;
+}
+@media (max-width: 600px) {
+    #app-body:has(> #app-main > .center-reader[open]) > #channel-sidebar { display: none; }
+}
+
 /* .page-open and .chat-empty are classes on purpose: with :has() the browser checked every message again at each small change. */
 #app-main > aside { position: absolute; inset: 0; z-index: 30; width: auto; min-width: 0; max-width: none; margin: 0; border: 0; transition: none; }
 #app-main > aside.hidden { margin: 0; }
-#app-main.page-open:not(.beside) > :not(aside) { visibility: hidden; }
-#app-main.page-open:not(.beside) > :not(aside) * { visibility: hidden; }
+#app-main.page-open:not(.beside) > :not(aside, .center-reader) { visibility: hidden; }
+#app-main.page-open:not(.beside) > :not(aside, .center-reader) * { visibility: hidden; }
 /* Or beside the chat, which then keeps the rest of the width. */
 #app-main { --page-w: 40vw; }
 #app-main.beside > aside { left: auto; width: var(--page-w); border-left: 1px solid var(--border); }
@@ -4616,8 +4577,8 @@ body.channels-in-sidebar :is(#jobs-toggle, #rules-toggle, #changes-toggle) { dis
 /* Every button and field speaks with the app's letters, not the browser's. */
 :where(button, input, select, textarea) { font-family: inherit; }
 /* The same close button in every window: a plain ×, top right, like on the pages. */
-#agent-overview #overview-close, #approvals-dialog #approvals-close, #settings-dialog #settings-close, #local-search form > button[type=button], .help-dialog .help-close, .review-dialog .review-head > .review-x, .hg-modal .hg-modal-close { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); font-size: 22px; font-weight: 400; line-height: 1; }
-:is(#agent-overview #overview-close, #approvals-dialog #approvals-close, #settings-dialog #settings-close, #local-search form > button[type=button], .help-dialog .help-close, .review-dialog .review-head > .review-x, .hg-modal .hg-modal-close):hover { background: var(--accent-hover); color: var(--text-strong); }
+#local-search form > button[type=button], .help-dialog .help-close, .review-dialog .review-head > .review-x, .hg-modal .hg-modal-close { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); font-size: 22px; font-weight: 400; line-height: 1; }
+:is(#local-search form > button[type=button], .help-dialog .help-close, .review-dialog .review-head > .review-x, .hg-modal .hg-modal-close):hover { background: var(--accent-hover); color: var(--text-strong); }
 /* One height and one edge for the head of every page. */
 #app-main > aside :is(.jobs-header, .rules-header, .changes-header, .pins-header) { min-height: 52px; height: auto; padding-left: 16px; gap: 8px; }
 #app-main > aside .changes-header > span { flex: none; margin-right: auto; }
@@ -4629,10 +4590,11 @@ body.channels-in-sidebar :is(#jobs-toggle, #rules-toggle, #changes-toggle) { dis
    Both follow the text size chosen in Settings. */
 :root { --fs-main: var(--app-font-size, 14px); --fs-detail: calc(var(--fs-main) * 6 / 7); }
 :is(.channel-sidebar-row, .side-name, .side-hash, .session-dock-row strong, #side-foot #app-tools button) { font-size: var(--fs-main); }
-body :is(.channel-sidebar-header, .side-name small, .side-more, .session-dock-none, .session-dock-row, .session-dock-title, .input-hint, .input-hint *, .recipient-quick) { font-size: var(--fs-detail); }
+body :is(.channel-sidebar-header, .side-name small, .side-more, .session-dock-none, .session-dock-row, .session-dock-title) { font-size: var(--fs-detail); }
 .msg-sender { font-size: calc(var(--fs-main) - 1px); }
 .msg-time, .msg-num { font-size: calc(var(--fs-main) - 3px); }
 
+.schedule-dialog #tag-menu { position: static; margin: 4px 0 0; max-height: min(180px, 30vh); box-shadow: none; }
 .schedule-dialog textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .schedule-when { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .schedule-dialog :is(textarea, input, select) { min-height: 32px; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text); font: inherit; color-scheme: inherit; }

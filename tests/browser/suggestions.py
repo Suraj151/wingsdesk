@@ -29,9 +29,8 @@ def main():
         job = call(desk, "/api/jobs", {"title": "Fix cart totals", "channel": "general", "created_by": "maya"})["id"]
         desk.wait("!!document.querySelector('.suggestion')", "suggestions")
         desk.wait("[...document.querySelectorAll('.suggestion-text')].some(e => e.textContent === 'What’s left on #Fix-cart-totals?')", "the job")
-        desk.wait("!document.body.classList.contains('chat-empty')", "its message: an empty chat has no Clear chat")
         seen = desk.js(SEEN)
-        check("three are visible", len(seen) == 3, seen)
+        check("one is visible", len(seen) == 1, seen)
         kinds = desk.js("[...document.querySelectorAll('.suggestion-kind')].map(e => e.textContent)")
         check("no workspace question without a workspace", "Workspace" not in kinds and {"Job", "Rule", "Session"} <= set(kinds), kinds)
         sizes = desk.js("""(() => { const r = q => document.querySelector(q).getBoundingClientRect(), i = r('#input-row'), s = r('#suggestions'), f = r('footer'), t = r('.ov-strip');
@@ -39,16 +38,10 @@ def main():
             r('.suggestions-head').top - f.top, r('.suggestions-view').bottom <= s.bottom + 1]; })()""")
         check("the box is no wider than is comfortable and the rest is used", sizes[0] <= 1001 and 0 < sizes[1] < 40 and sizes[2] < 20 and sizes[3] and sizes[4], sizes)
         check("the list starts at the top and all of it fits", sizes[5] < 22 and sizes[6], sizes)
-        level = desk.js("""(() => { const mid = e => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; },
-            b = [...document.querySelectorAll('footer button')].find(e => e.textContent.trim() === 'Clear chat' && e.checkVisibility());
-            return b ? mid(document.querySelector('.suggestions-head')) - mid(b) : null; })()""")
-        check("the title is level with Clear chat", level is not None and abs(level) <= 1, level)
-        check("only one place with suggestions", not desk.sees("#question-example"))
-
         desk.js("document.querySelector('[aria-label=Next]').click()")
         time.sleep(.5)
         after = desk.js(SEEN)
-        check("two stay, one is new", after[:2] == seen[1:] and after[2] not in seen, after)
+        check("the next one comes", len(after) == 1 and after != seen, after)
         desk.js("document.querySelector('[aria-label=Previous]').click()")
         time.sleep(.5)
         check("and back", desk.js(SEEN) == seen)
@@ -85,7 +78,7 @@ def main():
             Path(sys.argv[-1]).write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
         for w, wide in ((1280, False), (760, False), (1600, True)):
             width(room, w)
-            check(f"{w} px", desk.sees("#suggestions") == wide and desk.sees(".input-hint") and
+            check(f"{w} px", desk.sees("#suggestions") == wide and
                   desk.js("document.documentElement.scrollWidth <= innerWidth"), desk.js("document.body.className"))
     print("suggestions: all passed")
 

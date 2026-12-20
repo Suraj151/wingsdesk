@@ -92,7 +92,8 @@ def current(*, create=False):
 @routes.get("")
 async def channels():
     host = state.sharing
-    return {"channels": [dict(host.info(c), agent_access=host.relay.access(host.rooms[c],"owner"), agents=host.selection.choices(host.rooms[c]), **host.policy.owner(c)) for c in host.rooms] if host else []}
+    return {"channels": [dict(host.info(c), agent_access=host.relay.access(host.rooms[c],"owner"), agents=host.selection.choices(host.rooms[c]), **host.policy.owner(c)) for c in host.rooms] if host else [],
+            "problem": host.lan.problem if host else None}
 
 
 @routes.get("/{channel}")
@@ -124,6 +125,12 @@ def owner_window(request: Request):
     if not (gate.is_desktop(request.headers, state.desktop_key)
             or gate.has_cookie(request.cookies, state.desktop_key)):
         raise HTTPException(403, "Owner window required")
+
+
+@routes.post("/identity/renew", dependencies=[Depends(owner_window)])
+async def renew_identity():
+    await current().lan.renew()
+    return {"ok": True}
 
 
 @routes.post("/{channel}/agents/{agent_id}/request", dependencies=[Depends(owner_window)])

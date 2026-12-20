@@ -52,6 +52,24 @@ class WakeMessages(unittest.TestCase):
         self.assertNotIn("the cart", answer)
         self.assertEqual(self.read(), [])
 
+    def test_the_longest_text_that_comes_along(self):
+        """Counted as it is handed over: names, time and the JSON around the words belong to it."""
+        words = "@claude पंख 🪽 «zwei»\nżółć\u2028\t"
+        self.store.add("maya", words)
+        around = len(self.waiting()["messages"])
+        self.read()
+        for length, along in ((mcp_bridge.WAKE_SIZE, True), (mcp_bridge.WAKE_SIZE + 1, False)):
+            with self.subTest(length):
+                text = words + "é" * (length - around)
+                self.store.add("maya", text)
+                got = self.waiting()
+                self.assertEqual(bool(got), along)
+                if along:
+                    self.assertEqual(len(got["messages"]), length)
+                    self.assertEqual(len(got["messages"].splitlines()), 1)
+                    self.assertEqual(json.loads(got["messages"])[0]["text"].replace("\u2028", " "), text.replace("\u2028", " "))
+                self.assertEqual(self.read(), [text])  # nothing is lost either way
+
     def test_not_delivered_is_not_read(self):
         self.store.add("maya", "@claude one")
         self.waiting()
@@ -67,7 +85,7 @@ class WakeMessages(unittest.TestCase):
         self.assertEqual(self.read(), [])
 
     def test_only_words_of_people_here(self):
-        for sender, more in (("codex", {}), ("system", {}), ("maya", dict(text="x" * 3000))):
+        for sender, more in (("codex", {}), ("system", {}), ("maya", dict(text="x" * (mcp_bridge.WAKE_SIZE + 1)))):
             with self.subTest(sender=sender):
                 self.read()
                 self.store.add("maya", "@claude look")

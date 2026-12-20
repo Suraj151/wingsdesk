@@ -39,17 +39,6 @@ def main():
         check("names are text", "Fix <b>cart</b> totals" in names(desk, "job"), names(desk, "job"))
         check("no second button at the top", not desk.sees("#jobs-toggle") and not desk.sees("#rules-toggle") and not desk.sees("#changes-toggle") and desk.sees("#pins-toggle"))
 
-        hint = "#question-example"
-        desk.wait("document.querySelector('#question-example').textContent.includes('#')", "example with a job")
-        desk.click(hint)
-        example = desk.js(f"{BOX}.value")
-        check("example uses a real job", example.startswith("What’s left on #") and
-              desk.js(f"Tags.refs({BOX}.value)[0]?.type") == "job", example)
-        check("hint disappears when typing", not desk.js("document.querySelector('#question-example').checkVisibility({visibilityProperty:true})"))
-        desk.js("document.querySelector('#question-example').click()")
-        check("a draft survives another click", desk.js(f"{BOX}.value") == example)
-        desk.js("Tags.clear()")
-
         desk.fill("#input", "Check #export")
         desk.type(" ")
         check("space keeps the picker open", desk.sees("#tag-menu"))

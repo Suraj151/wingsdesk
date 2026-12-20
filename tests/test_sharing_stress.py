@@ -77,6 +77,7 @@ class Person:
                 await asyncio.sleep(.1 + self.rng.random() / 5)
                 continue
             if status == 403:
+                self.why = (request[:2], answer)
                 self.gone = True
                 return None
             if status == 429:
@@ -98,6 +99,7 @@ class Person:
                 await asyncio.sleep(.1 + self.rng.random() / 5)
                 continue
             if status == 403:
+                self.why = ("sync", answer)
                 self.gone = True
                 break
             assert status == 200, (status, answer)
@@ -144,7 +146,7 @@ class Crowd(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.server = Server(folder.name)
         self.addCleanup(self.server.stop)
-        self.times, self.polls, self.posts, self.lost, self.stops = [], 0, 0, 0, []
+        self.times, self.polls, self.posts, self.lost, self.stops, self.out = [], 0, 0, 0, [], set()
 
     def invite(self, uses=50):
         self.port = Door(self.server.api("POST", "/api/sharing/one/invites", {"uses": uses})["invite"])
@@ -166,11 +168,13 @@ class Crowd(unittest.TestCase):
                     person = remove.pop()
                     if len(remove) % 2:
                         await api("POST", "/api/sharing/one/revoke", {"member_id": person.id})
+                        self.out.add(person.id)
                     else:
                         line = Client(self.port, person.token)
                         for wait in range(200):  # The page answers a moment before the network port opens again.
                             try:
                                 await line.call("POST", "/leave", {})
+                                self.out.add(person.id)
                                 break
                             except OSError:
                                 self.assertLess(wait, 199, "the network port did not open within 20 seconds")
@@ -238,7 +242,10 @@ class Crowd(unittest.TestCase):
                 self.assertGreaterEqual(len(p.seen), len(history) - 1, p.name)  # Not the line about the late one.
         gone = sum(p.gone for p in people)
         self.assertGreater(gone, 0)
-        self.assertEqual(len(self.server.api("GET", "/api/sharing/one")["members"]), MEMBERS - gone + 2)
+        # Nobody is refused who was not removed, and the list is exactly the others.
+        self.assertEqual({p.id: getattr(p, "why", None) for p in people if p.gone and p.id not in self.out}, {})
+        left = {p.id for p in (*people, late)} - self.out
+        self.assertEqual({m["member_id"] for m in self.server.api("GET", "/api/sharing/one")["members"]} - {"owner"}, left)
         self.assertTrue(self.stops)
         self.assertLess(max(self.stops), 8, "the desktop app ends a server by force after 8 seconds")
         self.assertLess(max(self.times), 20)
@@ -474,6 +481,27 @@ class Drops(Room):
         await sharing.shutdown()
         await asyncio.sleep(.05)
         await sharing.startup()
+
+    async def test_removed_stays_removed_after_the_host_restarts(self):
+        """Removed, left, and still there: a restart of the host changes none of the three, and the guest's app follows."""
+        m = await self.joined()
+        eve = await self.person("eve")
+        left = eve.get((await eve.join(f"{self.url}/#{self.code}", "Eve", []))["channel"]["key"])
+        tokens = {"removed": m.link._token, "left": left.link._token}
+        ids = {m.member_id, left.member_id}
+        await eve.leave(left.key)
+        state.sharing.revoke("one", m.member_id)
+        for _ in range(2):
+            await self.restart()
+            for why, token in tokens.items():
+                client = await self.client(token)
+                for answer in (await client.get("sync?since=0"), await client.post("messages", json=dict(text="back", client_id=why))):
+                    self.assertIn(answer.status_code, (401, 403), why)
+                await client.aclose()
+            self.assertFalse(ids & {x["member_id"] for x in state.sharing.info("one")["members"]})
+            await self.say(self.ben, "still here")
+        await self.until(lambda: m.status == "removed", 15)
+        self.assertEqual(self.lines("back"), [])
 
     async def test_tasks_and_waiting_lists_are_back_to_normal_afterwards(self):
         await self.ben.aclose()

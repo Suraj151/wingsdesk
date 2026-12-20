@@ -55,12 +55,16 @@ class NativeLaunchTests(unittest.TestCase):
                 da.terminal("claude", da.ROOT)
             with self.assertRaises(ValueError):
                 da.terminal("codex", da.Path.home())
-            self.assertEqual(args[:2], ["gnome-terminal", "--"])
+            self.assertEqual(args[0], str(da.Path(da.sys.executable)))
             self.assertIn("/room with spaces", args)
             self.assertIn("18300", args)
-            self.assertEqual(flags, 0)
+            self.assertEqual((args[-1], flags), ("--background", None))
+            args, flags = da.terminal("gemini")  # the app's Terminals window can't show it yet
+            self.assertEqual((args[:2], flags), (["gnome-terminal", "--"], 0))
+            self.assertNotIn("--background", args)
         with patch.object(da.sys, "platform", "darwin"):
-            args, _ = da.terminal("claude")
+            self.assertIsNone(da.terminal("claude")[1])
+            args, _ = da.terminal("gemini")
             self.assertNotIn("/room with spaces", args[2])
             self.assertIn("'/room with spaces'", args[3])
 

@@ -50,6 +50,7 @@ class DesktopWrapperTests(unittest.TestCase):
 
     def test_pane_dies_after_paste(self):
         with patch.object(unix, "_owned_pane", side_effect=["%8", "%8", None]), \
+                patch.multiple(unix, _screen=lambda pane: "", _wait_until_shown=Mock()), \
                 patch.object(unix.time, "sleep"), patch.object(unix.subprocess, "run") as cmd:
             cmd.return_value.returncode = 0
             self.assertFalse(unix.inject("message", tmux_session="room", identity=self.identity.strip()))
