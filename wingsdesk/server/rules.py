@@ -2,7 +2,7 @@
 
 import json
 import time
-from wingsdesk.server.work_store import Store
+from wingsdesk.server.work_store import EditConflict, Store
 import uuid
 
 MAX_TEXT_CHARS = 1000  # the owner chose a larger number (2026-12-21); longer text is refused with words, never cut
@@ -242,10 +242,12 @@ class RuleStore(Store):
         return result
 
     def edit(self, rule_id: int, text: str | None = None,
-             reason: str | None = None) -> dict | None:
+             reason: str | None = None, *, expected_text: str | None = None) -> dict | None:
         with self._lock:
             for r in self._rules:
                 if r["id"] == rule_id:
+                    if expected_text is not None and (r["text"] != expected_text or r["status"] == "archived"):
+                        raise EditConflict
                     was_active = r.get("status") == "active"
                     if text is not None:
                         r["text"] = text.strip()[:MAX_TEXT_CHARS]

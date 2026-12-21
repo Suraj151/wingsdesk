@@ -159,6 +159,89 @@
    "status_code": null
   },
   {
+   "path": "/api/expectations",
+   "kind": "APIRoute",
+   "name": "listed",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "request": "query int | None Query(None)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/expectations/counts",
+   "kind": "APIRoute",
+   "name": "counts",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/expectations/{number}",
+   "kind": "APIRoute",
+   "name": "delete",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/expectations/{number}/reject",
+   "kind": "APIRoute",
+   "name": "reject",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.expectations.Rejection'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/expectations/{number}/scope",
+   "kind": "APIRoute",
+   "name": "scope",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.expectations.Scope'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/export",
    "kind": "APIRoute",
    "name": "export_history",

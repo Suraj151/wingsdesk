@@ -26,11 +26,13 @@ def detail(row):
 
 
 class Activity:
-    """Track one current channel per agent, like the wrapper's latest queued trigger."""
+    """Track pending channels and short-lived evidence of work after a reply."""
     def __init__(self, broadcast, clock=time.time):
         self.broadcast = broadcast
         self.clock = clock
         self.rows = {}
+        self.answered = {}  # agent -> (sole private channel, reply time)
+        self.resumed = set()
         self.changed = {}
         self.last_signal = {}
         self.last_detail = {}
@@ -74,6 +76,9 @@ class Activity:
     def queued(self, name, channel):
         if not isinstance(channel, str) or not channel:
             return
+        self.answered.pop(name, None)
+        if name in self.resumed:
+            self.finish(name)
         old = self.rows.get(name)
         if old:
             # Heartbeats describe the agent. Keep every pending channel until its own reply.
@@ -82,7 +87,16 @@ class Activity:
         else:
             self._put(name, channel, "queued")
 
+    def replied(self, name, channel):
+        """A reply closes its row immediately. Only unambiguous work can resume."""
+        old = self.rows.get(name)
+        self.finish(name, channel)
+        if old and old["channel"] == channel and not old.get("also") and self._private(name, channel):
+            self.answered[name] = (channel, self.clock())
+
     def finish(self, name, channel=None):
+        if channel is None or self.answered.get(name, (None,))[0] == channel:
+            self.answered.pop(name, None)
         old = self.rows.get(name)
         if not old:
             return
@@ -94,9 +108,13 @@ class Activity:
             if pending:
                 self._put(name, pending[0], old["activity"], pending[1:])
                 return
+        self.resumed.discard(name)
         self._put(name, old["channel"], "idle")
 
     def rename_channel(self, old_name, new_name):
+        for name, (channel, at) in list(self.answered.items()):
+            if channel == old_name:
+                self.answered[name] = (new_name, at)
         for name, row in list(self.rows.items()):
             pending = [row["channel"], *row.get("also", [])]
             if old_name in pending:
@@ -104,10 +122,26 @@ class Activity:
                 self._put(name, renamed[0], row["activity"], renamed[1:])
 
     def delete_channel(self, channel):
-        for name in list(self.rows):
+        for name in self.rows.keys() | self.answered.keys():
             self.finish(name, channel)
 
     def heartbeat(self, name, active, hint=None):
+        if not active and (name in self.answered or name in self.resumed):
+            self.finish(name)
+            return
+        if name in self.answered:
+            channel, at = self.answered[name]
+            age = self.clock() - at
+            if age < 5:
+                return
+            self.answered.pop(name)
+            if age > 12 or not self._private(name, channel):
+                return
+            self.resumed.add(name)
+            self._put(name, channel, "thinking")
+        elif name in self.resumed and not self._private(name, self.rows[name]["channel"]):
+            self.finish(name)
+            return
         old = self.rows.get(name)
         if not old:
             return
@@ -121,9 +155,17 @@ class Activity:
             if now - self.last_detail.get(name, 0) > 5:
                 self._put(name, old["channel"], "thinking")
 
+    @staticmethod
+    def _private(name, channel):
+        from wingsdesk.server import mcp_bridge, state
+        return not (mcp_bridge.shared_destination(channel)
+                    or state.sharing and state.sharing.policy.guest_elsewhere(name))
+
     def overview(self, agents):
         for agent in agents:
             name = agent["name"]
+            if name in self.answered and agent.get("state") in ("offline", "idle"):
+                self.finish(name)
             old = self.rows.get(name)
             if not old:
                 continue
@@ -141,6 +183,9 @@ class Activity:
 
     def expire(self, online):
         now = self.clock()
+        for name, (_, at) in list(self.answered.items()):
+            if now - at > 12 or name not in online:
+                self.finish(name)
         for name, at in list(self.last_signal.items()):
             if now - at > 30 or (name not in online and now - at > 5):
                 self.finish(name)

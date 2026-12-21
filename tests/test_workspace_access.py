@@ -212,6 +212,64 @@ class AccessTest(unittest.TestCase):
             self.assertEqual(answers(await ben.view("launch")), [])
         self.run_(work)
 
+    def test_another_folder_ends_the_permission_and_everybody_learns_of_it(self):
+        other = self.shop.parent / "other"
+        other.mkdir()
+        (other / "a.txt").write_text("private\n")
+        data = self.apps["owner"].folder
+
+        async def state(app):
+            return (await app.view("launch"))["workspaces"][0]["copies"][0]["state"]
+
+        async def denied(ben):
+            with self.assertRaises(HTTPException) as no:
+                await ben.files("launch", self.id, "owner")
+            return no.exception.detail
+
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS | {"review": "before"})
+            await self.settle()
+            await ben.change("launch", self.id, "owner", [dict(path="new.txt", op="create", version="", text="x")])  # waits for maya
+            workspaces.link(data, self.link, self.shop)  # the same folder again: nothing ends
+            self.assertEqual((await ben.read("launch", self.id, "owner", "a.txt"))["text"], "one\n")
+
+            workspaces.link(data, self.link, other)
+            self.assertIn("has to allow", await denied(ben))  # never readable in between
+            seen = (await maya.view("launch"))["workspaces"][0]
+            await self.settle()
+            self.assertEqual(([a["name"] for a in seen["asks"]], seen["grants"], seen["requests"]), (["ben"], [], []))
+            self.assertEqual(await state(ben), "moved")
+            sent = (await ben.view("launch"))["workspaces"][0]["sent"][0]
+            self.assertEqual(sent["state"], "declined")  # nobody waits for the change any more
+            self.assertEqual(len((await maya.view("launch"))["workspaces"][0]["asks"]), 1)  # asked once
+
+            workspaces.link(data, self.link, self.shop)  # back again: the old permission does not come back by itself
+            await denied(ben)
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            self.assertEqual(await state(ben), "allowed")
+            self.assertEqual((await ben.read("launch", self.id, "owner", "a.txt"))["text"], "one\n")
+            self.assertEqual((await maya.view("launch"))["workspaces"][0]["asks"], [])
+
+            # Left behind by an older version: maya's app knows nothing, ben's still says "allowed".
+            with workspaces.database(data) as db:
+                db.execute("DELETE FROM gate_records")
+            self.assertEqual(await state(ben), "allowed")
+            await denied(ben)
+            self.assertEqual(await state(ben), "moved")
+            await ben.ask("launch", self.id, "owner")
+            await self.settle()
+            self.assertEqual((await state(ben), [a["name"] for a in (await maya.view("launch"))["workspaces"][0]["asks"]]), ("waiting", ["ben"]))
+
+            # Taken back stays taken back, also when the folder changes later.
+            await maya.answer("launch", self.id, "b", None)
+            await self.settle()
+            workspaces.link(data, self.link, other)
+            self.assertEqual((await maya.view("launch"))["workspaces"][0]["asks"], [])
+            await self.settle()
+            self.assertEqual(await state(ben), "declined")
+        self.run_(work)
+
     def test_an_answer_nobody_asked_for_gives_the_sender_nothing(self):
         async def work(maya, ben, carol):
             self.box.send("r", "c", {"to": "owner", "kind": "answer", "body": {"workspace": self.id, "rights": self.RIGHTS}})

@@ -244,6 +244,7 @@
         line.setAttribute('aria-label', 'Ask an agent about this message');
         line._channel = msg.channel || activeChannel;
         line._asked = asked;
+        line._named = [...String(msg.text || '').matchAll(/@([\w-]+)/g)].map(m => m[1].toLowerCase());
         bubble.append(line);
         renderLine(line);
         if (live && !asked.length && !line.hidden) $('recipients-status').textContent = 'No agent was asked. Ask buttons are under your message.';
@@ -251,7 +252,9 @@
     function renderLine(line) {
         const left = running().filter(n => !n.includes('/') && !line._asked.includes(n));
         const hide = !line._asked.length && !left.length && !!window.Shared?.host(line._channel);
-        const key = JSON.stringify([hide, line._asked.map(label), left.map(n => [n, label(n)])]);
+        // Named, but not started: the chat says that it gets the message later, so "nobody was asked" would contradict that.
+        const later = [...new Set(line._named)].filter(n => (own(agentConfig, n) || own(baseColors, n)) && !running().includes(n) && !line._asked.includes(n));
+        const key = JSON.stringify([hide, later, line._asked.map(label), left.map(n => [n, label(n)])]);
         if (line._key === key) return;
         line._key = key;
         const refocus = line.contains(document.activeElement);
@@ -264,6 +267,7 @@
         const text = document.createElement('span');
         text.className = 'ask-text';
         text.textContent = line._asked.length ? `Asked ${line._asked.map(label).join(', ')}`
+            : later.length ? `Waits for ${later.map(label).join(', ')}`
             : left.length ? 'No agent was asked' : 'No agent was asked. None is running.';
         const buttons = left.map(name => askButton(line, `Ask ${label(name)}`, { agents: [name] }));
         if (left.length > 1) buttons.push(askButton(line, 'Ask all', { all: true }));

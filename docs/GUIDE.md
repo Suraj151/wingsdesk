@@ -75,7 +75,8 @@ See [Workspaces and tags](features/workspaces.md), [Change reviews and sharing](
   time on this computer, keeps 20 runs in memory and stops active work on quit.
   Python uses the desktop environment. npm pre- and post-scripts are disabled.
   The local test runner is separate from chat jobs and remote build queues.
-- **New window…** opens a new window or focuses an existing project. A project
+- **New window…** opens a new window or focuses an existing project. If that window still
+  runs the version from before an update, WingsDesk offers to restart it. A project
   gets separate chat data and terminals. Provider logins may still be shared.
   The folder you choose is where its agents work, and it is the window's first workspace.
   To invite someone in another window on this computer, see [Team channels](TEAM_ROOMS.md).
@@ -318,8 +319,13 @@ A workspace can hold a project with lakhs of files and many Git submodules. What
 - **Opening.** The files window shows the top folder at once. WingsDesk never reads the whole folder first.
 - **Unfolding.** Each folder is read when you open it. A folder with many thousands of entries comes in parts. Only open folders are checked for changes again.
 - **Submodules.** A submodule has its own folder icon. Git answers for the submodule you are in, and **Changed files** lists that submodule’s own files, staged and unstaged. In the parent a changed submodule is one line; click it to see what changed inside.
-- **Changes and reviews.** The list of changed files and a review show every changed file, also thousands of them, page by page. Git’s marks can come a moment after the files.
+- **Resize the file list.** Drag its divider or focus it and use the arrow keys. Hold Shift for larger steps. Double-click or press Enter to reset. A narrow window puts the file list above the editor. Its height and the desktop list width are remembered separately.
+- **Scroll the lists.** Files and Changed files scroll independently. Drag the handle at the right edge or use the wheel. With a list focused, Home and End jump to its first and last entries. [See both handles](images/workspace-large.png).
+- **Changed files.** New folders appear as individual files here. Git ignores still apply. A plus sign on the count warns that the list is incomplete. Git’s marks can arrive a moment after the files.
+- **Jump between changes.** Open a file and select **Changes**. The right edge shows added lines in green, removed lines in red and replacements in blue. Click a mark or focus the strip and use Up, Down, Home or End. If the diff is truncated, marks cover only the displayed part. Very long diffs render in sections, so drag selection across distant lines is limited.
 - **Search.** **Find a file** (Ctrl+P) and **Search** (Ctrl+Shift+F) run in the background while you work and show what they found first. Type more of the name or the path for the rest.
+
+![Workspace divider and change overview for a weather station](images/workspace-changes.png)
 
 See [Large projects](features/large-projects.md) for submodules and tips.
 
@@ -364,6 +370,12 @@ Use **Agents**, **Approvals**, **Rules** or **Settings** to open the starting vi
 
 **All jobs** and **All workspaces** open their lists. Click a named job or workspace to go straight to it. A link to a particular tool or setting opens that destination directly.
 
+### Change the width of a column
+
+Drag the line between two columns: the left panel, a page beside the chat, the workspace window or its lists. The columns move with the line all the time. Press Esc while dragging to keep the old size. Drag the left panel’s edge far to the left to fold it to icons.
+
+![Dragging the line of the left panel: the panel and the chat move with it](images/column-width.png)
+
 ### Agent-to-agent communication
 
 See [Chat and channels](features/chat.md).
@@ -383,6 +395,9 @@ Off in this version; they come back per agent, per channel and per member. See [
 ### Rules
 
 Open **Rules** above **Approvals** to see all rules. A rule can have up to 1,000 characters; a longer one is refused with a message that says how long it is. Each card groups the instruction with its channel tags and actions. Click **Edit channels** to search for a channel by name. Turn off **All my channels** to show the search field. See [Apply a rule in more than one channel](features/jobs.md#apply-a-rule-in-more-than-one-channel).
+
+### What you expect
+Agents take down what you ask for, in your own words. The line under an answer says what was delivered, not delivered or not tested; click it for the proof, or to say **Not what I meant**. Lasting decisions go to agents that start work later; **Decisions** on the Rules page lists them. Private channels only for now. See [What you expect](features/expectations.md).
 
 ### Skills
 Instructions you use again, called by `#skill-name` in a message (several in one message work). Add one with **+** beside **Skills** in the left panel, under **Sessions**; **All skills** lists, searches, edits and deletes them. Text only: nothing runs, and agents use a skill only when a message names it. Private channels only for now. See [Skills](features/skills.md).

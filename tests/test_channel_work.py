@@ -122,6 +122,26 @@ class Work(unittest.IsolatedAsyncioTestCase):
         self.host.workspaces.clear()
         self.assertEqual((await self.call("renamed"))["jobs"][0]["title"], "shared")
 
+    async def test_stale_shared_editor(self):
+        job = await self.call("alpha", "POST", "/jobs", title="Start", status="open")
+        path = f"/jobs/{job['id']}"
+        rule = await self.call(self.key, "POST", "/rules", action="add", text="First", reason="Keep")
+        for first, second in [("alpha", self.key), (self.key, "alpha")]:
+            before, after = job["title"], job["title"] + " ✨"
+            job = await self.call(first, "PATCH", path, expected_title=before, title=after)
+            error = await self.call(second, "PATCH", path, 412, expected_title=before, title="Overwrite", status="done")
+            self.assertIn("changed", error["detail"])
+            current = (await self.call(second))["jobs"][0]
+            self.assertEqual((current["title"], current["status"]), (after, "open"))
+            before, after = rule["text"], rule["text"] + " ✓"
+            rule = await self.call(first, "POST", "/rules", action="edit", id=rule["id"], expected_text=before, text=after)
+            error = await self.call(second, "POST", "/rules", 412, action="edit", id=rule["id"], expected_text=before, text="Overwrite")
+            self.assertIn("changed", error["detail"])
+            current = (await self.call(second))["rules"][0]
+            self.assertEqual((current["text"], current["reason"]), (after, "Keep"))
+        await self.call(self.key, "PATCH", path, 422, expected_title=None, title="Bad")
+        await self.call("alpha", "POST", "/rules", 422, action="edit", id=rule["id"], expected_text=[], text="Bad")
+
     async def test_rules(self):
         r = await self.call(self.key, "POST", "/rules", action="propose", text="Check tests", reason="QA")
         self.assertEqual(r["status"], "pending")

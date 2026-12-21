@@ -36,7 +36,7 @@
         // An older app of the owner sends every file at once (`files`): then the tree gets the whole list.
         const lazy = Array.isArray(got.folders);
         let all = lazy ? [] : got.files, tag = lazy ? '' : got.tag, changesTag = '', first = lazy ? got.folders[0] : null;
-        let shown = '', rights = got.rights, crowd = got.people || {}, allowed = got.members || [], active = null, closed = false;
+        let shown = '', narrow = false, rights = got.rights, crowd = got.people || {}, allowed = got.members || [], active = null, closed = false;
         let refused = false;
         const tabs = new Map(), Editor = await kit.loadEditor();
         const whole = c.own ? w.name : `${c.name}/${w.name}`, suggests = () => rights.review === 'before';
@@ -66,17 +66,87 @@
         const top = el('div', 'workspace-top');
         top.append(bar, corner);
         main.append(top, stage);
-        body.append(side, main);
+        const divider = el('div', 'workspace-tree-divider');
+        body.append(side, divider, main);
+        divider.tabIndex = 0;
+        divider.title = 'Resize file list · Double-click to reset';
+        divider.setAttribute('role', 'separator');
+        divider.setAttribute('aria-label', 'Resize file list');
+        const pref = 'wingsdesk-tree-size';
+        const savedSize = remembered(pref);
+        const sizes = {width: savedSize.width, height: savedSize.height};
+        let drag;
+        function bounds() {
+            const stacked = divider.offsetWidth > divider.offsetHeight;
+            const length = stacked ? body.clientHeight : body.clientWidth;
+            const min = stacked ? Math.min(120, Math.floor(length / 3)) : 200;
+            const max = Math.max(min, length - (stacked ? 180 : 326));
+            return {stacked, min, max, axis: stacked ? 'height' : 'width'};
+        }
+        function resizeTree(value) {
+            const {stacked, min, max, axis} = bounds();
+            if (value === null) delete sizes[axis];
+            else if (Number.isFinite(value)) sizes[axis] = Math.round(Math.max(min, Math.min(max, value)));
+            const fallback = stacked ? body.clientHeight * .34 : body.clientWidth <= 760 ? 200 : 280;
+            const px = Math.round(Math.max(min, Math.min(max, Number.isFinite(sizes[axis]) ? sizes[axis] : fallback)));
+            body.style.setProperty('--tree-size', px + 'px');
+            divider.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
+            divider.setAttribute('aria-valuemin', min);
+            divider.setAttribute('aria-valuemax', max);
+            divider.setAttribute('aria-valuenow', px);
+            divider.setAttribute('aria-valuetext', px + ' pixels');
+        }
+        function rememberSize() {
+            try { localStorage.setItem(pref, JSON.stringify(sizes)); } catch { /* session only */ }
+        }
+        window.DragLine.on(divider, start => {
+            const {stacked, min, max, axis} = bounds(), before = sizes[axis], from = stacked ? side.offsetHeight : side.offsetWidth;
+            return {
+                at(e) {
+                    return Math.round(Math.max(min, Math.min(max, from + (stacked ? e.clientY - start.clientY : e.clientX - start.clientX))));
+                },
+                apply(size) { if (bounds().stacked === stacked) resizeTree(size); },
+                done: rememberSize,
+                undo() { resizeTree(before ?? null); },
+            };
+        });
+        divider.ondblclick = () => { resizeTree(null); rememberSize(); };
+        divider.onkeydown = e => {
+            const {stacked, min, max} = bounds();
+            const px = Number(divider.getAttribute('aria-valuenow'));
+            const step = e.shiftKey ? 40 : 10;
+            const keys = stacked ? {ArrowUp: px - step, ArrowDown: px + step} : {ArrowLeft: px - step, ArrowRight: px + step};
+            const value = {Home: min, End: max, Enter: null, ...keys}[e.key];
+            if (value === undefined) return;
+            e.preventDefault();
+            e.stopPropagation();
+            resizeTree(value);
+            rememberSize();
+        };
         d.append(body, grip());
         /** Between the chat and the files. The arrow keys move it too. */
         function grip() {
             const g = el('div', 'workspace-grip'), room = document.getElementById('app-main'), saved = Number(localStorage.getItem('wingsdesk-window-width'));
-            const set = part => { const p = Math.min(80, Math.max(35, part)); room.style.setProperty('--reader-w', p + '%'); g.setAttribute('aria-valuenow', Math.round(p)); localStorage.setItem('wingsdesk-window-width', p); };
+            const set = part => { const p = Math.min(80, Math.max(35, part)); room.style.setProperty('--reader-w', p + '%'); g.setAttribute('aria-valuenow', Math.round(p)); };
+            const keep = () => localStorage.setItem('wingsdesk-window-width', parseFloat(room.style.getPropertyValue('--reader-w')));
             for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the files', 'aria-valuemin': 35, 'aria-valuemax': 80, tabindex: 0 })) g.setAttribute(k, v);
             set(saved || 62);
-            g.onpointerdown = e => { e.preventDefault(); g.setPointerCapture(e.pointerId); };
-            g.onpointermove = e => { if (g.hasPointerCapture(e.pointerId)) { const r = room.getBoundingClientRect(); set((r.right - e.clientX) / r.width * 100); } };
-            g.onkeydown = e => { const step = { ArrowLeft: 3, ArrowRight: -3 }[e.key]; if (step) { e.preventDefault(); set(Number(g.getAttribute('aria-valuenow')) + step); } };
+            window.DragLine.on(g, start => {
+                const all = room.getBoundingClientRect().width, from = g.parentElement.offsetWidth, before = parseFloat(room.style.getPropertyValue('--reader-w'));
+                const most = Math.min(80, (all - 340) / all * 100);  // the chat keeps 340 pixels (style.css)
+                return {
+                    at(e) {
+                        return Math.min(most, Math.max(35, (from + start.clientX - e.clientX) / all * 100));
+                    },
+                    apply(size) {  // the chat takes its new width in the same frame as the files
+                        set(size);
+                        room.style.setProperty('--reader-px', Math.min(size / 100 * all, all - 340) + 'px');
+                    },
+                    done: keep,
+                    undo() { set(before); },
+                };
+            });
+            g.onkeydown = e => { const step = { ArrowLeft: 3, ArrowRight: -3 }[e.key]; if (step) { e.preventDefault(); set(Number(g.getAttribute('aria-valuenow')) + step); keep(); } };
             return g;
         }
 
@@ -185,7 +255,8 @@
         function people() {
             const seen = new Map(), here = { ...crowd };
             for (const t of tabs.values()) if (t.people) here[t.path] = t.people;
-            const now = JSON.stringify([main.clientWidth < 640, Object.entries(here).map(([path, list]) => [path, list.map(p => [p.member, p.name, p.writing])])]);
+            narrow = main.clientWidth < 640;
+            const now = JSON.stringify([narrow, Object.entries(here).map(([path, list]) => [path, list.map(p => [p.member, p.name, p.writing])])]);
             if (now === shown) return;  // only a cursor moved
             shown = now;
             for (const [path, list] of Object.entries(here)) for (const p of list) {
@@ -193,7 +264,7 @@
                 if (!before || p.writing && !before.writing) seen.set(p.member, { ...p, path });
             }
             tree.setPeople(here);
-            const everyone = [...seen.values()], room = main.clientWidth < 640 ? 2 : 6;
+            const everyone = [...seen.values()], room = narrow ? 2 : 6;
             faces.replaceChildren(...everyone.slice(0, everyone.length > room ? room - 1 : room).map(p => {
                 const b = button('', () => follow(p), 'workspace-face');
                 LivePeople.show(b, [p], origin, 1);
@@ -328,13 +399,20 @@
             ok.type = 'submit';
             foot.append(el('span', 'review-words'), button('Cancel', () => box.close()), ok);
             form.append(field, wrong, foot);
-            let checking = false;
+            let checking = false, again = false;
             form.onsubmit = async e => {
                 e.preventDefault();
-                if (checking) return;  // pressed twice while the folder is read
-                const path = name.value.trim();
+                if (checking) { again = true; return; }  // pressed again while the folder is read
+                let path;
                 checking = true;
-                try { wrong.textContent = !path ? 'Write a name.' : path === start ? '' : await badNow(path); } finally { checking = false; }
+                try {
+                    do {  // the name was changed and sent again meanwhile: the answer is about the name that is there now
+                        again = false;
+                        path = name.value.trim();
+                        const said = !path ? 'Write a name.' : path === start ? '' : await badNow(path);
+                        if (!again || name.value.trim() === path) { wrong.textContent = said; again = false; }
+                    } while (again);
+                } finally { checking = false; }
                 if (wrong.textContent || path === start) return;
                 try { if (await Busy.run(ok, 'Working…', () => act(path).then(() => true))) box.close(); } catch (error) { wrong.textContent = error.message; }
             };
@@ -726,10 +804,7 @@
                     const got = await kit.ask('/read', { channel: origin, workspace: w.id, owner: c.member, path, want: 'changes' });
                     if (which !== 'Changes') return;
                     if (!got.diff) return view.replaceChildren(el('p', 'review-empty', 'Nothing changed since the last commit.'));
-                    const diff = Changes.diffLines(got.diff, Code.painter(path, got.diff), true), lines = el('div', 'changes-lines review-lines'), more = button('Show more', () => next());
-                    const next = () => { lines.append(diff.next(2000)); more.hidden = !diff.left; };
-                    view.replaceChildren(el('p', 'review-dim', got.cut ? 'Changed since the last commit. Only the first part is shown.' : 'Changed since the last commit:'), lines, more);
-                    next();
+                    Changes.workspaceDiff(view, got, path);
                 } catch (e) { if (which === 'Changes') view.replaceChildren(el('p', 'review-empty', e.message)); }
             }
             /** Earlier texts. Bringing one back is a change like any other: everyone sees it, and it can be taken back the same way. */
@@ -951,7 +1026,14 @@
         mode(false);
         if (!openReader(d)) { tree.destroy(); clearInterval(every); return; }
         // The chat gets exactly what the window leaves free.
-        const size = new ResizeObserver(() => requestAnimationFrame(() => { if (closed) return; document.getElementById('app-main').style.setProperty('--reader-px', d.offsetWidth + 'px'); people(); }));
+        const size = new ResizeObserver(() => requestAnimationFrame(() => {
+            if (closed) return;
+            resizeTree();
+            const px = d.offsetWidth, room = document.getElementById('app-main'), few = main.clientWidth < 640;  // read first, then write
+            if (Math.abs(parseFloat(room.style.getPropertyValue('--reader-px')) - px) > 1 || !room.style.getPropertyValue('--reader-px')) room.style.setProperty('--reader-px', px + 'px');
+            if (few !== narrow) people();
+        }));
+        resizeTree();
         size.observe(d);
         beside(false);
         Hub.on('live_file', onLive);

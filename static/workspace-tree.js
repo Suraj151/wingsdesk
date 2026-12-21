@@ -159,7 +159,7 @@ window.WorkspaceTree = (() => {
         back.type = 'button';
         back.title = 'Show the changes of the whole workspace';
         back.setAttribute('aria-label', back.title);
-        back.onclick = () => { follow(''); changes.box.focus(); };
+        back.onclick = () => { choice++; follow(''); changes.box.focus(); };
         back.hidden = true;
         title.append(heading, count, back);
         top.append(head, tree.box);
@@ -173,17 +173,21 @@ window.WorkspaceTree = (() => {
         split.setAttribute('aria-valuemin','15');
         split.setAttribute('aria-valuemax','85');
         function resize(value) {
-            state.split = Math.min(85, Math.max(15, Math.round(value)));
+            state.split = Math.min(85, Math.max(15, value));
             pane.style.setProperty('--wt-top', state.split + '%');
-            split.setAttribute('aria-valuenow', state.split);
+            split.setAttribute('aria-valuenow', Math.round(state.split));
         }
         resize(state.split);
-        split.onpointerdown = e => { if (!e.button) split.setPointerCapture(e.pointerId); };
-        split.onpointermove = e => {
-            if (!split.hasPointerCapture(e.pointerId)) return;
-            const r = pane.getBoundingClientRect();
-            if (r.height) resize((e.clientY - r.top) * 100 / r.height);
-        };
+        window.DragLine.on(split, start => {
+            const height = pane.getBoundingClientRect().height, before = state.split;
+            return height ? {
+                at(e) {
+                    return Math.min(85, Math.max(15, before + (e.clientY - start.clientY) * 100 / height));
+                },
+                apply: resize,
+                undo() { resize(before); },
+            } : null;
+        });
         split.ondblclick = () => resize(50);
         split.onkeydown = e => {
             const v = {ArrowUp: state.split-5, ArrowDown: state.split+5, Home: 15, End: 85, Enter: 50}[e.key];
@@ -217,6 +221,7 @@ window.WorkspaceTree = (() => {
             }
             return '';
         }
+        let choice = 0;  // counts what the person chose: a folder that opens later doesn't undo a newer choice
         /** Lists the changed files of this repository from now on. The window asks the owner's app for them. */
         function follow(base) {
             if (!lazy || !onRepository || base === repository) return;
@@ -321,22 +326,24 @@ window.WorkspaceTree = (() => {
             order(item);
             if (page.more && kept.size < LIMIT) {
                 item.loading = true;
-                load(folder, page.more).then(p => setFolder(folder, p, true), e => setFolder(folder, {error: e.message}));
+                fetchPage(folder, page.more).then(p => setFolder(folder, p, true), e => setFolder(folder, {error: e.message}));
             } else if (page.more) item.note = `Only the first ${LIMIT.toLocaleString()} entries are shown here. Find a file finds the others.`;
-            for (const child of item.sorted) if (child.folder && !child.loaded && state.expanded.has(child.path)) request(child.path);
+            for (const child of item.sorted) if (child.folder && !child.loaded && state.expanded.has(child.path)) request(child.path, false);
             rebuild();
             settle(item);
         }
         function settle(item) { for (const ok of (item.waiters || []).splice(0)) ok(); }
-        /** Asks for a folder's entries. Resolves when they are there. */
-        function request(folder) {
+        /** load(), but an error thrown right away also comes back as a rejection. */
+        async function fetchPage(folder, after) { return load(folder, after); }
+        /** Asks for a folder's entries. Resolves when they are there. `drawLoading` false: the caller rebuilds the list itself. */
+        function request(folder, drawLoading = true) {
             const item = folder ? paths?.get(folder) : root;
             if (!lazy || !item?.folder) return Promise.resolve();
             const done = new Promise(ok => (item.waiters ||= []).push(ok));
             if (!item.loading) {
                 item.loading = true;
-                rebuild();
-                load(folder, '').then(p => setFolder(folder, p), e => setFolder(folder, {error: e.message}));
+                fetchPage(folder, '').then(p => setFolder(folder, p), e => setFolder(folder, {error: e.message}));
+                if (drawLoading) rebuild();
             }
             return done;
         }
@@ -504,8 +511,9 @@ window.WorkspaceTree = (() => {
         }
         function select(path) {
             active = path;
+            const mine = ++choice;
             if (lazy && path && root && [...ancestors(path)].some(f => !paths.get(f)?.loaded || !state.expanded.has(f))) {
-                reveal(path).then(() => { if (!disposed && active === path) show(path); });
+                reveal(path).then(() => { if (!disposed && active === path) show(path, mine === choice); });
                 return;
             }
             show(path);
@@ -514,14 +522,14 @@ window.WorkspaceTree = (() => {
             const names = (path || '').split('/');
             for (let i = 1; i < names.length; i++) yield names.slice(0, i).join('/');
         }
-        function show(path) {
+        function show(path, latest = true) {
             const node = paths?.get(path);
             let folded = false;
             for (let p=node?.parent; p?.path; p=p.parent) if (!state.expanded.has(p.path)) {
                 state.expanded.add(p.path); folded = true;
             }
             if (folded) rebuild();
-            if (node) follow(holder(node.path));
+            if (node && latest) follow(holder(node.path));
             for (const part of [tree,changes]) {
                 // In both groups: the row that was chosen stays the current one.
                 const i = part.rows[part.current]?.path === path ? part.current : part.rows.findIndex(r=>r.path===path);
@@ -531,15 +539,16 @@ window.WorkspaceTree = (() => {
         function activate(part, keep) {
             const n = part.rows[part.current];
             if (!n || n.note) return;
+            const mine = ++choice;
             onSelect?.(n.path, !!n.folder);
             if (n.folder && part === changes) {
                 if (n.repo) follow(n.path);  // a new folder in the changed files: shown open in the tree
-                reveal(n.path + '/x').then(() => { state.expanded.add(n.path); if (paths.get(n.path) && !paths.get(n.path).loaded) request(n.path); rebuild(); show(n.path); });
+                reveal(n.path + '/x').then(() => { state.expanded.add(n.path); if (paths.get(n.path) && !paths.get(n.path).loaded) request(n.path, false); rebuild(); show(n.path, mine === choice); });
             } else if (n.folder) {
                 follow(holder(n.path));
                 if (!state.expanded.delete(n.path)) {
                     state.expanded.add(n.path);
-                    if (lazy) request(n.path);  // opened again: what it shows may have changed meanwhile
+                    if (lazy) request(n.path, false);  // opened again: what it shows may have changed meanwhile
                 }
                 rebuild();
                 reveal_(tree);

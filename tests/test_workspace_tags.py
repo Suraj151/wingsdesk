@@ -1,7 +1,7 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from fastapi import HTTPException
 
 from tests import test_channel_work, test_reviews
@@ -36,6 +36,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_changes(self):
         f = self.fixture
         request = Mock(headers={"x-session-token":"test"})
+        request.is_disconnected = AsyncMock(return_value=False)
         request.client.host = "127.0.0.1"
         def view(**args):
             return asyncio.run(overview.folder_changes(request, workspace=self.entry["id"], channel="general", **args))

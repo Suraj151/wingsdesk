@@ -318,6 +318,7 @@ async def _serve_page(websocket: WebSocket):
                 ids = event.get("ids", [])
                 if ids:
                     deleted = state.store.delete([int(i) for i in ids])
+                    state.expectations.deleted(deleted)
                     if deleted:
                         data = json.dumps({"type": "delete", "ids": deleted})
                         dead = set()
@@ -435,7 +436,11 @@ async def _serve_page(websocket: WebSocket):
                 apply_room_subtitle(new)
                 if "username" in new and isinstance(new["username"], str):
                     username = new["username"].strip() or "user"
-                    if state.sharing and state.sharing.guest_name_taken(username):
+                    agents = [n.casefold() for i in (state.registry.get_all().values() if state.registry else ())
+                              for n in (i.get("name"), i.get("label")) if n]
+                    if username.casefold() in agents and username != state.room_settings.get("username"):
+                        await websocket.send_json({"type": "error", "text": f"“{username}” is the name of an agent. Choose another name for yourself."})
+                    elif state.sharing and state.sharing.guest_name_taken(username):
                         await websocket.send_json({"type": "error", "text": "A guest already uses that username."})
                     else:
                         state.room_settings["username"] = username

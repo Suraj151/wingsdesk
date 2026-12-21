@@ -100,11 +100,15 @@ const paint = cm.ViewPlugin.fromClass(class {
     }
 }, {decorations: plugin => plugin.decorations});
 
+const words = cm.EditorState.phrases.of({next: 'Next', previous: 'Previous', all: 'Select all', 'match case': 'Match case', regexp: 'Regular expression',
+    'by word': 'Whole word', replace: 'Replace', 'replace all': 'Replace all'});
+
 const theme = cm.EditorView.theme({
-    '&': {height: '100%', background: 'var(--bg-input)', color: 'var(--text-strong)',
-        '--wd-selection': 'color-mix(in srgb, var(--accent-text) 32%, var(--bg-input))'},
+    '&': {height: '100%', background: 'var(--bg-editor, var(--bg-input))', color: 'var(--text-strong)',
+        '--wd-selection': 'color-mix(in srgb, var(--accent-text) 32%, var(--bg-editor, var(--bg-input)))'},
     '&.cm-focused': {outline: '1px solid var(--accent-text)', outlineOffset: '-1px'},
-    '.cm-scroller': {font: 'inherit', overflow: 'auto', cursor: 'text', fontVariantLigatures: 'none'},
+    // contain: a key lays out the text here, not the whole page.
+    '.cm-scroller': {font: 'inherit', overflow: 'auto', contain: 'strict', cursor: 'text', fontVariantLigatures: 'none'},
     '.cm-content, .cm-content *': {cursor: 'text'},
     '.cm-content': {caretColor: 'var(--text-strong)', padding: '8px 0'},
     '.cm-line': {position: 'relative', padding: '0 10px'},
@@ -127,10 +131,17 @@ const theme = cm.EditorView.theme({
     '.wd-newline:not(:has(> br:only-child))::after, .wd-newline:has(> br:only-child)::before': {content: '""', position: 'absolute', width: '0.55ch', height: '1.4em',
         background: 'var(--wd-selection)', pointerEvents: 'none'},
     '.cm-panels': {background: 'var(--bg-header)', color: 'var(--text)', borderColor: 'var(--border)', font: '12px/1.5 system-ui', whiteSpace: 'normal'},
-    '.cm-panels-top': {maxHeight: '50%', overflow: 'auto', flexShrink: '0'},
-    '.cm-panel.cm-search': {padding: '6px 28px 6px 8px', whiteSpace: 'normal'},
-    '.cm-panel.cm-search input[type=text]': {maxWidth: '100%', boxSizing: 'border-box', background: 'var(--bg-input)', color: 'var(--text-strong)'},
-    '.cm-panel.cm-search button': {color: 'var(--text-strong)', background: 'var(--bg-input)', cursor: 'pointer'},
+    '.cm-panels-top': {maxHeight: '60%', overflow: 'auto', flexShrink: '0'},
+    // The library makes these 70 and 80 % of the text around them. Here they are like the other fields and buttons of the page.
+    '.cm-panel.cm-search': {padding: '6px 40px 6px 8px', whiteSpace: 'normal', fontSize: 'max(13px, calc(var(--app-font-size, 14px) - 1px))'},
+    '.cm-panel.cm-search input.cm-textfield': {width: '240px', maxWidth: '100%', minHeight: '32px', boxSizing: 'border-box', margin: '2px 6px 2px 0', padding: '4px 10px',
+        font: 'inherit', background: 'var(--bg-input)', color: 'var(--text-strong)', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-md)'},
+    '.cm-panel.cm-search button.cm-button': {minHeight: '32px', margin: '2px 6px 2px 0', padding: '4px 12px', font: 'inherit', color: 'var(--text-strong)',
+        background: 'var(--bg-input)', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-md)', cursor: 'pointer'},
+    '.cm-panel.cm-search button.cm-button:hover': {borderColor: 'var(--accent-text)', background: 'var(--accent-hover)'},
+    '.cm-panel.cm-search label': {display: 'inline-flex', alignItems: 'center', gap: '6px', minHeight: '26px', margin: '2px 12px 2px 4px', fontSize: 'inherit', cursor: 'pointer'},
+    '.cm-panel.cm-search label input': {margin: '0'},
+    '.cm-panel.cm-search button[name=close]': {top: '6px', right: '6px', width: '28px', height: '28px', font: '18px/1 system-ui', color: 'var(--text)', background: 'transparent', cursor: 'pointer'},
     '.wd-editor-bar': {display: 'flex', gap: '4px 14px', fontVariantNumeric: 'tabular-nums', flexWrap: 'wrap', alignItems: 'center', padding: '3px 8px', color: 'var(--text-muted)'},
     '.wd-editor-bar button': {marginLeft: 'auto', background: 'transparent', color: 'var(--accent-text)', border: 'none', cursor: 'pointer', font: 'inherit'},
 });
@@ -321,7 +332,7 @@ function collaboration(live) {
             items = items.map(i => ({...i, from: changes.mapPos(i.from)}));
         }
         view.dispatch(transaction);
-        view.dispatch({effects: repaint.of(null)});
+        if (people.length || items.length) view.dispatch({effects: repaint.of(null)});
         cursor();
         const next = pending()[0];
         if (!next || key(next) !== waiting) {  // nothing is missing any more: no need to ask, the next change can go
@@ -418,7 +429,7 @@ export function mount(container, {path, text, readOnly = true, onChange, live}) 
             cm.closeBrackets(), cm.highlightSelectionMatches(),
             cm.EditorState.allowMultipleSelections.of(true), parser ? parser() : [], cm.lineNumbers(), cm.foldGutter(), cm.highlightSpecialChars(),
             cm.highlightActiveLine(), cm.highlightActiveLineGutter(), cm.drawSelection(),
-            cm.history(), cm.bracketMatching(), cm.indentOnInput(), cm.search({top: true}),
+            cm.history(), cm.bracketMatching(), cm.indentOnInput(), cm.search({top: true}), words,
             cm.EditorState.tabSize.of(4), cm.indentUnit.of('    '),
             // Leave Tab available for keyboard navigation. Ctrl/Cmd + [ and ] change indentation.
             cm.keymap.of([...cm.closeBracketsKeymap, ...cm.foldKeymap, ...cm.searchKeymap, ...cm.historyKeymap, ...cm.defaultKeymap]),

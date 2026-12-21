@@ -44,27 +44,27 @@
         return lines.length && found[0] >= Math.max(1, lines.length * .2) ? like(found[1]) : null;
     }
 
-    function reader(path, sample = '') {
+    function reader(path, sample = '', state = {}) {
         const kind = kinds.find(([test]) => test.test(path))?.[1] || (sample && !TEXT.test(path) ? guess(sample.slice(0, 8000)) : null);
         if (!kind) return plain;
         const rust = /\.rs$/i.test(path);
-        let open = null;  // [its end, its class]
+        // state.open holds the multiline delimiter and class, or a Markdown fence flag.
         if (kind.markdown) return text => {
-            if (/^\s*```/.test(text)) { open = open ? null : true; return [['cc', text]]; }
-            return open ? [['cs', text]] : /^#{1,6}\s/.test(text) ? [['ck', text]] : /^\s*>/.test(text) ? [['cc', text]] : plain(text);
+            if (/^\s*```/.test(text)) { state.open = state.open ? null : true; return [['cc', text]]; }
+            return state.open ? [['cs', text]] : /^#{1,6}\s/.test(text) ? [['ck', text]] : /^\s*>/.test(text) ? [['cc', text]] : plain(text);
         };
         return text => {
             // Too long to colour, but the end of an open comment or text still counts for the next lines.
-            if (text.length > 20000) { if (open && text.includes(open[0])) open = null; return plain(text); }
+            if (text.length > 20000) { if (state.open && text.includes(state.open[0])) state.open = null; return plain(text); }
             const out = [];
             let i = 0, rest = '';
             const put = (cls, s) => { if (rest) out.push(['', rest]); rest = ''; if (s) out.push([cls, s]); i += s.length; };
             const until = (from, [end, cls]) => {
                 const at = text.indexOf(end, from);
-                open = at < 0 ? [end, cls] : null;
+                state.open = at < 0 ? [end, cls] : null;
                 put(cls, text.slice(i, at < 0 ? undefined : at + end.length));
             };
-            if (open) until(0, open);
+            if (state.open) until(0, state.open);
             while (i < text.length) {
                 const left = text.slice(i), first = left[0];
                 if (kind.line.some(m => left.startsWith(m)) && !(first === '#' && !kind.triple && i && !/\s/.test(text[i - 1]))) { put('cc', left); break; }
@@ -100,12 +100,17 @@
     function painter(path, diff) {
         const side = sign => diff.slice(0, 12000).split('\n').filter(l => l[0] === ' ' || l[0] === sign).map(l => l.slice(1)).join('\n');
         // The old and the new file each have their own open comments and texts.
-        const now = side('+'), sample = now.trim() ? now : side('-'), older = reader(path, sample), newer = reader(path, sample);
-        return row => {
+        const now = side('+'), sample = now.trim() ? now : side('-');
+        const oldState = {}, newState = {};
+        const older = reader(path, sample, oldState), newer = reader(path, sample, newState);
+        function tokens(cls, code) {
+            if (cls === 'ctx') older(code);
+            return cls === 'del' ? older(code) : newer(code);
+        }
+        const paint = row => {
             if (row.classList.contains('hunk') || row.classList.contains('meta')) return false;
             const cell = row.lastChild, line = cell.textContent, code = line.slice(1), sign = document.createElement('span');
-            const colored = row.classList.contains('del') ? older(code) : newer(code);
-            if (row.classList.contains('ctx')) older(code);
+            const colored = tokens(row.classList.contains('del') ? 'del' : row.classList.contains('ctx') ? 'ctx' : 'add', code);
             sign.className = 'review-sign';
             sign.textContent = line[0] || ' ';
             cell.replaceChildren(sign, ...colored.map(([cls, s]) => {
@@ -117,6 +122,11 @@
             }));
             return true;
         };
+        // The delimiter pairs are replaced, never mutated. No tokens or DOM nodes are retained.
+        paint.save = () => [oldState.open, newState.open];
+        paint.restore = pair => { [oldState.open, newState.open] = pair; };
+        paint.advance = item => tokens(item.cls, item.line.slice(1));
+        return paint;
     }
     window.Code = { reader, painter };
 })();

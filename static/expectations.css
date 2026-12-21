@@ -1,0 +1,24 @@
+/* The line under an answer: what you expected and what came of it (expectations.js). */
+.expect-line { margin-top: 8px; font-size: 12px; color: var(--text); }
+.expect-toggle { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--border-subtle); border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.expect-toggle:hover { background: var(--accent-hover); }
+.expect-mark { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+.expect-line[data-state=part] .expect-mark { background: var(--warning); }
+.expect-line[data-state=bad] .expect-mark { background: var(--error-color); }
+.expect-points { margin-top: 6px; }
+.expect-point { padding: 8px 0; border-top: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
+.expect-words { color: var(--text-strong); }
+.expect-result { margin-top: 2px; }
+.expect-by, .expect-when, .expect-hint { color: var(--text-muted); }
+.expect-note { margin-top: 2px; }
+.expect-tools, .expect-reject { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 4px; }
+.expect-reject input { flex: 1 1 200px; min-width: 0; min-height: 30px; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--text-strong); font: inherit; }
+.expect-link, .expect-send { min-height: 28px; padding: 2px 4px; border: 0; background: none; color: var(--accent-text); font: inherit; cursor: pointer; }
+.expect-link:hover { text-decoration: underline; }
+.expect-send { padding: 2px 12px; border: 1px solid var(--border-strong); border-radius: 6px; }
+.expect-scope select { min-height: 28px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--text); font: inherit; }
+.expect-error { color: var(--error-color); }
+#expect-decisions { box-sizing: border-box; margin: auto; width: min(640px, calc(100vw - 24px)); max-height: 80vh; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-elevated); color: var(--text); font-size: 13px; }
+#expect-decisions::backdrop { background: rgba(0, 0, 0, .5); }
+.expect-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.expect-top h2 { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text-strong); font-size: 16px; }

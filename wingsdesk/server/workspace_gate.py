@@ -110,10 +110,14 @@ class Gate:
             CREATE TABLE IF NOT EXISTS gate_records(
                 link TEXT, root TEXT, kind TEXT, member TEXT, id TEXT PRIMARY KEY, data TEXT);
             CREATE INDEX IF NOT EXISTS gate_lookup ON gate_records(link,root,kind,member);
-            CREATE TRIGGER IF NOT EXISTS gate_relink AFTER UPDATE OF folder ON links
-                BEGIN DELETE FROM gate_records WHERE link=OLD.token; END;
+            CREATE TABLE IF NOT EXISTS gate_left(id TEXT PRIMARY KEY, link TEXT, kind TEXT, member TEXT);
+            DROP TRIGGER IF EXISTS gate_relink;
+            CREATE TRIGGER IF NOT EXISTS gate_folder AFTER UPDATE OF folder ON links WHEN NEW.folder IS NOT OLD.folder BEGIN
+                INSERT OR IGNORE INTO gate_left SELECT id,link,kind,member FROM gate_records WHERE link=OLD.token AND kind IN ('grant','pending');
+                DELETE FROM gate_records WHERE link=OLD.token; END;
             CREATE TRIGGER IF NOT EXISTS gate_unlink AFTER DELETE ON links
                 BEGIN DELETE FROM gate_records WHERE link=OLD.token; END;
+            CREATE TRIGGER IF NOT EXISTS gate_unlink_left AFTER DELETE ON links BEGIN DELETE FROM gate_left WHERE link=OLD.token; END;
             CREATE TABLE IF NOT EXISTS gate_done(id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY, link TEXT, root TEXT, path TEXT, at REAL, who TEXT, text TEXT);
             CREATE INDEX IF NOT EXISTS file_versions_path ON file_versions(link,root,path,at);
@@ -247,22 +251,34 @@ class Gate:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             tree, exceptions = tx.tree, tuple(tx.tree.exceptions)
             try:
-                rules = json.dumps(git_state(tree.root))  # Git's own notes: what it ignores can change with them
+                top = git_state(tree.root)
+                rules = json.dumps(top)  # Git's own notes: what it ignores can change with them
             except (OSError, subprocess.SubprocessError):
-                rules = ""
+                top, rules = None, ""
+            plain = bool(top and not top[0])
+            repositories = {}
+            shared = set()
+            if len(asked) > 1:
+                names = [a.get("folder") or "" for a in asked]
+                try:
+                    shared = tree.shared_folders(
+                        [name for name in names if isinstance(name, str) and len(name) <= 1024], plain=plain)
+                except (ChangesError, OSError):
+                    pass  # one bad name makes Git refuse all of them: each is asked alone below
             for a in asked:
                 folder = a.get("folder") or ""
                 try:
                     check(isinstance(folder, str) and len(folder) <= 1024)
-                    check(tree.shared_folder(folder), "This folder is not shared.", 403)
+                    # Asked alone when the answer was no: then the reason is said too.
+                    check(folder in shared or tree.shared_folder(folder, plain=plain), "This folder is not shared.", 403)
                     scanned = tree.scan(folder)
                     key = (*tx.scope, folder, exceptions)
                     known = self.lists.get(key)
-                    mark = scanned[2], rules, tree.ignore_files(folder)
+                    mark = scanned[2], rules, tree.ignore_files(folder, repositories)
                     if not known or known[0] != mark:
                         if known and known[0][0] != mark[0]:
                             self.marks.forget(tree.root)  # something changed here: Git is asked again
-                        known = mark, tree.rows(scanned)
+                        known = mark, tree.rows(scanned, plain=plain)
                         self.lists.pop(key, None)
                         self.lists[key] = known
                         while len(self.lists) > 400:
@@ -284,17 +300,13 @@ class Gate:
                 continue
             a, folder, ((mark, *_), rows) = item
             if state is None:
-                state = self.git_marks(tree)
+                state = self.git_marks(tree, top)
             result.append(self.page(tree, folder, mark, rows, state(folder), a))
         return result
 
-    def git_marks(self, tree):
+    def git_marks(self, tree, top):
         """folder -> (Result or None, busy). The workspace's own repository is asked once for all of its folders."""
         root = str(tree.root)
-        try:
-            top = git_state(tree.root)
-        except (OSError, subprocess.SubprocessError):
-            top = None
 
         def marks(folder):
             base = workspace_status.repository(root, folder)
@@ -358,22 +370,20 @@ class Gate:
         """Every changed file Git knows of in one repository, for the list under the tree: {tag, repo_path, repo_kind, files, cut,
         pending} or {tag, same}. `repo`: any folder; the repository that holds it answers (a submodule for itself), the workspace's
         own one if that folder is gone or not shared. Rows are {path, status, staged?, unstaged?}, with a status for what is staged
-        and for what is not. A folder that is new as a whole, or a submodule with changes, is one row with folder: True."""
+        and for what is not. Only Git repository boundaries remain folder rows."""
         check(isinstance(repo, str) and len(repo) <= 1024)
         with self.session(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             tree = tx.tree
         base, repo_kind = self.repository(tree, repo)
-        if base:
-            try:
-                fresh = git_state(tree.root / base)
-            except (OSError, subprocess.SubprocessError):
-                fresh = None
-            result, busy = self.marks.get(str(tree.root), base, ".", fresh)
-        else:
-            result, busy = self.git_marks(tree)("")
+        try:
+            fresh = git_state(tree.root / base)
+        except (OSError, subprocess.SubprocessError):
+            fresh = None
+        result, busy = self.marks.get(str(tree.root), base, ".", fresh, expand=True)
         rows, cut = [], False
         if result:
+            cut = result.clipped
             for path, (staged, unstaged) in sorted(result.sides.items()):
                 # Staged as new and deleted since: Git has nothing to compare, but it is still staged.
                 status = result.found.get(path, "deleted")
@@ -445,14 +455,13 @@ class Gate:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             tree = tx.tree
         end, found, cut = time.monotonic() + self.FIND, [], False
-        names = tree.everything(end)
+        names = tree.everything(end, find)
         try:
             for path in names:
-                if find in path.casefold():
-                    found.append(path)
-                    if len(found) >= 2 * self.FOUND:
-                        cut = True
-                        break
+                found.append(path)
+                if len(found) >= 2 * self.FOUND:
+                    cut = True
+                    break
         finally:
             names.close()
         cut |= time.monotonic() >= end
@@ -754,7 +763,17 @@ class Gate:
                 history.append(dict(**info, paths=[f["path"] for f in r["files"]],
                                     open=[f["path"] for f in r["files"] if not f.get("closed")],
                                     undone=all(f.get("closed") == "undo" for f in r["files"])))
-            return dict(grants=[dict(g, open=counts.get(g["member"], 0)) for g in tx.rows("grant")], requests=requests, history=history)
+            return dict(grants=[dict(g, open=counts.get(g["member"], 0)) for g in tx.rows("grant")], requests=requests, history=history, moved=tx.moved())
+
+    def moved(self, link):
+        """The people whose permission belongs to a folder that this workspace no longer uses."""
+        with self.session(link) as tx:
+            return tx.moved()
+
+    def leave(self, link, member):
+        """Ends what this member had for earlier folders: the suggestions that still waited there, their ids."""
+        with self.session(link, member) as tx:
+            return tx.leave(member)
 
     def review(self, link, member):
         with self.session(link, member) as tx:
@@ -878,9 +897,22 @@ class Transaction:
         check(row, "Request no longer available", 409)
         return json.loads(row[0])
 
+    def moved(self):
+        """A permission counts for the folder it was given for, never for the next one. Who had something for an earlier one."""
+        now = {g["member"] for g in self.rows("grant")}
+        old = self.db.execute("""SELECT member FROM gate_left WHERE link=? UNION
+            SELECT member FROM gate_records WHERE link=? AND root<>? AND kind IN ('grant','pending')""", (self.scope[0], *self.scope))
+        return [dict(member=r[0], still=r[0] in now) for r in old.fetchall()]
+
+    def leave(self, member):
+        rows = self.db.execute("DELETE FROM gate_left WHERE link=? AND member=? RETURNING id,kind", (self.scope[0], member)).fetchall()
+        rows += self.db.execute("DELETE FROM gate_records WHERE link=? AND root<>? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
+                                (*self.scope, member)).fetchall()
+        return [key for key, kind in rows if kind == "pending"]
+
     def clear(self, member):
         """Takes the permission back, and the suggestions that waited under it: their ids."""
-        return [key for key, kind in self.db.execute("DELETE FROM gate_records WHERE link=? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
+        return self.leave(member) + [key for key, kind in self.db.execute("DELETE FROM gate_records WHERE link=? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
                                                  (self.scope[0], member)).fetchall() if kind == "pending"]
 
     def save(self, kind, key, data):

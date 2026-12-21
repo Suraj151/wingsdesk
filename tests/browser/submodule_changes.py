@@ -1,6 +1,7 @@
 """Exercise Changed files in a disposable nested Git checkout."""
 import json
 import sys
+import time
 from live_harness import LiveRoom, ROOT, open_file
 from panel_tools import Desk
 
@@ -45,6 +46,23 @@ with LiveRoom(1366, 900) as room:
     groups(fw + "same.txt", "")
     desk.click(".wt-back")
     groups("same.txt", "unstaged")
+    # "All" while the submodule's folder is still loading: the later answer must not switch the list back.
+    click(fw + "vendor/sensor")   # closed again
+    js("""window.__real = window.fetch; window.fetch = (u, x) => String(u).includes('/live/files') && JSON.parse(x.body).folders?.some(f => f.folder.endsWith('vendor/sensor'))
+        ? new Promise(ok => setTimeout(ok, 700)).then(() => __real(u, x)) : __real(u, x); 1""")
+    for way in ("changed", "tree"):
+        click("apps/firmware/src")
+        groups(fw + "same.txt", "staged,unstaged")
+        if way == "changed":
+            js("""document.querySelector('[aria-label^="Changed files"] [data-path="apps/firmware/vendor/sensor"]').click()""")
+        else:
+            click(fw + "vendor/sensor")
+        wait("!document.querySelector('.wt-back').hidden", "the changes of the submodule")
+        desk.click(".wt-back")
+        time.sleep(1.6)
+        assert js("document.querySelector('.wt-back').hidden"), f"{way}: All was undone by an older click"
+        groups("same.txt", "unstaged")
+    js("window.fetch = __real; 1")
     open_file(room, fw + "src/code.py")
     groups(fw + "same.txt", "staged,unstaged")
     open_file(room, "same.txt")

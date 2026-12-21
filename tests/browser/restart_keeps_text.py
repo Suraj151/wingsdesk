@@ -97,6 +97,14 @@ def main():
         time.sleep(1)
         ready(room)
         assert room.js("document.querySelector('#connection-notice').hidden")
+
+        # A rule being written is not saved over a reload: even with the keyboard elsewhere, the page must not load again by itself.
+        room.js("document.querySelector('#rules-panel').classList.contains('hidden') && toggleRulesPanel(); showCreateRule(); document.querySelector('.rule-create-text').value = 'always run the tests'; document.activeElement.blur(); 1")
+        kill(room)
+        room.wait("document.querySelector('#connection-notice').innerText.includes('Connection lost')", "lost again", 100)
+        again(room)
+        time.sleep(8)
+        assert room.js("document.querySelector('.rule-create-text')?.value") == "always run the tests", "the rule being written is still there"
     print("restart_keeps_text: all passed")
 
 

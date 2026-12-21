@@ -9,25 +9,25 @@
         return e;
     };
     const name = n => window.agentConfig?.[n]?.label || n;
-    const guide = [
+    const guide = () => { const at = document.body.classList.contains('channels-in-sidebar') ? 'at the bottom left' : 'at the top right'; return [
         'Start an agent from the WingsDesk menu at the top.',
         'Type @ to mention an agent or a team member.',
         'Open Terminals in the WingsDesk menu to answer setup questions.',
         'Channels keep conversations separate. Jobs track tasks.',
         'Workspaces show your project folders and file changes.',
-        'Rules tell your agents how to work. Open Rules at the bottom left to add one.',
-        'Check Approvals at the bottom left for permission requests.',
-    ];
+        'Rules tell your agents how to work. Open Rules ' + at + ' to add one.',
+        'Check Approvals ' + at + ' for permission requests.',
+    ]; };
 
     function draw() {
         turn();
         const box = $('empty-chat');
         if (!box || box.hidden || window.Shared?.is(activeChannel)) return;
-        const invite = !!window.Shared?.canInvite(), key = activeChannel + ' ' + invite;
+        const invite = !!window.Shared?.canInvite(), key = [activeChannel, invite, document.body.classList.contains('channels-in-sidebar')].join(' ');
         if (box._key === key && box.querySelector('.first-steps')) return;
         box._key = key;
         const list = el('ul', 'first-steps');
-        for (const sentence of [...(invite ? ['Click Invite at the top right to bring in your team.'] : []), ...guide]) list.append(el('li', '', sentence));
+        for (const sentence of [...(invite ? ['Click Invite at the top right to bring in your team.'] : []), ...guide()]) list.append(el('li', '', sentence));
         box.replaceChildren(el('h2', '', 'WingsDesk is a shared chat where you, your AI agents and your team work together.'), list);
     }
 

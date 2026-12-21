@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -177,6 +178,9 @@ def install(ui):
         app = QtWidgets.QApplication.instance()
         app.setApplicationDisplayName("WingsDesk")
         app.setDesktopFileName("wingsdesk-desktop")
+        if sys.platform == "linux" and app.platformName() == "xcb":
+            from wingsdesk.desktop import cursor_x11
+            cursor_x11.install(app)
         icon = QtGui.QIcon(str(Path(__file__).resolve().parents[2] / "static" / "wingsdesk.png"))
         if not icon.isNull():
             app.setWindowIcon(icon)

@@ -78,3 +78,13 @@ The host can cancel an unused code under **Open invites** or remove a member
 in **Members**. Cancelling an invite does not remove someone who already joined.
 Guests can choose **Leave channel** and will need a new invite to return.
 Removing access cannot erase a copy someone already downloaded.
+
+## When access ends
+
+If the host removes you, **Members** explains how to ask for a new invite. The channel’s shared workspaces disappear from the sidebar.
+
+![Members explains that access ended](images/member-removed.png)
+
+In the affected channel, **Jobs** shows an access notice and hides the creation controls. If you still belong to the team and a teammate changed something you were editing, see [how to recover your draft](features/jobs.md#when-two-teammates-edit-at-once).
+
+![Jobs after the host removed a member](images/member-removed-jobs.png)

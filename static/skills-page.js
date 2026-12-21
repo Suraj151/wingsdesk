@@ -17,6 +17,7 @@
     const toast = (text, kind) => window.showToast?.(text, kind);
 
     let here = [], hereFor = null, loading = 0;  // the open channel's skills, for the left panel and the # list
+    const unsent = new Map();  // a skill that is being written, by its number or 'new': kept until it is saved or cancelled
     let page = null;  // { dialog, view, skills, shown, names, id, text, ... }
 
     async function ask(path = '', method = 'GET', body) {
@@ -259,6 +260,9 @@
             const start = name.selectionStart, cleaned = name.value.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/--+/g, '-');
             if (cleaned !== name.value) { const at = Math.max(0, start - (name.value.length - cleaned.length)); name.value = cleaned; name.setSelectionRange(at, at); }
         };
+        const mine = s?.id ?? 'new', begun = unsent.get(mine), from = begun?.since ?? s?.updated;
+        if (begun) { name.value = begun.name; description.value = begun.description; body.value = begun.body; }
+        form.oninput = () => unsent.set(mine, { name: name.value, description: description.value, body: body.value, since: from });
         const picker = channelPicker(s), said = el('p', 'work-problem skill-problem');
         said.setAttribute('role', 'alert');
         said.hidden = true;
@@ -266,12 +270,12 @@
         const save = action(s ? 'Save' : 'Make skill', 'save', null);
         save.type = 'submit';
         const back = () => s ? view(s.id) : list();
-        row.append(save, action('Cancel', 'cancel', back));
+        row.append(save, action('Cancel', 'cancel', () => { unsent.delete(mine); back(); }));
         form.append(field('Name', name, 'Lowercase letters, digits and hyphens. Used as #name in messages.'),
             field('Description', description), field('Instructions', body), picker, said, row);
         form.onsubmit = async e => {
             e.preventDefault();
-            const wanted = { name: name.value.trim().replace(/^-+|-+$/g, ''), description: description.value, body: body.value, ...picker.read(), ...(s ? { since: s.updated } : {}) };
+            const wanted = { name: name.value.trim().replace(/^-+|-+$/g, ''), description: description.value, body: body.value, ...picker.read(), ...(s ? { since: from } : {}) };
             const wrong = !wanted.name ? 'Give the skill a name.' : !NAME.test(wanted.name) ? 'Start the name with a letter and use lowercase letters, digits and single hyphens.'
                 : !wanted.description.trim() ? 'Write one line that says what the skill is for.' : !wanted.body.trim() ? 'Write the instructions of the skill.'
                 : picker.problem() ? picker.problem()
@@ -281,6 +285,7 @@
             save.disabled = true;
             try {
                 const done = await ask(s ? '/' + s.id : '', s ? 'PUT' : 'POST', wanted);
+                unsent.delete(mine);
                 load();
                 if (page) await view(done.id);
             } catch (err) {

@@ -16,14 +16,15 @@ from wingsdesk.server.agents import AgentTrigger
 from wingsdesk.server.broadcast import _progress, _schedule_status
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.events import (
-    _on_job_change, _on_registry_change, _on_rule_change, _on_schedule_change, _on_session_change, _on_skill_change, _on_store_message)
+    _on_expectation_change, _on_job_change, _on_registry_change, _on_rule_change, _on_schedule_change, _on_session_change, _on_skill_change, _on_store_message)
 from wingsdesk.server.hats import _load_hats
+from wingsdesk.server.expectations import ExpectationStore
 from wingsdesk.server.jobs import JobStore
 from wingsdesk.server.registry import RuntimeRegistry
 from wingsdesk.server.router import Router
 from wingsdesk.server.routes import (
     agent_tools, channel_work,
-    agents, ask, cards, desktop, history, job_copy, jobs, local_models, messages, nearby, overview, profile, room, rules, schedules, sessions, shared,
+    agents, ask, cards, desktop, expectations, history, job_copy, jobs, local_models, messages, nearby, overview, profile, room, rules, schedules, sessions, shared,
     sharing, skills, uploads, team_work, workspace_live, workspace_use, ws)
 from wingsdesk.server.routes.channel_agents import routes as channel_agents_routes
 from wingsdesk.server.routes.rule_book import routes as rule_book_routes
@@ -74,6 +75,7 @@ app.include_router(jobs.routes)
 app.include_router(job_copy.routes)
 app.include_router(rules.routes)
 app.include_router(skills.routes)
+app.include_router(expectations.routes)
 app.include_router(agents.routes)
 app.include_router(local_models.routes)
 app.include_router(sessions.routes)
@@ -110,6 +112,10 @@ def configure(cfg: dict, session_token: str = ""):
 
     state.skills = SkillStore(str(Path(data_dir) / "skills.json"))
     state.skills.on_change(_on_skill_change)
+
+    state.expectations = ExpectationStore(str(Path(data_dir) / "expectations.json"))
+    state.expectations.on_change(_on_expectation_change)
+    state.store.on_delete(state.expectations.cleared)
 
     state.summaries = SummaryStore(str(Path(data_dir) / "summaries.json"))
 

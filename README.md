@@ -10,8 +10,11 @@ WingsDesk brings Claude Code, OpenAI Codex, Gemini CLI and your teammates into o
 
 ## What's new
 
+- [Drag the left divider](docs/images/column-width.png) to resize the panel. The chat moves with it. Press Esc to keep the old width. In a narrow window, [open Skills with the star button](docs/images/skills-narrow.png).
+- Team edits warn you when someone else changed a [job title](docs/images/member-conflict-title.png) or [rule](docs/images/member-conflict-rule.png). Copy your draft before reopening the latest version. See [removed rules](docs/images/member-rule-gone.png) and what happens in [Members](docs/images/member-removed.png) and [Jobs](docs/images/member-removed-jobs.png) when access ends.
 - **Folders of any size open.** Each folder is read when you unfold it. Submodules have their own icon, and Git follows the submodule you are in. See [Large projects](docs/features/large-projects.md).
 - **One search bar everywhere**, with **Aa** (match case), **ab** (whole words) and **.\*** (regular expression), and filters that show their counts. See [Search](docs/features/search.md#the-search-bar).
+- **Choose your colours** in **Settings → Appearance → Theme**. [VS Code dark](docs/images/theme-vscode.png) looks like VS Code’s own dark theme.
 - **Fold the left panel** above **Channels** to open items by their initials. Hover for full names. Move the button to the bottom in **Settings → Appearance → Fold panel button**. See [Chat and channels](docs/features/chat.md).
 - **Rules can have up to 1,000 characters.** See [Jobs, rules and pins](docs/features/jobs.md#apply-a-rule-in-more-than-one-channel).
 - **No more size limits** for team channels (the 20-channel and 16,384-character limits are gone) or for Changes and reviews (the 1,000-file, 40-file and 8-second limits are gone).
@@ -138,6 +141,10 @@ Open a submodule in the file tree to see its **Staged** and **Unstaged** changes
 
 ![Folded sidebar beside the firmware submodule’s changes and Markdown preview](docs/images/folded-workspace.png)
 
+Drag the divider beside the file list to resize it. Double-click to restore the default, or press Esc while dragging to keep the old size. [Scroll each list](docs/images/workspace-large.png) with the wheel or drag its handle on the right. **Changed files** lists new files individually, including those inside new folders. Open **Changes** and click a mark on the right to jump to an addition (green), removal (red) or edit (blue).
+
+![A wider file list, three new test files and the change markers beside station.py](docs/images/workspace-changes.png)
+
 ### Review the changed lines and test results
 
 Click **Open review** above the message box. Pick a change on the left to jump to the affected lines. Red shows the previous code and green shows the new code. Expand **What changed?** to see the agent’s explanation. **Details** includes the problem, reported tests and open questions.
@@ -195,6 +202,7 @@ Open **Agents** to check activity, usage and permissions. **Needs your answer** 
 | [Team channels and members](docs/features/members.md) | Invite a teammate, manage agent access and set your availability. |
 | [Who is working on what](docs/features/team-work.md) | See who is in which file, write in it together and try a shared commit. |
 | [Using a teammate’s workspace](docs/features/workspace-access.md) | Ask for access, suggest or make changes, discuss a file and bring an earlier version back. |
+| [What you expect](docs/features/expectations.md) | See under an answer what was delivered, and let agents remember your decisions. |
 | [Skills](docs/features/skills.md) | Save instructions once and use them with #skill-name in any message. |
 | [Sessions](docs/features/sessions.md) | Let agents review, debate or plan step by step and end with one result. |
 | [Which card should I use?](docs/CARDS.md) | Find out what each card means, who sees it and who acts on it. |

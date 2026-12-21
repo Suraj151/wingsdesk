@@ -66,8 +66,8 @@ class Found(dict):
         self.sides = {}
 
 
-def read(root, base, pathspec):
-    """{path below the workspace: status}, folders that are new as a whole end with "/". None without Git. Raises when Git
+def read(root, base, pathspec, expand=False):
+    """{path below the workspace: status}, Only the Changes list expands untracked folders. None without Git. Raises when Git
     is there but did not answer in time."""
     cwd = os.path.join(root, base) if base else str(root)
     try:
@@ -76,7 +76,8 @@ def read(root, base, pathspec):
         return None
     for mode in ("none", "all"):  # what changed inside submodules as well, if Git manages it in time
         try:
-            raw, _ = _git(cwd, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal",
+            raw, clipped = _git(cwd, "status", "--porcelain=v1", "-z", "--no-renames",
+                            "--untracked-files=all" if expand else "--untracked-files=normal",
                             f"--ignore-submodules={mode}", "--", pathspec or ".", seconds=SECONDS)
             break
         except (ChangesError, OSError):
@@ -85,6 +86,7 @@ def read(root, base, pathspec):
         raise ChangesError(503, "Git did not answer in time")  # asked again the next time
     lead = base + "/" if base else ""
     found = Found()
+    found.clipped = clipped
     for record in raw.split(b"\0")[:-1]:  # a cut answer ends in the middle of a name: that one is left out
         try:
             name = record[3:].decode()
@@ -102,6 +104,7 @@ def read(root, base, pathspec):
 
 class Result:
     def __init__(self, found):
+        self.clipped = getattr(found, "clipped", False)
         self.found = found or {}
         self.sides = getattr(found, "sides", {})
         self.whole = {p[:-1] for p, s in self.found.items() if p.endswith("/")}  # new folders: everything in them is new
@@ -114,6 +117,11 @@ class Result:
     def new(self, folder):
         names = folder.split("/") if folder else []
         return any("/".join(names[:i]) in self.whole for i in range(1, len(names) + 1))
+
+
+def _read_result(root, base, pathspec, expand):
+    # Build the directory index off the caller thread, once per Git response.
+    return Result(read(root, base, pathspec, expand))
 
 
 class Marks:
@@ -131,27 +139,27 @@ class Marks:
             for key in [k for k in self.jobs if k[0] == root]:
                 del self.jobs[key]  # begun before the change: its answer may be an old one
 
-    def get(self, root, base, pathspec, fresh):
+    def get(self, root, base, pathspec, fresh, *, expand=False):
         """(Result or None, still busy). `fresh`: anything that changes when the answer may have changed."""
-        key = (str(root), base, pathspec)
+        key = (str(root), base, pathspec, expand)
         with self.lock:
             known = self.known.get(key)
             if known and known[0] == fresh and time.monotonic() - known[1] < FRESH:
                 return known[2], False
             job = self.jobs.get(key)
             if not job or job[1] != fresh:
-                job = self.jobs[key] = (_pool.submit(read, str(root), base, pathspec), fresh, time.monotonic())
+                job = self.jobs[key] = (_pool.submit(_read_result, *key), fresh, time.monotonic())
         future, asked, at = job
         try:
-            found = future.result(WAIT)
+            result = future.result(WAIT)
         except Late:
             return (known[2] if known else None), True
         except Exception:  # Git did not answer in time, or the folder went away: no marks, and asked again the next time
-            found, asked = None, None
+            result, asked = Result(None), None
         with self.lock:
             if self.jobs.get(key) is job:
                 del self.jobs[key]
-                self.known[key] = (asked, at, Result(found))
+                self.known[key] = (asked, at, result)
                 while len(self.known) > 200:
                     self.known.pop(next(iter(self.known)))
-            return self.known.get(key, (None, None, Result(found)))[2], False
+            return self.known.get(key, (None, None, result))[2], False

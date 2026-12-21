@@ -87,6 +87,161 @@ class Large(unittest.TestCase):
         (self.root / "empty").mkdir()
         return lib
 
+    # --- Every kind of workspace folder ---
+    def test_inner_git_state_failure_does_not_hide_siblings_or_reuse_old_rules(self):
+        self.grant()
+        for name in ("slow", "healthy"):
+            git(self.root, "init", "-q", name)
+            write(self.root / name / "src/a.txt", "one")
+            write(self.root / name / "src/b.txt", "two")
+        rule = self.root / "slow/.git/info/exclude"
+        ask = [{"folder": name + "/src"} for name in ("slow", "healthy")]
+        from wingsdesk.server.workspace_files import git_state
+        for error in (subprocess.TimeoutExpired("git", 5), FileNotFoundError("git")):
+            def notes(path):
+                if path.name == "slow":
+                    raise error
+                return git_state(path)
+            with patch("wingsdesk.server.workspace_files.git_state", side_effect=notes):
+                for hidden, visible in (("a", "b"), ("b", "a")):
+                    write(rule, hidden + ".txt\n")
+                    slow, healthy = self.gate.folders(self.link, "ben", ask)
+                    self.assertEqual([r["path"] for r in slow["rows"]], ["slow/src/" + visible + ".txt"])
+                    self.assertEqual(len(healthy["rows"]), 2)
+            write(rule, "")
+            self.assertEqual(len(self.paths("slow/src")), 2)
+
+    def test_nested_excludes_change_without_a_directory_edit(self):
+        self.grant()
+        folder = "project/src"
+        write(self.root / folder / "mine.txt", "one")
+        write(self.root / folder / "other.txt", "two")
+        self.assertEqual(len(self.paths(folder)), 2)
+        git(self.root / "project", "init", "-q")
+        rule = self.root / "project/.git/info/exclude"
+        write(rule, "mine.txt\n")
+        self.assertEqual(self.paths(folder), ["project/src/other.txt"])
+        write(rule, "other.txt\n")
+        self.assertEqual(self.paths(folder), ["project/src/mine.txt"])
+        write(rule, "")
+        self.assertEqual(len(self.paths(folder)), 2)
+
+    def test_one_git_state_per_request_and_failure(self):
+        self.grant()
+        write(self.root / "a.txt", "text")
+        with patch("wingsdesk.server.workspace_gate.git_state", side_effect=OSError):
+            self.assertEqual(self.paths(), ["a.txt"])
+        with patch("wingsdesk.server.workspace_gate.git_state", return_value=[""]) as state:
+            self.assertEqual(self.paths(), ["a.txt"])
+            state.assert_called_once_with(self.root)
+
+
+    def test_a_project_where_git_hangs_says_so_and_the_others_still_open(self):
+        self.project(self.root / "slow")
+        self.project(self.root / "healthy")
+        self.grant()
+        real = subprocess.run
+
+        def run(command, *args, **more):
+            if command[0] == "git" and Path(more.get("cwd") or ".").name == "slow":
+                raise subprocess.TimeoutExpired(command, 5)
+            return real(command, *args, **more)
+        with patch("wingsdesk.server.workspace_files.subprocess.run", side_effect=run):
+            slow, healthy = self.gate.folders(self.link, "ben", [dict(folder="slow"), dict(folder="healthy")])
+            self.assertIn("Git could not check", slow["error"])
+            self.assertEqual([r["path"] for r in healthy["rows"]], ["healthy/src", "healthy/public.tmp"])
+        self.shows("slow")
+
+    def test_folders_asked_together_keep_the_reason_of_a_project_git_cannot_read(self):
+        self.project(self.root / "slow")
+        self.project(self.root / "healthy")
+        self.grant()
+        real = subprocess.run
+
+        def run(command, *args, **more):
+            if command[0] == "git" and Path(more.get("cwd") or ".").name == "slow":
+                raise subprocess.TimeoutExpired(command, 5)
+            return real(command, *args, **more)
+        with patch("wingsdesk.server.workspace_files.subprocess.run", side_effect=run):
+            slow, healthy = self.gate.folders(self.link, "ben", [dict(folder="slow/src"), dict(folder="healthy/src")])
+        self.assertIn("Git could not check", slow["error"])
+        self.assertNotIn("error", healthy)
+
+    def project(self, folder, repository=True):
+        if repository:
+            git(self.base, "init", "-q", str(folder))
+            write(folder / ".git/info/exclude", "mine.txt\n")
+        write(folder / ".gitignore", "build/\n*.tmp\n!public.tmp\n")
+        for name in ("src/main.c", "build/out.c", "private.tmp", "public.tmp", ".env", "mine.txt"):
+            write(folder / name, "marker\n")
+        (folder / "alias").symlink_to(folder / "src")
+
+    def shows(self, folder, *more):
+        """Listing, reading, Go to file and Search agree about a project in this folder of the workspace."""
+        at = folder + "/" if folder else ""
+        self.assertEqual(self.paths(folder), sorted([at + "src"]) + sorted(at + n for n in ("public.tmp", *more)))
+        self.assertEqual(self.paths(at + "src"), [at + "src/main.c"])
+        self.assertEqual(self.gate.read(self.link, "ben", at + "src/main.c")["text"], "marker\n")
+        for name in ("build/out.c", "private.tmp", ".env", "alias/main.c", ".git/config", *({"mine.txt"} - set(more))):
+            with self.subTest(name=at + name), self.assertRaises(ChangesError):
+                self.gate.read(self.link, "ben", at + name)
+        return {at + n for n in ("src/main.c", "public.tmp", *more)}
+
+    def found(self):
+        got = self.gate.search(self.link, "ben", "marker")["files"]
+        return {f["path"] for f in got}
+
+    def test_plain_folder_with_projects_of_every_kind(self):
+        self.project(self.root / "board")
+        self.project(self.root / "deep/er/tools")
+        self.project(self.root / "unpacked", repository=False)
+        write(self.root / "unpacked/src/.gitignore", "own.c\n")
+        write(self.root / "unpacked/src/own.c", "marker\n")
+        git(self.root / "board", "commit", "-q", "--allow-empty", "-m", "first")
+        git(self.root / "board", "worktree", "add", "-q", str(self.root / "copies/second"), "-b", "second")
+        self.project(self.root / "copies/second", repository=False)
+        write(self.root / "notes/a.txt", "marker\n")
+        self.grant()
+        self.assertEqual(self.paths(), ["board", "copies", "deep", "notes", "unpacked"])
+        expected = {"notes/a.txt"} | self.shows("board") | self.shows("deep/er/tools") | self.shows("unpacked", "mine.txt") | self.shows("copies/second")
+        self.assertEqual(self.found(), expected)
+
+    def test_project_in_a_project(self):
+        self.project(self.root)
+        self.project(self.root / "tools/inner")
+        write(self.root / "tools/inner/.git/info/exclude", "mine.txt\nonly-inner.txt\n")
+        write(self.root / "tools/inner/only-inner.txt", "marker\n")
+        self.grant()
+        self.assertEqual(self.paths(), ["src", "tools", "public.tmp"])
+        self.assertEqual(self.found(), {"src/main.c", "public.tmp"} | self.shows("tools/inner"))
+
+    def test_project_in_a_project_in_a_plain_folder(self):
+        self.project(self.root / "outer")
+        self.project(self.root / "outer/inner")
+        write(self.root / "outer/inner/.git/info/exclude", "mine.txt\nonly-inner.txt\n")
+        write(self.root / "outer/inner/only-inner.txt", "marker\n")
+        self.grant()
+        self.assertEqual(self.found(), {"outer/src/main.c", "outer/public.tmp"} | self.shows("outer/inner"))
+
+    def test_unpacked_project_without_git_and_a_folder_inside_it(self):
+        self.project(self.root, repository=False)
+        self.grant()
+        self.assertEqual(self.found(), self.shows("", "mine.txt"))
+        write(self.base / ".gitignore", "shop/src/\n")  # the workspace is a part of an unpacked project
+        self.assertEqual(self.paths(), ["mine.txt", "public.tmp"])
+
+    def test_broken_repository_says_so_and_leaves_the_others_usable(self):
+        self.project(self.root / "good")
+        write(self.root / "broken/.git/config", "[not a config\n")
+        write(self.root / "broken/a.txt", "marker\n")
+        write(self.root / "left-over/.git", "gitdir: /nowhere\n")  # its repository was removed: a plain folder now
+        write(self.root / "left-over/a.txt", "marker\n")
+        self.grant()
+        with self.assertRaisesRegex(ChangesError, "Git could not check"):
+            self.folder("broken")
+        self.assertEqual(self.paths("left-over"), ["left-over/a.txt"])
+        self.assertEqual(self.found(), self.shows("good") | {"left-over/a.txt"})
+
     # --- One folder at a time ---
 
     def test_one_folder_lists_its_own_entries_only_folders_first(self):
@@ -393,7 +548,8 @@ class Large(unittest.TestCase):
         changed = {f["path"]: (f["status"], f.get("folder", False)) for f in self.gate.changed(self.link, "ben")["files"]}
         self.assertEqual(changed["apps/board/src/deep/thermometer.py"], ("modified", False))
         self.assertEqual(changed["README.md"], ("deleted", False))
-        self.assertEqual(changed["fresh"], ("added", True))
+        self.assertNotIn("fresh", changed)
+        self.assertEqual(changed["fresh/new.txt"], ("added", False))
         self.assertNotIn(".env", changed)
         top = {r["path"]: r for r in self.folder()["rows"]}
         self.assertEqual(top["README.md"]["status"], "deleted")

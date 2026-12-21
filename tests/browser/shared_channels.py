@@ -15,7 +15,7 @@ from pathlib import Path
 from live_harness import LiveRoom
 
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
-THEMES = ["default", "midnight", "dimmed", "solarized", "nord", "light"]
+THEMES = ["default", "vscode", "midnight", "dimmed", "solarized", "nord", "light"]
 KEY = "shared-0123456789abcdef"
 FAKE = r"""
 (() => {

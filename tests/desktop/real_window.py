@@ -255,6 +255,22 @@ class Screen:
             code, shift = self._code(char)
             self._press(([self._code("Shift_L")[0]] if shift else []) + [code])
 
+    def pointer_size(self, size):
+        """What the desktop does when its scaling changes: other values for programs, nothing for the running ones."""
+        subprocess.run(["xrdb", "-merge"], input=f"Xcursor.theme: Yaru\nXcursor.size: {size}\nXft.dpi: {size * 4}\n", text=True,
+                       env=self.env, check=True, timeout=10)
+
+    def pointer(self):
+        """The width of the picture that the mouse pointer has now."""
+        fixes, a, b = ctypes.CDLL("libXfixes.so.3"), ctypes.c_int(), ctypes.c_int()
+        fixes.XFixesQueryExtension(self.d, ctypes.byref(a), ctypes.byref(b))
+        fixes.XFixesGetCursorImage.restype = ctypes.POINTER(ctypes.c_ushort)
+        image = fixes.XFixesGetCursorImage(self.d)  # x, y, width, height, ...
+        try:
+            return image[2]
+        finally:
+            self.x.XFree(image)
+
     def shot(self, path):
         subprocess.run(["import", "-silent", "-window", "root", str(path)], env=self.env, check=True, timeout=30)
 

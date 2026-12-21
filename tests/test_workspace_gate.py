@@ -36,6 +36,41 @@ class GateTests(unittest.TestCase):
     def grant(self, **kw):
         return self.g.grant(*self.a, dict(read=True, modify=True, review="end") | kw)
 
+    def test_folder_batch_rechecks_individually_when_git_rejects_batch(self):
+        from wingsdesk.server import workspace_files
+        self.grant()
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        asked = [dict(folder=f"folder{i}") for i in range(20)]
+        for request in asked:
+            (self.root / request["folder"]).mkdir()
+        (self.root / ".gitignore").write_text("folder7/\n")
+        original = workspace_files._check_ignore
+        with patch.object(workspace_files, "_check_ignore", wraps=original) as git:
+            expected = self.g.folders(*self.a, asked)
+            self.assertEqual(git.call_count, 2)  # all at once, and the refused one again for its reason
+        self.assertEqual(expected[7]["status"], 403)
+        def reject_batch(root, paths, *args):
+            return None if len(paths) > 1 else original(root, paths, *args)
+        with patch.object(workspace_files, "_check_ignore", side_effect=reject_batch):
+            actual = self.g.folders(*self.a, asked)
+        self.assertEqual([r.get("status", 200) for r in actual],
+                         [403 if i == 7 else 200 for i in range(20)])
+
+    def test_folder_batch_checks_git_again_on_every_request(self):
+        self.grant()
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        for name in ("one", "two", "private"):
+            (self.root / name).mkdir()
+            (self.root / name / "example.txt").write_text("ok")
+        rules = self.root / ".gitignore"
+        rules.write_text("private/\n")
+        asked = [dict(folder=name) for name in ("one", "two", "private", "../escape", "one")]
+        result = self.g.folders(*self.a, asked)
+        self.assertEqual([r.get("status", 200) for r in result], [200, 200, 403, 403, 200])
+        rules.write_text("two/\n")
+        result = self.g.folders(*self.a, asked)
+        self.assertEqual([r.get("status", 200) for r in result], [200, 403, 200, 403, 200])
+
     def test_a_renamed_file_keeps_its_discussion_and_versions(self):
         self.g.grant(*self.a, dict(read=True, review="full"), ack_full=True)
         said = lambda path: [i["text"] for i in self.g.feedback(self.link, path)]
@@ -307,8 +342,8 @@ class GateTests(unittest.TestCase):
             self.assertEqual(rows, {"app.py": "modified", "gone.txt": "deleted", "same.txt": None, "note.txt": "modified", "new folder": True})
             self.assertEqual([(f["path"], f["status"]) for f in self.g.files(*self.a, "new folder")], [("new folder/आशा.txt", "added")])
             changed = self.g.changed(*self.a)["files"]
-            self.assertEqual({f["path"]: f["status"] for f in changed}, {"app.py": "modified", "gone.txt": "deleted", "note.txt": "modified", "new folder": "added"})
-            self.assertTrue(next(f for f in changed if f["path"] == "new folder")["folder"])
+            self.assertEqual({f["path"]: f["status"] for f in changed}, {"app.py": "modified", "gone.txt": "deleted", "note.txt": "modified", "new folder/आशा.txt": "added"})
+            self.assertFalse(any(f.get("folder") for f in changed))
         diff = self.g.compare(*self.a, "app.py")["diff"]
         self.assertIn("-before\n+after\n", diff)
         self.assertIn("+hello", self.g.compare(*self.a, "new folder/आशा.txt")["diff"])

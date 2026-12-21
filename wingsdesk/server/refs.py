@@ -7,6 +7,8 @@ import asyncio
 import os
 import re
 import time
+from itertools import islice
+from pathlib import Path
 
 from fastapi import HTTPException
 
@@ -42,6 +44,7 @@ def _known(kind, channel, workspaces):
     return {}
 
 
+SECONDS, LONGEST = 4, 200_000  # what one look at a very large folder may take: seconds and files
 _files = {}  # root -> (time, names): typing asks for the same list again and again
 
 
@@ -56,14 +59,13 @@ def _linked(channel):
 
 
 def _names(root):
-    """The files Git knows or would add. Never what looks like a key or password."""
-    from wingsdesk.server.changes import _git
-    from wingsdesk.server.workspace_files import SECRET
+    """The files that "Find a file" knows, also those in submodules. Never what looks like a key or password."""
+    from wingsdesk.server.workspace_files import Tree
     at, names = _files.get(root, (0, []))
     if not at or time.monotonic() - at > 15:
-        raw, _ = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", limit=4 << 20)
-        names = [n for n in dict.fromkeys(os.fsdecode(p) for p in raw.split(b"\0") if p)
-                 if len(n) <= 300 and n.isprintable() and not any(SECRET.search(p) for p in n.split("/"))]
+        found = Tree(Path(root).resolve(), ()).everything(time.monotonic() + SECONDS)
+        names = list(dict.fromkeys(islice((n for n in found if len(n) <= 300 and n.isprintable()), LONGEST)))
+        found.close()
         _files[root] = time.monotonic(), names
         while len(_files) > 20:
             del _files[next(iter(_files))]
@@ -107,7 +109,7 @@ def paths(channel, q, workspace, most=60, deeper=12):
 def _paths(root):
     try:
         return _names(root) if root else []
-    except Exception:  # not a Git folder
+    except Exception:  # the folder is gone
         return []
 
 

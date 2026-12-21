@@ -610,7 +610,7 @@ def chat_send(
                     msg_type=msg_type, metadata=metadata, **sharing)
     with _presence_lock:
         _presence[sender] = time.time()
-    return _sent(sender, msg, channel, f"Sent (id={msg['id']})")
+    return _sent(sender, msg, channel, f"Sent (id={msg['id']})") + _still_open(sender, channel)
 
 
 # The board's words. The stored names are older: an agent that reads "done" for an active job skips the work.
@@ -645,6 +645,63 @@ def waiting_for(name, channel):
         return None
     text = re.sub(r"[\x7f-\x9f\u2028\u2029]", " ", _serialize_messages(rows, name, channel))
     return dict(messages=text, last=rows[-1]["id"]) if len(text) <= WAKE_SIZE else None
+
+
+EXPECT = ("If a person's message asks for work or decides something, first take down what they expect with chat_expect(action='add'); "
+          "not for questions or small talk.")
+
+
+def _expectations(channel, name):
+    """The points of a private channel of this computer that this agent may see, or None."""
+    from wingsdesk.server import channel_agents, state
+    if (shared_destination(channel) or not store or not router or not channel_agents.allowed(channel, name)
+            or state.sharing and state.sharing.policy.guest_elsewhere(name)):
+        return None
+    return state.expectations
+
+
+def expected(name, channel, job_id=0):
+    """What goes with the wake-up of an agent: how to take expectations down, and the person's lasting decisions."""
+    points = _expectations(channel, name)
+    if points is None:
+        return ""
+    if job_id:
+        job = jobs.get(job_id) if jobs else None
+        if not job or job.get("channel", "general") != channel:
+            return ""
+        asked = [job.get("title", ""), job.get("body", ""), *(m["text"] for m in (jobs.get_messages(job_id) or [])[-3:])]
+        return points.brief(channel, " ".join(asked))
+    asked = [m["text"] for m in store.get_recent(12, channel=channel) if _by_person(m)][-3:]
+    return f"{EXPECT} {points.brief(channel, ' '.join(asked), 900 - len(EXPECT) - 1)}".strip()
+
+
+_asked_about = {}  # (agent, channel) -> newest request it was asked about; one entry for each agent and channel
+
+
+def _not_taken_down(points, sender, channel):
+    """Once for each request: nobody took anything down from it. The agent judges whether there is something."""
+    asked = [m for m in store.get_recent(20, channel=channel) if _told(sender, m, time.time() - 3600)]
+    if not asked or len(asked[-1]["text"].split()) < 4:
+        return ""
+    last = asked[-1]["id"]
+    if _asked_about.get((sender, channel), -1) >= last or points.of_request(channel, last):
+        return ""
+    _asked_about[sender, channel] = last
+    return (f" Nothing was taken down from message {last}. If it asks for work or decides something, use "
+            "chat_expect(action='add') now; if it is a question or small talk, ignore this.")
+
+
+def _still_open(sender, channel):
+    """After an answer: the points this agent took down and hasn't reported. The agent reads this anyway, so it costs no step."""
+    points = _expectations(channel, sender)
+    if points is None:
+        return ""
+    rows = points.unreported(channel, sender, time.time() - CLOSE_WITHIN)
+    if not rows:
+        return _not_taken_down(points, sender, channel)
+    shown = "; ".join(f"[{r['id']}] \"{r['words'][:80]}\" (message {r['message_id']})" for r in rows[-4:])
+    return (f" Open points: {shown}{f' and {len(rows) - 4} more' if len(rows) > 4 else ''}. When the work is finished, "
+            "report each one with chat_expect(action='report'); say not_tested if you did not test it.")
 
 
 def delivered(name, channel, last):
@@ -1515,6 +1572,90 @@ def chat_skills(
     return f"Unknown action: {action}. Valid actions: list, read, propose."
 
 
+def chat_expect(
+    action: str,
+    sender: str,
+    message_id: int = -1,
+    points: list[dict] = [],
+    id: int = 0,
+    state: str = "",
+    proof: str = "",
+    ok: bool = True,
+    newer: int = 0,
+    channel: str = "",
+    ctx: Context | None = None,
+) -> str:
+    """What the person expects, in their own words, and whether it was delivered. Use it for work and decisions, not for questions.
+
+    Actions:
+      - add: take down what message `message_id` expects, before you start. points: 1 to 20 of
+        {"words": exact quote from the message, at most 300 characters,
+         "when": the work it applies to, at most 80 characters, wider than this one page: "choosing channels in any form",
+         "kind": "do" (should happen) or "keep" (must stay as it is),
+         "scope": "task" (this request), "channel" (a lasting decision, a correction, "wherever", "always") or
+                  "everywhere" (the person has to confirm it)}
+        Think of what must NOT change as well, and of other places where the same decision applies.
+      - report: what came of point `id` for message `message_id`. state: delivered, not_delivered or not_tested.
+        proof: what you did to see it, needed for delivered. Report earlier decisions that you applied here too.
+      - check: a second look at another agent's report. Compare with the person's words, try it yourself. ok, and proof: what you saw.
+      - list: the lasting decisions of the channel, and with message_id the points of that request.
+      - replace: point `id` no longer counts because the person decided anew in point `newer`.
+
+    Private channels only for now; for messages in a channel, not in a job."""
+    from wingsdesk.server.expectations import ExpectationError
+    sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
+    if err:
+        return err
+    if _work_context.get(_key(_authenticated_instance(ctx))):
+        return "Error: expectations are kept in private channels only."
+    channel, wrong = _channel(channel or _here(sender), ctx)
+    channel = channel or "general"
+    if wrong:
+        return wrong
+    if not shared_destination(channel) and (wrong := _left_out(channel, ctx)):
+        return wrong
+    kept = _expectations(channel, sender)
+    if kept is None:
+        return "Error: expectations are kept in private channels only."
+    action = action.strip().lower()
+
+    def line(r, request=-1):
+        found = kept.report_of(r, request) if request >= 0 else None
+        done = f" -> {found['state']}{', checked by ' + found['checked_by'] if found['checked_by'] else ''}" if found else " -> open" if request >= 0 else ""
+        note = f" The person or a check said: {found['note']}" if found and found.get("note") else ""
+        return f"  [{r['id']}] {r['scope']}, {r['kind']}, when {r['when']}: \"{r['words']}\" (message {r['message_id']}){done}{note}"
+
+    if action == "list":
+        lasting = kept.lasting(channel)
+        out = [f"Lasting decisions in #{channel}:", *map(line, lasting)] if lasting else [f"No lasting decisions in #{channel}."]
+        if message_id >= 0:
+            rows = kept.of_request(channel, message_id)
+            out += [f"Points of message {message_id}:", *(line(r, message_id) for r in rows)] if rows else [f"No points for message {message_id}."]
+        return "\n".join(out)
+    if action not in ("add", "report", "check", "replace"):
+        return f"Unknown action: {action}. Valid actions: add, report, check, list, replace."
+    try:
+        if action == "replace":
+            kept.lasting_in(id, channel)
+            kept.replace(id, newer)
+            return f"Point {id} was replaced by point {newer}."
+        message = store.get_by_id(message_id)
+        if not message or message.get("channel", "general") != channel or not _by_person(message):
+            return f"Error: message {message_id} is not a message of a person in #{channel}."
+        if action == "add":
+            rows = kept.add(message, points, sender)
+            wide = [str(r["id"]) for r in rows if r.get("asked_scope")]
+            return "\n".join(["Taken down:", *(line(r) for r in rows)]
+                             + ([f"The person decides whether {', '.join(wide)} holds everywhere."] if wide else []))
+        if action == "report":
+            row = kept.report(id, channel, message_id, state.strip().lower(), proof, sender)
+            left = kept.open_for(channel, message_id)
+            return "\n".join([f"Reported:\n{line(row, message_id)}", *(["Still open:", *(line(r) for r in left)] if left else ["Nothing is open for this message."])])
+        return "Checked:\n" + line(kept.check(id, channel, message_id, ok, proof, sender), message_id)
+    except ExpectationError as error:
+        return f"Error: {error}"
+
+
 def chat_decision(
     action: str,
     sender: str,
@@ -1809,7 +1950,7 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
                 elif not w["copies"]:
                     result.append(dict(workspace=w["name"], access="no linked copy"))
                 for c in w["copies"]:
-                    rights = {"none": "ask first", "waiting": "asked, no answer yet", "declined": "the owner said no"}
+                    rights = {"none": "ask first", "waiting": "asked, no answer yet", "declined": "the owner said no", "moved": "the owner chose another folder and has to allow it again"}
                     result.append(dict(workspace=f"{c['name']}/{w['name']}", access=rights.get(c["state"]) or
                                        [k for k, v in (c["rights"] or {}).items() if v is True]))
             return result
@@ -1857,7 +1998,8 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
                           for c in w["copies"] if c["member"] == target), "none")
             if state != "none":
                 return {"waiting": "Already asked. Wait for the owner.", "allowed": "You already have access. Use \"list\" to see what is allowed.",
-                        "declined": "The owner said no. Only your user can ask again, in the Workspaces panel."}[state]
+                        "declined": "The owner said no. Only your user can ask again, in the Workspaces panel.",
+                        "moved": "The owner chose another folder and was asked to allow it again. Wait for the owner."}[state]
             return await me.ask(channel, row["id"], target, note)
         if action == "files":
             return await me.files(channel, row["id"], target, path, asked)
@@ -1908,7 +2050,7 @@ _ALL_TOOLS = [
     chat_show_changes,
     chat_explain_file,
     chat_start_session,
-    chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_skills, chat_decision,
+    chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_skills, chat_expect, chat_decision,
     chat_channels, chat_set_hat, chat_claim, chat_summary, chat_propose_job, chat_channel_work,
 ]
 

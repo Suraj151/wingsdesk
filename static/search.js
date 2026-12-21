@@ -208,7 +208,8 @@
             }
             dialog.close();
             window.switchChannel(hit.channel);
-            requestAnimationFrame(() => window.scrollToMessage(hit.id));
+            // At once: the channel has just gone to its end, and a slow movement would lose against that.
+            requestAnimationFrame(() => window.scrollToMessage(hit.id, true));
             return;
         }
         const draft = document.querySelector('#jobs-conv-input-text');

@@ -23,15 +23,40 @@ MEASURE = """(() => {
 })()"""
 
 
-def main():
+def still(channels):
+    """A late list must not move anything under a pointer aimed at a channel, however many channels there are."""
     with LiveRoom(1280, 800) as room:
         desk = Desk(room)
         desk.open()
+        desk.js(f"for (let n = 1; n < {channels}; n++) ws.send(JSON.stringify({{type:'channel_create', name:'room-' + n}}))")
+        desk.wait(f"document.querySelectorAll('#channel-sidebar-list .channel-sidebar-row').length === {channels}", f"{channels} channels")
+        place = "['#channel-sidebar-list', '#side-all-channels'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.y), Math.round(r.height)]; })"
+        before = desk.js(place)
         for n in range(8):
             call(desk, "/api/jobs", {"title": f"Job number {n}", "channel": "general", "created_by": "maya"})
             call(desk, "/api/workspaces?channel=general", {"name": f"space-{n}"})
         desk.js("Tags.load('general')")
         desk.wait("document.querySelectorAll('#side-job .side-item').length >= 5 && document.querySelectorAll('#side-workspace .side-item').length >= 5", "the left lists")
+        check(f"{channels} channels: nothing moves while the lists below fill", desk.js(place) == before, (before, desk.js(place)))
+        check(f"{channels} channels: Settings stays in sight", desk.js(MEASURE)["foot"])
+
+
+def main():
+    with LiveRoom(1280, 800) as room:
+        desk = Desk(room)
+        desk.open()
+        # A late list update must not move All channels under a pointer aimed at the second channel.
+        desk.js("for (const name of ['launch', 'garden']) ws.send(JSON.stringify({type:'channel_create', name}))")
+        desk.wait("document.querySelectorAll('#channel-sidebar-list .channel-sidebar-row').length === 3", "three channels")
+        row = "#channel-sidebar-list [data-channel='launch'] .channel-sidebar-row-label"
+        x, y = desk.spot(row)
+        for n in range(8):
+            call(desk, "/api/jobs", {"title": f"Job number {n}", "channel": "general", "created_by": "maya"})
+            call(desk, "/api/workspaces?channel=general", {"name": f"space-{n}"})
+        desk.js("Tags.load('general')")
+        desk.wait("document.querySelectorAll('#side-job .side-item').length >= 5 && document.querySelectorAll('#side-workspace .side-item').length >= 5", "the left lists")
+        check("the same point still hits launch after the other lists fill",
+              desk.js(f"""document.elementFromPoint({x}, {y})?.closest('.channel-sidebar-row')?.dataset.channel === 'launch'"""))
         for w, h in ((1280, 800), (1280, 1000), (375, 740)):
             room.resize(w, h)
             desk.js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
@@ -49,8 +74,10 @@ def main():
         m = desk.js(MEASURE)
         print("folded", json.dumps(m))
         if "--look" not in sys.argv:
-            check("folded: every row is a round button of 34 px and the panel itself does not scroll", m["jobPx"] == 34 and m["workspacePx"] == 34 and m["foot"] and not m["scrolls"], m)
+            check("folded: every row is a round button of 36 px and the panel itself does not scroll", m["jobPx"] == 36 and m["workspacePx"] == 36 and m["foot"] and not m["scrolls"], m)
         desk.js("document.body.classList.remove('side-folded')")
+    for channels in (6, 30):
+        still(channels)
     print("side heights: all passed")
 
 

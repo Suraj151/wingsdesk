@@ -527,8 +527,8 @@ function finishLiveDuringHistory() {
 // all of them (3,000 messages: 20 ms a key, without them 6 ms).
 // Scrolling near the top, or jumping to a parked message, brings them back in order.
 // So look for messages with messageRow, messageRows and messageParts, never in the document alone.
-const HISTORY_KEEP = 150;
-const HISTORY_REVEAL = 100;
+const HISTORY_KEEP = 80;  // fills a 4K screen with the shortest messages, and a channel opens faster than with 150
+const HISTORY_REVEAL = 80;
 const parked = document.createElement('div');
 window.parkedMessages = parked;
 
@@ -886,7 +886,7 @@ function giveBack() {
 /** Something is being written outside the message box. Loading the page again would throw it away. */
 function writingElsewhere() {
     return [...document.querySelectorAll('textarea, input[type=text], input:not([type])')].some(i => i.id !== 'input' && !i.readOnly
-        && i.value.trim() && i.value !== i.defaultValue && i.checkVisibility());
+        && i.value.trim() && i.value !== i.defaultValue && i.checkVisibility() && !window.jobTextKept?.(i));
 }
 
 function handleServerEvent(event) {
@@ -1051,6 +1051,8 @@ function handleServerEvent(event) {
             todos[d.id] = d.status;
         }
         updateTodoState(d.id, d.status);
+    } else if (event.type === 'expectations_changed') {
+        window.Expect?.changed();
     } else if (event.type === 'skills_changed') {
         window.Skills?.changed(event.data);
     } else if (event.type === 'reviews_changed') {
@@ -1614,6 +1616,7 @@ function appendMessage(msg, options = {}) {
         loadPictures(el);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
         window.Recipients?.addLine(el, msg, !options.history);
+        if (!who && !options.aside) window.Expect?.row(el, msg, isSelf);
         if (!options.history && !isSelf && (msg.channel || 'general') === activeChannel) window.pageNews?.();
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');
@@ -1636,6 +1639,10 @@ function appendMessage(msg, options = {}) {
         }
     }
 
+    if (!options.history && msgChannel === activeChannel) {
+        el.classList.add('arrived');
+        setTimeout(() => el.classList.remove('arrived'), 300);  // also when it was hidden meanwhile, else it played again
+    }
     container.appendChild(el);
     historyBatchRows?.set(el.dataset.id, el);
 
@@ -1734,6 +1741,7 @@ function scrollToBottom(instant = false) {
     updateScrollAnchor();
 }
 window.scrollToBottom = scrollToBottom;
+window.autoScrollNow = () => autoScroll;
 window.appendMessage = appendMessage;
 
 function updateScrollAnchor() {
@@ -1759,7 +1767,14 @@ function footerEl() {
     return _footerEl;
 }
 
+/** Once per frame: measuring lays the page out, and one switch of the channel asks for it several times. */
+let anchorDue = false;
 function repositionScrollAnchor() {
+    if (anchorDue) return;
+    anchorDue = true;
+    requestAnimationFrame(() => { anchorDue = false; placeScrollAnchor(); });
+}
+function placeScrollAnchor() {
     const anchor = document.getElementById('scroll-anchor');
     if (!anchor) return;
     const timeline = document.getElementById('timeline');
@@ -3074,8 +3089,10 @@ function updateSlashMenu(text) {
             selectSlashCommand(item.cmd);
         });
         row.addEventListener('mousemove', () => {
+            if (slashMenuIndex === i) return;
+            menu.children[slashMenuIndex]?.classList.remove('active');
+            row.classList.add('active');
             slashMenuIndex = i;
-            menu.querySelectorAll('.slash-item').forEach((el, j) => el.classList.toggle('active', j === i));
         });
         menu.appendChild(row);
     });
@@ -3165,8 +3182,10 @@ function updateMentionMenu() {
             selectMention(item.name);
         });
         row.addEventListener('mousemove', () => {
+            if (mentionMenuIndex === i) return;
+            menu.children[mentionMenuIndex]?.classList.remove('active');
+            row.classList.add('active');
             mentionMenuIndex = i;
-            menu.querySelectorAll('.mention-item').forEach((el, j) => el.classList.toggle('active', j === i));
         });
         menu.appendChild(row);
     });
@@ -3742,12 +3761,20 @@ function setupPanelRoom() {
     const grip = document.createElement('div');
     grip.id = 'page-grip';
     main.append(grip);
-    const width = w => main.style.setProperty('--page-w', Math.round(Math.min(Math.max(w, 340), main.clientWidth - 360)) + 'px');
     const saved = Number(localStorage.getItem('wingsdesk-page-width'));
     if (saved) main.style.setProperty('--page-w', `min(${saved}px, 100vw - 620px)`);
-    grip.onpointerdown = e => { e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add('dragging'); };
-    grip.onpointermove = e => { if (grip.hasPointerCapture(e.pointerId)) width(main.getBoundingClientRect().right - e.clientX); };
-    grip.onpointerup = () => { grip.classList.remove('dragging'); localStorage.setItem('wingsdesk-page-width', parseInt(main.style.getPropertyValue('--page-w'))); };
+    window.DragLine.on(grip, start => {
+        const room = main.getBoundingClientRect(), line = grip.getBoundingClientRect(), before = main.style.getPropertyValue('--page-w');
+        const off = line.left + line.width / 2 - start.clientX;  // where on the line it was taken
+        return {
+            at(e) {
+                return Math.round(Math.min(Math.max(room.right - e.clientX - off, 340), main.clientWidth - 360));
+            },
+            apply(size) { main.style.setProperty('--page-w', size + 'px'); },
+            done() { localStorage.setItem('wingsdesk-page-width', parseInt(main.style.getPropertyValue('--page-w'))); },
+            undo() { if (before) main.style.setProperty('--page-w', before); else main.style.removeProperty('--page-w'); },
+        };
+    });
     narrow.onchange = place;
     for (const a of asks) if (a) new MutationObserver(back).observe(a, { childList: true, attributes: true, attributeFilter: ['hidden'] });
     const empty = document.getElementById('empty-chat'), emptyOrNot = () => document.body.classList.toggle('chat-empty', !empty.hidden);
@@ -5506,7 +5533,9 @@ function _helpCardDefs() {
 // --- One window; two columns where there is room ---
 function _openHelpStacked(cardDefs) {
     // Main overlay container
-    var overlay = document.createElement('div');
+    // A modal window: the keyboard stays in it and goes back to where it was.
+    var overlay = document.createElement('dialog');
+    overlay.setAttribute('aria-label', 'Guide');
     overlay.className = 'help-guide';
     overlay.id = 'help-guide';
 
@@ -5555,8 +5584,10 @@ function _openHelpStacked(cardDefs) {
 
     modal.appendChild(content);
     overlay.appendChild(modal);
+    overlay.addEventListener('cancel', function(e) { e.preventDefault(); closeHelp(); });
     document.body.appendChild(overlay);
-
+    overlay.showModal();
+    closeBtn.focus();
 }
 
 function openHelp() {
@@ -5573,7 +5604,7 @@ function openHelp() {
 function closeHelp() {
     _helpOpen = false;
     var el = document.getElementById('help-guide');
-    if (el) el.remove();
+    if (el) { if (el.open) el.close(); el.remove(); }
     document.removeEventListener('keydown', _helpKeyHandler);
     localStorage.setItem('help_seen', '1');
 }

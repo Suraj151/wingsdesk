@@ -40,7 +40,7 @@
     }
     /** Draws the list when the panel opens, and again after a change. Nothing runs while the panel is closed. */
     async function show(problem = '', quiet = false) {
-        const box = $('workspace-list'), mine = channel = activeChannel;
+        const box = $('workspace-list'), mine = channel = activeChannel, typing = busy();
         let workspaces = [], others = elsewhereOf.channel === mine ? elsewhereOf.rows : null;
         if (drawn !== mine) { drawn = mine; keep(box); }     // never the cards of the channel before
         const coming = elsewhere(mine).catch(() => []).then(rows => (elsewhereOf = { channel: mine, rows }).rows);
@@ -50,7 +50,7 @@
         if (!workspaces.length) others = await coming;
         if (mine !== activeChannel) return;
         if (!problem) Tags.known(mine, workspaces);
-        if (quiet && busy()) {
+        if (busy() && (quiet || !typing && !problem)) {  // also what was begun while this answer was on its way
             clearTimeout(later);
             const again = () => {
                 if ($('changes-panel').classList.contains('hidden')) return;  // opening it draws it anew

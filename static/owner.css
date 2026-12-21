@@ -4,6 +4,7 @@
     --bg: #0f0f17; --field: #1a1a2e; --text: #f0f0f5; --dim: #b8b8c8;
     --accent: #7c3aed; --on-accent: white;
 }
+:root[data-theme="vscode"] { --bg: #1f1f1f; --field: #313131; --text: #e7e7e7; --dim: #cccccc; }
 :root[data-theme="midnight"] { --bg: #05060a; --field: #10121c; }
 :root[data-theme="dimmed"] { --bg: #22272e; --field: #2d333b; --dim: #bdc9d5; }
 :root[data-theme="solarized"] { --bg: #002b36; --field: #073642; --text: #eee8d5; --dim: #b3c0c0; }
@@ -17,6 +18,7 @@
 :root[data-accent="green"] { --accent: #15803d; }
 :root[data-accent="orange"] { --accent: #c2410c; }
 :root[data-accent="pink"] { --accent: #be185d; }
+:root[data-accent="vscode"] { --accent: #0078d4; }
 body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui; width: min(844px, 100% - 24px); margin: 10px auto; }
 button, input, textarea {
     font: inherit; border-radius: 6px; background: var(--field); color: inherit;
@@ -29,5 +31,10 @@ button:last-child { background: var(--accent); color: var(--on-accent); }
 small { margin-left: 10px; color: var(--dim); }
 section { margin-top: 12px; border-top: 1px solid var(--dim); padding-top: 10px; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; padding: 10px; background: var(--field); }
+/* As in the room (style.css): only the handle shows, no track and no arrows. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--dim) 45%, transparent); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--dim); }
 textarea { width: 95%; box-sizing: border-box; display: block; }
 #result { color: var(--text); }

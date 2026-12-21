@@ -29,7 +29,7 @@ def fresh(room):
 
 
 def private_form(room):
-    return room.js("[...document.querySelectorAll('input')].some(e => e.checkVisibility() && /channel/i.test(e.placeholder + e.ariaLabel + e.id + e.className))")
+    return room.js("[...document.querySelectorAll('input')].some(e => e.checkVisibility({visibilityProperty: true}) && /channel/i.test(e.placeholder + e.ariaLabel + e.id + e.className))")
 
 
 def main():

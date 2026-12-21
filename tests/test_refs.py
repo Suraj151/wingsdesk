@@ -111,6 +111,38 @@ class Files(unittest.TestCase):
             self.assertEqual(check(f"{self.id}:{bad}"), [], bad)
         self.assertEqual(check("0:src/cart.py"), [])
 
+    def test_a_submodule_opens_like_a_folder(self):
+        from pathlib import Path
+        try:
+            from .submodule_fixture import nested
+        except ImportError:
+            from submodule_fixture import nested
+        from wingsdesk.server import workspaces
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = nested(Path(tmp))
+            made = workspaces.local(state.config, "general", "station")[0]
+            workspaces.link(Path(state.config["server"]["data_dir"]), made["link_id"], root)
+            look = lambda q: {(t["type"], t["name"]) for t in refs.paths("general", q, str(made["id"]))[0]}
+            self.assertIn(("folder", "apps/firmware"), look("apps/"))
+            self.assertIn(("folder", "apps/firmware/vendor"), look("apps/firmware/"))
+            self.assertIn(("folder", "apps/firmware/vendor/sensor"), look("apps/firmware/vendor/"), "a submodule in a submodule")
+            self.assertIn(("file", "apps/firmware/vendor/sensor/same.txt"), look("apps/firmware/vendor/sensor/"))
+            self.assertNotIn(("file", "apps/firmware/ignored.txt"), look("apps/firmware/"))
+            for kind, path in (("file", "apps/firmware/src/code.py"), ("folder", "apps/firmware")):
+                tag = dict(type=kind, id=f"{made['id']}:{path}", label="x", name="x")
+                self.assertEqual([t["name"] for t in refs.check([tag], "see #x", "general", lambda: refs.workspaces("general"))], [path])
+
+    def test_a_folder_without_git_has_files_too(self):
+        import shutil
+        shutil.rmtree(self.root / ".git")
+        names = lambda text: [t["name"] for t in refs.paths("general", text, self.id)[0]]
+        self.assertEqual(names("src/"), ["src/cart view.py", "src/cart.py"])
+        self.assertEqual(names("big"), [], "its .gitignore counts without a repository too")
+        (self.root / ".gitignore").unlink()
+        refs._files.clear()
+        self.assertEqual([t["name"] for t in refs.paths("general", "src/", self.id)[0]], ["src/cart view.py", "src/cart.py"])
+
     def test_agents_learn_how_to_use_it(self):
         told = refs.explain([dict(type="result", id="12", name="Plan", label="plan"), dict(type="job", id="4", name="J", label="j")])
         self.assertIn("since_id=11", told[0]["use"])

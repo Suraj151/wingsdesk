@@ -35,8 +35,7 @@ class InstanceLock(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix="acqa-lock-"))
         with desktop.Instance(d) as first:
             self.assertIsNotNone(first)
-            with desktop.Instance(d) as second:
-                self.assertIsNone(second)
+            self.assertIsNone(desktop.take_over(d))
             self.assertTrue((d / "show-window").exists())
             shown = threading.Event()
             first.listen(shown.set)

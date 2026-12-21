@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -56,22 +57,66 @@ def identity(s):
     return [s.st_dev, s.st_ino, s.st_mtime_ns, s.st_ctime_ns, s.st_mode]
 
 
-def ignored(root, paths):
-    if not paths:
-        return set()
+def _check_ignore(root, paths, *git):
+    """What Git's ignore rules hide, or None when Git can't tell."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(["git", "-c", "core.fsmonitor=false", "check-ignore",
-                             "--no-index", "-z", "--stdin"], cwd=root, env=env,
-                            input=b"".join(p.encode() + b"\0" for p in paths),
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
-    if result.returncode not in (0, 1):
-        # Non-Git folders can be shared. Never guess about ignore rules.
-        check(not any((p / ".git").exists() or (p / ".gitignore").exists()
-                      for p in [root, *root.parents]), "Git could not check this name, so it is not shared.", 403)
-        return {path for path in paths if any((p / ".gitignore").exists()
-                for p in (root / path).parents if root in p.parents)}
-    return {s.decode() for s in result.stdout.split(b"\0") if s}
+    try:
+        result = subprocess.run(["git", *git, "-c", "core.fsmonitor=false", "check-ignore",
+                                 "--no-index", "-z", "--stdin"], cwd=root, env=env,
+                                input=b"".join(p.encode() + b"\0" for p in paths),
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError):  # no Git here, or it took too long
+        return None
+    return {s.decode() for s in result.stdout.split(b"\0") if s} if result.returncode in (0, 1) else None
+
+
+def _outside_repository(root, paths):
+    """The same rules in a folder that belongs to no repository, such as an unpacked project or a folder full of projects.
+    Git reads the .gitignore files there too, when it gets an empty repository of its own to work from."""
+    top = next((p for p in reversed([root, *root.parents]) if (p / ".gitignore").exists()), root)
+    with tempfile.TemporaryDirectory(prefix="wingsdesk-git-") as empty:
+        for name in ("objects", "refs"):
+            os.mkdir(os.path.join(empty, name))
+        Path(empty, "HEAD").write_text("ref: refs/heads/none\n")
+        return _check_ignore(root, paths, f"--git-dir={empty}", f"--work-tree={top}")
+
+
+def _repository(folder):
+    """Has Git's own folder here. A .git file that leads nowhere is left over from a copy or a removed one."""
+    note = folder / ".git"
+    try:
+        text = note.read_text("utf-8", "replace") if note.is_file() else ""
+    except OSError:
+        text = ""
+    return (folder / text[7:].strip()).exists() if text.startswith("gitdir:") else os.path.lexists(note)
+
+
+def ignored(root, paths, *, plain=False):
+    """What Git's ignore rules hide: those around the root, and those of every repository inside it."""
+    if not paths:
+        return set()
+    paths = list(paths)
+    unsure = "Git could not check this name, so it is not shared."  # never guess about ignore rules
+    denied = None if plain else _check_ignore(root, paths)
+    if denied is None:
+        check(not any(_repository(p) for p in [root, *root.parents]), unsure, 403)
+        denied = _outside_repository(root, paths)
+        check(denied is not None, unsure, 403)
+    found, inside = {}, {}
+    for path in paths:
+        names = path.split("/")
+        for depth in range(1, len(names)):
+            folder = "/".join(names[:depth])
+            if folder not in found:
+                found[folder] = _repository(root / folder)
+            if found[folder]:
+                inside.setdefault(folder, []).append("/".join(names[depth:]))
+    for folder, names in inside.items():
+        own = _check_ignore(root / folder, names)
+        check(own is not None or len(names) < len(paths), unsure, 403)  # the folder that was asked for: say why
+        denied.update(f"{folder}/{name}" for name in (names if own is None else own))
+    return denied
 
 
 def git_state(root):
@@ -271,8 +316,8 @@ class Tree:
         with os.fdopen(os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd), "rb") as stream:
             s = os.fstat(stream.fileno())
             check(identity(before) == identity(s), "File changed", 409)
-            raw = stream.read(MAX + 1)
-            check(len(raw) <= MAX and b"\0" not in raw, "Unsupported file", 403)
+            raw = stream.read(s.st_size + 1)
+            check(len(raw) == s.st_size and b"\0" not in raw, "Unsupported file", 403)
             check(identity(os.fstat(stream.fileno())) == identity(s), "File changed", 409)
         text = raw.decode()
         check(allow_secret or not PRIVATE.search(text),
@@ -321,35 +366,56 @@ class Tree:
         mark.update(json.dumps(folders).encode())  # a submodule that was added to .gitmodules
         return files, folders, mark.digest()
 
-    def ignore_files(self, folder):
+    def ignore_files(self, folder, repositories=None):
         """The .gitignore files that decide about this folder's entries, as they are now."""
         names = folder.split("/") if folder else []
         found = []
+        if repositories is None:
+            repositories = {}
         for depth in range(len(names) + 1):
+            if depth:
+                base = self.root.joinpath(*names[:depth])
+                if base not in repositories:
+                    try:
+                        repositories[base] = git_state(base) if _repository(base) else None
+                    except (OSError, subprocess.SubprocessError):
+                        # Unknown rules must never reuse an earlier listing or seed a later cache hit.
+                        repositories[base] = uuid.uuid4().hex
+                found.append(repositories[base])
             try:
                 found.append(identity(os.stat(os.path.join(self.root, *names[:depth], ".gitignore"), follow_symlinks=False)))
             except OSError:
                 found.append(None)
         return json.dumps(found)
 
-    def rows(self, scanned):
+    def rows(self, scanned, *, plain=False):
         """What of a scanned folder may be shared, folders first: [{path, size}] and [{path, folder: True, repo?}]. `repo`:
         "submodule" (in .gitmodules, or with a .git file) or "repo" (a repository of its own, with a .git folder)."""
         files, folders, _ = scanned
         exceptional = {f for f in folders if any(x.startswith(f + "/") for x in self.exceptions)}
-        denied = ignored(self.root, [p for p in [*files, *folders] if p not in self.exceptions and p not in exceptional])
+        denied = ignored(self.root, [p for p in [*files, *folders] if p not in self.exceptions and p not in exceptional], plain=plain)
         return ([dict(path=p, folder=True, **({"repo": folders[p]} if folders[p] else {})) for p in folders if p not in denied] +
                 [dict(path=p, size=files[p]) for p in files if p not in denied])
 
-    def shared_folder(self, folder):
-        """A folder whose entries may be listed: not hidden, not ignored by Git, and really a folder here."""
-        if not folder:
-            return True
-        if self.hidden(folder, True):
-            return False
-        return any(x.startswith(folder + "/") for x in self.exceptions) or folder not in ignored(self.root, [folder])
+    def shared_folders(self, folders, *, plain=False):
+        """Check the requested folders together before scanning any of them."""
+        allowed = set()
+        candidates = []
+        for folder in dict.fromkeys(folders):
+            if folder and self.hidden(folder, True):
+                continue
+            if not folder or any(x.startswith(folder + "/") for x in self.exceptions):
+                allowed.add(folder)
+            else:
+                candidates.append(folder)
+        denied = ignored(self.root, candidates, plain=plain)
+        allowed.update(folder for folder in candidates if folder not in denied)
+        return allowed
 
-    def everything(self, deadline):
+    def shared_folder(self, folder, *, plain=False):
+        return folder in self.shared_folders([folder], plain=plain)
+
+    def everything(self, deadline, query=""):
         """Every file below the root that may be shown, until `deadline` (time.monotonic). First the files Git keeps, in all
         repositories (a submodule is asked by itself), then the new ones that Git does not ignore: what a project is made of
         comes before what was just put into it. Without Git, the folders are read one by one. Names come before `allowed`
@@ -362,7 +428,7 @@ class Tree:
                 if base and (cwd.resolve() != cwd or not cwd.is_dir()):
                     continue
                 if not base and not inside_git(cwd):
-                    yield from self.walk_names(deadline)
+                    yield from (p for p in self.walk_names(deadline) if query in p.casefold())
                     return
             except OSError:
                 continue
@@ -374,7 +440,7 @@ class Tree:
                 if info.startswith("160000 "):  # a submodule
                     if not self.hidden(path, True):
                         queue.append(path)
-                elif not self.hidden(path):
+                elif (not query or query in path.casefold()) and not self.hidden(path):
                     yield path
         for base in repositories:
             lead = base + "/" if base else ""
@@ -382,11 +448,11 @@ class Tree:
                 path = lead + path
                 if path.endswith("/"):  # a repository of its own that Git does not manage here
                     if not self.hidden(path[:-1], True):
-                        yield from self.inner(path[:-1], deadline)
-                elif not self.hidden(path):
+                        yield from self.inner(path[:-1], deadline, query)
+                elif (not query or query in path.casefold()) and not self.hidden(path):
                     yield path
 
-    def inner(self, base, deadline):
+    def inner(self, base, deadline, query):
         """The files of a repository inside that its parent does not manage (one that was cloned into the workspace)."""
         cwd = self.root / base
         try:
@@ -397,7 +463,7 @@ class Tree:
         for args in (["ls-files", "-z", "--cached"], ["ls-files", "-z", "--others", "--exclude-standard"]):
             for path in names_in(cwd, args, deadline):
                 path = base + "/" + path
-                if not path.endswith("/") and not self.hidden(path):
+                if not path.endswith("/") and (not query or query in path.casefold()) and not self.hidden(path):
                     yield path
 
     def walk_names(self, deadline):

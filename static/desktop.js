@@ -17,10 +17,10 @@
     var root = document.documentElement;
     var DEFAULTS = { theme: 'default', accent: 'violet', density: 'comfortable', size: '14', motion: 'system' };
     var OPTIONS = {
-        theme: [['default', 'Default dark'], ['midnight', 'Midnight'], ['dimmed', 'Dimmed grey'],
+        theme: [['default', 'Default dark'], ['vscode', 'VS Code dark'], ['midnight', 'Midnight'], ['dimmed', 'Dimmed grey'],
                 ['solarized', 'Solarized dark'], ['nord', 'Nord'], ['light', 'Light'], ['system', 'Follow system']],
         accent: [['violet', 'Violet'], ['blue', 'Blue'], ['teal', 'Teal'], ['green', 'Green'],
-                 ['orange', 'Orange'], ['pink', 'Pink']],
+                 ['orange', 'Orange'], ['pink', 'Pink'], ['vscode', 'VS Code blue']],
         density: [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['spacious', 'Spacious']],
         size: [['12', '12 px'], ['13', '13 px'], ['14', '14 px'], ['15', '15 px'], ['16', '16 px'], ['18', '18 px']],
         motion: [['system', 'Follow system'], ['reduce', 'Reduced'], ['full', 'Full']],
@@ -98,6 +98,10 @@
             select.value = prefs[k];
             select.addEventListener('change', function () {
                 prefs[k] = valid(k, select.value) ? select.value : DEFAULTS[k];
+                // This theme brings its own accent, and takes it away again. An accent that somebody picked stays.
+                if (k === 'theme' && prefs.theme === 'vscode' && prefs.accent === DEFAULTS.accent) prefs.accent = 'vscode';
+                else if (k === 'theme' && prefs.theme !== 'vscode' && prefs.accent === 'vscode') prefs.accent = DEFAULTS.accent;
+                sync();
                 apply(prefs); save(prefs);
             });
             field.append(label, select);

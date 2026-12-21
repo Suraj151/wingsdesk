@@ -67,8 +67,23 @@ async function refreshBook() {
         if (readAgain || !pageOpen()) return;
         ruleRows = [...data.rules, ...data.team_rules.map(r => ({ ...r, team: r.channel }))];
         // Drop forms when the rule is gone or access has been revoked, but keep them across filters.
-        const keys = new Set(ruleRows.filter(r => !r.team || r.may_approve).map(ruleKey));
-        for (const id of ruleEdits.keys()) if (!keys.has(id)) ruleEdits.delete(id);
+        const keys = new Map(ruleRows.filter(r => !r.team || r.may_approve).map(r => [ruleKey(r), r]));
+        for (const [id, area] of ruleEdits) {
+            const row = keys.get(id);
+            if (row?.team && row.status !== 'archived' && area.dataset.removed) {
+                delete area.dataset.removed;
+                area.querySelector('.save-btn').hidden = false;
+                area.querySelector('.delete-inline-btn').hidden = false;
+            }
+            if (row?.team && row.status === 'archived' && !area.dataset.removed) {
+                area.dataset.removed = 'true';
+                area.querySelector('.save-btn').hidden = true;
+                area.querySelector('.delete-inline-btn').hidden = true;
+                _rulesArchivedExpanded = true;
+                showToast('This rule was removed. Copy your draft from the archive before closing.', 'error');
+            }
+            if (!keys.has(id)) ruleEdits.delete(id);
+        }
         for (const id of editingScopes.keys()) if (!keys.has(String(id))) editingScopes.delete(id);
         warning.textContent = data.offline?.length ? 'Could not load team rules for ' + data.offline.map(ruleName).join(', ') + '.' : '';
         warning.hidden = !warning.textContent;
@@ -511,14 +526,25 @@ function drawRuleRows() {
 // Badge
 // ---------------------------------------------------------------------------
 
+/** Which suggestions were seen already: remembered, else all of them counted as new after every start. */
+const SEEN_DRAFTS = 'wingsdesk-rules-seen';
+function seenDrafts() {
+    try { return new Set(JSON.parse(localStorage.getItem(SEEN_DRAFTS)) || []); } catch (_) { return new Set(); }
+}
+function keepSeenDrafts(seen) {
+    const now = JSON.stringify([...seen]);
+    if (now !== keepSeenDrafts.was) try { localStorage.setItem(SEEN_DRAFTS, keepSeenDrafts.was = now); } catch (_) { /* only for now */ }
+}
 function updateRulesBadge() {
     const badge = document.getElementById('rules-badge');
     if (!badge) return;
     const drafts = localRules.rules.filter(r => ['draft', 'proposed'].includes(r.status));
-    const seen = localRules.seen ??= new Set();
+    const seen = localRules.seen ??= seenDrafts();
     const draftIds = new Set(drafts.map(r => r.id));
-    for (const id of seen) if (!draftIds.has(id)) seen.delete(id);
+    const come = localRules.rules.length > 0;  // before the server has sent them, nothing is known
+    if (come) for (const id of seen) if (!draftIds.has(id)) seen.delete(id);
     if (pageOpen()) for (const id of draftIds) seen.add(id);
+    if (come) keepSeenDrafts(seen);
     const waiting = new Set();
     // Prefer a channel's live copy to a snapshot from the last time the page was open.
     const live = c => RuleBook.all?.get(c)?.loaded;
@@ -597,7 +623,7 @@ function submitCreateRule(btn) {
     const form = btn.closest('.job-create-form');
     const textInput = form.querySelector('.rule-create-text');
     const text = (textInput.value || '').trim();
-    if (!text) { textInput.focus(); return; }
+    if (!text) { showToast('Write the rule first.', 'error'); textInput.focus(); return; }
     if (btn.disabled) return;  // Enter pressed again while it is being saved
     btn.disabled = true;
     const picker = form.querySelector('.channel-picker'), places = picker.selection();
@@ -625,6 +651,7 @@ function editRule(id) {
 
     const editArea = document.createElement('div');
     editArea.className = 'rule-edit-area';
+    if (d.team) editArea.dataset.originalText = d.text;
     editArea.onclick = (e) => e.stopPropagation();
     editArea.innerHTML = `
         <textarea class="rule-edit-field" maxlength="${RULE_MAX_CHARS}" rows="1" data-limit="${RULE_MAX_CHARS}">${window.escapeHtml(d.text || '')}</textarea>
@@ -677,7 +704,8 @@ function saveRuleEdit(id) {
     const save = card.querySelector('.save-btn');
     if (!d || save.disabled) return;
     save.disabled = true;
-    const fields = {text: newText, reason: d.reason || ''};
+    const fields = d.team ? {text: newText, expected_text: field.closest('.rule-edit-area').dataset.originalText}
+        : {text: newText, reason: d.reason || ''};
     const sent = d.team ? changeRule(d.team, 'edit', d.id, fields) : writeRule('/' + d.id + '/text', fields);
     sent.then(ok => {
         save.disabled = false;

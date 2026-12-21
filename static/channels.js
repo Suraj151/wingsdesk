@@ -161,7 +161,19 @@ function redrawChannelRows(...changed) {
             if (!old) continue;
             const row = draw(name);
             row.style.display = old.style.display;  // its name is being changed in a box
-            old.replaceWith(row);
+            // Keep keyboard focus on an unchanged action while updating the badges before it.
+            const actions = old.lastElementChild;
+            if (actions?.matches('.channel-sidebar-row-actions, .channel-tab-actions') &&
+                actions.contains(document.activeElement) && actions.isEqualNode(row.lastElementChild)) {
+                old.className = row.className;
+                old.title = row.title;
+                if (row.dataset.initial !== undefined) old.dataset.initial = row.dataset.initial;
+                while (old.firstChild !== actions) old.firstChild.remove();
+                row.lastElementChild.remove();
+                old.prepend(...row.childNodes);
+            } else {
+                old.replaceWith(row);
+            }
         }
     }
     document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
@@ -363,6 +375,7 @@ function switchChannel(name) {
     filterMessagesByChannel();
     window.fillVisibleHistory?.();
     redrawChannelRows(before, name);
+    window.Expect?.schedule();
     Store.set('activeChannel', name);
     document.querySelector('#channel-tabs .channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     // Restore: scroll to saved message, or bottom if none saved
@@ -481,7 +494,7 @@ function writeHere() {
 
 /** Say why a name is refused; the box used to do nothing at all. */
 function _channelNameOk(name) {
-    const problem = !window.channelNameFits(name) ? 'Start the channel name with a letter or number.'
+    const problem = !window.channelNameFits(name) ? 'Use the letters a to z, numbers and hyphens. Start with a letter or number.'
         : name.startsWith('shared-') ? 'Names that start with “shared-” are kept for team channels.'
         : window.channelList.includes(name) ? 'There is already a channel called #' + name + '.' : '';
     if (problem) showToast(problem, 'error');
@@ -607,9 +620,15 @@ function setChannelSidebarMode(mode, persist = true) {
     const sidebar = document.getElementById('channel-sidebar');
     if (!sidebar) return;
 
-    const on = mode === 'sidebar';
+    const on = mode === 'sidebar', moved = on !== document.body.classList.contains('channels-in-sidebar');
+    const box = moved && document.querySelector('.channel-inline-create'), name = box && box.querySelector('input').value;
+    box && box.leave();
     document.body.classList.toggle('channels-in-sidebar', on);
     sidebar.classList.toggle('hidden', !on);
+    if (box) queueMicrotask(() => {  // a channel name that is being typed goes along
+        showChannelCreateDialog();
+        document.querySelector('.channel-inline-create input').value = name;
+    });
 
     if (persist) localStorage.setItem(SIDEBAR_MODE_KEY, mode);
     const setting = document.getElementById('setting-channel-sidebar');
@@ -636,44 +655,36 @@ function setupChannelSidebarGrip() {
     const panel = document.getElementById('channel-sidebar');
     if (!grip || !panel) return;
 
-    let dragging = false;
-    let startX = 0;
-    let startWidth = 0;
-
-    grip.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        dragging = true;
-        startX = e.clientX;
-        startWidth = panel.offsetWidth;
-        grip.classList.add('dragging');
-        panel.style.transition = 'none';
-        document.body.style.cursor = 'col-resize';
-        document.body.style.userSelect = 'none';
-    });
-
-    document.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
-        // Sidebar is on the left, so dragging right grows it (positive delta).
-        const delta = e.clientX - startX, wish = startWidth + delta;
-        // Narrower than the threshold folds the panel to icons; dragging the icons wider opens it again (left-rail.js).
-        const rail = window.LeftRail;
-        if (rail && wish < rail.SNAP) { if (!rail.folded()) rail.fold(true, false); return; }
-        if (rail?.folded()) rail.fold(false, false);
-        const newWidth = Math.min(Math.max(wish, 140), 400);
-        panel.style.setProperty('--channel-sidebar-w', newWidth + 'px');
-        panel.style.width = newWidth + 'px';
-    });
-
-    document.addEventListener('mouseup', () => {
-        if (!dragging) return;
-        dragging = false;
-        grip.classList.remove('dragging');
-        panel.style.transition = '';
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        if (window.LeftRail?.folded()) { window.LeftRail.fold(true); return; }  // remembered folded; the width stays as it was
-        window.LeftRail?.fold(false);
-        localStorage.setItem(SIDEBAR_WIDTH_KEY, panel.offsetWidth);
+    const show = width => {
+        panel.style.setProperty('--channel-sidebar-w', width + 'px');
+        panel.style.width = width + 'px';
+    };
+    window.DragLine.on(grip, start => {
+        const rail = window.LeftRail, folded = !!rail?.folded(), width = panel.offsetWidth, style = panel.style.width, own = panel.style.getPropertyValue('--channel-sidebar-w');
+        const most = Math.min(400, parseFloat(getComputedStyle(panel).maxWidth) || 400);  // less in a narrow window
+        return {
+            at(e) {
+                const wish = width + e.clientX - start.clientX;
+                // Narrower than the threshold folds the panel to icons; dragging the icons wider opens it again (left-rail.js).
+                if (rail && wish < rail.SNAP) return 'rail';
+                return Math.round(Math.min(Math.max(wish, 140), most));
+            },
+            apply(size) {
+                if (size === 'rail') { if (!rail.folded()) rail.fold(true, false); return; }
+                if (rail?.folded()) rail.fold(false, false);
+                show(size);
+            },
+            done() {
+                if (rail?.folded()) { rail.fold(true); return; }  // remembered folded; the width stays as it was
+                rail?.fold(false);
+                localStorage.setItem(SIDEBAR_WIDTH_KEY, panel.offsetWidth);
+            },
+            undo() {
+                panel.style.width = style;
+                if (own) panel.style.setProperty('--channel-sidebar-w', own); else panel.style.removeProperty('--channel-sidebar-w');
+                if (rail && rail.folded() !== folded) rail.fold(folded, false);
+            },
+        };
     });
 }
 
@@ -708,9 +719,9 @@ function _channelsInit() {
     setupChannelSidebarGrip();
     _restoreSidebarState();
     placeAppTools();
-    new ResizeObserver(placeAppTools).observe(document.getElementById('channel-sidebar'));  // also when it is hidden
+    new ResizeObserver(() => requestAnimationFrame(placeAppTools)).observe(document.getElementById('channel-sidebar'));  // also when it is hidden
     const tabs = document.getElementById('channel-tabs');  // in a narrower window the open channel stays in sight
-    new ResizeObserver(() => tabs.querySelector('.channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })).observe(tabs);
+    new ResizeObserver(() => requestAnimationFrame(() => tabs.querySelector('.channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))).observe(tabs);
 
     const setting = document.getElementById('setting-channel-sidebar');
     if (setting) {

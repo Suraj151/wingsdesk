@@ -74,13 +74,21 @@ class ScopedChanges(unittest.TestCase):
 
     def test_large_repository(self):
         fw = self.root / FW
+        new = fw / "new folder" / "nested"
+        new.mkdir(parents=True)
+        (new / ".env").write_text("secret")
+        (new / "link").symlink_to("bulk-0000.txt")
+        (new / ".gitignore").write_text("ignored.txt\n")
+        (new / "ignored.txt").write_text("x")
         for i in range(4000):
-            (fw / f"bulk-{i:04}.txt").write_text("x")
+            (new / f"bulk-{i:04}.txt").touch()
         start = time.monotonic()
         result = self.changes(FW)
         rows = result["files"]
         print("4,000 new files:", len(rows), "shown in", round(time.monotonic()-start, 3), "seconds")
-        self.assertGreaterEqual(len(rows), min(4000, workspace_status.LIMIT) - 2)
+        paths = {r["path"] for r in rows if r["path"].startswith(FW + "/new folder")}
+        self.assertEqual(paths, {FW + f"/new folder/nested/bulk-{i:04}.txt" for i in range(4000)})
+        self.assertFalse(result["cut"])
         self.assertTrue(result["cut"] or len(rows) >= 4000)
         self.assertTrue(all(r["path"].startswith(FW + "/") for r in rows))
         self.assertEqual(self.changes(SENSOR)["repo_path"], SENSOR)

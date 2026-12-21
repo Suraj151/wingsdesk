@@ -373,15 +373,28 @@ with LiveRoom() as maya, LiveRoom() as ben:
         time.sleep(.1)
         return ben.js("document.querySelector('.workspace-extra') ? document.querySelector('.review-share .review-warn-text').textContent : ''")
 
+    # Changed and sent again while the name before is still checked: the answer is about the name that is there now.
+    new_file("../b.txt")
+    ben.js("""window.__real = window.fetch; window.fetch = (u, x) => String(u).includes('/live/files') ? new Promise(ok => setTimeout(ok, 700)).then(() => __real(u, x)) : __real(u, x); 1""")
+    put(ben, ".workspace-extra input", "../c.txt")
+    click(ben, "Write it", "document.querySelector('.review-share')")
+    put(ben, ".workspace-extra input", ".env")
+    click(ben, "Write it", "document.querySelector('.review-share')")
+    ben.wait("document.querySelector('.review-share .review-warn-text')?.textContent.includes('never shared')", "the second press counts, for the new name", 200)
+    ben.js("window.fetch = __real; 1")
+
     for name, words in (("", "Write a name"), ("   ", "Write a name"), ("/notes.txt", "without /"), ("notes/", "without /"), ("a//b.txt", "without /"), ("../b.txt", "without /"),
                         ("a\\b.txt", "separated with /"), ("README.md", "exists already"), ("src", "is a folder"), ("README.md/a.txt", "is a file, not a folder"),
                         (".env", "never shared"), ("asha/.hidden/a.txt", "never shared"), ("my-password.txt", "never shared")):
-        said = new_file(name)
+        said, end = new_file(name), time.time() + 10
+        while words not in said and time.time() < end:  # the answer replaces the one about the name before
+            time.sleep(.1)
+            said = ben.js("document.querySelector('.review-share .review-warn-text')?.textContent || ''")
         check(f"a name that can't be used is explained: {name!r}", words in said, said)
     shot(ben, "bad-name")
     for name, text in (("asha/testfile.txt", "this is new file i am trying to add"), ("Bücher/आशा नोट्स/My File.txt", "ok\n"), ("empty.txt", "")):
-        check(f"a name that works: {name}", new_file(name) == "")
-        ben.wait("!document.querySelector('.workspace-extra')", "the question is gone")
+        new_file(name)
+        ben.wait("!document.querySelector('.workspace-extra')", "a name that works: " + name)
         draft(ben, "")
         check("the new file is not in the common list", ben.js(f"{OPENED}.dataset.path") == name and name not in find_files(ben, name))
         if text:
@@ -723,7 +736,10 @@ with LiveRoom() as maya, LiveRoom() as ben:
     put(ben, ".review-share input", "src/tokenizer.py")
     click(ben, "Create", "document.querySelector('.review-share')")
     ben.wait(f"{OPENED}?.dataset.path === 'src/tokenizer.py' && !!{OPENED}.querySelector('.cm-content')", "the new file is open", 400)
-    check("and in the list", "src/tokenizer.py" in find_files(ben, "tokenizer"))
+    end = time.monotonic() + 5  # the list follows the open file by a moment
+    while "src/tokenizer.py" not in (listed := find_files(ben, "tokenizer")) and time.monotonic() < end:
+        time.sleep(.1)
+    check("and in the list", "src/tokenizer.py" in listed, listed)
     type_text(ben, "words = []\n")
     shot(ben, "new")
     save_key(ben, mac=True)

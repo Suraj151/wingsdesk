@@ -47,7 +47,7 @@ def live():
     if _live is None or _live.gate is not access.gate:
         async def announce(event):
             await _broadcast(json.dumps(event))
-        _live = Live(access.gate, workspace_use.whose, access.linked, send, announce, edited, talked, access.allowed)
+        _live = Live(access.gate, workspace_use.whose, access.linked, send, announce, edited, talked, access.allowed, access.lost, access.ended)
     return _live
 
 

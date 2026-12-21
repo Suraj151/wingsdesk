@@ -9,7 +9,7 @@ import time
 from fastapi import HTTPException
 from wingsdesk.message_limits import MESSAGE_CHARS
 from wingsdesk.server.jobs import JobStore
-from wingsdesk.server.work_store import SaveError
+from wingsdesk.server.work_store import EditConflict, SaveError
 from wingsdesk.server.rules import MAX_TEXT_CHARS, RuleStore
 from wingsdesk.sharing.relay import targeted
 from wingsdesk.sharing.teamwork import sentence
@@ -96,6 +96,8 @@ def rule_action(rules, actor, data, *, shared=False):
                 rid,
                 field(data, "text", MAX_TEXT_CHARS, True) if "text" in data else None,
                 field(data, "reason", 240) if "reason" in data else None,
+                expected_text=field(data, "expected_text", MAX_TEXT_CHARS, True)
+                if shared and "expected_text" in data else None,
             )
         )
     if action == "move" and not shared:
@@ -124,6 +126,8 @@ def patch_job(jobs, jid, data, *, shared=False):
     assignee = field(data, "assignee", 128)
     values = {"title": title, "status": status, "assignee": assignee}
     changes = {key: value for key, value in values.items() if key in data}
+    if shared and "title" in changes and "expected_title" in data:
+        changes["expected_title"] = field(data, "expected_title", 120, True)
     return exists(jobs.update_fields(jid, shared=shared, **changes) if changes else None)
 
 
@@ -350,6 +354,8 @@ class HostedChannel(SharedChannel):
             return f"{actor.name} asked to use {other}/{what}."
         if kind == "answer":
             rights = body.get("rights")
+            if not isinstance(rights, dict) and body.get("moved") is True:
+                return f"{actor.name} chose another folder for {actor.name}/{what}. The access of {other} has ended."
             if not isinstance(rights, dict):
                 return f"{actor.name} does not let {other} use {actor.name}/{what}."
             return f"{actor.name} lets {other} use {actor.name}/{what}: {access_name(rights)}."
@@ -450,6 +456,8 @@ class HostedChannel(SharedChannel):
     async def run(self, channel, actor, method, path, data):
         try:
             return await self._run(channel, actor, method, path, data)
+        except EditConflict:
+            raise HTTPException(412, "Someone changed this while you were editing. Copy your text and reopen the editor.") from None
         except SaveError:
             raise HTTPException(507, "Could not save. Check storage on the host and reload the board.") from None
 

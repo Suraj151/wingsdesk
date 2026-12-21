@@ -43,7 +43,7 @@ class Access:
         self.whose = whose or who  # the same, and in a private channel only this person
         self.request = request  # (channel, message, member, agent) -> who asks this member's agent with that message
         self.latest = latest  # the number of the newest message: what was written before or after, whatever the clocks say
-        self.waiting, self.locks, self.listed = {}, {}, {}
+        self.waiting, self.locks, self.listed, self.moving = {}, {}, {}, set()
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "workspace-letters.sqlite3"
         sound(path, "workspace requests")
@@ -181,7 +181,7 @@ class Access:
             clean = {k: rights.get(k) is True for k in RIGHTS} | {"review": rights.get("review") if rights.get("review") in ("end", "full") else "before"} if isinstance(rights, dict) else None
             with self.db:
                 self.db.execute("INSERT OR REPLACE INTO mine VALUES(?,?,?,?,?)",
-                                (room, workspace, member, "allowed" if clean else "declined", json.dumps(clean)))
+                                (room, workspace, member, "allowed" if clean else "moved" if body.get("moved") is True else "declined", json.dumps(clean)))
             return True
         if kind == "result":
             paths = body.get("applied") if isinstance(body.get("applied"), list) else []
@@ -249,6 +249,11 @@ class Access:
             said = getattr(error, "status", None)
             reply.pop("data", None)
             reply["error"] = str(error) if said else "The other app could not do this."
+            if said == 403 and not asked:
+                # The other app may still show a permission that ended with the folder: it is told, so that it can ask again.
+                await self.moved(channel, workspace, link, await asyncio.to_thread(self.gate.moved, link))
+                if said := await self.lost(channel, link, member):
+                    reply.update(none=True, error=said)
             if not said:
                 log.warning("Workspace request failed: %s", type(error).__name__)
         if kind == "change":
@@ -307,6 +312,8 @@ class Access:
         data, short = reply.get("data"), lambda v: isinstance(v, str) and len(v) <= 1024
         if data is None:
             said = reply.get("error")
+            if reply.get("none") is True:
+                await self.ended(channel, body.get("workspace"), owner)
             raise HTTPException(409, said if short(said) and said else "Not possible now")
         # The other app is another person's computer: only the form that was asked for goes on to the page.
         if kind == "files":
@@ -321,6 +328,21 @@ class Access:
         if not good:
             raise HTTPException(502, "The other app gave an answer that can’t be read.")
         return ref, data
+
+    async def lost(self, channel, link, member):
+        """What a refused member is told if nothing is allowed any more, although their app may still show it."""
+        if (await asyncio.to_thread(self.gate.allowed, link, member))["read"]:
+            return ""
+        _, me, people = self.who(channel)
+        return f"{people.get(me, 'The owner')} has to allow this workspace again. The folder may have changed."
+
+    async def ended(self, channel, workspace, owner):
+        """The owner's app says that nothing is allowed: a permission still shown here is out of date."""
+        with self.db:
+            changed = self.db.execute("UPDATE mine SET state='moved',rights='null' WHERE room=? AND workspace=? AND owner=? AND state='allowed'",
+                                      (self.who(channel)[0], str(workspace), owner)).rowcount
+        if changed:
+            await self.announce({"type": "workspace_access", "channel": channel})
 
     async def ask(self, channel, workspace, owner, note=""):
         room, me, people = self.who(channel)
@@ -487,6 +509,33 @@ class Access:
                                   if rights else "The permission was taken back.")
         return {"ok": True}
 
+    async def moved(self, channel, workspace, link, people):
+        """The owner chose another folder. What was allowed for the old one ends: each person is told, and the owner is asked again.
+        `people`: from the gate. The letter goes first. Without a connection everything stays, and the next look tries again."""
+        room, me, here = self.who(channel)
+        told = False
+        for old in people:
+            member, key = old["member"], (link, old["member"])
+            if key in self.moving:
+                continue
+            self.moving.add(key)
+            try:
+                if member in here and not old["still"]:
+                    await self.write(channel, member, "answer", workspace=workspace, rights=None, moved=True)
+                    with self.db:
+                        self.db.execute("INSERT OR IGNORE INTO asks VALUES(?,?,?,?,?)", (room, workspace, member,
+                                        "You chose another folder. The access to the old folder has ended. Allow the new one too?", time.time()))
+                for request in await asyncio.to_thread(self.gate.leave, link, member):
+                    await self.result(channel, workspace, link, request, [], "The owner chose another folder for this workspace before this was answered.")
+                told = told or not old["still"]
+            except Exception as error:
+                log.warning("Could not tell about another folder: %s", type(error).__name__)
+            finally:
+                self.moving.discard(key)
+        if told:
+            await self.announce({"type": "workspace_access", "channel": channel})
+        return told
+
     async def result(self, channel, workspace, link, request, paths, reason):
         row = self.db.execute("SELECT ref,member FROM received WHERE link=? AND request=?", (link, request)).fetchone()
         if row and row["member"] in self.who(channel)[2]:
@@ -577,9 +626,11 @@ class Access:
                     got = mine.get((w["id"], member))
                     copies.append(dict(member=member, name=people[member], state=got["state"] if got else "none", waiting=waiting.get(member, 0),
                                        rights=json.loads(got["rights"]) if got else None))
+            own = await asyncio.to_thread(self.gate.view, w["link_id"]) if w["linked"] else {"grants": [], "requests": [], "history": []}
+            if moved := own.pop("moved", None):
+                await self.moved(channel, w["id"], w["link_id"], moved)
             asks = [dict(member=r["member"], name=people[r["member"]], note=r["note"], at=r["at"]) for r in self.db.execute(
                 "SELECT * FROM asks WHERE room=? AND workspace=? ORDER BY at", (room, w["id"])) if r["member"] in people]
-            own = await asyncio.to_thread(self.gate.view, w["link_id"]) if w["linked"] else {"grants": [], "requests": [], "history": []}
             notes = {r["id"]: self.db.execute("SELECT note FROM received WHERE link=? AND request=?", (w["link_id"], r["id"])).fetchone() for r in own["requests"]}
             for group in ("grants", "requests", "history"):
                 own[group] = [dict(r, name=people.get(r["member"], "Someone who left")) for r in own.get(group, [])]

@@ -84,3 +84,21 @@ A short grey line in the chat shows who added, edited, removed or restored somet
 - **The work needs several reviewers in sequence.** See [Sessions](../GUIDE.md#sessions) for structured turns.
 
 [All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Search, files and voice](search.md)
+
+## Texts you have not sent yet
+
+A new job behind **+** and an answer in a job wait for you when you open another job, another channel or load the page again. Files you added to an answer are not kept over a reload.
+
+## When two teammates edit at once
+
+Update both the host and the member app to get conflict warnings. If someone saves a different title while you rename a job, copy your selected title before clicking elsewhere. Reopen the job to compare the saved title and apply your changes.
+
+![A member can copy the unsaved job title after a conflict](../images/member-conflict-title.png)
+
+For a shared rule, copy your draft, cancel the edit and reopen the rule to review the latest text.
+
+![A shared rule draft stays available after a conflict](../images/member-conflict-rule.png)
+
+If someone removes the rule while you edit, look in **Archive**. Copy the draft before closing it. Saving is unavailable while the rule is archived.
+
+![Archived rule with the member’s draft](../images/member-rule-gone.png)

@@ -20,7 +20,7 @@
 
     /** The box a file is written in: the code editor, used like a text box. If it can't be loaded, a plain text box. */
     let editors = null;
-    const loadEditor = () => editors ||= import('/static/code-editor.js?v=6').catch(() => { editors = null; return null; });
+    const loadEditor = () => editors ||= import('/static/code-editor.js?v=8').catch(() => { editors = null; return null; });
     function textBox(Editor, path, text, locked) {
         if (!Editor) {
             const box = el('textarea', 'workspace-text');
@@ -60,7 +60,8 @@
         if (!r.ok) throw Object.assign(new Error((typeof got.detail === 'string' && got.detail) || 'Not possible now. Try again.'), { status: r.status });
         return got;
     }
-    const shared = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
+    const shared = () => window.Shared?.status(activeChannel) !== 'removed'
+        && (window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel));
 
     let soon = 0, again = 0, turns = 0;
     const grants = () => channel + JSON.stringify(data.workspaces.map(w => [w.id, w.copies.map(c => [c.member, c.state, c.rights])]));
@@ -164,9 +165,9 @@
             out.push(row);
         }
         for (const c of w.copies) {
-            const row = line(`${c.name}/${w.name}`, { waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} said no.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
+            const row = line(`${c.name}/${w.name}`, { waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} said no.`, moved: `${c.name} chose another folder and has to allow it again.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
             if (c.state === 'allowed' && c.rights?.read) row.append(button('Open files', () => files(w, c), 'review-main'));
-            if (c.state === 'none' || c.state === 'declined') row.append(button('Ask to use', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
+            if (['none', 'declined', 'moved'].includes(c.state)) row.append(button('Ask to use', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
             out.push(row);
         }
         return out;
@@ -392,9 +393,16 @@
     /** The other members' copies, for the left panel: whose it is, and in small letters how far this person is with it. */
     const holders = id => channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || [];
     const copies = id => (channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || []).map(c => ({
-        owner: c.name, member: c.member, note: { waiting: `Waiting for ${c.name}`, declined: `${c.name} said no`, allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask to use' }));
+        owner: c.name, member: c.member, note: { waiting: `Waiting for ${c.name}`, declined: `${c.name} said no`, moved: 'Folder changed: ask again', allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask to use' }));
     /** After a start the page learns a little later which channels are shared. */
-    function follow() { if (asked !== `${activeChannel}|${!!shared()}`) changed(activeChannel); }
+    function follow() {
+        if (asked === `${activeChannel}|${!!shared()}`) return;
+        if (window.Shared?.status(activeChannel) === 'removed') {
+            window.Tags?.known(activeChannel, []);
+            window.Tags?.forget();
+            load();  // invalidate pending answers even if the workspace page is open
+        } else changed(activeChannel);
+    }
     /** Connected again: what the others did meanwhile. */
     let first = true;
     /** At every connection. The first one comes with the page, which has just read everything. */

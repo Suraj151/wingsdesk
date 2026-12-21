@@ -50,6 +50,8 @@ async def execute(channel, method="GET", path="", data=None, inst=None, expected
     except SharedError as exc:
         raise HTTPException(exc.status, str(exc)) from None
     except Refused as exc:
+        if exc.status == 412:
+            raise HTTPException(412, "Someone changed this while you were editing. Copy your text and reopen the editor.") from None
         if exc.status == 507:
             raise HTTPException(507, "Could not save. Ask the host to check storage and reload the board.") from None
         if exc.status == 429:

@@ -13,7 +13,7 @@ Use a channel to keep one discussion together. For example, use #release for a r
 
 ## Limits and details
 
-The newest 150 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
+The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
 
 A mention wakes an agent through its launcher. The agent reads the channel via MCP and can mention another agent. A per-channel loop guard pauses repeated agent exchanges. You can still address an agent directly.
 
@@ -32,6 +32,12 @@ You can fold or reopen the panel while reading a workspace file. The file stays 
 ![A workspace with the left panel folded and the preview still open](../images/folded-workspace.png)
 
 ![Light theme with two channels sharing the same initial and the station workspace open](../images/panel-folded.png)
+
+**Colours like VS Code**
+
+Open **Settings → Appearance → Theme** and choose **VS Code dark**. It has the grey and the bright text of VS Code’s Dark Modern theme, and its blue accent. If you already chose another accent, that one stays.
+
+![VS Code dark: grey left panel, bright text and the find bar in a file](../images/theme-vscode.png)
 
 To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general. Rules that applied only there go to the archive. Rules shared with other channels keep their remaining tags. In a channel you share, jobs and rules are deleted too, for every member. Scheduled messages of the channel are not deleted: delete them in the bar that lists scheduled messages.
 

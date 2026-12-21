@@ -103,11 +103,18 @@
         held();
     }
 
-    let waiting = 0;
+    let waiting = 0, pressed = false;
+    // A row that is drawn again between press and release loses the click. News waits until the button is up.
+    document.addEventListener('pointerdown', e => { pressed = !!e.target.closest?.('#channel-sidebar'); }, true);
+    for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kind, () => {
+        if (pressed) setTimeout(() => { pressed = false; soon(); });  // after the click
+    }, true);
     /** Many changes at once draw once. */
     function soon() {
+        if (pressed) return;
         waiting ||= requestAnimationFrame(() => {
             waiting = 0;
+            if (pressed) return;
             window.Tags?.suggest();
             updateNeeds();
             if ($('channel-sidebar').classList.contains('hidden')) return;

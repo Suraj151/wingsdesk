@@ -169,7 +169,7 @@ class House:
             "new job": ("pageButton('jobs-panel'); document.querySelector('#jobs-list .job-create-form') || showCreateJob()", seen(".job-create-title")),
             "job": (f"pageButton('jobs-panel'); openJobConversation({self.jobs[0]})", seen("#jobs-conversation-view") + " && document.querySelector('#jobs-conv-messages').textContent.includes('I looked at')"),
             "rules": ("pageButton('rules-panel')", seen("#rules-list .rule-card")),
-            "new rule": ("pageButton('rules-panel'); document.querySelector('#rules-panel .jobs-create-btn').click()", "!!document.activeElement.matches('input, textarea')"),
+            "new rule": ("pageButton('rules-panel'); const t = document.querySelector('#rules-panel .rule-create-text'); t ? t.focus() : document.querySelector('#rules-panel .jobs-create-btn').click()", "!!document.activeElement.matches('input, textarea')"),
             "workspaces": ("pageButton('changes-panel')", seen("#workspace-list .workspace")),
             "new workspace": ("SideLists.add('workspace')", "document.activeElement.id === 'workspace-name'"),
             "workspace": (f"Workspaces.open({space})", seen("#changes-panel") + f" && Workspaces.current() === {space}"),

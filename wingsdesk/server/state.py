@@ -8,6 +8,7 @@ import inside the function instead, which also reads the current value.
 from fastapi import WebSocket
 
 from wingsdesk.server.agents import AgentTrigger
+from wingsdesk.server.expectations import ExpectationStore
 from wingsdesk.server.jobs import JobStore
 from wingsdesk.server.registry import RuntimeRegistry
 from wingsdesk.server.router import Router
@@ -24,6 +25,7 @@ store: MessageStore | None = None
 sharing = None
 rules: RuleStore | None = None
 skills: SkillStore | None = None
+expectations: ExpectationStore | None = None
 summaries: SummaryStore | None = None
 jobs: JobStore | None = None
 schedules: ScheduleStore | None = None

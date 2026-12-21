@@ -14,9 +14,11 @@
 #side-all-channels { border-top: 1px solid var(--border-subtle, var(--border)); }
 
 /* --- Folded --- */
-body.side-folded #channel-sidebar { width: 52px !important; min-width: 0; scrollbar-width: none; }  /* every group keeps one row; when that is too much, the rail scrolls */
+body.side-folded #channel-sidebar { width: 56px !important; min-width: 0; scrollbar-width: none; }  /* every group keeps one row; when that is too much, the rail scrolls */
 body.side-folded #side-rail-toggle { justify-content: center; margin-inline: 4px; padding: 4px 0; }
 body.side-folded #side-rail-toggle svg { transform: scaleX(-1); }
+body.side-folded #channel-sidebar :is(#side-rail-toggle, #side-foot #app-tools button) svg,
+body.side-folded #side-foot :is(#approvals-toggle, #overview-toggle)::before { width: 20px; height: 20px; }
 body.side-folded #channel-sidebar :is(.tool-name, .channel-sidebar-header-add, .side-words, #side-all-channels, .channel-inline-create, .channel-sidebar-row-actions, .channel-sidebar-row-label, .side-hash, .side-more, .side-name > :not(.job-unread-dot), .session-dock-none) { display: none !important; }
 body.side-folded #session-dock-list:not(.rail-flyout) > :not(.session-dock-row), body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row > * { display: none !important; }
 
@@ -28,7 +30,7 @@ body.side-folded .channel-sidebar-header .side-fold {
 }
 body.side-folded .channel-sidebar-header .side-fold:hover { background: var(--accent-hover); color: var(--text-strong); }
 body.side-folded .channel-sidebar-header .side-fold::before {
-    content: ""; width: 18px; height: 18px; margin: 0; border: 0; transform: none; transition: none;
+    content: ""; width: 22px; height: 22px; margin: 0; border: 0; transform: none; transition: none;
     background: currentColor; mask: var(--rail-icon) center / contain no-repeat;
 }
 body.side-folded .channel-sidebar-header .side-fold::after { display: none; }
@@ -52,16 +54,17 @@ body.side-folded #channel-sidebar :is(#channel-sidebar-list, .side-rows, #sessio
 }
 body.side-folded #channel-sidebar .side-list:not(:has(.side-item)), body.side-folded #session-dock-list:not(.rail-flyout, :has(.session-dock-row)) { display: none !important; }
 body.side-folded #channel-sidebar .side-list { min-height: 0; padding: 0; }
-body.side-folded #channel-sidebar .side-list:has(.side-item), body.side-folded #session-dock-list:has(.session-dock-row), body.side-folded #channel-sidebar-list { min-height: 44px; }
+body.side-folded #channel-sidebar .side-list:has(.side-item), body.side-folded #session-dock-list:has(.session-dock-row), body.side-folded #channel-sidebar-list { min-height: 46px; }
 body.side-folded #channel-sidebar .side-item { flex: none; background: none; }
 body.side-folded #channel-sidebar :is(.channel-sidebar-row, .side-name), body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row {
-    position: relative; flex: none; display: grid; place-content: center; width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
-    background: var(--bg-input); color: var(--text); overflow: visible;
+    position: relative; flex: none; display: grid; place-content: center; width: 36px; height: 36px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+    background: var(--bg-input); box-shadow: inset 0 0 0 1px var(--border); color: var(--text); overflow: visible;
 }
 body.side-folded #channel-sidebar :is(.channel-sidebar-row, .side-name):hover, body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row:hover { background: var(--accent-hover); color: var(--text-strong); }
-body.side-folded #channel-sidebar :is(.channel-sidebar-row.active, .side-item.active .side-name, .side-name:focus-visible, .channel-sidebar-row:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+body.side-folded #channel-sidebar :is(.channel-sidebar-row.active, .side-item.active .side-name, .side-name:focus-visible, .channel-sidebar-row:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: -2px; }  /* as large as the button, not larger */
+body.side-folded #channel-sidebar :is(.channel-sidebar-row.active, .side-item.active .side-name) { background: var(--accent-soft); color: var(--text-strong); }
 body.side-folded #channel-sidebar :is(.channel-sidebar-row, .side-name)::before, body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row::before {
-    content: "#" attr(data-initial); font-size: 12px; font-weight: 700; line-height: 1; letter-spacing: 0;
+    content: "#" attr(data-initial); font-size: clamp(14px, var(--app-font-size, 14px), 16px); font-weight: 700; line-height: 1; letter-spacing: 0;
 }
 body.side-folded #channel-sidebar :is(.channel-sidebar-row-unread, .channel-needs, .job-unread-dot) { position: absolute; top: -4px; right: -6px; margin: 0; }
 body.side-folded .channel-sidebar-row .channel-needs + .channel-sidebar-row-unread,
@@ -70,11 +73,12 @@ body.side-folded .channel-sidebar-row .channel-sidebar-row-unread ~ .channel-nee
 body.side-folded #channel-sidebar .side-item.hot .side-name:not(:has(.job-unread-dot))::after, body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row.needs-you::after {
     content: ""; position: absolute; top: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--pending);
 }
-body.side-folded #channel-sidebar :is(.shared-mark, .channel-shared-mark) { display: none; }
+/* Only the letter and the marks on its corners: another icon would push the letter out of the middle. */
+body.side-folded #channel-sidebar .channel-sidebar-row > :not(.channel-sidebar-row-unread, .channel-needs, .job-unread-dot) { display: none; }
 
 /* Sessions: their list opens beside the rail. */
 #session-dock-list.rail-flyout {
-    position: fixed; left: 52px; top: 90px; z-index: 60; width: 260px;  /* fixed: the rail scrolls and would cut it */ max-height: 60vh; overflow: auto; padding: 6px;
+    position: fixed; left: 56px; top: 90px; z-index: 60; width: 260px;  /* fixed: the rail scrolls and would cut it */ max-height: 60vh; overflow: auto; padding: 6px;
     background: var(--bg-elevated, var(--bg)); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
 }
 
@@ -83,7 +87,7 @@ body.side-folded #side-foot { padding: 6px 4px; }
 body.side-folded #side-foot #app-tools button { position: relative; justify-content: center; padding: 6px 0; font-size: 0; gap: 0; }
 /* The dot of Approvals lies on the corner of its icon, like the numbers: it must not push the icon out of the middle. */
 body.side-folded #side-foot #approvals-toggle::after { position: absolute; top: 4px; right: 6px; margin: 0; }
-body.side-folded #side-foot #rules-badge { position: absolute; top: 0; right: 2px; font-size: 10px; margin: 0; }
+body.side-folded #side-foot #rules-badge { position: absolute; top: 0; right: 2px; font-size: 11px; margin: 0; }
 
 /* --- All channels page --- */
 #app-main > dialog.all-channels { display: none; flex-direction: column; gap: 10px; padding: 14px 18px; background: var(--bg); color: var(--text); }

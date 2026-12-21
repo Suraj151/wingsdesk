@@ -238,33 +238,168 @@
         }
     }
 
-    /** A diff as rows with both line numbers, some at a time. `each(row, number)` sees every row, counted from 1. */
-    function diffLines(text, each, short = false) {
+    function* parseDiff(text) {
         const lines = text.split('\n');
         if (lines.length && lines[lines.length - 1] === '') lines.pop();
-        let i = 0, oldNo = 0, newNo = 0, started = false;
-        const diff = { left: lines.length, first: 0, next(count) {
+        let oldNo = 0, newNo = 0, started = false;
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+            let cls = 'ctx', a = '', b = '';
+            if (m) { oldNo = +m[1]; newNo = +m[2]; cls = 'hunk'; started = true; }
+            else if (!started || line[0] === '\\') cls = 'meta';  // before the first lines, a removed "-- x" can't be meant
+            else if (line[0] === '+') { cls = 'add'; b = newNo++; }
+            else if (line[0] === '-') { cls = 'del'; a = oldNo++; }
+            else { a = oldNo++; b = newNo++; }
+            yield { cls, a, b, line, number: i + 1, newNo };
+        }
+    }
+
+    function diffRow({cls, a, b, line}) {
+        const row = el('div', 'changes-line ' + cls);
+        row.append(el('span', 'ln', String(a)), el('span', 'ln', String(b)), el('span', 'tx', line));
+        return row;
+    }
+
+    /** A diff as rows with both line numbers, some at a time. */
+    function diffLines(text, each, short = false) {
+        const items = parseDiff(text);
+        const diff = { left: (text.match(/\n/g) || []).length + (text && !text.endsWith('\n') ? 1 : 0), first: 0, next(count) {
             const frag = document.createDocumentFragment();
-            for (const end = Math.min(lines.length, i + count); i < end; i++) {
-                const line = lines[i];
-                const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-                let cls = 'ctx', a = '', b = '';
-                if (m) { oldNo = +m[1]; newNo = +m[2]; cls = 'hunk'; started = true; diff.first ||= newNo; }
-                else if (!started || line[0] === '\\') cls = 'meta';  // before the first lines, a removed "-- x" can't be meant
-                else if (line[0] === '+') { cls = 'add'; b = newNo++; }
-                else if (line[0] === '-') { cls = 'del'; a = oldNo++; }
-                else { a = oldNo++; b = newNo++; }
-                // Git's own header says nothing the panel does not: the file's name stands above.
-                if (short && cls === 'meta' && /^(diff --git|index|---|\+\+\+) /.test(line)) continue;
-                const row = el('div', 'changes-line ' + cls);
-                row.append(el('span', 'ln', String(a)), el('span', 'ln', String(b)), el('span', 'tx', line));
+            while (count-- > 0 && diff.left) {
+                const item = items.next().value;
+                diff.left--;
+                if (item.cls === 'hunk') diff.first ||= item.newNo;
+                if (short && item.cls === 'meta' && /^(diff --git|index|---|\+\+\+) /.test(item.line)) continue;
+                const row = diffRow(item);
                 frag.append(row);
-                each?.(row, i + 1);
+                each?.(row, item.number);  // only now: a review puts its explanations before the row
             }
-            diff.left = lines.length - i;
             return frag;
         } };
         return diff;
+    }
+
+    /** The overview covers the whole returned diff, including lines outside the rendered window. */
+    function workspaceDiff(view, got, path) {
+        const rows = [], runs = [];
+        let run;
+        for (const item of parseDiff(got.diff)) {
+            if (item.cls === 'hunk') run = null;
+            if (item.cls === 'meta' || item.cls === 'hunk') continue;
+            if (item.cls === 'ctx') run = null;
+            else {
+                if (!run) {
+                    run = { start: rows.length, end: rows.length, kind: item.cls };
+                    runs.push(run);
+                }
+                run.end++;
+                if (item.cls !== run.kind) run.kind = 'modified';
+            }
+            rows.push(item);
+        }
+        const frame = el('div', 'diff-frame'), scroll = el('div', 'diff-scroll');
+        const lines = el('div', 'changes-lines review-lines');
+        scroll.append(lines);
+        frame.append(scroll);
+        view.replaceChildren(el('p', 'review-dim', got.cut ? 'Changed since the last commit. Only the first part is shown.' : 'Changed since the last commit:'), frame);
+        const height = 21;
+        lines.style.setProperty('--diff-height', height + 'px');
+        const color = Code.painter(path, got.diff);
+        const checkpoints = [color.save()];
+        let start = -1, pending = 0;
+        function paint() {
+            // Keep small diffs fully selectable. On long files only replace rows across chunk boundaries.
+            const first = rows.length <= 2000 ? 0 : Math.max(0, Math.floor(scroll.scrollTop / height / 100) * 100 - 100);
+            if (first === start) return;
+            cancelAnimationFrame(pending);
+            start = first;
+            const end = Math.min(rows.length, rows.length <= 2000 ? rows.length : first + Math.max(400, Math.ceil(scroll.clientHeight / height) + 300));
+            const frag = document.createDocumentFragment();
+            // Resume both sides at a known boundary, scanning skipped rows only on a first jump.
+            const block = Math.min(first / 100, checkpoints.length - 1);
+            color.restore(checkpoints[block]);
+            const deadline = performance.now() + 5;
+            for (let i = block * 100; i < first; ++i) {
+                color.advance(rows[i]);
+                if ((i + 1) % 100 !== 0) continue;
+                checkpoints.push(color.save());
+                if (i + 1 < first && performance.now() >= deadline) {
+                    // Show the requested text immediately, then finish its colours in short slices.
+                    pending = requestAnimationFrame(() => {
+                        if (!scroll.isConnected) return;
+                        start = -1;
+                        paint();
+                    });
+                    break;
+                }
+            }
+            const ready = checkpoints.length > first / 100;
+            if (!ready && lines.dataset.start === String(first)) return;
+            lines.dataset.start = first;
+            for (let i = first; i < end; ++i) {
+                const row = diffRow(rows[i]);
+                if (ready) color(row);
+                if (ready && i + 1 === checkpoints.length * 100) checkpoints.push(color.save());
+                frag.append(row);
+            }
+            lines.style.paddingTop = first * height + 'px';
+            lines.style.paddingBottom = (rows.length - end) * height + 'px';
+            lines.replaceChildren(frag);
+        }
+        scroll.onscroll = paint;
+        paint();
+        if (!runs.length) return;
+        // One bitmap even for thousands of hunks. Scale to the panel in CSS without a resize listener.
+        const rail = el('canvas', 'diff-overview');
+        rail.width = 12;
+        rail.height = Math.min(2048, rows.length * 4);
+        rail.tabIndex = 0;
+        rail.setAttribute('role', 'slider');
+        rail.setAttribute('aria-orientation', 'vertical');
+        rail.setAttribute('aria-label', 'Changed sections, top to bottom');
+        rail.setAttribute('aria-valuemin', '1');
+        rail.setAttribute('aria-valuemax', String(runs.length));
+        rail.title = 'Added (green), removed (red), modified (blue). Click or use arrow keys to jump.';
+        frame.append(rail);
+        const ctx = rail.getContext('2d'), scale = rail.height / rows.length;
+        const colors = { add: '#279c51', del: '#e14e47', modified: '#3985de' };
+        for (const r of runs) {
+            ctx.fillStyle = colors[r.kind];
+            const h = Math.max(Math.ceil(rail.height / 180), Math.ceil((r.end - r.start) * scale));
+            ctx.fillRect(0, Math.min(rail.height - h, Math.floor(r.start * scale)), rail.width, h);
+        }
+        let current = 0;
+        function select(index, jump = true) {
+            current = Math.max(0, Math.min(index, runs.length - 1));
+            const r = runs[current], line = rows[r.start];
+            const kind = { add: 'Added', del: 'Removed', modified: 'Modified' }[r.kind];
+            rail.setAttribute('aria-valuenow', String(current + 1));
+            rail.setAttribute('aria-valuetext', kind + ' at line ' + (line.b || line.a));
+            if (jump) {
+                scroll.scrollTop = Math.max(0, r.start * height - scroll.clientHeight / 3);
+                paint();
+            }
+        }
+        select(0, false);
+        rail.onkeydown = e => {
+            const keys = { ArrowDown: current + 1, ArrowUp: current - 1, Home: 0, End: runs.length - 1 };
+            if (!Object.hasOwn(keys, e.key)) return;
+            e.preventDefault();
+            select(keys[e.key]);
+        };
+        rail.onclick = e => {
+            const rect = rail.getBoundingClientRect();
+            const pos = (e.clientY - rect.top) * rows.length / rect.height;
+            let low = 0, high = runs.length;
+            while (low < high) {
+                const mid = (low + high) >>> 1;
+                if (runs[mid].end <= pos) low = mid + 1;
+                else high = mid;
+            }
+            if (low && (low === runs.length || pos - runs[low - 1].end < runs[low].start - pos)) low--;
+            select(low);
+        };
     }
 
     function renderDiff() {
@@ -433,5 +568,5 @@
         if (state.open) load();
     }
 
-    window.Changes = { scope, toggle, show, workspace, diffLines, _state: state };
+    window.Changes = { scope, toggle, show, workspace, diffLines, workspaceDiff, _state: state };
 })();

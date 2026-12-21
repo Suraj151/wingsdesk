@@ -57,6 +57,20 @@ def _on_skill_change(action: str, skill: dict):
     asyncio.run_coroutine_threadsafe(_broadcast(raw), state._event_loop)
 
 
+def _on_expectation_change(action: str, point: dict):
+    """Called from any thread when a point is taken down, reported or changed: the open pages read it again."""
+    if state._event_loop is None:
+        return
+    from wingsdesk.server.broadcast import _broadcast
+    raw = json.dumps({"type": "expectations_changed", "data": {"channel": point["channel"], "requests": sorted({point["message_id"], *(r["request"] for r in point["reports"])})}})
+    try:
+        if asyncio.get_running_loop() is state._event_loop:
+            asyncio.ensure_future(_broadcast(raw))
+            return
+    except RuntimeError:
+        pass
+    asyncio.run_coroutine_threadsafe(_broadcast(raw), state._event_loop)
+
 def _on_job_change(action: str, data: dict):
     """Called from any thread when a job changes."""
     if state._event_loop is None:

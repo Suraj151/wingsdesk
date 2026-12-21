@@ -207,9 +207,9 @@ window.addEventListener('message', e => {
     if (!['http://127.0.0.1:8300','http://localhost:8300','http://127.0.0.1:8311'].includes(e.origin)) return;
     if (e.data?.type === 'appearance') {
         const {theme, accent} = e.data;
-        if (['default','midnight','dimmed','solarized','nord','light'].includes(theme))
+        if (['default','vscode','midnight','dimmed','solarized','nord','light'].includes(theme))
             document.documentElement.dataset.theme = theme;
-        if (['violet','blue','teal','orange','green','pink'].includes(accent))
+        if (['violet','blue','teal','orange','green','pink','vscode'].includes(accent))
             document.documentElement.dataset.accent = accent;
         return;
     }

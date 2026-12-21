@@ -15,7 +15,7 @@ Check who can read a message, which files leave your computer and what to keep w
 
 | Information | Where it goes |
 |---|---|
-| Private history, jobs and rules | The room’s local data directory. Agents you use can read the context available to them. |
+| Private history, jobs, rules and [what you expect](expectations.md) | The room’s local data directory. Agents you use can read the context available to them. |
 | Workspace links | Each computer stores its own folder mapping. Shared members see the workspace name and who has a copy. |
 | Files in a workspace you opened to a member | They travel through the channel’s host to that member. The host keeps them only until that member’s app has fetched them, at most seven days. That member’s agents may pass them to their AI provider. |
 | Earlier versions and discussions of a file | The computer of the folder’s owner. Members who may read the file can read them. |

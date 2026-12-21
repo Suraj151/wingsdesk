@@ -191,6 +191,7 @@ def _(w):
         b.wait(f"document.querySelector('#jobs-conv-messages').innerText.includes({json.dumps(words)})", "in the open job by itself", LONG)
     w.maya.click(("#job-state-row button", "Move to To do"))
     w.ben.wait("document.querySelector('#job-state-row').innerText.includes('To do')", "the state follows", LONG)
+    time.sleep(.6)  # the app takes a second click within half a second for a double click
     w.maya.click(("#job-state-row button", "Remove job"))
     w.ben.hides("job", "Shared work", "gone from ben's left panel", LONG)
     both(w)

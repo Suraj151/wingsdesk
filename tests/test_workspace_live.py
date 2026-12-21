@@ -218,6 +218,27 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.02)
         self.fail(what)
 
+    async def test_a_member_whose_permission_ended_is_told_so_and_a_stranger_file_is_not(self):
+        ended = []
+
+        async def lost(channel, link, member):
+            return "" if self.gate.may(link, member)["read"] else "maya has to allow this workspace again."
+
+        async def heard(*what):
+            ended.append(what)
+        self.maya.lost, self.ben.ended = lost, heard
+        self.assertTrue(await self.ben.page("room", "files", dict(workspace="w", owner="owner")))
+        with self.assertRaises(ChangesError):
+            await self.ben.page("room", "open", dict(workspace="w", owner="owner", path=".env", client="benbenben"))
+        self.assertEqual(ended, [])  # one file that is not shared: the permission itself still counts
+        self.gate.revoke(self.link, "b")
+        for op, more in (("files", {}), ("search", dict(words="one")), ("open", dict(path="a.txt", client="benbenben"))):
+            ended.clear()
+            with self.assertRaises(ChangesError) as no:
+                await self.ben.page("room", op, dict(workspace="w", owner="owner", **more))
+            self.assertEqual((no.exception.status, str(no.exception), ended),
+                             (403, "maya has to allow this workspace again.", [("room", "w", "owner")]), op)
+
     async def test_two_write_in_one_file_and_it_is_saved_by_itself(self):
         one, two = Editor(self.maya, "mayamaya"), Editor(self.ben, "benbenben")
         got = await one.open()

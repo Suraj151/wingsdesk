@@ -18,7 +18,7 @@ from websockets.sync.client import connect
 from live_harness import LiveRoom
 
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
-THEMES = ["default", "midnight", "dimmed", "solarized", "nord", "light"]
+THEMES = ["default", "vscode", "midnight", "dimmed", "solarized", "nord", "light"]
 LABEL = "document.getElementById('recipients-names').textContent"
 NOTE = "document.getElementById('recipients-note').checkVisibility()"
 CONTRAST = r"""
