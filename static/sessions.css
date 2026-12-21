@@ -549,7 +549,9 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
     .side-list:has(.side-item + .side-item + .side-item) { min-height: calc(var(--side-row) * 3 + var(--side-under)); }
 }
 #channel-sidebar-list { min-height: calc(var(--fs-main) * 2.7); }
-#channel-sidebar { overflow: hidden auto; scroll-padding-bottom: 150px; }  /* what has the keyboard is not under the foot */
+/* The channels stay where they are while the lists below them fill: a click never lands on what moved there. */
+body:not(.side-folded) #channel-sidebar-list { flex-shrink: 0; max-height: max(145px, 18vh); }
+#channel-sidebar { overflow: hidden auto; scroll-padding: 34px 0 150px; }  /* what has the keyboard is not under the fixed top row or the foot */
 #channel-sidebar > #side-foot { position: sticky; bottom: 0; z-index: 1; background: var(--bg-header); }
 @media (max-height: 680px) {  /* a low window: closer together, so that Settings stays in sight */
     #channel-sidebar .channel-sidebar-header { padding-block: 4px 2px; }

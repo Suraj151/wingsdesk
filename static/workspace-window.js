@@ -399,13 +399,20 @@
             ok.type = 'submit';
             foot.append(el('span', 'review-words'), button('Cancel', () => box.close()), ok);
             form.append(field, wrong, foot);
-            let checking = false;
+            let checking = false, again = false;
             form.onsubmit = async e => {
                 e.preventDefault();
-                if (checking) return;  // pressed twice while the folder is read
-                const path = name.value.trim();
+                if (checking) { again = true; return; }  // pressed again while the folder is read
+                let path;
                 checking = true;
-                try { wrong.textContent = !path ? 'Write a name.' : path === start ? '' : await badNow(path); } finally { checking = false; }
+                try {
+                    do {  // the name was changed and sent again meanwhile: the answer is about the name that is there now
+                        again = false;
+                        path = name.value.trim();
+                        const said = !path ? 'Write a name.' : path === start ? '' : await badNow(path);
+                        if (!again || name.value.trim() === path) { wrong.textContent = said; again = false; }
+                    } while (again);
+                } finally { checking = false; }
                 if (wrong.textContent || path === start) return;
                 try { if (await Busy.run(ok, 'Working…', () => act(path).then(() => true))) box.close(); } catch (error) { wrong.textContent = error.message; }
             };

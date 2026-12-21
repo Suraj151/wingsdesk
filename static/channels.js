@@ -161,7 +161,19 @@ function redrawChannelRows(...changed) {
             if (!old) continue;
             const row = draw(name);
             row.style.display = old.style.display;  // its name is being changed in a box
-            old.replaceWith(row);
+            // Keep keyboard focus on an unchanged action while updating the badges before it.
+            const actions = old.lastElementChild;
+            if (actions?.matches('.channel-sidebar-row-actions, .channel-tab-actions') &&
+                actions.contains(document.activeElement) && actions.isEqualNode(row.lastElementChild)) {
+                old.className = row.className;
+                old.title = row.title;
+                if (row.dataset.initial !== undefined) old.dataset.initial = row.dataset.initial;
+                while (old.firstChild !== actions) old.firstChild.remove();
+                row.lastElementChild.remove();
+                old.prepend(...row.childNodes);
+            } else {
+                old.replaceWith(row);
+            }
         }
     }
     document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));

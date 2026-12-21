@@ -267,6 +267,19 @@ def main():
             raise AssertionError("the last words before closing were lost: " + (project / "hello.py").read_text())
         room.js("PageStart['changes-panel'].show()")
         room.wait("document.querySelectorAll('#workspace-list .workspace').length === 2", "the list again")
+        # "Rename…" while the list is still being read: the late answer must not throw the field away.
+        shop = "[...document.querySelectorAll('.workspace')].find(e => e.querySelector('h3').textContent === '%s')"
+        room.js("""PageStart['changes-panel'].close?.(); window.__real = window.fetch; window.__late = 0;
+            window.fetch = (u, x) => String(u).startsWith('/api/workspaces?') && !x?.method?.match(/P/) ? new Promise(ok => setTimeout(ok, 900)).then(() => __real(u, x)).finally(() => __late++) : __real(u, x);
+            PageStart['changes-panel'].show(); 1""")
+        click(room, "Rename…", shop % "shop")
+        room.js("(() => { const i = document.querySelector('.workspace-manage input'); i.value = 'half a na'; i.dispatchEvent(new Event('input')); })()")
+        room.wait("__late > 0", "the late answer")
+        room.js("new Promise(r => setTimeout(r, 400))")
+        assert room.js("document.querySelector('.workspace-manage input')?.value") == "half a na", "a late answer threw away the new name"
+        room.js("window.fetch = __real; 1")
+        click(room, "Cancel", shop % "shop")
+        room.wait("!document.querySelector('.workspace-manage input')", "the question is closed")
         # Another name, then out of the list. Its folder stays.
         shop = "[...document.querySelectorAll('.workspace')].find(e => e.querySelector('h3').textContent === '%s')"
         click(room, "Rename…", shop % "shop")

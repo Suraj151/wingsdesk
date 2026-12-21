@@ -159,7 +159,7 @@ window.WorkspaceTree = (() => {
         back.type = 'button';
         back.title = 'Show the changes of the whole workspace';
         back.setAttribute('aria-label', back.title);
-        back.onclick = () => { follow(''); changes.box.focus(); };
+        back.onclick = () => { choice++; follow(''); changes.box.focus(); };
         back.hidden = true;
         title.append(heading, count, back);
         top.append(head, tree.box);
@@ -221,6 +221,7 @@ window.WorkspaceTree = (() => {
             }
             return '';
         }
+        let choice = 0;  // counts what the person chose: a folder that opens later doesn't undo a newer choice
         /** Lists the changed files of this repository from now on. The window asks the owner's app for them. */
         function follow(base) {
             if (!lazy || !onRepository || base === repository) return;
@@ -510,8 +511,9 @@ window.WorkspaceTree = (() => {
         }
         function select(path) {
             active = path;
+            const mine = ++choice;
             if (lazy && path && root && [...ancestors(path)].some(f => !paths.get(f)?.loaded || !state.expanded.has(f))) {
-                reveal(path).then(() => { if (!disposed && active === path) show(path); });
+                reveal(path).then(() => { if (!disposed && active === path) show(path, mine === choice); });
                 return;
             }
             show(path);
@@ -520,14 +522,14 @@ window.WorkspaceTree = (() => {
             const names = (path || '').split('/');
             for (let i = 1; i < names.length; i++) yield names.slice(0, i).join('/');
         }
-        function show(path) {
+        function show(path, latest = true) {
             const node = paths?.get(path);
             let folded = false;
             for (let p=node?.parent; p?.path; p=p.parent) if (!state.expanded.has(p.path)) {
                 state.expanded.add(p.path); folded = true;
             }
             if (folded) rebuild();
-            if (node) follow(holder(node.path));
+            if (node && latest) follow(holder(node.path));
             for (const part of [tree,changes]) {
                 // In both groups: the row that was chosen stays the current one.
                 const i = part.rows[part.current]?.path === path ? part.current : part.rows.findIndex(r=>r.path===path);
@@ -537,10 +539,11 @@ window.WorkspaceTree = (() => {
         function activate(part, keep) {
             const n = part.rows[part.current];
             if (!n || n.note) return;
+            const mine = ++choice;
             onSelect?.(n.path, !!n.folder);
             if (n.folder && part === changes) {
                 if (n.repo) follow(n.path);  // a new folder in the changed files: shown open in the tree
-                reveal(n.path + '/x').then(() => { state.expanded.add(n.path); if (paths.get(n.path) && !paths.get(n.path).loaded) request(n.path, false); rebuild(); show(n.path); });
+                reveal(n.path + '/x').then(() => { state.expanded.add(n.path); if (paths.get(n.path) && !paths.get(n.path).loaded) request(n.path, false); rebuild(); show(n.path, mine === choice); });
             } else if (n.folder) {
                 follow(holder(n.path));
                 if (!state.expanded.delete(n.path)) {
