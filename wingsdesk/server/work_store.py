@@ -15,6 +15,10 @@ from wingsdesk.sharing import safe_db
 log = logging.getLogger(__name__)
 
 
+class EditConflict(Exception):
+    """The text being replaced changed after the editor opened."""
+
+
 class SaveError(OSError):
     """A job or rule snapshot could not be published."""
 

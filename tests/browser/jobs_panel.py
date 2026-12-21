@@ -775,9 +775,16 @@ def shared(desk, claude):
     desk.told("Could not save the order. Please try again.")
     time.sleep(.5)
     desk.net(None)
+    # + right after a start, while the jobs of the channel are still on their way: the click isn't lost.
+    js("window.__b = JobBoard.of('launch'); __b.loaded = false; showCreateJob(); 1")
+    check("no form before the jobs are here", not js("!!document.querySelector('#jobs-list .job-create-form')"))
+    js("syncBoard('launch', __b.jobs); 1")
+    check("then it opens, ready to type", js("document.activeElement.className") == "job-create-title")
+    desk.key("Escape")
     check("a late answer never puts own jobs into a shared channel", desk.texts(TITLES) == ["Renamed by the agent"], desk.texts(TITLES))
     desk.go('general')
-    check("and the own ones are right", desk.texts(TITLES)[:2] == ["High", "Low"], desk.texts(TITLES))
+    # The real order is asked for again after the failure; on a busy computer that answer takes longer than the pause above.
+    desk.until(lambda: desk.texts(TITLES)[:2] == ["High", "Low"], "and the own ones are right")
 
 
 def main():

@@ -27,8 +27,8 @@ class JobBoard extends ChannelData {
         this.openId = null;      // the job shown in the conversation view
         this.unread = {};        // { job_id: unread_message_count }
         this.replyTargets = {};  // { job_id: default agent recipient }
-        this.newJobs = new Map(); // unsent new-job forms by channel, only in memory
-        this.drafts = {};        // { job_id: text not sent yet }
+        this.newJobs = new Map(); // unsent new-job forms by channel (kept over a reload: keepJobTexts)
+        this.drafts = {};        // { job_id: text not sent yet }, the same
     }
 }
 const localBoard = new JobBoard();
@@ -63,7 +63,11 @@ function syncBoard(channel, list) {
     if (!b.loaded) {
         b.loaded = true;
         b.jobs = next;
-        if (b === board) { syncJobUnreadCache(); updateJobsBadge(); renderJobsList(); }
+        if (b === board) {
+            syncJobUnreadCache(); updateJobsBadge(); renderJobsList();
+            if (b.newWanted && !document.getElementById('jobs-panel').classList.contains('hidden')) showCreateJob();
+        }
+        b.newWanted = false;
         return;
     }
     for (const job of next) {
@@ -88,6 +92,10 @@ function syncBoard(channel, list) {
 /** Opens the jobs of a channel: a shared one has its own, all others belong to this workspace. */
 function showBoard(channel, shared) {
     const next = shared ? JobBoard.of(channel) : localBoard, input = document.getElementById('jobs-conv-input-text');
+    const removed = window.Shared?.status(channel) === 'removed';
+    document.getElementById('jobs-access-note').hidden = !removed;
+    document.querySelector('.jobs-create-btn').hidden = removed;
+    document.querySelector('#side-head-job .channel-sidebar-header-add').hidden = removed;
     allJobs = false;
     saveNewJob();
     if (next !== board) {
@@ -112,6 +120,45 @@ function keepJobDraft() {
     input.value = '';
     input.style.height = 'auto';
 }
+/** Texts that were not sent yet survive a reload of this window, as those of the chat do (shared.js, keepDrafts).
+ *  They wait where they were written: the open form behind +, the answer in its job. */
+const JOB_TEXTS = 'wingsdesk-job-texts';
+function keepJobTexts() {
+    const form = document.querySelector('#jobs-list .job-create-form'), answer = document.getElementById('jobs-conv-input-text');
+    const kept = [];
+    for (const b of [localBoard, ...(JobBoard.all?.values() || [])]) {
+        const forms = new Map(b.newJobs), answers = { ...b.drafts };
+        if (b === board) {
+            if (form) forms.set(form.dataset.channel, { title: form.querySelector('.job-create-title').value, body: form.querySelector('.job-create-body').value });
+            if (b.openId) answers[b.openId] = answer.value;
+        }
+        const newJobs = [...forms].filter(([, d]) => d.title.trim() || d.body.trim());
+        const drafts = Object.entries(answers).filter(([, text]) => text?.trim());
+        if (newJobs.length || drafts.length) kept.push({ channel: b.channel, newJobs, drafts });
+    }
+    try {
+        if (kept.length) sessionStorage.setItem(JOB_TEXTS, JSON.stringify(kept)); else sessionStorage.removeItem(JOB_TEXTS);
+    } catch (_) { /* no storage: as before */ }
+}
+function restoreJobTexts() {
+    let kept;
+    try {
+        kept = JSON.parse(sessionStorage.getItem(JOB_TEXTS)) || [];
+        sessionStorage.removeItem(JOB_TEXTS);
+    } catch (_) { return; }
+    for (const { channel, newJobs, drafts } of kept) {
+        const b = channel ? JobBoard.of(channel) : localBoard;
+        for (const [name, draft] of newJobs) if (!b.newJobs.has(name)) b.newJobs.set(name, draft);
+        for (const [id, text] of drafts) b.drafts[id] ??= text;
+    }
+}
+/** Whether loading the page again keeps this field: files that were added to an answer would be lost. */
+window.jobTextKept = field => {
+    if (!field.closest('#jobs-list .job-create-form') && (field.id !== 'jobs-conv-input-text' || jobPendingAttachments.length || jobUploads)) return false;
+    // In front of the person it stays where it is: after a reload it would seem gone, although it waits behind + or in its job.
+    const r = field.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 12));
+    return field !== document.activeElement && !field.contains(top);
+};
 let archiveDeleteBatchIds = null; // Set<number> while client-side archive delete animation is active
 let jobReorderMute = null; // { ids:Set<number>, channel, status, until:number, suppressed:boolean }
 let jobReorderMuteTimer = null;
@@ -850,7 +897,7 @@ function renderJobsList() {
     }
 
     // Ghost card only when there are zero jobs total
-    if (channelJobs.length === 0) {
+    if (channelJobs.length === 0 && window.Shared?.status(activeChannel) !== 'removed') {
         const ghost = document.createElement('div');
         ghost.className = 'sb-ghost-card';
         ghost.innerHTML = `
@@ -1214,6 +1261,10 @@ async function openJobConversation(jobId) {
     if (!job) return;
     if (board.openId !== jobId) keepJobDraft();
     board.openId = jobId;
+    if (board.drafts[jobId]) {  // before the messages have come: leaving meanwhile must not lose it
+        document.getElementById('jobs-conv-input-text').value = board.drafts[jobId];
+        delete board.drafts[jobId];
+    }
     markJobRead(jobId);
 
     const listView = document.getElementById('jobs-list-view');
@@ -1255,7 +1306,6 @@ async function openJobConversation(jobId) {
     thread.scrollTop = thread.scrollHeight;  // the newest message, such as the report, is what you came for
 
     const jobInput = document.getElementById('jobs-conv-input-text');
-    if (board.drafts[jobId]) { jobInput.value = board.drafts[jobId]; delete board.drafts[jobId]; }
     jobInput.focus();
 }
 
@@ -1560,7 +1610,8 @@ function startEditJobTitle(job, titleEl) {
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'job-title-input';
-    input.value = job.title;
+    const originalTitle = job.title;
+    input.value = originalTitle;
     input.maxLength = 120;
     titleEl.textContent = '';
     titleEl.appendChild(input);
@@ -1569,12 +1620,23 @@ function startEditJobTitle(job, titleEl) {
 
     const commit = async () => {
         const newTitle = input.value.trim();
-        if (newTitle && newTitle !== job.title) {
+        if (newTitle && newTitle !== originalTitle) {
             try {
-                const resp = await Busy.wait('Updating job…', b.request(`/${job.id}`, 'PATCH', { title: newTitle }));
+                const resp = await Busy.wait('Updating job…', b.request(`/${job.id}`, 'PATCH', { title: newTitle, ...(b.shared ? { expected_title: originalTitle } : {}) }));
                 if (!resp.ok) throw resp;
                 job.title = newTitle;
-            } catch (e) { jobFailed(e, 'The title was not changed. Please try again.'); }
+            } catch (e) {
+                jobFailed(e, 'The title was not changed. Please try again.');
+                if (e.status === 412 && titleEl.contains(input)) {
+                    input.readOnly = true;
+                    input.addEventListener('blur', () => {
+                        if (titleEl.contains(input)) titleEl.textContent = b.jobs.find(j => j.id === job.id)?.title ?? originalTitle;
+                    }, { once: true });
+                    input.focus();
+                    input.select();
+                    return;
+                }
+            }
         }
         if (!titleEl.contains(input)) return;  // another job is open now
         input.remove();
@@ -1583,7 +1645,7 @@ function startEditJobTitle(job, titleEl) {
 
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-        if (e.key === 'Escape') { input.value = job.title; input.blur(); }
+        if (e.key === 'Escape') { input.value = originalTitle; input.blur(); }
     });
     input.addEventListener('blur', commit, { once: true });
 }
@@ -1738,8 +1800,15 @@ function saveNewJob() {
 }
 
 function showCreateJob() {
+    if (window.Shared?.status(activeChannel) === 'removed') {
+        showToast('You no longer have access to this channel.', 'error');
+        return;
+    }
     const list = document.getElementById('jobs-list');
-    if (!list || (board.channel && !board.loaded)) return;
+    if (!list) return;
+    // Right after a start the jobs of a shared channel are still on their way: the form opens when they are here (syncBoard).
+    board.newWanted = !!board.channel && !board.loaded;
+    if (board.newWanted) return;
     // Remove existing form if any
     const existing = list.querySelector('.job-create-form');
     if (existing) { saveNewJob(); return; }
@@ -1794,6 +1863,7 @@ async function submitCreateJob(btn) {
     if (form.dataset.channel !== window.activeChannel) return;
     const titleInput = form.querySelector('.job-create-title');
     const title = titleInput.value.trim();
+    if (!title && !btn.disabled) showToast('Give the job a title first.', 'error');
     if (!title || btn.disabled) { titleInput.focus(); return; }
     const bodyInput = form.querySelector('.job-create-body');
     const jobBody = bodyInput ? bodyInput.value.trim() : '';
@@ -2555,6 +2625,8 @@ function _jobsInit() {
     setupJobsGrip();
     setupJobsInput();
     setupJobMentions();
+    restoreJobTexts();
+    addEventListener('pagehide', keepJobTexts);
 }
 
 // ---------------------------------------------------------------------------

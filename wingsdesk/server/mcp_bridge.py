@@ -1950,7 +1950,7 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
                 elif not w["copies"]:
                     result.append(dict(workspace=w["name"], access="no linked copy"))
                 for c in w["copies"]:
-                    rights = {"none": "ask first", "waiting": "asked, no answer yet", "declined": "the owner said no"}
+                    rights = {"none": "ask first", "waiting": "asked, no answer yet", "declined": "the owner said no", "moved": "the owner chose another folder and has to allow it again"}
                     result.append(dict(workspace=f"{c['name']}/{w['name']}", access=rights.get(c["state"]) or
                                        [k for k, v in (c["rights"] or {}).items() if v is True]))
             return result
@@ -1998,7 +1998,8 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
                           for c in w["copies"] if c["member"] == target), "none")
             if state != "none":
                 return {"waiting": "Already asked. Wait for the owner.", "allowed": "You already have access. Use \"list\" to see what is allowed.",
-                        "declined": "The owner said no. Only your user can ask again, in the Workspaces panel."}[state]
+                        "declined": "The owner said no. Only your user can ask again, in the Workspaces panel.",
+                        "moved": "The owner chose another folder and was asked to allow it again. Wait for the owner."}[state]
             return await me.ask(channel, row["id"], target, note)
         if action == "files":
             return await me.files(channel, row["id"], target, path, asked)

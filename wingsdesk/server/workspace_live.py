@@ -92,7 +92,7 @@ class File:
 
 
 class Live:
-    def __init__(self, gate, who, linked, send, announce, edited=None, talked=None, allowed=None):
+    def __init__(self, gate, who, linked, send, announce, edited=None, talked=None, allowed=None, lost=None, ended=None):
         """`who(channel)` -> (room, own member ID, {member ID: name}); `linked(channel, workspace)`: the folder's link;
         `send(channel, member, body)`: a quick message; `announce(event)`: to the own pages; `edited(file, windows)`: told when
         somebody's typing was saved; `talked(channel, room, workspace, file mark, member, done)`: after a message in a discussion."""
@@ -100,6 +100,7 @@ class Live:
         self.edited = edited or (lambda file, windows: None)
         self.talked = talked or (lambda *what: None)
         self.allowed_agent = allowed  # (channel, link, member, message, agent): raises when the agent may not work here
+        self.lost, self.ended = lost, ended  # workspace_access.py: nothing is allowed any more, said by the owner's app and heard by the other
         self.files, self.by_path, self.away, self.waiting, self.opening = {}, {}, {}, {}, {}
         self.known = {}  # (link, member) -> (when, rights): read once for all files of a person
         self.task, self.closing = None, False
@@ -143,6 +144,8 @@ class Live:
         finally:
             self.waiting.pop(ref, None)
         if isinstance(reply.get("error"), str):
+            if reply.get("none") is True and self.ended and body.get("workspace"):
+                await self.ended(channel, body["workspace"], owner)
             raise ChangesError(reply["status"] if reply.get("status") in (403, 404, 409, 413, 422, 429) else 409, reply["error"][:1000])
         check(isinstance(reply.get("data"), (dict, list)), "The other app gave an answer that can’t be read.", 502)
         return reply["data"]
@@ -165,6 +168,12 @@ class Live:
             except Exception as error:  # the gate's sentences are meant for people; anything else stays here
                 status = getattr(error, "status", None)
                 reply.update(error=str(error) if status else "The other app could not do this.", status=status or 409)
+                if status == 403 and self.lost and data.get("workspace"):
+                    try:
+                        if said := await self.lost(channel, await self.linked(channel, data["workspace"]), sender):
+                            reply.update(none=True, error=said)
+                    except Exception as error:  # then the first sentence stays
+                        log.debug("Access was not looked up: %s", type(error).__name__)
                 if not status:
                     log.warning("Editing together failed: %s", type(error).__name__)
             await self.send(channel, sender, reply)

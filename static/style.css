@@ -1231,7 +1231,8 @@ main#timeline {
     }
 }
 
-.message {
+/* Only what has just come. On every row it ran again for the whole chat at each switch of the channel. */
+.message.arrived {
     animation: msg-in 0.2s ease-out both;
 }
 
@@ -1783,10 +1784,13 @@ dialog { overflow-wrap: break-word; }
     transition: background 0.15s;
 }
 
-.channel-sidebar-grip:hover,
-.channel-sidebar-grip.dragging {
+.channel-sidebar-grip:hover {
     background: var(--accent);
 }
+
+/* While a dividing line is dragged, this copy of it follows the pointer (drag-line.js); the line itself waits at its place. */
+.drag-line { position: fixed; z-index: 10000; background: var(--accent); will-change: transform; touch-action: none; }
+.dragging { opacity: 0; }
 
 body.channels-in-sidebar #channel-bar {
     display: none;
@@ -3458,6 +3462,10 @@ a.file-attachment:hover { border-color: var(--accent); }
     animation: picker-in 0.15s ease-out;
 }
 .schedule-popover.hidden { display: none; }
+@media (max-height: 640px) {  /* a low window: it scrolls, its head with the × stays */
+    .schedule-popover { max-height: calc(100dvh - 170px); overflow-y: auto; }
+    .sched-pop-header { position: sticky; top: 0; z-index: 1; background: var(--bg-header); }
+}
 
 .sched-pop-header {
     display: flex;
@@ -4006,6 +4014,9 @@ body.chat-empty #clear-chat-btn { display: none; }  /* nothing to clear */
 .help-guide {
     position: fixed;
     inset: 0;
+    width: 100%; height: 100%; max-width: none; max-height: none;
+    margin: 0; padding: 0; border: 0;
+    background: none; color: inherit;
     z-index: 9998;
     pointer-events: none;
     animation: hgFadeIn 0.25s ease;
@@ -4575,7 +4586,7 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
 :is(#jobs-list, #rules-list, #pins-list) > *, #jobs-conv-messages, .jobs-conv-input, .jobs-conv-header > div, #rules-guide, #jobs-guide { box-sizing: border-box; width: 100%; max-width: 900px; }
 :is(#jobs-list, #rules-list, #pins-list) > .sb-ghost-card { width: auto; max-width: 560px; align-self: flex-start; }
 /* What stands in the left panel needs no second button at the top. */
-body.channels-in-sidebar :is(#jobs-toggle, #changes-toggle) { display: none; }
+body.channels-in-sidebar :is(#jobs-toggle, #changes-toggle, #skills-toggle) { display: none; }
 
 /* Every button and field speaks with the app's letters, not the browser's. */
 :where(button, input, select, textarea) { font-family: inherit; }

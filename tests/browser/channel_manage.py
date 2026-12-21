@@ -72,7 +72,7 @@ with LiveRoom() as room:
     check("the box stays for another name", room.js(f"document.activeElement === document.querySelector('{BOX}')"))
     write(room, "", over=True)
     key(room, "Enter")
-    says(room, "Start the channel name with a letter or number.", "an empty name is refused in words")
+    says(room, "Use the letters a to z, numbers and hyphens. Start with a letter or number.", "an empty name is refused in words")
     write(room, "Ünï <b>Code</b> 12345678901234567890")
     check("letters a channel cannot have are left out", room.js(f"document.querySelector('{BOX}').value.length <= 100 && /^[a-z0-9-]+$/.test(document.querySelector('{BOX}').value)"), room.js(f"document.querySelector('{BOX}').value"))
     key(room, "Escape")

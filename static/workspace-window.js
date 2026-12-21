@@ -99,19 +99,19 @@
         function rememberSize() {
             try { localStorage.setItem(pref, JSON.stringify(sizes)); } catch { /* session only */ }
         }
-        divider.onpointerdown = e => {
-            if (e.button !== 0 || !e.isPrimary) return;
-            e.preventDefault();
-            divider.setPointerCapture(e.pointerId);
-            const {stacked} = bounds();
-            drag = {id: e.pointerId, stacked, start: stacked ? e.clientY : e.clientX,
-                    size: stacked ? side.offsetHeight : side.offsetWidth};
-        };
-        divider.onpointermove = e => {
-            if (drag?.id !== e.pointerId || drag.stacked !== bounds().stacked) return;
-            resizeTree(drag.size + (drag.stacked ? e.clientY : e.clientX) - drag.start);
-        };
-        divider.onlostpointercapture = () => { drag = null; rememberSize(); };
+        window.DragLine.on(divider, start => {
+            const {stacked, min, max, axis} = bounds(), before = sizes[axis], from = stacked ? side.offsetHeight : side.offsetWidth;
+            return {
+                across: stacked,
+                at(e) {
+                    const size = Math.round(Math.max(min, Math.min(max, from + (stacked ? e.clientY - start.clientY : e.clientX - start.clientX))));
+                    return {size, by: size - from};
+                },
+                apply(size) { if (bounds().stacked === stacked) resizeTree(size); },
+                done: rememberSize,
+                undo() { resizeTree(before ?? null); },
+            };
+        });
         divider.ondblclick = () => { resizeTree(null); rememberSize(); };
         divider.onkeydown = e => {
             const {stacked, min, max} = bounds();
@@ -132,8 +132,18 @@
             const set = part => { const p = Math.min(80, Math.max(35, part)); room.style.setProperty('--reader-w', p + '%'); g.setAttribute('aria-valuenow', Math.round(p)); localStorage.setItem('wingsdesk-window-width', p); };
             for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the files', 'aria-valuemin': 35, 'aria-valuemax': 80, tabindex: 0 })) g.setAttribute(k, v);
             set(saved || 62);
-            g.onpointerdown = e => { e.preventDefault(); g.setPointerCapture(e.pointerId); };
-            g.onpointermove = e => { if (g.hasPointerCapture(e.pointerId)) { const r = room.getBoundingClientRect(); set((r.right - e.clientX) / r.width * 100); } };
+            window.DragLine.on(g, start => {
+                const all = room.getBoundingClientRect().width, from = g.parentElement.offsetWidth, before = parseFloat(room.style.getPropertyValue('--reader-w'));
+                const most = Math.min(80, (all - 340) / all * 100);  // the chat keeps 340 pixels (style.css)
+                return {
+                    at(e) {
+                        const size = Math.min(most, Math.max(35, (from + start.clientX - e.clientX) / all * 100));
+                        return { size, by: from - size / 100 * all };
+                    },
+                    apply: set,
+                    undo() { set(before); },
+                };
+            });
             g.onkeydown = e => { const step = { ArrowLeft: 3, ArrowRight: -3 }[e.key]; if (step) { e.preventDefault(); set(Number(g.getAttribute('aria-valuenow')) + step); } };
             return g;
         }

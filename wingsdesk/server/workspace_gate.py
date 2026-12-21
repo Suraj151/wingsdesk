@@ -110,10 +110,14 @@ class Gate:
             CREATE TABLE IF NOT EXISTS gate_records(
                 link TEXT, root TEXT, kind TEXT, member TEXT, id TEXT PRIMARY KEY, data TEXT);
             CREATE INDEX IF NOT EXISTS gate_lookup ON gate_records(link,root,kind,member);
-            CREATE TRIGGER IF NOT EXISTS gate_relink AFTER UPDATE OF folder ON links
-                BEGIN DELETE FROM gate_records WHERE link=OLD.token; END;
+            CREATE TABLE IF NOT EXISTS gate_left(id TEXT PRIMARY KEY, link TEXT, kind TEXT, member TEXT);
+            DROP TRIGGER IF EXISTS gate_relink;
+            CREATE TRIGGER IF NOT EXISTS gate_folder AFTER UPDATE OF folder ON links WHEN NEW.folder IS NOT OLD.folder BEGIN
+                INSERT OR IGNORE INTO gate_left SELECT id,link,kind,member FROM gate_records WHERE link=OLD.token AND kind IN ('grant','pending');
+                DELETE FROM gate_records WHERE link=OLD.token; END;
             CREATE TRIGGER IF NOT EXISTS gate_unlink AFTER DELETE ON links
                 BEGIN DELETE FROM gate_records WHERE link=OLD.token; END;
+            CREATE TRIGGER IF NOT EXISTS gate_unlink_left AFTER DELETE ON links BEGIN DELETE FROM gate_left WHERE link=OLD.token; END;
             CREATE TABLE IF NOT EXISTS gate_done(id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY, link TEXT, root TEXT, path TEXT, at REAL, who TEXT, text TEXT);
             CREATE INDEX IF NOT EXISTS file_versions_path ON file_versions(link,root,path,at);
@@ -752,7 +756,17 @@ class Gate:
                 history.append(dict(**info, paths=[f["path"] for f in r["files"]],
                                     open=[f["path"] for f in r["files"] if not f.get("closed")],
                                     undone=all(f.get("closed") == "undo" for f in r["files"])))
-            return dict(grants=[dict(g, open=counts.get(g["member"], 0)) for g in tx.rows("grant")], requests=requests, history=history)
+            return dict(grants=[dict(g, open=counts.get(g["member"], 0)) for g in tx.rows("grant")], requests=requests, history=history, moved=tx.moved())
+
+    def moved(self, link):
+        """The people whose permission belongs to a folder that this workspace no longer uses."""
+        with self.session(link) as tx:
+            return tx.moved()
+
+    def leave(self, link, member):
+        """Ends what this member had for earlier folders: the suggestions that still waited there, their ids."""
+        with self.session(link, member) as tx:
+            return tx.leave(member)
 
     def review(self, link, member):
         with self.session(link, member) as tx:
@@ -876,9 +890,22 @@ class Transaction:
         check(row, "Request no longer available", 409)
         return json.loads(row[0])
 
+    def moved(self):
+        """A permission counts for the folder it was given for, never for the next one. Who had something for an earlier one."""
+        now = {g["member"] for g in self.rows("grant")}
+        old = self.db.execute("""SELECT member FROM gate_left WHERE link=? UNION
+            SELECT member FROM gate_records WHERE link=? AND root<>? AND kind IN ('grant','pending')""", (self.scope[0], *self.scope))
+        return [dict(member=r[0], still=r[0] in now) for r in old.fetchall()]
+
+    def leave(self, member):
+        rows = self.db.execute("DELETE FROM gate_left WHERE link=? AND member=? RETURNING id,kind", (self.scope[0], member)).fetchall()
+        rows += self.db.execute("DELETE FROM gate_records WHERE link=? AND root<>? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
+                                (*self.scope, member)).fetchall()
+        return [key for key, kind in rows if kind == "pending"]
+
     def clear(self, member):
         """Takes the permission back, and the suggestions that waited under it: their ids."""
-        return [key for key, kind in self.db.execute("DELETE FROM gate_records WHERE link=? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
+        return self.leave(member) + [key for key, kind in self.db.execute("DELETE FROM gate_records WHERE link=? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
                                                  (self.scope[0], member)).fetchall() if kind == "pending"]
 
     def save(self, kind, key, data):

@@ -369,6 +369,12 @@ Use **Agents**, **Approvals**, **Rules** or **Settings** to open the starting vi
 
 **All jobs** and **All workspaces** open their lists. Click a named job or workspace to go straight to it. A link to a particular tool or setting opens that destination directly.
 
+### Change the width of a column
+
+Drag the line between two columns: the left panel, a page beside the chat, the workspace window or its lists. The line follows the mouse, and the columns take the new size when you pause or let go. Press Esc while dragging to keep the old size. Drag the left panel’s edge far to the left to fold it to icons.
+
+![The line of the left panel follows the mouse; the columns change when it is let go](images/column-width.png)
+
 ### Agent-to-agent communication
 
 See [Chat and channels](features/chat.md).

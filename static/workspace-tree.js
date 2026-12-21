@@ -178,12 +178,18 @@ window.WorkspaceTree = (() => {
             split.setAttribute('aria-valuenow', state.split);
         }
         resize(state.split);
-        split.onpointerdown = e => { if (!e.button) split.setPointerCapture(e.pointerId); };
-        split.onpointermove = e => {
-            if (!split.hasPointerCapture(e.pointerId)) return;
-            const r = pane.getBoundingClientRect();
-            if (r.height) resize((e.clientY - r.top) * 100 / r.height);
-        };
+        window.DragLine.on(split, start => {
+            const height = pane.getBoundingClientRect().height, before = state.split;
+            return height ? {
+                across: true,
+                at(e) {
+                    const size = Math.min(85, Math.max(15, Math.round(before + (e.clientY - start.clientY) * 100 / height)));
+                    return {size, by: (size - before) / 100 * height};
+                },
+                apply: resize,
+                undo() { resize(before); },
+            } : null;
+        });
         split.ondblclick = () => resize(50);
         split.onkeydown = e => {
             const v = {ArrowUp: state.split-5, ArrowDown: state.split+5, Home: 15, End: 85, Enter: 50}[e.key];

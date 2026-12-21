@@ -59,10 +59,12 @@ with LiveRoom() as room:
     wait("!document.getElementById('messages').classList.contains('delete-mode')", "Escape ends choosing")
 
     # --- An agent hasn't read a message: said only where it stands ---
-    js("updateStatus({claude: {available: true, busy: false, label: 'Claude', unread: {general: {id: 1, seconds: 120}}}}); 0")
+    late = "updateStatus({claude: {available: true, busy: false, label: 'Claude', unread: {general: {id: 1, seconds: 120}}}})"
+    js(late + "; 0")
     check("the notice is not shown in another channel", js("document.getElementById('unread-notice').classList.contains('hidden')"))
     desk.click("#channel-sidebar-list [data-channel=general]")
-    wait("document.getElementById('unread-notice').textContent.includes('message #1')", "the notice in its channel")
+    # Said again each time: a real status of the server, which knows no waiting message, can come in between.
+    wait(f"({late}, document.getElementById('unread-notice').textContent.includes('message #1'))", "the notice in its channel")
     js("updateStatus({claude: {available: true, busy: false, label: 'Claude'}}); 0")
     desk.click("#channel-sidebar-list [data-channel=web-site-2]")
 
@@ -104,7 +106,7 @@ with LiveRoom() as room:
     desk.click((f".job-card[data-id='{job}'] button", "Close job"))
     wait("[...document.querySelectorAll('.jobs-group-header.archived')].some(h => h.textContent.includes('(1)'))", "closed")
     closed = "document.querySelector('.jobs-group-header.archived')"
-    check("the group a job went to is open", js(f"{closed}.getAttribute('aria-expanded')") == "true")
+    wait(f"{closed}?.getAttribute('aria-expanded') === 'true'", "the group a job went to is open")  # the list is drawn again meanwhile
     js(f"{closed}.focus()")
     desk.key("Enter")
     check("a group closes with the keyboard", js(f"{closed}.getAttribute('aria-expanded')") == "false")

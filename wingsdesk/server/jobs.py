@@ -3,7 +3,7 @@
 import json
 import math
 import time
-from wingsdesk.server.work_store import Store
+from wingsdesk.server.work_store import EditConflict, Store
 import uuid
 
 
@@ -147,11 +147,13 @@ class JobStore(Store):
             return None
         return self.update_fields(job_id, status=status, shared=shared)
 
-    def update_fields(self, job_id, *, status=None, title=None, assignee=None, shared=False):
+    def update_fields(self, job_id, *, status=None, title=None, assignee=None, shared=False, expected_title=None):
         """Persist a board edit as a single snapshot."""
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
+                    if expected_title is not None and a["title"] != expected_title:
+                        raise EditConflict
                     old_status = a.get("status")
                     next_order = None
                     if status is not None and old_status != status:

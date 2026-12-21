@@ -102,7 +102,7 @@ html[data-density="spacious"] .message { padding-top: 6px; padding-bottom: 6px; 
 /* Animations */
 html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-motion="reduce"] *::after {
     animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+    transition: none !important; scroll-behavior: auto !important;
 }
 
 /* ---------- Performance: the "working" ring ----------

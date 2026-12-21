@@ -1306,6 +1306,11 @@
         }
 
         function draw() {
+            if (joined.get(name)?.status === 'removed') {
+                find.hidden = true;
+                list.replaceChildren(el('p', 'help-muted', 'You no longer have access to this channel. Ask the host for a new invite.'));
+                return;
+            }
             const all = members(name), wanted = find.value.trim().toLowerCase(), mine = shared(name)?.agents;
             const others = all.agents.filter(a => a.access).sort((a, b) => a.label.localeCompare(b.label));
             const byName = (a, b) => (b.you || 0) - (a.you || 0) || (b.host || 0) - (a.host || 0) || a.name.localeCompare(b.name);

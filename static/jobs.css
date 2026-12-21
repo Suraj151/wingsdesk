@@ -16,6 +16,11 @@
     position: relative;
 }
 
+#jobs-access-note {
+    margin: 12px 16px;
+    color: var(--text);
+}
+
 #jobs-panel.hidden {
     margin-right: calc(-1 * var(--panel-w));
     opacity: 0;
@@ -863,7 +868,7 @@ body.archive-no-select * {
     background: var(--bg-msg-hover);
 }
 
-.job-create-form input,
+.job-create-form input:not([type=checkbox]),
 .job-create-form textarea {
     background: var(--bg-input);
     border: var(--sb-card-border-width) solid var(--border);

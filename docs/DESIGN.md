@@ -53,6 +53,7 @@ What the app's owner decided. Read this list before you build something, and che
 | Members and their agents get nothing the owner of the files didn't allow. A workspace's path never leaves its computer. | `workspace_use.py`, `test_workspace_security.py` |
 | Plain words and everyday examples. One text size for the middle and the sides. | `font_sizes.py` |
 | It stays fast on a slow computer. | `speed.py` |
+| Everything moves at once with the hand: while something is dragged only the line moves, and a movement runs only for what is new. | `drag_lines.py`, `arrival_motion.py` |
 
 ## Adding a feature
 

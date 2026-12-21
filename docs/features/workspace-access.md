@@ -87,6 +87,21 @@ Unclear words count as once. Only your own message to your agent counts, never o
 
 **Change…** and **Remove access** stay next to the teammate’s name. Removing access works immediately. Earlier changes stay in the folder.
 
+**If the owner chooses another folder**
+
+A permission counts only for the folder it was given for, because another folder may hold other files. When you choose another folder for your workspace:
+
+- The access to it ends for everybody at once. Nobody can read the new folder before you allow it.
+- WingsDesk asks you again for each teammate who had access: click **Choose access…** or **Decline**.
+- Teammates see **maya chose another folder and has to allow it again.** They can also click **Ask to use**.
+- A suggestion that still waited is not written. Its sender is told.
+
+![What the teammate sees: maya chose another folder and has to allow it again, with Ask to use](../images/member-moved.png)
+
+![What the owner sees: a question above the message box, with Choose access and Decline](../images/member-moved-owner.png)
+
+Going back to the earlier folder doesn’t bring the old permissions back. Choosing the same folder again changes nothing.
+
 **Customize** has single ticks for reading, creating, changing and deleting. It can also allow a hidden file by its exact name. Files whose name starts with a dot, files that look like keys or passwords (for example `.env` or `token.txt`) and anything Git ignores stay hidden, also with Full access.
 
 **Changes** can show lines that are only in the last commit and no longer in the file. If one of them is a private key, the changes of that file are not shown. Other old passwords in a committed file would be visible, so give read access only to people who may see the project’s last commit.
@@ -114,6 +129,7 @@ Everyone in the channel sees short grey lines for requests, decisions and change
 
 ## Troubleshooting
 
+- **The owner has to allow a workspace again.** The owner chose another folder. Click **Ask to use**, or wait until the owner answers.
 - **No teammate’s copy in the list.** The owner has to link a folder and open Workspaces once. Both need this version of WingsDesk.
 - **The app of a teammate does not answer.** The teammate’s WingsDesk must be open and connected to read and edit files. A suggestion you send is kept for up to seven days and handled when their app opens.
 - **Not connected.** Your text stays in the window and is sent again by itself. If it can’t be sent, choose **Put my text in** or **Copy my text**.

@@ -10,6 +10,8 @@ WingsDesk brings Claude Code, OpenAI Codex, Gemini CLI and your teammates into o
 
 ## What's new
 
+- [Drag the left divider](docs/images/column-width.png) to resize the panel. Pause or release to apply the width, or press Esc to cancel. In a narrow window, [open Skills with the star button](docs/images/skills-narrow.png).
+- Team edits warn you when someone else changed a [job title](docs/images/member-conflict-title.png) or [rule](docs/images/member-conflict-rule.png). Copy your draft before reopening the latest version. See [removed rules](docs/images/member-rule-gone.png) and what happens in [Members](docs/images/member-removed.png) and [Jobs](docs/images/member-removed-jobs.png) when access ends.
 - **Folders of any size open.** Each folder is read when you unfold it. Submodules have their own icon, and Git follows the submodule you are in. See [Large projects](docs/features/large-projects.md).
 - **One search bar everywhere**, with **Aa** (match case), **ab** (whole words) and **.\*** (regular expression), and filters that show their counts. See [Search](docs/features/search.md#the-search-bar).
 - **Fold the left panel** above **Channels** to open items by their initials. Hover for full names. Move the button to the bottom in **Settings → Appearance → Fold panel button**. See [Chat and channels](docs/features/chat.md).
@@ -138,7 +140,7 @@ Open a submodule in the file tree to see its **Staged** and **Unstaged** changes
 
 ![Folded sidebar beside the firmware submodule’s changes and Markdown preview](docs/images/folded-workspace.png)
 
-Drag the divider beside the file list to resize it. Double-click to restore the default. [Scroll each list](docs/images/workspace-large.png) with the wheel or drag its handle on the right. **Changed files** lists new files individually, including those inside new folders. Open **Changes** and click a mark on the right to jump to an addition (green), removal (red) or edit (blue).
+Drag the divider beside the file list to resize it. Double-click to restore the default, or press Esc while dragging to keep the old size. [Scroll each list](docs/images/workspace-large.png) with the wheel or drag its handle on the right. **Changed files** lists new files individually, including those inside new folders. Open **Changes** and click a mark on the right to jump to an addition (green), removal (red) or edit (blue).
 
 ![A wider file list, three new test files and the change markers beside station.py](docs/images/workspace-changes.png)
 
