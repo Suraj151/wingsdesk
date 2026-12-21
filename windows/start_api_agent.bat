@@ -1,16 +1,16 @@
 @echo off
-REM agentchattr — starts server (if not running) + API agent wrapper
+REM wingsdesk — starts server (if not running) + API agent wrapper
 REM Usage: start_api_agent.bat <agent_name>
-REM Example: start_api_agent.bat qwen
+REM Example: start_api_agent.bat mymodel
 cd /d "%~dp0.."
 
 set AGENT_NAME=%~1
 if "%AGENT_NAME%"=="" (
     echo.
-    echo   agentchattr — API Agent Launcher
+    echo   WingsDesk — API Agent Launcher
     echo   ---------------------------------
     echo   Enter the agent name from your config.local.toml
-    echo   Example: qwen, mistral, llama, deepseek
+    echo   Example: mymodel, mistral, llama, deepseek
     echo.
     set /p AGENT_NAME="  Agent name: "
 )
@@ -30,7 +30,7 @@ call .venv\Scripts\activate.bat
 REM Start server if not already running, then wait for it
 python -c "import socket; socket.create_connection(('127.0.0.1', 8300), 1)" >nul 2>&1
 if %errorlevel% neq 0 (
-    start "agentchattr server" cmd /c "python run.py"
+    start "WingsDesk server" cmd /c "python run.py"
 )
 :wait_server
 python -c "import socket; socket.create_connection(('127.0.0.1', 8300), 1)" >nul 2>&1
@@ -39,5 +39,5 @@ if %errorlevel% neq 0 (
     goto :wait_server
 )
 
-python wrapper_api.py %AGENT_NAME%
+python -m wingsdesk.agents.wrapper_api %AGENT_NAME%
 pause

@@ -1,0 +1,156 @@
+/* Changes panel: agents' working folder changes vs HEAD with an inline diff. */
+#changes-panel {
+    --panel-w: 440px;
+    width: var(--panel-w);
+    min-width: 260px;
+    max-width: 60vw;
+    flex-shrink: 0;
+    background: var(--bg-header);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: margin-right 0.25s ease, opacity 0.2s ease;
+    position: relative;
+    border-left: 1px solid var(--border);
+}
+#changes-panel.hidden {
+    margin-right: calc(-1 * var(--panel-w));
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+}
+.changes-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 12px;
+    font-weight: 600;
+    border-bottom: 1px solid var(--border);
+}
+.changes-header span { flex: 1; }
+.changes-header button,
+.changes-diff-bar button {
+    background: none;
+    border: 1px solid transparent;
+    color: inherit;
+    border-radius: 6px;
+    min-width: 28px;
+    min-height: 28px;
+    cursor: pointer;
+}
+#changes-body .changes-title { flex-wrap: wrap; }
+#changes-body .changes-title h3 { flex-basis: 135px; }
+#changes-body .changes-title button { padding-inline: 8px; }
+.changes-header button:hover,
+.changes-diff-bar button:hover { border-color: var(--border); }
+#changes-body {
+    flex: 1;
+    overflow: auto;
+    padding: 8px 12px 16px;
+    font-size: 13px;
+}
+.changes-agent {
+    background: none;
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 10px;
+    cursor: pointer;
+}
+.changes-muted { color: var(--text-dim); }
+.changes-scope { margin: 2px 0 6px; font-size: 12px; }
+.changes-note {
+    margin: 6px 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(240, 180, 60, .12);
+    font-size: 12px;
+}
+.changes-error { color: var(--error-color); }
+.changes-head { margin: 4px 0 0; overflow-wrap: anywhere; }
+.changes-files { list-style: none; margin: 6px 0; padding: 0; }
+.changes-file {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto auto;
+    gap: 6px;
+    align-items: center;
+    padding: 4px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.changes-file:hover, .changes-file:focus-visible { background: rgba(127, 127, 127, .14); outline: none; }
+.changes-file.active { background: rgba(91, 124, 250, .2); }
+.changes-path {
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+}
+.changes-status { font-weight: 700; text-align: center; font-family: var(--mono, monospace); }
+.s-added, .s-untracked { color: var(--success); }
+.s-deleted { color: var(--error-color); }
+.s-modified { color: var(--warning); }
+.s-conflicted { color: color-mix(in srgb, #f778ba 50%, var(--text-strong)); }
+.changes-add { color: var(--success); font-variant-numeric: tabular-nums; }
+.changes-del { color: var(--error-color); font-variant-numeric: tabular-nums; }
+.changes-diff {
+    margin-top: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+}
+.changes-diff-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    background: var(--bg-header);
+}
+.changes-diff-bar .changes-path { flex: 1; min-width: 0; }
+.changes-diff { min-width: 0; }
+.changes-diff > p { padding: 0 8px; }
+.changes-lines {
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-x: auto;
+}
+.changes-line { display: grid; grid-template-columns: 3.2em 3.2em max-content; white-space: pre; }
+.changes-line .ln { text-align: right; padding-right: 6px; color: var(--text-dim); user-select: none; }
+.changes-line .tx { padding-right: 12px; }
+.changes-line.add { background: rgba(63, 185, 80, .15); }
+.changes-line.del { background: rgba(229, 83, 75, .15); }
+.changes-line.hunk { background: rgba(91, 124, 250, .12); }
+.changes-line.meta { color: var(--text-dim); }
+.changes-more {
+    display: block;
+    margin: 6px auto;
+    background: none;
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 12px;
+    cursor: pointer;
+}
+.changes-more[hidden] { display: none; }
+.changes-git { margin: 8px 0; padding: 8px 10px; background: var(--bg-subtle); border-radius: 6px; overflow-wrap: anywhere; }
+.changes-git summary { cursor: pointer; font-weight: 600; }
+.changes-git textarea { box-sizing: border-box; display: block; width: 100%; color: inherit; background: transparent; border: 1px solid var(--border-strong); padding: 6px; margin: 6px 0; }
+/* With enough room everything short stands on the left: the workspace, its files, past reviews.
+   The chosen file has the rest of the width and the whole height. */
+#changes-panel { container-type: inline-size; }
+@container (min-width: 680px) {
+    #workspace-list > * { max-width: 640px; }
+    .changes-header { height: 52px; }
+    #changes-body:not(:empty), #workspace-list:has(~ #changes-body:not(:empty)), #changes-body:not(:empty) ~ #review-list { box-sizing: border-box; width: clamp(280px, 30cqw, 420px); }
+    #changes-body:not(:empty) ~ #review-list { border-top: 1px solid var(--border); border-bottom: 0; }
+    #changes-body > .changes-diffbox { position: absolute; top: 52px; right: 0; bottom: 0; left: clamp(280px, 30cqw, 420px); overflow: auto; border-left: 1px solid var(--border); background: var(--bg); }
+    .changes-diffbox > .changes-diff { margin: 0; border: 0; }
+    #changes-body:has(.changes-file) > .changes-diffbox:empty::before { content: 'Click a file on the left to see its changes.'; display: block; padding: 24px; color: var(--text-muted); font-size: 13px; }
+}
+.changes-diff-bar .changes-ask { padding: 2px 10px; border-color: var(--border-strong); font-size: 12px; }

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from mcp_proxy import McpIdentityProxy  # noqa: E402
+from wingsdesk.agents.relay import McpIdentityProxy  # noqa: E402
 
 
 class _StubUpstreamHandler(BaseHTTPRequestHandler):
@@ -80,6 +80,41 @@ class ProxyTransportTests(unittest.TestCase):
         connection.request(method, "/mcp", body=body, headers=headers or {})
         response = connection.getresponse()
         return response.status, response.getheaders(), response.read()
+
+    def test_live_relay_keeps_local_auth_on_rotation_and_rejects_stale_session(self):
+        self.proxy.stop()
+        self.proxy = McpIdentityProxy(f"http://127.0.0.1:{self.upstream.server_port}",
+                                       "/mcp", "claude", "original", require_auth=True, resilient_http=True)
+        self.proxy.start()
+        self.addCleanup(self.proxy.stop)
+        self.proxy.token = "replacement"
+        headers = {"Authorization": "Bearer original", "Mcp-Session-Id": "expired"}
+        self.assertEqual(self._request("POST")[0], 401)
+        self.assertEqual(self._request("GET", headers=headers)[0], 405)
+        self.assertFalse(self.upstream.requests)
+        self.upstream.responses["POST"] = (200, [], b"ok")
+        self.assertEqual(self._request("POST", headers=headers, body=b"{}")[0], 200)
+        sent = self.upstream.requests[0][1]
+        self.assertEqual(sent["Authorization"], "Bearer replacement")
+        self.assertNotIn("Mcp-Session-Id", sent)
+
+    def test_partial_write_result_never_replayed(self):
+        self.proxy._resilient = True
+        self.upstream.responses["POST"] = (200, [("Content-Length", "10"), ("Connection", "close")], b"x")
+        call = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "chat_send"}}
+        status, _, body = self._request("POST", body=json.dumps(call).encode())
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["result"]["isError"])
+        self.assertIn("unknown", json.loads(body)["result"]["content"][0]["text"])
+        self.assertEqual(len(self.upstream.requests), 1)
+
+    def test_truncated_upstream_response_and_recovery(self):
+        for status in (200, 500):
+            self.upstream.responses["POST"] = (status, [("Content-Length", "10"),
+                                                        ("Connection", "close")], b"x")
+            self.assertEqual(self._request("POST", body=b"{}")[0], 502)
+        self.upstream.responses["POST"] = (200, [], b"ok")
+        self.assertEqual(self._request("POST", body=b"{}")[2], b"ok")
 
     def test_initialize_response_has_one_case_insensitive_session_header(self):
         self.upstream.responses["POST"] = (

@@ -3,18 +3,39 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>agentchattr</title>
-    <link rel="stylesheet" href="/static/style.css?v=259">
-    <link rel="stylesheet" href="/static/sessions.css?v=223">
-    <link rel="stylesheet" href="/static/jobs.css?v=225">
-    <link rel="icon" href="/static/favicon.ico">
+    <title>WingsDesk</title>
+    <link rel="stylesheet" href="/static/style.css?v=302">
+    <link rel="stylesheet" href="/static/sessions.css?v=238">
+    <link rel="stylesheet" href="/static/jobs.css?v=241">
+    <link rel="icon" href="/static/wingsdesk.ico">
+    <link rel="stylesheet" href="/static/agent-commands.css?v=2">
+    <link rel="stylesheet" href="/static/overview.css?v=31">
+    <link rel="stylesheet" href="/static/agent-tools.css?v=1">
+    <link rel="stylesheet" href="/static/desktop.css?v=14">
+    <link rel="stylesheet" href="/static/settings-dialog.css?v=3">
+    <link rel="stylesheet" href="/static/activity.css?v=4">
+    <link rel="stylesheet" href="/static/help.css?v=3">
+    <link rel="stylesheet" href="/static/recipients.css?v=7">
+    <script src="/static/desktop.js?v=9"></script>
+    <link rel="stylesheet" href="/static/changes.css?v=10">
+    <link rel="stylesheet" href="/static/reviews.css?v=15">
+    <link rel="stylesheet" href="/static/live.css?v=2">
+    <link rel="stylesheet" href="/static/workspace-tree.css?v=4">
+    <link rel="stylesheet" href="/static/workspace-window.css?v=4">
+    <link rel="stylesheet" href="/static/save-decision.css?v=1">
+    <link rel="stylesheet" href="/static/nearby.css?v=2">
+    <link rel="stylesheet" href="/static/shared.css?v=13">
+    <link rel="stylesheet" href="/static/find.css?v=2">
+    <link rel="stylesheet" href="/static/search.css?v=8">
+    <link rel="stylesheet" href="/static/composer.css?v=9">
+    <link rel="stylesheet" href="/static/left-rail.css?v=7">
 </head>
 <body>
     <div id="app">
         <header>
             <div class="header-left">
-                <img src="/static/logo.png" alt="agentchattr" class="header-logo">
-                <h1 id="room-title">agentchattr</h1>
+                <img src="/static/wingsdesk.png" alt="WingsDesk" class="header-logo">
+                <h1 id="room-title">WingsDesk</h1>
                 <a class="discord-pill" href="https://discord.gg/qzfn5YTT9a" target="_blank" rel="noopener" title="Join the Discord">
                     <svg width="14" height="14" viewBox="0 0 71 55" fill="currentColor"><path d="M60.1 4.9A58.5 58.5 0 0045.4.2a.2.2 0 00-.2.1 40.8 40.8 0 00-1.8 3.7 54 54 0 00-16.2 0A37.4 37.4 0 0025.4.3a.2.2 0 00-.2-.1A58.4 58.4 0 0010.5 4.9a.2.2 0 00-.1.1C1.5 18.7-.9 32.2.3 45.5v.2a58.9 58.9 0 0017.7 9a.2.2 0 00.3-.1 42.1 42.1 0 003.6-5.9.2.2 0 00-.1-.3 38.8 38.8 0 01-5.5-2.6.2.2 0 01 0-.4l1.1-.9a.2.2 0 01.2 0 42 42 0 0035.6 0 .2.2 0 01.2 0l1.1.9a.2.2 0 010 .4 36.4 36.4 0 01-5.5 2.6.2.2 0 00-.1.3 47.2 47.2 0 003.6 5.9.2.2 0 00.3.1A58.7 58.7 0 0070.4 45.7v-.2C72 30.1 68 16.7 60.2 5a.2.2 0 00-.1-.1zM23.7 37.3c-3.5 0-6.4-3.2-6.4-7.2s2.8-7.2 6.4-7.2 6.5 3.2 6.4 7.2c0 4-2.8 7.2-6.4 7.2zm23.6 0c-3.5 0-6.4-3.2-6.4-7.2s2.8-7.2 6.4-7.2 6.5 3.2 6.4 7.2c0 4-2.9 7.2-6.4 7.2z"/></svg>
                     Discord
@@ -22,33 +43,24 @@
                 <span class="subtitle" id="room-subtitle"></span>
             </div>
             <div class="header-right">
-                <div id="agent-status"></div>
-                <button class="settings-btn" id="jobs-toggle" onclick="toggleJobsPanel()" title="Jobs">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                        <rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
-                        <path d="M6 5h4M6 8h4M6 11h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    </svg>
-                    <span class="jobs-badge hidden" id="jobs-badge">0</span>
-                </button>
-                <button class="settings-btn" id="rules-toggle" onclick="toggleRulesPanel()" title="Rules">
+                <div id="app-tools">
+                <button type="button" aria-controls="rules-panel" id="rules-toggle" onclick="pageButton('rules-panel')" title="Rules">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                         <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.2"/>
                         <path d="M5 8L7 10L11 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-                    </svg>
+                    </svg>Rules
                     <span class="rules-badge hidden" id="rules-badge">0</span>
                 </button>
-                <button class="settings-btn" id="pins-toggle" onclick="togglePinsPanel()" title="Pinned messages">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                        <path d="M6 2.5h4l.5 4.5H9.5L8 14L6.5 7H5.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-                        <line x1="4.5" y1="7" x2="11.5" y2="7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                    </svg>
-                </button>
+                <button type="button" id="approvals-toggle" aria-haspopup="dialog" aria-controls="approvals-dialog" title="Approvals: agent permission requests">Approvals</button>
+                <button type="button" id="overview-toggle" aria-haspopup="dialog" aria-controls="agent-overview" title="Agents">Agents</button>
                 <button class="settings-btn" id="settings-toggle" onclick="toggleSettings()" title="Settings">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                         <path d="M6.5 1L7.1 3.1C7.4 3.2 7.7 3.4 8 3.6L10 2.8L11.5 5.4L9.8 6.7C9.8 7 9.8 7.3 9.8 7.6L11.5 8.9L10 11.5L8 10.7C7.7 10.9 7.4 11 7.1 11.2L6.5 13.3H3.5L2.9 11.2C2.6 11 2.3 10.9 2 10.7L0 11.5L-1.5 8.9L0.2 7.6C0.2 7.3 0.2 7 0.2 6.7L-1.5 5.4L0 2.8L2 3.6C2.3 3.4 2.6 3.2 2.9 3.1L3.5 1H6.5Z" transform="translate(3 1)" stroke="currentColor" stroke-width="1.2" fill="none"/>
                         <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none"/>
                     </svg>
+                    <span class="tool-name">Settings</span>
                 </button>
+                </div>
                 <button class="settings-btn" id="help-btn" onclick="toggleHelp()" title="Help">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                         <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.2"/>
@@ -58,14 +70,66 @@
             </div>
         </header>
 
+        <div id="app-body">
+            <aside id="channel-sidebar" class="hidden">
+                <button type="button" id="side-rail-toggle" aria-controls="channel-sidebar" aria-expanded="true" aria-label="Fold the left panel to icons (Ctrl+B)" title="Fold the left panel to icons (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11M11 6l-2 2 2 2"/></svg><span class="tool-name">Fold panel</span></button>
+                <div class="channel-sidebar-header">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="channel-sidebar-list">Channels</button>
+                    <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="New channel, or join a team" aria-label="New channel, or join a team" aria-haspopup="menu">+</button>
+                </div>
+                <div id="channel-sidebar-list"></div>
+                <button type="button" id="side-all-channels" class="side-more" onclick="AllChannels.open()" aria-haspopup="dialog" aria-expanded="false">All channels</button>
+                <div class="channel-sidebar-header" id="session-dock">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="session-dock-list">Sessions <span id="session-dock-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" id="session-new" onclick="showSessionLauncher()" title="New session: agents work on one goal step by step" aria-label="New session">+</button>
+                </div>
+                <div id="session-dock-list"></div>
+                <div class="channel-sidebar-header side-head" id="side-head-skill">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-skill">Skills <span class="side-count" id="side-skill-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('skill')" title="New skill" aria-label="New skill">+</button>
+                </div>
+                <div class="side-list" id="side-skill"></div>
+                <div class="channel-sidebar-header side-head" id="side-head-job">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-job">Jobs <span class="side-count" id="side-job-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('job')" title="New job" aria-label="New job">+</button>
+                </div>
+                <div class="side-list" id="side-job"></div>
+                <div class="channel-sidebar-header side-head" id="side-head-workspace">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-workspace">Workspaces <span class="side-count" id="side-workspace-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('workspace')" title="New workspace" aria-label="New workspace">+</button>
+                </div>
+                <div class="side-list" id="side-workspace"></div>
+                <div id="side-foot"></div>
+                <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
+            </aside>
+        <div id="app-main">
         <div id="settings-bar" class="hidden">
             <div class="settings-field">
                 <label for="setting-username">Name</label>
                 <input type="text" id="setting-username" placeholder="your name" maxlength="20">
             </div>
             <div class="settings-field">
+                <label for="member-status">Your status</label>
+                <select id="member-status">
+                    <option value="auto">Automatic</option>
+                    <option value="active">Active</option>
+                    <option value="away">Away</option>
+                    <option value="busy">Busy</option>
+                    <option value="offline">Appear offline</option>
+                </select>
+            </div>
+            <div class="settings-field">
+                <div id="setting-picture">
+                    <span id="picture-preview" class="avatar"></span>
+                    <button type="button" id="picture-choose">Choose picture</button>
+                    <button type="button" id="picture-remove" hidden>Remove</button>
+                    <input type="file" id="picture-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+                    <span id="picture-status" role="status"></span>
+                </div>
+            </div>
+            <div class="settings-field">
                 <label for="setting-subtitle">This server</label>
-                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to agentchattr, to tell this server apart from others">
+                <input type="text" id="setting-subtitle" placeholder="For example: Office computer" maxlength="40" title="Shown next to WingsDesk, to tell this server apart from others">
             </div>
             <div class="settings-field">
                 <label for="setting-font">Font</label>
@@ -75,10 +139,18 @@
                 </select>
             </div>
             <div class="settings-field">
-                <label for="setting-hops">Loop guard</label>
+                <label for="setting-default-recipients">Messages without a name</label>
+                <select id="setting-default-recipients">
+                    <option value="everyone">Everyone</option>
+                    <option value="ask">Nobody, show Ask buttons</option>
+                    <option value="last">The agent I asked last</option>
+                </select>
+            </div>
+            <div class="settings-field">
+                <label for="setting-hops">Agent replies in a row</label>
                 <div class="sched-num-wrap">
-                    <input type="number" id="setting-hops" class="sched-pop-num" min="1" max="50" value="4" title="Max agent-to-agent hops before pausing">
-                    <div class="sched-num-btns">
+                    <input type="number" id="setting-hops" class="sched-pop-num" min="1" max="1000" value="100" title="Agents pause after this many replies to each other">
+                    <div class="sched-num-btns" data-repeat>
                         <button type="button" onclick="stepNumInput('setting-hops',1)" tabindex="-1">&#9650;</button>
                         <button type="button" onclick="stepNumInput('setting-hops',-1)" tabindex="-1">&#9660;</button>
                     </div>
@@ -104,19 +176,27 @@
             </div>
             <div class="settings-field">
                 <label for="setting-channel-sidebar">Channels</label>
-                <select id="setting-channel-sidebar" title="Show channels in a sidebar (Discord/Slack-style) instead of a top bar">
+                <select id="setting-channel-sidebar" title="Show channels in the left panel or in a bar at the top">
+                    <option value="sidebar">Left panel</option>
                     <option value="top">Top bar</option>
-                    <option value="sidebar">Sidebar</option>
                 </select>
             </div>
             <div class="settings-field">
-                <label for="setting-rules-refresh">Rule refresh</label>
-                <select id="setting-rules-refresh" title="How often to re-send active rules to agents">
-                    <option value="0">On rule changes</option>
-                    <option value="5">Every 5 triggers</option>
-                    <option value="10" selected>Every 10 triggers</option>
-                    <option value="20">Every 20 triggers</option>
-                    <option value="50">Every 50 triggers</option>
+                <label for="setting-fold-place">Fold panel button</label>
+                <select id="setting-fold-place" title="Where the button that folds the left panel is">
+                    <option value="top">Top, above Channels</option>
+                    <option value="bottom">Bottom, under Settings</option>
+                </select>
+            </div>
+            <div class="settings-field">
+                <label for="setting-rules-refresh">Remind agents of the rules</label>
+                <select id="setting-rules-refresh" title="How often agents get the rules again">
+                    <option value="0">Only when a rule changes</option>
+                    <option value="1" selected>Every message</option>
+                    <option value="5">Every 5 messages</option>
+                    <option value="10">Every 10 messages</option>
+                    <option value="20">Every 20 messages</option>
+                    <option value="50">Every 50 messages</option>
                 </select>
             </div>
             <div class="settings-divider"></div>
@@ -127,29 +207,18 @@
             <div class="settings-field">
                 <label>Project History</label>
                 <div class="settings-history-btns">
-                    <button class="settings-btn" onclick="exportHistory()">Export History</button>
-                    <button class="settings-btn" id="import-history-btn" onclick="document.getElementById('import-file').click()">Import History</button>
+                    <button class="settings-btn" onclick="exportHistory()">Export history</button>
+                    <button class="settings-btn" id="import-history-btn" onclick="document.getElementById('import-file').click()">Import history</button>
                     <input type="file" id="import-file" accept=".zip" style="display:none" onchange="importHistory(this)">
                 </div>
             </div>
         </div>
 
-        <div id="pins-panel" class="hidden">
-            <div class="pins-header">
-                <span>Pinned</span>
-            </div>
-            <div id="pins-list"></div>
-        </div>
-
         <div id="channel-bar">
-            <div class="channel-bar-left-spacer" aria-hidden="true"></div>
             <div class="channel-main">
                 <div id="channel-tabs"></div>
-                <button id="channel-add-btn" class="channel-add" onclick="showChannelCreateDialog()" title="Add channel">+</button>
-            </div>
-            <div class="channel-bar-right">
-                <a id="update-pill" class="update-pill hidden" href="" target="_blank" rel="noopener"></a>
-                <a class="channel-support" href="https://buymeacoffee.com/bcurts" target="_blank" rel="noopener" title="Support development">&#9829;<span class="support-label"> Support development</span></a>
+                <button id="channel-add-btn" class="channel-add" onclick="Shared.addMenu(event)" title="New channel, or join a team" aria-label="New channel, or join a team" aria-haspopup="menu">+</button>
+                <button type="button" id="session-new-top" onclick="showSessionLauncher()">New session</button>
             </div>
         </div>
 
@@ -158,23 +227,55 @@
                 <span class="session-template"></span>
                 <span class="session-phase"></span>
                 <span class="session-waiting"></span>
+                <span class="session-help"></span>
             </div>
             <div id="session-end-controls" class="session-end-controls">
                 <button id="session-jump-btn" class="session-jump-btn hidden" onclick="jumpToSessionChannel()">Go to channel</button>
+                <button type="button" id="session-pause-btn" class="session-jump-btn session-control">Pause</button>
+                <button type="button" id="session-accept-btn" class="session-jump-btn session-main" onclick="SessionSetup.control('accept', this)">Accept result</button>
+                <button type="button" id="session-discuss-btn" class="session-jump-btn" onclick="SessionSetup.control('discuss', this)">Discuss more</button>
+                <button type="button" id="session-done-btn" class="session-jump-btn session-main" onclick="SessionSetup.control('done', this)">My answer is complete</button>
+                <button type="button" id="session-ask-btn" class="session-jump-btn session-control" onclick="SessionSetup.control('ask', this)" title="Send this step to the agent once more">Ask again</button>
+                <button type="button" class="session-jump-btn session-control" onclick="SessionSetup.control('skip', this)" title="Go on without this answer">Skip turn</button>
                 <button id="session-end-btn" class="session-end-btn" onclick="toggleEndSessionConfirm(event)">End Session</button>
             </div>
         </div>
 
+        <div id="channel-head">
+            <span id="channel-head-name"></span>
+            <span id="channel-head-icon" hidden></span>
+            <span id="channel-head-by"></span>
+            <div id="agent-status"></div>
+            <div id="channel-tools">
+                <button class="settings-btn" id="jobs-toggle" onclick="pageButton('jobs-panel')" title="Jobs">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
+                        <path d="M6 5h4M6 8h4M6 11h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    </svg>
+                    <span class="jobs-badge hidden" id="jobs-badge">0</span>
+                </button>
+                <button class="settings-btn" id="changes-toggle" onclick="pageButton('changes-panel')" title="Workspaces: your projects and their changes" aria-label="Workspaces" aria-controls="changes-panel">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.5 1.8h4.7A1.5 1.5 0 0 1 14 6.3v5.2a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+                    </svg>
+                </button>
+                <button class="settings-btn" id="pins-toggle" onclick="togglePinsPanel()" title="Pinned messages">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path d="M6 2.5h4l.5 4.5H9.5L8 14L6.5 7H5.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+                        <line x1="4.5" y1="7" x2="11.5" y2="7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    </svg>
+                </button>
+                <button class="settings-btn" id="clear-chat-btn" onclick="clearChat()" title="Clear chat in this channel" aria-label="Clear chat" aria-haspopup="dialog">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M13.5 2 9.2 6.8M7 5.8l3.6 3.2M7 5.8C5.6 7.4 4 8 2 8.2c1 3 3 5 6 5.8 1.6-1.2 2.5-3 2.6-5M5 12.5l1.3-1.6"/>
+                    </svg>
+                </button>
+            </div>
+            <button type="button" id="members-btn" aria-haspopup="dialog" title="Members"><span id="members-faces" aria-hidden="true"></span><span id="members-count"></span></button>
+            <button type="button" id="invite-btn" aria-haspopup="dialog" aria-label="Invite people" title="Invite people to this channel" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2.6"/><path d="M1.2 13.5c0-2.6 2.1-4.2 4.8-4.2s4.8 1.6 4.8 4.2M13 4.5v5M10.5 7h5"/></svg><span>Invite</span></button>
+        </div>
+
         <div id="content-area">
-            <aside id="channel-sidebar" class="hidden">
-                <div id="channel-sidebar-top"></div>
-                <div class="channel-sidebar-header">
-                    <span>Channels</span>
-                    <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="showChannelCreateDialog()" title="Add channel">+</button>
-                </div>
-                <div id="channel-sidebar-list"></div>
-                <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
-            </aside>
             <main id="timeline">
                 <div id="day-float" aria-hidden="true"><span></span></div>
                 <div id="loading-indicator">
@@ -182,59 +283,11 @@
                     <span>Loading messages...</span>
                 </div>
                 <div id="messages"></div>
-                <div id="typing-indicator" class="hidden">
-                    <span class="typing-name"></span> is thinking...
-                </div>
+                <div id="empty-chat" hidden></div>
+                <div id="terminal-questions" role="status" hidden></div>
+                <div id="unread-notice" class="hidden" role="status"></div>
+                <div id="activity-bar" role="group" aria-label="Happening now" hidden></div>
             </main>
-            <aside id="jobs-panel" class="hidden">
-                <div class="jobs-grip" id="jobs-grip"></div>
-                <div id="jobs-list-view">
-                    <div class="jobs-header">
-                        <span>Jobs</span>
-                        <button class="jobs-create-btn" onclick="showCreateJob()" title="Create Job">+</button>
-                    </div>
-                    <div id="jobs-list"></div>
-                </div>
-                <div id="jobs-conversation-view" class="hidden">
-                    <div class="jobs-conv-header">
-                        <button class="jobs-back-btn" onclick="jobsBack()" title="Back">&larr;</button>
-                        <span class="jobs-conv-title" id="jobs-conv-title"></span>
-                        <div class="jobs-status-toggles" id="jobs-status-toggles">
-                            <button class="job-toggle open" data-status="open" onclick="toggleJobStatus('open')" title="To Do">TO DO</button>
-                            <button class="job-toggle done" data-status="done" onclick="toggleJobStatus('done')" title="Active">ACTIVE</button>
-                            <button class="job-toggle archived" data-status="archived" onclick="toggleJobStatus('archived')" title="Closed">CLOSED</button>
-                        </div>
-                    </div>
-                    <div class="jobs-conv-messages" id="jobs-conv-messages"></div>
-                    <div class="jobs-conv-input">
-                        <div id="job-mention-menu" class="mention-menu hidden"></div>
-                        <div id="job-attachments" class="job-attachments"></div>
-                        <div id="job-attachment-status" class="attachment-status" role="status"></div>
-                        <div class="job-reply-target-row hidden" id="job-reply-target-row">
-                            <button class="job-reply-target-btn" id="job-reply-target-btn" type="button" onclick="cycleJobReplyTarget()" title="Reply target">
-                                <span class="job-reply-target-prefix">To</span>
-                                <span class="job-reply-target-dot" id="job-reply-target-dot"></span>
-                                <span class="job-reply-target-name" id="job-reply-target-name"></span>
-                            </button>
-                            <button class="job-reply-target-clear hidden" id="job-reply-target-clear" type="button" onclick="clearJobReplyTarget(event)" title="Clear reply target" aria-label="Clear reply target">&times;</button>
-                        </div>
-                        <div class="job-input-row">
-                            <textarea id="jobs-conv-input-text" placeholder="Message..." rows="1"></textarea>
-                            <button id="job-send" onclick="sendJobMessage()">Send</button>
-                        </div>
-                    </div>
-                </div>
-            </aside>
-            <aside id="rules-panel" class="hidden">
-                <div class="rules-grip" id="rules-grip"></div>
-                <div class="rules-header">
-                    <span>Rules</span>
-                    <span class="rules-counter" id="rules-counter"></span>
-                    <button class="rules-remind-btn" onclick="remindAgents()">Remind agents</button>
-                    <button class="jobs-create-btn" onclick="showCreateRule()" title="Add Rule">+</button>
-                </div>
-                <div id="rules-list"></div>
-            </aside>
         </div>
 
         <div id="scroll-anchor" class="hidden" onclick="scrollToBottom()"><span class="unread-badge">0</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
@@ -252,26 +305,30 @@
                 </div>
                 <div class="schedules-bar-list hidden" id="schedules-list"></div>
             </div>
-            <div id="mention-toggles-row">
-                <div id="mention-toggles"></div>
-                <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()" title="Clear chat in this channel">Clear Chat</button>
-            </div>
+            <div id="voice-status" role="status" style="font-size:13px;padding:5px 12px" hidden></div>
+            <div id="connection-notice" role="status" hidden>Connection lost. Trying to reconnect. Your text is kept.</div>
+            <div id="review-card" role="region" aria-label="Change review" hidden></div>
+            <div id="workspace-asks" role="region" aria-label="Requests about your workspaces" hidden></div>
+            <div id="agent-requests" role="region" aria-label="Requests to use your agents" hidden></div>
+            <div id="nearby-inbox" role="status" hidden></div>
+            <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-renew" hidden>I have no copy</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
+            <div id="channel-agent-hint" role="status" hidden></div>
+            <div id="who-answers" role="status" hidden></div>
             <div id="slash-menu" class="hidden"></div>
             <div id="mention-menu" class="hidden"></div>
+            <div id="tag-menu" class="hidden" role="listbox" aria-label="Workspaces, jobs, rules and channels"></div>
             <div id="attachments"></div>
             <div id="attachment-status" class="attachment-status" role="status"></div>
             <div id="input-row">
                 <span id="sender-label" class="sender-label">user</span>
-                <button id="session-launch-btn" onclick="showSessionLauncher()" title="Start a session">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <polygon points="5 3 19 12 5 21 5 3"/>
-                    </svg>
-                </button>
-                <textarea id="input"
-                    placeholder="Type a message... (use @name to mention agents)"
+                <textarea id="input" aria-label="Message"
+                    placeholder="Type a message…"
                     rows="1"
                     autofocus></textarea>
-                <button id="mic" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" title="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
+                <div class="composer-actions">
+                <button id="attach-btn" class="attach-btn" type="button" onclick="pickFiles()" title="Attach files" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.9-2.9l8.5-8.4"/></svg></button>
+                <input type="file" id="attach-file" multiple hidden>
+                <button id="mic" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" oncontextmenu="event.preventDefault();toggleVoice(true)" title="Voice typing · Right-click for private English dictation on the room's computer" aria-label="Voice typing" aria-pressed="false">
                     <svg id="mic-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                         <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
@@ -279,14 +336,23 @@
                         <line x1="8" y1="23" x2="16" y2="23"/>
                     </svg>
                 </button>
+                <button type="button" id="format-toggle" aria-label="Formatting" title="Bold, lists, code and more" aria-expanded="false" aria-controls="format-tools">Aa</button>
+                <div id="format-tools" role="group" aria-label="Format message"></div>
+                <span id="recipients-note" class="recipients-note" hidden>For: <span id="recipients-names">Everyone</span></span>
+                <div id="recipients-status" class="recipients-sr" role="status"></div>
                 <div class="send-group">
-                    <button id="send" onclick="sendMessage()">Send</button>
-                    <button id="schedule-btn" class="send-clock" onclick="toggleSchedulePopover(event)" title="Schedule message">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <button id="send" type="button" onclick="sendMessage()" title="Send" aria-label="Send">
+                        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M22 2 15 22 11 13 2 9 22 2Z M11 13 22 2"/>
+                        </svg>
+                    </button>
+                    <button id="schedule-btn" class="send-clock" type="button" onclick="toggleSchedulePopover(event)" title="Schedule message for later or repeat it" aria-label="Schedule message" aria-haspopup="dialog">
+                        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="12" cy="12" r="10"/>
                             <path d="M12 6v6.5l4 2"/>
                         </svg>
                     </button>
+                </div>
                 </div>
                 <div id="schedule-popover" class="schedule-popover hidden">
                     <div class="sched-pop-header">
@@ -306,7 +372,7 @@
                             <select id="sched-ampm" class="sched-pop-select sched-pop-select-sm" onchange="updateSchedulePopoverState()"></select>
                         </div>
                         <div class="sched-pop-row">
-                            <label class="sched-pop-check">
+                            <label class="sched-pop-check choice">
                                 <input type="checkbox" id="sched-relative" onchange="toggleRelativeFields()">
                                 <span>In a while from now</span>
                             </label>
@@ -315,7 +381,7 @@
                             <label class="sched-pop-label">In</label>
                             <div class="sched-num-wrap">
                                 <input type="number" id="sched-rel-h" class="sched-pop-num" value="0" min="0" max="72" onchange="updateSchedulePopoverState()">
-                                <div class="sched-num-btns">
+                                <div class="sched-num-btns" data-repeat>
                                     <button type="button" onclick="stepNumInput('sched-rel-h',1)" tabindex="-1">&#9650;</button>
                                     <button type="button" onclick="stepNumInput('sched-rel-h',-1)" tabindex="-1">&#9660;</button>
                                 </div>
@@ -323,7 +389,7 @@
                             <span class="sched-time-colon">h</span>
                             <div class="sched-num-wrap">
                                 <input type="number" id="sched-rel-m" class="sched-pop-num" value="30" min="0" max="59" onchange="updateSchedulePopoverState()">
-                                <div class="sched-num-btns">
+                                <div class="sched-num-btns" data-repeat>
                                     <button type="button" onclick="stepNumInput('sched-rel-m',1)" tabindex="-1">&#9650;</button>
                                     <button type="button" onclick="stepNumInput('sched-rel-m',-1)" tabindex="-1">&#9660;</button>
                                 </div>
@@ -331,7 +397,7 @@
                             <span class="sched-time-colon">m</span>
                         </div>
                         <div class="sched-pop-row">
-                            <label class="sched-pop-check">
+                            <label class="sched-pop-check choice">
                                 <input type="checkbox" id="sched-recurring" onchange="toggleRecurringFields()">
                                 <span>Recurring</span>
                             </label>
@@ -340,7 +406,7 @@
                             <label class="sched-pop-label">Every</label>
                             <div class="sched-num-wrap">
                                 <input type="number" id="sched-interval-val" class="sched-pop-num" value="1" min="1" max="99">
-                                <div class="sched-num-btns">
+                                <div class="sched-num-btns" data-repeat>
                                     <button type="button" onclick="stepSchedNum(1)" tabindex="-1">&#9650;</button>
                                     <button type="button" onclick="stepSchedNum(-1)" tabindex="-1">&#9660;</button>
                                 </div>
@@ -359,24 +425,183 @@
                     </div>
                 </div>
             </div>
-            <div class="input-hint">
-                Enter to send &middot; Shift+Enter for newline &middot; Paste or drop files &middot; Mic for voice &middot; Type / or @ for autocomplete
-            </div>
         </footer>
+        <!-- Details open here, in the middle: the chat stays as it is underneath. -->
+        <!-- Agents, Approvals and Settings: pages in the middle too. Each keeps its <dialog>, so it can also open above a window that is in use. -->
+        <aside id="agents-page" class="tool-page hidden">
+    <dialog id="agent-overview" aria-labelledby="overview-title">
+        <div class="pins-header tool-head" data-close="overview-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="overview-title">Agents</h2><div id="agent-tabs" class="ov-tabs" role="tablist" aria-label="Agents and tools" hidden><button type="button" role="tab" id="agent-tab-list" aria-controls="agent-list-view" aria-selected="true">Agents</button><button type="button" role="tab" id="agent-tab-tools" aria-controls="agent-tools" aria-selected="false" tabindex="-1">Tools</button></div><small id="overview-note" role="status"></small><button type="button" id="ov-add" class="review-main">Add agent</button></div>
+        <div class="tool-body" id="agent-list-view">
+        <section id="ov-models" class="add-agent-rows" aria-label="Your local models" hidden></section>
+        <div class="ov-layout">
+        <div class="ov-pick" id="ov-pick" hidden>
+            <input type="search" id="ov-search" placeholder="Search agents" aria-label="Search agents" aria-controls="ov-picklist" autocomplete="off">
+            <div id="ov-picklist" role="listbox" aria-label="Agents"></div>
+        </div>
+        <div id="overview-list"></div>
+        <p class="ov-help" id="ov-foot">Activity shows what happened on this computer. How full the agent’s memory is comes from its last request and is an estimate. A dash means there is no number yet.</p>
+        </div>
+        </div>
+        <!-- Add agent (add-agent.js) and the tools of the agents (agent-tools.js) -->
+        <div class="tool-body" id="agent-add" hidden></div>
+        <div class="tool-body" id="agent-tools" role="tabpanel" aria-labelledby="agent-tab-tools" hidden></div>
+    </dialog>
+        </aside>
+        <aside id="approvals-page" class="tool-page hidden">
+    <dialog id="approvals-dialog" aria-labelledby="approvals-title">
+        <div class="pins-header tool-head" data-close="approvals-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="approvals-title">Approvals <span id="ov-count"></span></h2></div>
+        <div class="tool-body">
+        <section id="pair-about" hidden>
+            <h3>Answer your agents here instead of in their terminals</h3>
+            <p>Sometimes an agent asks before it runs a command or changes a file. Pairing lets you allow or deny that on this page.</p>
+            <ul>
+                <li><b>It is optional.</b> Without it, you answer in the agent’s terminal: <b>WingsDesk → Terminals</b>. If your agent has full access, it rarely asks.</li>
+                <li><b>It allows nothing by itself.</b> You still decide on each request.</li>
+                <li><b>It proves that it’s you.</b> Click <b>Pair</b> and confirm in your computer’s own password window. It lasts up to 8 hours.</li>
+            </ul>
+        </section>
+        <p class="ov-help" id="paired-help" hidden>Allow or deny requests here. If a request expires or moves to the terminal, answer it in the agent’s terminal. Never enter a system password in this page.</p>
+        <div id="ov-terminal-list"></div>
+        <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
+        </div>
+    </dialog>
+        </aside>
+        <aside id="settings-page" class="tool-page hidden">
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+        <div class="pins-header tool-head" data-close="settings-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="settings-title">Settings</h2></div>
+    </dialog>
+        </aside>
+        <aside id="pins-panel" class="hidden" aria-label="Pinned messages">
+            <div class="pins-header">
+                <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><span>Pinned messages</span>
+            </div>
+            <div id="pins-list"></div>
+        </aside>
+            <aside id="jobs-panel" class="hidden">
+                <div id="jobs-list-view">
+                    <div class="jobs-header">
+                        <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button>
+                        <span id="jobs-title">Jobs</span>
+                        <label id="jobs-all"><input type="checkbox" onchange="setAllJobs(this.checked)"> All channels</label>
+                        <button class="jobs-create-btn" onclick="showCreateJob()">+ New job</button>
+                    </div>
+                    <div id="jobs-guide">Click a job to open it. Drag it to change the order or to move it to another section.</div>
+                    <p class="work-problem" role="status" hidden></p>
+                    <div id="jobs-list"></div>
+                </div>
+                <div id="jobs-conversation-view" class="hidden">
+                    <div class="jobs-conv-header">
+                        <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><button type="button" class="jobs-back-btn review-plain" onclick="showAllJobs()">All jobs</button>
+                        <span class="jobs-conv-title" id="jobs-conv-title"></span>
+                        <div class="job-state-row" id="job-state-row"></div>
+                        <div class="job-next" id="job-next" role="status" hidden></div>
+                    </div>
+                    <div class="job-copy" id="job-copy" role="region" aria-label="Separate copy" hidden></div>
+                    <div class="jobs-conv-messages" id="jobs-conv-messages"></div>
+                    <div class="jobs-conv-input">
+                        <div id="job-mention-menu" class="mention-menu hidden"></div>
+                        <div id="job-attachments" class="job-attachments"></div>
+                        <div id="job-attachment-status" class="attachment-status" role="status"></div>
+                        <label class="job-reply-target-row hidden" id="job-reply-target-row">Who answers
+                            <select id="job-reply-target" onchange="chooseJobReplyTarget(this.value)"></select>
+                        </label>
+                        <div class="job-input-row">
+                            <button id="job-attach-btn" class="attach-btn" type="button" onclick="pickFiles(true)" title="Attach files" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.9-2.9l8.5-8.4"/></svg></button>
+                            <textarea id="jobs-conv-input-text" aria-label="Message in this job" placeholder="Message..." rows="1"></textarea>
+                            <button id="job-send" onclick="sendJobMessage()">Send</button>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+            <aside id="changes-panel" class="hidden" aria-label="Workspaces">
+                <div class="changes-header">
+                    <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button>
+                    <span>Workspaces</span>
+                </div>
+                <div id="workspace-list"></div>
+                <div id="changes-body"></div>
+                <div id="review-list" hidden></div>
+            </aside>
+            <aside id="rules-panel" class="hidden">
+                <div class="rules-header">
+                    <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button>
+                    <span id="rules-title">Rules</span>
+                    <span class="rules-counter" id="rules-counter"></span>
+                    <button class="jobs-create-btn" onclick="showCreateRule()">+ New rule</button>
+                </div>
+                <div class="rule-filters">
+                    <div id="rule-find" hidden></div>
+                    <input type="search" id="rule-search" aria-label="Search rules" placeholder="Search rules">
+                    <input type="hidden" id="rule-filter" value="">
+                </div>
+                <div id="rule-warning" role="status" hidden></div>
+                <div id="rules-guide" role="status"></div>
+                <button class="rules-remind-btn" disabled aria-describedby="rules-guide" onclick="remindAgents()">Remind agents</button>
+                <p class="work-problem" role="status" hidden></p>
+                    <div id="rules-list"></div>
+            </aside>
+        </div>
+        </div>
     </div>
 
     <div id="dropzone" class="hidden">
         <div class="dropzone-inner">Drop files here</div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="/static/core.js?v=223"></script>
-    <script src="/static/store.js?v=223"></script>
-    <script src="/static/sessions.js?v=224"></script>
-    <script src="/static/attachments.js?v=5"></script>
-    <script src="/static/jobs.js?v=226"></script>
-    <script src="/static/channels.js?v=226"></script>
-    <script src="/static/rules-panel.js?v=224"></script>
-    <script src="/static/chat.js?v=275"></script>
+    <script src="/static/vendor/marked.min.js?v=14.0.0"></script>
+    <script src="/static/core.js?v=233"></script>
+    <script src="/static/store.js?v=225"></script>
+    <script src="/static/ask-once.js?v=1"></script>
+    <script src="/static/card-send.js?v=4"></script>
+    <script src="/static/session-setup.js?v=17"></script>
+    <script src="/static/sessions.js?v=241"></script>
+    <script src="/static/attachments.js?v=11"></script>
+    <script src="/static/channel-data.js?v=1"></script>
+    <script src="/static/jobs.js?v=260"></script>
+    <script src="/static/job-copy.js?v=3"></script>
+    <script src="/static/channels.js?v=261"></script>
+    <script src="/static/all-channels.js?v=3"></script>
+    <script src="/static/left-rail.js?v=3"></script>
+    <script src="/static/channel-picker.js?v=1"></script>
+    <script src="/static/skills-page.js?v=2"></script>
+    <script src="/static/rules-panel.js?v=251"></script>
+    <script src="/static/activity.js?v=6"></script>
+    <script src="/static/help.js?v=8"></script>
+    <script src="/static/agent-commands.js?v=8"></script>
+    <script src="/static/voice.js?v=2"></script>
+    <script src="/static/changes.js?v=20"></script>
+    <script src="/static/suggestions.js?v=3"></script>
+    <script src="/static/tags.js?v=17"></script>
+    <script src="/static/workspaces.js?v=19"></script>
+    <script src="/static/side-lists.js?v=16"></script>
+    <script src="/static/code-colors.js?v=2"></script>
+    <script src="/static/reviews.js?v=13"></script>
+    <script src="/static/review-share.js?v=3"></script>
+    <script src="/static/live-people.js?v=2"></script>
+    <script src="/static/file-feedback.js?v=4"></script>
+    <script src="/static/workspace-tree.js?v=7"></script>
+    <script src="/static/workspace-window.js?v=10"></script>
+    <script src="/static/workspace-use.js?v=16"></script>
+    <script src="/static/team-work.js?v=8"></script>
+    <script src="/static/workspace-lines.js?v=2"></script>
+    <script src="/static/people.js?v=4"></script>
+    <script src="/static/nearby.js?v=4"></script>
+    <script src="/static/shared.js?v=33"></script>
+    <script src="/static/channel-work.js?v=4"></script>
+    <script src="/static/first-steps.js?v=8"></script>
+    <script src="/static/recipients.js?v=11"></script>
+    <script src="/static/schedule-edit.js?v=4"></script>
+    <script src="/static/save-decision.js?v=3"></script>
+    <script src="/static/chat.js?v=363"></script>
+    <script src="/static/markdown-preview.js?v=2"></script>
+    <script src="/static/composer.js?v=2"></script>
+    <script src="/static/editor-links.js?v=2"></script>
+    <script src="/static/find-bar.js?v=3"></script>
+    <script src="/static/find-lists.js?v=1"></script>
+    <script src="/static/search.js?v=15"></script>
+    <script src="/static/settings-dialog.js?v=14"></script>
+    <script src="/static/overview.js?v=65"></script>
+    <script src="/static/add-agent.js?v=4"></script>
+    <script src="/static/agent-tools.js?v=4"></script>
 </body>
 </html>

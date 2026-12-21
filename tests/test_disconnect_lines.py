@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from store import MessageStore
+from wingsdesk.server.store import MessageStore
 
 
 class LegacyDisconnectLineTests(unittest.TestCase):

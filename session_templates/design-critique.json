@@ -2,27 +2,72 @@
   "id": "design-critique",
   "name": "Design Critique",
   "description": "One agent presents work, one critiques it, one synthesises the outcome.",
-  "roles": ["presenter", "critic", "synthesiser"],
+  "roles": [
+    "presenter",
+    "critic",
+    "synthesiser"
+  ],
   "user_required": false,
   "phases": [
     {
       "name": "Present",
-      "participants": ["presenter"],
-      "prompt": "Explain the work, goals, constraints, and what feedback you need.",
+      "participants": [
+        "presenter"
+      ],
+      "prompt": "Show the work: who uses it, for what, its limits and where you are unsure.",
       "turn_order": "sequential"
     },
     {
       "name": "Critique",
-      "participants": ["critic"],
-      "prompt": "Identify strengths, weaknesses, risks, and concrete improvements. Provide your own independent analysis.",
+      "participants": [
+        "critic"
+      ],
+      "prompt": "Use it like a newcomer, step by step, and say where you stop or guess. Number what is good and what is not, with a better way for each.",
       "turn_order": "sequential"
     },
     {
-      "name": "Synthesis",
-      "participants": ["synthesiser"],
-      "prompt": "Turn the discussion into prioritised recommendations: what to keep, what to change, what to investigate.",
+      "name": "Discussion",
+      "participants": [
+        "presenter",
+        "critic"
+      ],
+      "prompt": "Presenter: answer each point, change the design or defend it. Critic: walk through the changed design as a newcomer again and say what is settled.",
+      "turn_order": "sequential",
+      "talk": true
+    },
+    {
+      "name": "Result",
+      "participants": [
+        "synthesiser"
+      ],
+      "prompt": "Start with the decision in one or two sentences. Then one table: point, for, against, keep or change, and why. Then “Still disputed” with each side’s reason, or “Nothing”. Then the first step. Report what was really said, also against your own view. Most important first.",
       "turn_order": "sequential",
       "is_output": true
     }
-  ]
+  ],
+  "order": 4,
+  "goal": "For example: is the settings window easy to use?",
+  "options": [
+    {
+      "key": "rounds",
+      "label": "Most rounds of discussion",
+      "choices": [
+        "3",
+        "2",
+        "5"
+      ]
+    },
+    {
+      "key": "focus",
+      "label": "Look most at",
+      "choices": [
+        "Everything",
+        "Ease of use",
+        "Looks",
+        "Accessibility",
+        "Architecture"
+      ]
+    }
+  ],
+  "gives": "What to keep, what to change and why."
 }

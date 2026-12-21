@@ -6,6 +6,7 @@ __pycache__/
 *.pyo
 .env
 config.local.toml
+config.local.toml.previous
 *.log
 .DS_Store
 Thumbs.db
@@ -17,7 +18,14 @@ build/
 .gemini/
 .claude/
 agents_lineup.svg
-docs/
+docs/*
+!docs/images/
+!docs/AGENT_OVERVIEW.md
+!docs/DESKTOP.md
+!docs/GUIDE.md
+!docs/TEAM_ROOMS.md
 goals.py
 pr-reviews/
-agentchattr-*.zip
+wingsdesk-*.zip
+
+/.tools

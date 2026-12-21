@@ -1,0 +1,35 @@
+/* What happens now, right below the newest message (activity.js). Never animates continuously (idle CPU).
+   Keeps its height when empty; sticks to the bottom of the chat while scrolled up,
+   under the lists of commands and names that open from the text box (the footer is at 2). */
+#activity-bar {
+    position: sticky; bottom: -16px; z-index: 1; box-sizing: border-box; height: 34px; margin: 4px -16px -16px; padding: 4px 26px 0;
+    font-size: 12px; background: var(--bg); contain: layout style;
+}
+#activity-bar[hidden] { display: block; visibility: hidden; }
+.activity-typing { flex: 0 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-style: italic; }
+.activity-chip.theirs { cursor: default; }
+.activity-row { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; overflow: hidden; }
+.activity-chip, .activity-more {
+    display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+    padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated); color: var(--text-muted); font: inherit; cursor: default;
+}
+.activity-chip { flex: 0 1 auto; }
+.activity-chip.pinned { border-color: var(--border-strong); }
+.activity-chip.waiting { border-color: var(--warning); color: var(--warning); }
+.activity-chip { cursor: pointer; }
+.activity-more { flex: 0 0 auto; cursor: pointer; }
+.activity-more:hover, .activity-chip:hover { background: var(--accent-hover); }
+.activity-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; opacity: .85; }
+.activity-name { font-weight: 600; color: var(--text); flex: 0 1 auto; min-width: 4em; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-what { flex: 0 20 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.activity-time { color: var(--text-dim); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.activity-summary { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.activity-list {
+    position: absolute; left: 16px; bottom: 100%; max-width: calc(100% - 32px); box-sizing: border-box; padding: 8px;
+    background: var(--bg-elevated); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+    display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
+    max-height: 220px; overflow-y: auto;
+}
+.activity-list .activity-chip { max-width: 100%; }
+@media (max-width: 599px) { .activity-time { display: none; } }

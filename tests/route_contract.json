@@ -1,0 +1,2796 @@
+{
+ "routes": [
+  {
+   "path": "/api/agent-tools",
+   "kind": "APIRoute",
+   "name": "list_servers",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/agent-tools",
+   "kind": "APIRoute",
+   "name": "save",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/agent-tools/recover",
+   "kind": "APIRoute",
+   "name": "recover",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/agent-tools/test",
+   "kind": "APIRoute",
+   "name": "test_server",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/app-info",
+   "kind": "APIRoute",
+   "name": "app_info",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/changes",
+   "kind": "APIRoute",
+   "name": "folder_changes",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "agent": "query <class 'str'> Query()",
+    "path": "query str | None Query(None)",
+    "status": "query <class 'bool'> Query(False)",
+    "scope": "query <class 'str'> Query(all)",
+    "workspace": "query <class 'str'> Query()",
+    "channel": "query <class 'str'> Query()",
+    "job": "query <class 'int'> Query(0)",
+    "offset": "query <class 'int'> Query(0)",
+    "selected": "query <class 'str'> Query()",
+    "history": "query <class 'bool'> Query(False)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/channel-agents",
+   "kind": "APIRoute",
+   "name": "change",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "data": "body <class 'wingsdesk.server.routes.channel_agents.Change'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/channel-work/{channel}",
+   "kind": "APIRoute",
+   "name": "snapshot",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/channel-work/{channel}/{path:path}",
+   "kind": "APIRoute",
+   "name": "handle",
+   "methods": [
+    "DELETE",
+    "GET",
+    "PATCH",
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "path": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/deregister/{name}",
+   "kind": "APIRoute",
+   "name": "deregister_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/export",
+   "kind": "APIRoute",
+   "name": "export_history",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/find/{collection}",
+   "kind": "APIRoute",
+   "name": "find",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "collection": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/hat/{agent_name}",
+   "kind": "APIRoute",
+   "name": "delete_hat",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [],
+   "params": {
+    "agent_name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/heartbeat/{agent_name}",
+   "kind": "APIRoute",
+   "name": "heartbeat",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "agent_name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/import",
+   "kind": "APIRoute",
+   "name": "import_history",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "file": "body <class 'fastapi.datastructures.UploadFile'> File(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs",
+   "kind": "APIRoute",
+   "name": "get_jobs",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "channel": "query <class 'str'> Query()",
+    "status": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs",
+   "kind": "APIRoute",
+   "name": "create_job",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/reorder",
+   "kind": "APIRoute",
+   "name": "reorder_jobs",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}",
+   "kind": "APIRoute",
+   "name": "delete_job",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}",
+   "kind": "APIRoute",
+   "name": "update_job",
+   "methods": [
+    "PATCH"
+   ],
+   "guards": [],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy",
+   "kind": "APIRoute",
+   "name": "remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "changes": "query int | None Query(None)",
+    "seen": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy",
+   "kind": "APIRoute",
+   "name": "show",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "removing": "query <class 'bool'> Query(False)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy",
+   "kind": "APIRoute",
+   "name": "make",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "workspace": "body <class 'str'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy/bring",
+   "kind": "APIRoute",
+   "name": "preview",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy/bring",
+   "kind": "APIRoute",
+   "name": "bring",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "seen": "body <class 'str'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy/choices",
+   "kind": "APIRoute",
+   "name": "choices",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/copy/size",
+   "kind": "APIRoute",
+   "name": "size",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "workspace": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/messages",
+   "kind": "APIRoute",
+   "name": "get_job_messages",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/messages",
+   "kind": "APIRoute",
+   "name": "post_job_message",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/messages/{msg_id}",
+   "kind": "APIRoute",
+   "name": "delete_job_message",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "msg_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/jobs/{job_id}/messages/{msg_index}/resolve",
+   "kind": "APIRoute",
+   "name": "resolve_job_message",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "job_id": "path <class 'int'> Path(PydanticUndefined)",
+    "msg_index": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/label/{name}",
+   "kind": "APIRoute",
+   "name": "rename_agent_label",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models",
+   "kind": "APIRoute",
+   "name": "local_models",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models",
+   "kind": "APIRoute",
+   "name": "local_model_add",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models/test",
+   "kind": "APIRoute",
+   "name": "local_model_test",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models/{name}",
+   "kind": "APIRoute",
+   "name": "local_model_remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models/{name}/start",
+   "kind": "APIRoute",
+   "name": "local_model_start",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/local-models/{name}/stop",
+   "kind": "APIRoute",
+   "name": "local_model_stop",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/messages",
+   "kind": "APIRoute",
+   "name": "get_messages",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "since_id": "query <class 'int'> Query(0)",
+    "limit": "query <class 'int'> Query(50)",
+    "channel": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/messages/{msg_id}/ask",
+   "kind": "APIRoute",
+   "name": "ask",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "msg_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/messages/{msg_id}/demote",
+   "kind": "APIRoute",
+   "name": "demote_proposal",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "msg_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/messages/{msg_id}/demote_rule_proposal",
+   "kind": "APIRoute",
+   "name": "demote_rule_proposal",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "msg_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/messages/{msg_id}/resolve_decision",
+   "kind": "APIRoute",
+   "name": "resolve_decision",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "msg_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/messages/{msg_id}/resolve_rule_proposal",
+   "kind": "APIRoute",
+   "name": "resolve_rule_proposal",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "msg_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby",
+   "kind": "APIRoute",
+   "name": "overview",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/forget",
+   "kind": "APIRoute",
+   "name": "forget",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/incoming/{key}/block",
+   "kind": "APIRoute",
+   "name": "block",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/incoming/{key}/decline",
+   "kind": "APIRoute",
+   "name": "decline",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/incoming/{key}/join",
+   "kind": "APIRoute",
+   "name": "join",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/incoming/{key}/name",
+   "kind": "APIRoute",
+   "name": "name",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/invite",
+   "kind": "APIRoute",
+   "name": "invite",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/outgoing/{key}/cancel",
+   "kind": "APIRoute",
+   "name": "cancel",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/people",
+   "kind": "APIRoute",
+   "name": "people",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/settings",
+   "kind": "APIRoute",
+   "name": "settings",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/unblock",
+   "kind": "APIRoute",
+   "name": "unblock",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/open-path",
+   "kind": "APIRoute",
+   "name": "open_path",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/overview",
+   "kind": "APIRoute",
+   "name": "agent_overview",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/overview/preset",
+   "kind": "APIRoute",
+   "name": "overview_preset",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/platform",
+   "kind": "APIRoute",
+   "name": "get_platform",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/profile/avatar",
+   "kind": "APIRoute",
+   "name": "remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/profile/avatar",
+   "kind": "APIRoute",
+   "name": "show",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/profile/avatar",
+   "kind": "APIRoute",
+   "name": "save",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/register",
+   "kind": "APIRoute",
+   "name": "register_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/reviews",
+   "kind": "APIRoute",
+   "name": "review_cards",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "channel": "query <class 'str'> Query(general)",
+    "before": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/reviews/{key}",
+   "kind": "APIRoute",
+   "name": "review_detail",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/reviews/{key}/export",
+   "kind": "APIRoute",
+   "name": "export_review",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "path": "query list[str] Query([])"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/reviews/{key}/file",
+   "kind": "APIRoute",
+   "name": "review_file",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "path": "query <class 'str'> Query(PydanticUndefined)",
+    "full": "query <class 'bool'> Query(False)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/reviews/{key}/file",
+   "kind": "APIRoute",
+   "name": "review_save",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/roles",
+   "kind": "APIRoute",
+   "name": "get_roles",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/roles/{agent_name}",
+   "kind": "APIRoute",
+   "name": "set_agent_role",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "agent_name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules",
+   "kind": "APIRoute",
+   "name": "get_rules",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules",
+   "kind": "APIRoute",
+   "name": "apply_local_rule",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/active",
+   "kind": "APIRoute",
+   "name": "get_active_rules",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/agent_sync/{agent_name}",
+   "kind": "APIRoute",
+   "name": "report_rule_sync",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "agent_name": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book",
+   "kind": "APIRoute",
+   "name": "book",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book",
+   "kind": "APIRoute",
+   "name": "new",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "data": "body <class 'wingsdesk.server.routes.rule_book.New'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book/{number}/channels",
+   "kind": "APIRoute",
+   "name": "where",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.rule_book.Places'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book/{number}/remove",
+   "kind": "APIRoute",
+   "name": "remove",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.rule_book.Removal'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book/{number}/text",
+   "kind": "APIRoute",
+   "name": "change",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.rule_book.Words'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/delivered",
+   "kind": "APIRoute",
+   "name": "wake_delivered",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/freshness",
+   "kind": "APIRoute",
+   "name": "get_rules_freshness",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/remind",
+   "kind": "APIRoute",
+   "name": "remind_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/schedules",
+   "kind": "APIRoute",
+   "name": "get_schedules",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/schedules",
+   "kind": "APIRoute",
+   "name": "create_schedule",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/schedules/{schedule_id}",
+   "kind": "APIRoute",
+   "name": "delete_schedule",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [],
+   "params": {
+    "schedule_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/schedules/{schedule_id}",
+   "kind": "APIRoute",
+   "name": "edit_schedule",
+   "methods": [
+    "PATCH"
+   ],
+   "guards": [],
+   "params": {
+    "schedule_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/schedules/{schedule_id}/toggle",
+   "kind": "APIRoute",
+   "name": "toggle_schedule",
+   "methods": [
+    "PATCH"
+   ],
+   "guards": [],
+   "params": {
+    "schedule_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/search",
+   "kind": "APIRoute",
+   "name": "search",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "q": "query <class 'str'> Query()",
+    "agent": "query <class 'str'> Query()",
+    "channel": "query <class 'str'> Query()",
+    "scope": "query <class 'str'> Query(all)",
+    "start": "query int | None Query(None)",
+    "end": "query int | None Query(None)",
+    "file": "query <class 'bool'> Query(False)",
+    "code": "query <class 'bool'> Query(False)",
+    "before": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/send",
+   "kind": "APIRoute",
+   "name": "api_send",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/active",
+   "kind": "APIRoute",
+   "name": "get_active_session",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "channel": "query <class 'str'> Query(general)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/active-all",
+   "kind": "APIRoute",
+   "name": "get_all_active_sessions",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/past",
+   "kind": "APIRoute",
+   "name": "past_sessions",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "channel": "query <class 'str'> Query(general)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/request-draft",
+   "kind": "APIRoute",
+   "name": "request_session_draft",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/save-draft",
+   "kind": "APIRoute",
+   "name": "save_draft",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/start",
+   "kind": "APIRoute",
+   "name": "start_session",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/templates",
+   "kind": "APIRoute",
+   "name": "get_session_templates",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/templates/{template_id}",
+   "kind": "APIRoute",
+   "name": "delete_session_template",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [],
+   "params": {
+    "template_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/{session_id}/end",
+   "kind": "APIRoute",
+   "name": "end_session",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "session_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/{session_id}/result",
+   "kind": "APIRoute",
+   "name": "remove_result",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "session_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/{session_id}/result",
+   "kind": "APIRoute",
+   "name": "rename_result",
+   "methods": [
+    "PATCH"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "session_id": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sessions/{session_id}/{action}",
+   "kind": "APIRoute",
+   "name": "control_session",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "session_id": "path <class 'int'> Path(PydanticUndefined)",
+    "action": "path typing.Literal['pause', 'continue', 'skip', 'ask', 'done', 'accept', 'discuss'] Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/settings",
+   "kind": "APIRoute",
+   "name": "get_settings",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/shared",
+   "kind": "APIRoute",
+   "name": "shared_channels",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/agents",
+   "kind": "APIRoute",
+   "name": "available_agents",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/join",
+   "kind": "APIRoute",
+   "name": "join_shared_channel",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/name",
+   "kind": "APIRoute",
+   "name": "check_shared_username",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/preview",
+   "kind": "APIRoute",
+   "name": "preview_shared_channel",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/add",
+   "kind": "APIRoute",
+   "name": "manage_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/decide",
+   "kind": "APIRoute",
+   "name": "manage_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/drop",
+   "kind": "APIRoute",
+   "name": "manage_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/remove",
+   "kind": "APIRoute",
+   "name": "manage_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/agents/{agent_id}/request",
+   "kind": "APIRoute",
+   "name": "ask_for_shared_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "agent_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/avatars/{member_id}",
+   "kind": "APIRoute",
+   "name": "shared_member_picture",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "member_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/files/{file_id}",
+   "kind": "APIRoute",
+   "name": "open_shared_file",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "file_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/find",
+   "kind": "APIRoute",
+   "name": "shared_find",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/leave",
+   "kind": "APIRoute",
+   "name": "leave_shared_channel",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/messages",
+   "kind": "APIRoute",
+   "name": "shared_history",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "before": "query int | None Query(None)",
+    "limit": "query <class 'int'> Query(100)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/messages",
+   "kind": "APIRoute",
+   "name": "send_shared_message",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/messages/{number}/remove",
+   "kind": "APIRoute",
+   "name": "remove_shared_message",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/reconnect",
+   "kind": "APIRoute",
+   "name": "reconnect_shared_channel",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/upload",
+   "kind": "APIRoute",
+   "name": "upload_shared_file",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing",
+   "kind": "APIRoute",
+   "name": "channels",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/identity/renew",
+   "kind": "APIRoute",
+   "name": "renew_identity",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}",
+   "kind": "APIRoute",
+   "name": "info",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/add",
+   "kind": "APIRoute",
+   "name": "add_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.Selection'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/decide",
+   "kind": "APIRoute",
+   "name": "decide",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.Decision'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/drop",
+   "kind": "APIRoute",
+   "name": "drop_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.Selection'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/remove",
+   "kind": "APIRoute",
+   "name": "remove_access",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.RemoveAccess'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/agents/{agent_id}/request",
+   "kind": "APIRoute",
+   "name": "request_member_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "agent_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/avatars/{member_id}",
+   "kind": "APIRoute",
+   "name": "avatar",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "member_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/files/{file_id}",
+   "kind": "APIRoute",
+   "name": "download",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "file_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/invites",
+   "kind": "APIRoute",
+   "name": "invites",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/invites",
+   "kind": "APIRoute",
+   "name": "invite",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "options": "body <class 'wingsdesk.sharing.host.InviteOptions'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/invites/{invite_id}",
+   "kind": "APIRoute",
+   "name": "cancel",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "invite_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/member-agents/add",
+   "kind": "APIRoute",
+   "name": "add_member_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.MemberAgent'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/member-agents/drop",
+   "kind": "APIRoute",
+   "name": "drop_member_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.Offered'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/revoke",
+   "kind": "APIRoute",
+   "name": "revoke",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.team.service.Revoke'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/upload",
+   "kind": "APIRoute",
+   "name": "upload",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "file": "body <class 'fastapi.datastructures.UploadFile'> File(PydanticUndefined)",
+    "display_name": "body str | None Form(None)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills",
+   "kind": "APIRoute",
+   "name": "listed",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills",
+   "kind": "APIRoute",
+   "name": "new",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "data": "body <class 'wingsdesk.server.routes.skills.Skill'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills/{number}",
+   "kind": "APIRoute",
+   "name": "remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills/{number}",
+   "kind": "APIRoute",
+   "name": "one",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills/{number}",
+   "kind": "APIRoute",
+   "name": "change",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.skills.Skill'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills/{number}/accept",
+   "kind": "APIRoute",
+   "name": "accept",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/status",
+   "kind": "APIRoute",
+   "name": "get_status",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/tags",
+   "kind": "APIRoute",
+   "name": "tags",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "q": "query <class 'str'> Query()",
+    "workspace": "query <class 'str'> Query()",
+    "owner": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work",
+   "kind": "APIRoute",
+   "name": "view",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/commit",
+   "kind": "APIRoute",
+   "name": "commit",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/commits",
+   "kind": "APIRoute",
+   "name": "commits",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/pause",
+   "kind": "APIRoute",
+   "name": "pause",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/preview",
+   "kind": "APIRoute",
+   "name": "preview",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/quiet",
+   "kind": "APIRoute",
+   "name": "quiet",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/share",
+   "kind": "APIRoute",
+   "name": "share",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/stop",
+   "kind": "APIRoute",
+   "name": "stop",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team-work/try",
+   "kind": "APIRoute",
+   "name": "attempt",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team/agents",
+   "kind": "APIRoute",
+   "name": "options",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team/agents",
+   "kind": "APIRoute",
+   "name": "select",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "data": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team/host",
+   "kind": "APIRoute",
+   "name": "join",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "data": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team/invites",
+   "kind": "APIRoute",
+   "name": "invite",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/team/join",
+   "kind": "APIRoute",
+   "name": "join",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "data": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team/join/preview",
+   "kind": "APIRoute",
+   "name": "preview",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "data": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team/leave",
+   "kind": "APIRoute",
+   "name": "leave",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "data": "body dict | None Body(None)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team/messages",
+   "kind": "APIRoute",
+   "name": "message",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "data": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team/revoke",
+   "kind": "APIRoute",
+   "name": "revoke",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "data": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/team/sync",
+   "kind": "APIRoute",
+   "name": "sync",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "since": "query <class 'int'> Query(0)",
+    "wait": "query <class 'int'> Query(0)",
+    "people": "query str | None Query(None)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/trigger-agent",
+   "kind": "APIRoute",
+   "name": "trigger_agent_silent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/upload",
+   "kind": "APIRoute",
+   "name": "upload_image",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "file": "body <class 'fastapi.datastructures.UploadFile'> File(PydanticUndefined)",
+    "display_name": "body str | None Form(None)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/version_check",
+   "kind": "APIRoute",
+   "name": "version_check",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "refresh": "query <class 'bool'> Query(False)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/voice",
+   "kind": "APIRoute",
+   "name": "voice_input",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use",
+   "kind": "APIRoute",
+   "name": "view",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/again",
+   "kind": "APIRoute",
+   "name": "again",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/answer",
+   "kind": "APIRoute",
+   "name": "answer",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/ask",
+   "kind": "APIRoute",
+   "name": "ask",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/change",
+   "kind": "APIRoute",
+   "name": "change",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/close",
+   "kind": "APIRoute",
+   "name": "close",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/decide",
+   "kind": "APIRoute",
+   "name": "decide",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/files",
+   "kind": "APIRoute",
+   "name": "files",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/live/{op}",
+   "kind": "APIRoute",
+   "name": "ask",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {
+    "op": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/read",
+   "kind": "APIRoute",
+   "name": "read",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/review",
+   "kind": "APIRoute",
+   "name": "review",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/seen",
+   "kind": "APIRoute",
+   "name": "seen",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/undo",
+   "kind": "APIRoute",
+   "name": "undo",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces",
+   "kind": "APIRoute",
+   "name": "workspace_list",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces",
+   "kind": "APIRoute",
+   "name": "workspace_add",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/elsewhere",
+   "kind": "APIRoute",
+   "name": "workspace_elsewhere",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/{key}",
+   "kind": "APIRoute",
+   "name": "workspace_remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/{key}",
+   "kind": "APIRoute",
+   "name": "workspace_rename",
+   "methods": [
+    "PATCH"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/{key}/link",
+   "kind": "APIRoute",
+   "name": "workspace_unlink",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/{key}/link",
+   "kind": "APIRoute",
+   "name": "workspace_link",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/{key}/track",
+   "kind": "APIRoute",
+   "name": "workspace_track",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/docs",
+   "kind": "Route",
+   "name": "swagger_ui_html",
+   "methods": [
+    "GET",
+    "HEAD"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/docs/oauth2-redirect",
+   "kind": "Route",
+   "name": "swagger_ui_redirect",
+   "methods": [
+    "GET",
+    "HEAD"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/openapi.json",
+   "kind": "Route",
+   "name": "openapi",
+   "methods": [
+    "GET",
+    "HEAD"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/redoc",
+   "kind": "Route",
+   "name": "redoc_html",
+   "methods": [
+    "GET",
+    "HEAD"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/uploads/{filename}",
+   "kind": "APIRoute",
+   "name": "serve_upload",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "filename": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/ws",
+   "kind": "APIWebSocketRoute",
+   "name": "websocket_endpoint",
+   "methods": [],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  }
+ ],
+ "middleware": [
+  "SecurityMiddleware"
+ ],
+ "startup": [
+  "startup",
+  "startup",
+  "startup",
+  "open_shared_channels"
+ ],
+ "shutdown": [
+  "end",
+  "shutdown",
+  "install.<locals>.shutdown",
+  "shutdown",
+  "close_shared_channels"
+ ],
+ "shadowed": []
+}

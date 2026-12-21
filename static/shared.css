@@ -1,0 +1,194 @@
+/* Shared channels: the line above the chat, people's avatars, dialogs (shared.js, people.js) and the paperclip. */
+.shared-icon { flex: none; margin-left: 5px; vertical-align: -1px; }
+
+#channel-head {
+    display: flex; align-items: center; gap: 8px; flex: none; box-sizing: border-box; height: 38px; padding: 0 12px;
+    background: var(--bg-header); border-top: 1px solid var(--border); font-size: 13px; color: var(--text);
+}
+#channel-head-name { font-weight: 600; color: var(--text-strong); flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#channel-head-icon { margin-left: -6px; display: flex; }
+#channel-head-icon[hidden] { display: none; }
+#channel-head-by { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+#channel-tools { display: flex; gap: 6px; flex: none; }
+#channel-head #agent-status { gap: 6px; }
+@media (max-width: 620px) {
+    #channel-head { gap: 4px; padding: 0 6px; }
+    #channel-head #agent-status { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+    #channel-head :is(#members-btn, #invite-btn) { padding: 0 5px; }
+    #channel-tools { gap: 2px; margin-left: auto; }
+    #channel-tools .settings-btn { width: 28px; padding-inline: 0; display: inline-flex; align-items: center; justify-content: center; }
+    #channel-head-by { display: none; }
+    #members-faces .avatar-wrap + .avatar-wrap { display: none; }
+}
+#members-btn, #invite-btn {
+    flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; cursor: pointer;
+    background: none; color: var(--text); border: 1px solid transparent; border-radius: var(--radius-md); font: inherit; font-weight: 600;
+}
+#invite-btn { border-color: var(--accent); color: var(--accent-text); }
+@media (max-width: 620px) { #invite-btn span { display: none; } }
+:is(#members-btn, #invite-btn)[hidden] { display: none; }
+:is(#members-btn, #invite-btn):hover { border-color: var(--accent); background: var(--accent-hover); color: var(--text-strong); }
+#members-faces { display: flex; }
+#members-faces .avatar-wrap, .mention-item .avatar-wrap { width: 22px; }
+#members-faces .avatar, .mention-item .avatar { width: 22px; height: 22px; margin: 0; box-shadow: 0 0 0 2px var(--bg-header); font-size: 11px; }
+:is(#members-faces, .mention-item) .avatar svg { width: 13px; height: 13px; }
+#members-faces .avatar-wrap + .avatar-wrap { margin-left: -5px; }
+
+.person-avatar { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; color: #fff; font-weight: 700; line-height: 1; user-select: none; }
+.person-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+/* The dot belongs to the person. Keep the remote mark for agents only. */
+.person-avatar { position:relative; border-radius:50%; }
+.person-avatar::after {
+    content:""; position:absolute; z-index:1; right:-2px; bottom:-2px;
+    width:9px; height:9px; border-radius:50%; box-sizing:content-box;
+    border:2px solid var(--bg-header); background:var(--text-dim); pointer-events:none;
+}
+.person-avatar[data-presence="active"]::after { background:var(--online); }
+.person-avatar[data-presence="busy"]::after { background:var(--danger); }
+.person-avatar[data-presence="away"]::after { background:var(--warning); }
+.avatar-wrap:has(.person-avatar) .away-badge { display:none; }
+#members-faces .person-avatar::after, .mention-item .person-avatar::after {
+    width:7px; height:7px; border-width:1px; right:0; bottom:0;
+}
+#members-faces .avatar-wrap:is(:has(.person-avatar), :has(.agent-dot)) + .avatar-wrap { margin-left:3px; }
+.member-row .avatar:has(.person-avatar), #picture-preview { overflow:visible; }
+/* An agent's state, in the same place as a person's dot and in the colours of its tag (overview.css). */
+.agent-dot {
+    position: absolute; z-index: 1; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; box-sizing: content-box;
+    border: 2px solid var(--bg-header); background: var(--text-dim); pointer-events: none;
+}
+.agent-dot[data-state="working"] { background: var(--success); }
+.agent-dot[data-state="waiting"] { background: var(--wait); }
+.agent-dot[data-state="problem"] { background: var(--danger); }
+:is(#members-faces, .mention-item) .agent-dot { width: 7px; height: 7px; border-width: 1px; right: 0; bottom: 0; }
+#messages .agent-dot { display: none; }
+/* Someone on another computer. */
+.away-badge {
+    position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--text-strong); border: 2px solid var(--bg-header);
+}
+.msg-owner:empty { display: none; }
+.msg-owner { margin-right: -6px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bubble-header .msg-sender { overflow-wrap: anywhere; }
+
+.tab-host { font-weight: 400; }
+.shared-from { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; font-size: 12px; font-weight: 600; color: var(--accent-text); }
+.shared-from::before, .shared-from::after { content: ''; flex: 1; height: 1px; background: var(--accent); }
+.shared-from .shared-icon { margin: 0; }
+
+/* A channel someone else hosts: only what works there. #shared-note says why. */
+.in-joined-channel :is(#schedule-btn, #clear-chat-btn) { display: none; }
+.in-joined-channel:not(.can-ask-agents) .recipients-note { display: none; }
+@media (max-width: 480px) {
+    .in-joined-channel #input-row .send-group { margin-left: auto; }
+    #input-row { column-gap: 5px; }
+    #input-row :is(#attach-btn, #mic) { padding: 0 8px; }
+}
+.agent-request {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; padding: 10px 12px;
+    border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--bg-input);
+}
+.agent-request-words { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.agent-request-words strong { color: var(--text-strong); font-size: 14px; }
+.agent-request-words p:empty { display: none; }
+.agent-request button {
+    min-height: 34px; padding: 5px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: none;
+    color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+.agent-request button:hover { border-color: var(--accent); }
+.agent-request button.accept { border-color: var(--success); color: var(--success); }
+.agent-request button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.access-badge { padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 8px; font-size: 13px; }
+.access-badge.allowed, .member-row > button.allowed { border-color: var(--success); color: var(--success); font-weight: 600; }
+.access-badge.waiting { border-style: dashed; }
+/* The host said once that this person is no member. Shown again as it was when the host confirms the membership. */
+body.membership-unsure :is(#messages, #jobs-panel, #rules-panel, #pins-panel, #changes-panel) { visibility: hidden; }
+#shared-note { margin-bottom: 6px; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+#shared-note.problem { padding: 7px 10px; border: 1px solid var(--warning); border-radius: var(--radius-md); font-size: 13px; }
+#shared-note button, #setting-picture button {
+    padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input);
+    color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+:is(#shared-note, #setting-picture) button:hover { border-color: var(--accent); color: var(--text-strong); }
+
+.attach-btn {
+    display: flex; align-items: center; justify-content: center; flex: none; min-height: 40px; padding: 0 10px; cursor: pointer;
+    background: none; color: var(--text-dim); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.attach-btn:hover { color: var(--text); border-color: var(--accent); }
+.attach-btn:disabled { opacity: .5; cursor: default; }
+#job-attach-btn { min-height: 30px; padding: 0 7px; border-radius: var(--radius-md); }
+
+.shared-dialog { width: min(460px, 94vw); box-sizing: border-box; color: var(--text); }
+.shared-dialog :is(h2, h3, strong) { color: var(--text-strong); }
+.shared-field { display: flex; flex-direction: column; gap: 5px; margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
+.shared-field[hidden] { display: none; }
+.shared-dialog :is(input:not([type=checkbox]), select) {
+    box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px; font: inherit; font-weight: 400; font-size: 14px;
+    background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong); border-radius: 8px;
+}
+.shared-dialog input::placeholder { color: var(--text-dim); opacity: 1; }
+.shared-card { display: flex; flex-direction: column; gap: 2px; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-input); }
+.shared-card strong { font-size: 16px; }
+.shared-error { margin: 6px 0; color: color-mix(in srgb, var(--error-color) 80%, var(--text-strong)); }
+.shared-error:empty { display: none; }
+.shared-dialog .help-muted { margin: 4px 0 0; }
+.shared-link { padding: 0 2px; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+#shared-note button + button { margin-left: 6px; }
+.invite-help { margin-top: 14px; font-size: 13px; }
+.invite-help summary { color: var(--accent-text); cursor: pointer; }
+.invite-help summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.invite-help p { margin: 8px 0; }
+.invite-help code { display: block; padding: 8px 10px; border-radius: 8px; background: var(--bg-input); color: var(--text-strong); overflow-wrap: anywhere; user-select: all; }
+.invite-limits { margin: 12px 0 0; }
+.invite-options { display: flex; gap: 12px; }
+.invite-options[hidden] { display: none; }
+.invite-options > * { flex: 1; }
+.shared-dialog button.primary { background: var(--accent); border-color: transparent; color: var(--text-on-accent); font-weight: 600; padding: 8px 14px; }
+.shared-dialog button:disabled { opacity: .55; cursor: default; }
+.shared-dialog button.danger { border-color: var(--error-color); color: color-mix(in srgb, var(--error-color) 80%, var(--text-strong)); background: none; }
+.member-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 40px; padding: 4px 0; }
+.member-row .avatar { margin: 0; }
+.member-words { flex: 1 1 120px; min-width: 0; display: flex; flex-wrap: wrap; column-gap: 8px; align-items: baseline; }
+.member-name { color: var(--text-strong); font-weight: 600; }
+.member-detail { font-size: 12px; }
+.member-row > button {
+    padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--text);
+    font: inherit; font-size: 13px; cursor: pointer;
+}
+.member-row > button:hover { border-color: var(--accent); }
+.member-ask { font-size: 13px; }
+.members-find { margin-top: 12px; }
+
+#setting-picture { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#picture-preview { width: 40px; height: 40px; margin: 0; font-size: 18px; }
+#picture-status:empty { display: none; }
+#picture-status { flex-basis: 100%; font-size: 12px; }
+
+:is(#members-btn, #invite-btn, .attach-btn, #shared-note button, #setting-picture button, .shared-dialog button):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.add-item { display: block; }
+.add-item span { display: block; color: var(--text); }
+.add-item[aria-disabled=true] { cursor: default; }
+.add-item[aria-disabled=true] span { color: var(--text-dim, inherit); }
+.add-item small { display: block; font-size: 12px; opacity: .85; }
+.tab-draft { margin-left: 4px; font-size: 12px; color: var(--accent-text); }
+.agent-users { margin: 0 0 8px 44px; padding-left: 12px; border-left: 2px solid var(--border-strong); }
+.choose-agents { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; }
+.choose-agents legend { padding: 0 4px; font-weight: 600; }
+.choose-agents .avatar { margin: 0; }
+
+/* Jobs and rules: whose they are, and what can't be shown. */
+#jobs-title, #rules-title { min-width: 0; overflow-wrap: anywhere; }
+#jobs-all { display: flex; align-items: center; gap: 4px; margin-left: auto; font-size: 12px; font-weight: 400; cursor: pointer; }
+#jobs-all[hidden] { display: none; }
+#jobs-all ~ .jobs-create-btn { margin-left: 0; }
+#jobs-all[hidden] ~ .jobs-create-btn { margin-left: auto; }
+.work-problem { margin: 0; padding: 10px 12px; color: var(--text); font-size: 13px; }
+.rule-by { display: block; margin-top: 2px; color: var(--text-dim); font-size: 12px; }
+/* An agent of yours that is saved in the channel but stopped. Grey, still readable. */
+.member-gone .member-name { color: var(--text-muted); font-weight: 400; }
+.member-gone > :first-child { filter: grayscale(1); opacity: .6; }
+
+#channel-agent-hint:not([hidden]) { padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; max-height: 22vh; overflow: auto; }
+#channel-agent-hint .shared-error:empty { display: none; }

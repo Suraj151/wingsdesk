@@ -9,10 +9,11 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import app
-import mcp_bridge
-from jobs import JobStore
-from store import MessageStore
+from wingsdesk.server import app, security, state
+from wingsdesk.server.routes import uploads
+from wingsdesk.server import mcp_bridge
+from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.store import MessageStore
 
 
 class FileAttachmentTests(unittest.TestCase):
@@ -24,12 +25,13 @@ class FileAttachmentTests(unittest.TestCase):
         self.config = {'server': {'port': 8300}, 'images': {'upload_dir': str(self.uploads)},
                        'attachments': {'max_size_mb': 1}}
         api = FastAPI()
-        api.add_api_route('/api/upload', app.upload_image, methods=['POST'])
-        api.add_api_route('/uploads/{filename}', app.serve_upload, methods=['GET'])
-        for name, value in {'app': api, 'config': self.config, 'registry': None,
+        api.add_api_route('/api/upload', uploads.upload_image, methods=['POST'])
+        api.add_api_route('/uploads/{filename}', uploads.serve_upload, methods=['GET'])
+        self.stack.enter_context(patch.object(app, 'app', api))
+        for name, value in {'config': self.config, 'registry': None,
                             'session_token': 'attachment-test'}.items():
-            self.stack.enter_context(patch.object(app, name, value))
-        app._install_security_middleware('attachment-test', self.config)
+            self.stack.enter_context(patch.object(state, name, value))
+        security._install_security_middleware('attachment-test', self.config)
         self.client = self.stack.enter_context(TestClient(api))
         self.headers = {'X-Session-Token': 'attachment-test'}
 

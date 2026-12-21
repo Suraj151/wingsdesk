@@ -8,9 +8,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import app
-from rules import RuleStore
-from store import MessageStore
+from wingsdesk.server import state
+from wingsdesk.server.routes import cards
+from wingsdesk.server.rules import RuleStore
+from wingsdesk.server.store import MessageStore
 
 
 def proposal(stores):
@@ -24,7 +25,7 @@ def resolve(message, action):
     request = Mock()
     async def body(): return {'action': action}
     request.json = body
-    return asyncio.run(app.resolve_rule_proposal(message['id'], request))
+    return asyncio.run(cards.resolve_rule_proposal(message['id'], request))
 
 
 class RuleProposalTests(unittest.TestCase):
@@ -34,10 +35,25 @@ class RuleProposalTests(unittest.TestCase):
         self.tmp_path = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         rules = RuleStore(str(self.tmp_path / 'rules.json'))
         messages = MessageStore(str(self.tmp_path / 'messages.jsonl'))
-        self.stack.enter_context(patch.object(app, 'rules', rules))
-        self.stack.enter_context(patch.object(app, 'store', messages))
-        self.stack.enter_context(patch.object(app, 'ws_clients', set()))
+        self.stack.enter_context(patch.object(state, 'rules', rules))
+        self.stack.enter_context(patch.object(state, 'store', messages))
+        self.stack.enter_context(patch.object(state, 'ws_clients', set()))
         self.stores = rules, messages
+
+    def test_a_long_rule_is_kept_whole_and_a_longer_one_refused_with_words(self):
+        from wingsdesk.server import mcp_bridge
+        from wingsdesk.server.rules import MAX_TEXT_CHARS
+        self.assertEqual(MAX_TEXT_CHARS, 1000)
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = RuleStore(str(Path(tmp) / 'rules.json'))
+            text = 'Keep every test that a person can run by hand. ' * 20
+            self.assertEqual(rules.propose(text[:1000], 'Ben')['text'], text[:1000].strip())
+        with patch.object(mcp_bridge, '_channel', return_value=('general', None)), \
+             patch.object(mcp_bridge, '_work_context', {}), patch.object(mcp_bridge, '_authenticated_instance', return_value={}), \
+             patch.object(mcp_bridge, '_key', return_value=None), patch.object(mcp_bridge, 'shared_destination', return_value=True), \
+             patch.object(mcp_bridge, '_resolve_tool_identity', return_value=('claude', None)):
+            said = mcp_bridge.chat_rules(sender='claude', action='propose', rule='x' * 1001, reason='', channel='team', ctx=Mock())
+        self.assertIn('at most 1000 characters; this one has 1001', said)
 
     def test_more_than_fifty_rules_activate_and_survive_reload(self):
         rules, messages = self.stores
@@ -79,7 +95,7 @@ class RuleProposalTests(unittest.TestCase):
                 if action == 'dismiss':
                     assert resolve(message, action)['metadata']['status'] == 'dismissed'
                 else:
-                    result = asyncio.run(app.demote_rule_proposal(message['id']))
+                    result = asyncio.run(cards.demote_rule_proposal(message['id']))
                     assert result['type'] == 'chat'
                     assert result['metadata'] == {}
 

@@ -1,0 +1,45 @@
+/* Opens the search dialog; looks like a search field in every theme. */
+#local-search-toggle {
+    display: inline-flex; align-items: center; gap: 8px; flex: 0 1 340px; min-width: 120px; min-height: 30px; padding: 0 12px;
+    background: var(--bg-input); color: var(--text); border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
+    border-radius: 8px; font-size: 14px; text-align: left; white-space: nowrap; cursor: text; opacity: 1;
+}
+#local-search-toggle i { font-style: normal; }
+#local-search-toggle svg { flex: none; }
+#local-search-toggle:hover, #local-search-toggle:focus-visible { border-color: var(--accent); color: var(--text-strong, var(--text)); }
+@media (max-width: 900px) { #local-search-toggle { flex: none; width: 34px; min-width: 0; padding: 0; justify-content: center; } #local-search-toggle span { display: none; } }
+/* Its top stays where it is: results that come in grow it downwards, and Search is not moved away under the mouse. */
+#local-search {
+    margin: 10vh auto auto; width: min(92vw, 650px); max-height: 85vh; padding: 18px;
+    background: var(--bg-header); color: var(--text); border: 1px solid var(--border-strong);
+    border-radius: 14px; overflow: auto;
+}
+#local-search[open] { display: flex; flex-direction: column; gap: 12px; }
+#local-search::backdrop { background: var(--bg-overlay); }
+#local-search h2 { font-size: 17px; align-self: center; }
+#local-search form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+#local-search details { grid-column: 1 / -1; }
+#local-search summary { cursor: pointer; }
+#local-search details div { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 10px; }
+#local-search :is(form, section) :is(button,input:not([type=checkbox]),select) {
+    border-radius: 6px; color: inherit; font: inherit; background: var(--bg-input);
+    border: 1px solid var(--border-strong); padding: 7px; min-width: 0;
+}
+#local-search label :is(input:not([type=checkbox]),select) { width: 100%; display: block; }
+#local-search :is(form, section) button { cursor: pointer; }
+#local-search form button[type=submit] { background: var(--accent); color: var(--text-on-accent); }
+#local-search section { overflow: auto; min-height: 0; }
+#local-search section button { display: grid; width: 100%; text-align: left; gap: 5px; overflow-wrap: anywhere; margin: 0 0 6px; }
+#local-search :is(form, section) button:hover { background: var(--accent-hover); }
+#local-search :focus-visible, .job-msg.search-target { outline: 2px solid var(--accent); outline-offset: -2px; }
+#local-search label.choice { align-self: end; min-height: 34px; margin: 0; }
+#local-search form button[type=button] { justify-self: end; width: 36px; }
+/* With the search engine the shared search part (find.css) is shown inside the same window. */
+#local-search .local-find[hidden], #local-search section[hidden], #local-search.finding form > :not(h2, button[type=button]) { display: none; }
+#local-search.finding { height: min(85vh, 760px); }
+#local-search .local-find { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+#local-search .local-find .find-bar { flex: 1 1 auto; }
+#local-search .local-find .fb-list { --fb-list-height: auto; flex: 1 1 auto; }
+#local-search .local-find .fb-row > * { display: block; }
+#local-search .local-find .fb-row > span { display: -webkit-box; }
+#local-search.finding p[role=status]:empty { display: none; }

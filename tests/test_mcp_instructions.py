@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import mcp_bridge  # noqa: E402
+from wingsdesk.server import mcp_bridge  # noqa: E402
 
 CLAUDE_CODE_LIMIT = 4096
 
@@ -17,7 +17,8 @@ class InstructionsFitTests(unittest.TestCase):
     def test_still_covers_every_tool_it_explains(self):
         text = mcp_bridge._MCP_INSTRUCTIONS
         for name in ("chat_send", "chat_read", "chat_join", "chat_rules", "chat_claim",
-                     "chat_summary", "chat_propose_job", "job_id", "[suggestion]"):
+                     "chat_summary", "chat_propose_job", "job_id", "[suggestion]", "refs", "chat_workspace",
+                     "chat_team_work", "chat_show_changes", "chat_channel_work"):
             self.assertIn(name, text)
 
 

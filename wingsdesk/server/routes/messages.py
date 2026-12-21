@@ -1,0 +1,100 @@
+"""Read and send messages, and wake an agent without posting."""
+
+from fastapi import APIRouter
+from fastapi.requests import Request
+from fastapi.responses import JSONResponse
+
+from wingsdesk.server import channel_agents, channels, state
+from wingsdesk.server.store import reserved_channel
+
+routes = APIRouter()
+
+
+@routes.get("/api/messages")
+async def get_messages(request: Request, since_id: int = 0, limit: int = 50, channel: str = ""):
+    ch = channel if channel else None
+    from wingsdesk.server.security import _resolve_authenticated_agent
+    from wingsdesk.server.mcp_bridge import _private_messages
+    rows = state.store.get_since(since_id, channel=ch) if since_id else state.store.get_recent(limit, channel=ch)
+    if (_resolve_authenticated_agent(request) or {}).get("private_tools"):
+        return _private_messages(rows)
+    return rows
+
+
+@routes.post("/api/send")
+async def api_send(request: Request):
+    """REST endpoint for API agents to send messages without WebSocket.
+
+    Authenticated via Bearer registration token. Sender is resolved from
+    the token — the agent cannot impersonate another identity.
+    """
+    from wingsdesk.server.state import registry, store
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        return JSONResponse({"error": "missing Authorization: Bearer <token>"}, status_code=401)
+    token = auth[7:].strip()
+    inst = registry.resolve_token(token) if registry else None
+    if not inst:
+        return JSONResponse({"error": "invalid or expired token"}, status_code=403)
+
+    sender = inst["name"]
+    body = await request.json()
+    text = body.get("text", "").strip()
+    if not text:
+        return JSONResponse({"error": "text is required"}, status_code=400)
+    channel = body.get("channel", "general")
+
+    if not isinstance(channel, str) or reserved_channel(channel):
+        return JSONResponse({"error": "invalid channel"}, status_code=400)
+    channel = channels.current(channel)
+    if not channels.known(channel):
+        return JSONResponse({"error": "This channel was deleted."}, status_code=404)
+    room = state.sharing.rooms.get(channel) if state.sharing else None
+    if room and not state.sharing.selection.includes(room, sender):
+        return JSONResponse({"error": "This agent is not in the team channel."}, status_code=403)
+    if not channel_agents.allowed(channel, sender):
+        return JSONResponse({"error": "This agent is not in this channel."}, status_code=403)
+    sharing = dict(origin="agent", shared_channel_id=room, member_id="owner") if room else None
+    msg = store.add(sender, text, channel=channel, sharing=sharing)
+    return JSONResponse(msg)
+
+
+@routes.post("/api/trigger-agent")
+async def trigger_agent_silent(request: Request):
+    """Silently trigger an agent with a message (no chat message posted)."""
+    body = await request.json()
+    agent_name = body.get("agent", "").strip()
+    message = body.get("message", "").strip()
+    channel = body.get("channel", "general")
+    source_msg_id = body.get("source_msg_id")
+    if not agent_name or not message:
+        return JSONResponse({"error": "agent and message required"}, status_code=400)
+
+    custom_prompt = body.get("prompt", "").strip()
+    if not custom_prompt:
+        if source_msg_id is not None:
+            custom_prompt = (
+                f"use mcp to read #{channel} - you're mentioned, take appropriate action and respond "
+                f"- conversion request: use chat history to find message #{source_msg_id} "
+                f"and use chat_propose_job to propose it as a job with title<=80 chars and body<=500 chars."
+            )
+        else:
+            custom_prompt = (
+                f"use mcp to read #{channel} - you're mentioned, take appropriate action and respond "
+                f"- conversion request: use chat_propose_job to propose a job from the referenced message."
+            )
+    # Resolve to instances if multi-instance
+    targets = [agent_name]
+    if state.registry:
+        resolved = state.registry.resolve_to_instances(agent_name)
+        if resolved:
+            targets = resolved
+    targets = [t for t in targets if state.agents.is_available(t)]
+    if not targets:
+        return JSONResponse({"error": "That agent is not running. Start it, then try again."}, status_code=409)
+    targets = [t for t in targets if channel_agents.allowed(channel, t)]
+    if not targets:
+        return JSONResponse({"error": "That agent is not in this channel. Add it in Members."}, status_code=409)
+    for target in targets:
+        await state.agents.trigger(target, message=message, channel=channel, prompt=custom_prompt)
+    return {"ok": True, "triggered": targets}

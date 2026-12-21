@@ -1,0 +1,220 @@
+#workspace-list, #review-list { flex: none; max-height: 30vh; overflow: auto; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+#review-list :is(h3, p) { margin: 0; }
+#review-list h3 { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+#review-list .review-item { flex-direction: column; gap: 2px; margin: 0; }
+/* Change review (reviews.js): the card above the message box, and the window. */
+#review-card { display: flex; align-items: center; gap: 10px; width: fit-content; max-width: min(720px, calc(100% - 32px)); box-sizing: border-box; margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--accent-text); border-radius: var(--radius-lg); background: var(--accent-soft); font-size: 13px; }
+#review-card[hidden] { display: none; }
+.review-card-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); }
+.review-tag { flex: none; font-size: 11px; font-weight: 700; color: var(--accent-text); }
+.review-dim { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+:is(.review-main, .review-plain, .review-x) { flex: none; min-height: 32px; padding: 4px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; cursor: pointer; }
+.review-x { width: 36px; padding: 0; font-size: 17px; }
+.review-main { border-color: transparent; background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+:is(.review-plain, .review-x):hover:not(:disabled) { border-color: var(--accent-text); background: var(--accent-hover); }
+:is(.review-plain, .review-main):disabled { opacity: .5; cursor: default; }
+:is(#review-card, .review-dialog, #workspace-list, #review-list) :is(button, select, input):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.review-dialog { box-sizing: border-box; width: min(1500px, 96vw); height: 94vh; max-width: none; max-height: none; margin: auto; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text); overflow: hidden; }
+.review-dialog[open] { display: flex; flex-direction: column; }
+.review-dialog::backdrop { background: var(--bg-overlay); }
+.review-dialog :is(h2, h3, p, ul) { margin: 0; }
+.review-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.review-words { flex: 1; min-width: 0; }
+.review-head h2 { font-size: 18px; color: var(--text-strong); overflow-wrap: anywhere; }
+.review-warn { flex: none; padding: 3px 10px; border: 1px solid var(--warning); border-radius: var(--radius-full); color: color-mix(in srgb, var(--warning) 50%, var(--text-strong)); font-size: 12px; font-weight: 600; }
+.review-warn-text, .review-note-old { color: color-mix(in srgb, var(--warning) 50%, var(--text-strong)); font-size: 13px; }
+.review-sentence { margin-top: 2px !important; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-details { flex: none; max-height: 40vh; overflow: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.review-details[hidden], .review-warn[hidden] { display: none; }
+.review-fact h3, .review-side h3 { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.review-fact :is(p, li) { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.review-fact ul { padding-left: 18px; }
+.review-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); }
+.review-side { overflow: auto; padding: 12px; border-right: 1px solid var(--border); }
+.review-side h3:not(:first-child) { margin-top: 16px; }
+.review-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; margin: 0 0 4px; padding: 8px; border: 1px solid transparent; border-radius: var(--radius-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.review-num { flex: none; display: grid; place-items: center; width: 22px; height: 22px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: 50%; font-size: 12px; font-weight: 600; }
+.review-item.active .review-num { border-color: transparent; background: var(--accent); color: var(--text-on-accent); }
+.review-item:hover { background: var(--accent-hover); }
+.review-item.active { border-color: var(--accent-text); background: var(--accent-soft); color: var(--text-strong); }
+.review-item-words { min-width: 0; display: grid; gap: 2px; }
+.review-item-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.review-item .changes-status { flex: none; width: 22px; line-height: 20px; }
+.review-file-view { container-type: inline-size; overflow: auto; background: var(--bg); }
+.review-file { position: sticky; top: 0; left: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--bg-header); border-bottom: 1px solid var(--border); }
+.review-file strong { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--text-strong); overflow-wrap: anywhere; }
+.review-key { flex: none; padding: 1px 8px; border-radius: var(--radius-md); font-size: 12px; color: var(--text-strong); }
+.review-key.was { background: color-mix(in srgb, var(--error-color) 22%, transparent); }
+.review-key.now { background: color-mix(in srgb, var(--success) 22%, transparent); }
+.review-empty { padding: 12px; }
+.review-more { height: 40px; }
+.review-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; padding: 16px; }
+.review-pictures figure { margin: 0; }
+.review-pictures figcaption { margin-bottom: 6px; font-weight: 600; color: var(--text-strong); }
+.review-pictures img { max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-md); }
+
+/* The file. Colours are mixed towards the text colour, so they can be read in every theme. */
+.review-lines { width: max-content; min-width: 100%; padding: 6px 0 24px; overflow: visible; font-size: 13px; line-height: 1.6; color: var(--text-strong); tab-size: 4; }
+.review-lines .changes-line:is(.meta, .hunk) { display: none; }
+.review-lines .changes-line.add { background: color-mix(in srgb, var(--success) 17%, transparent); }
+.review-lines .changes-line.del { background: color-mix(in srgb, var(--error-color) 17%, transparent); }
+.review-sign { display: inline-block; width: 1.6em; color: var(--text-muted); user-select: none; }
+:is(.review-lines, .review-colors) .ck { color: color-mix(in srgb, #a855f7 35%, var(--text-strong)); }
+:is(.review-lines, .review-colors) .cs { color: color-mix(in srgb, #f97316 50%, var(--text-strong)); }
+:is(.review-lines, .review-colors) .cn { color: color-mix(in srgb, #22c55e 45%, var(--text-strong)); }
+:is(.review-lines, .review-colors) .ct { color: color-mix(in srgb, #06b6d4 50%, var(--text-strong)); }
+:is(.review-lines, .review-colors) .cf { color: color-mix(in srgb, #eab308 45%, var(--text-strong)); }
+:is(.review-lines, .review-colors) .cc { color: var(--text-muted); font-style: italic; }
+
+/* The labels above a change, and what they open. They stay in view while long lines scroll sideways. */
+.review-place { position: sticky; left: 0; box-sizing: border-box; width: min(760px, 100cqw); padding: 6px 12px 4px; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; line-height: 1.4; scroll-margin: 60px; }
+.review-labels { display: flex; flex-wrap: wrap; gap: 6px; }
+.review-label { min-height: 26px; padding: 2px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--bg-header); color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.review-label:hover, .review-label[aria-expanded="true"], .review-place.active .review-label { border-color: var(--accent-text); color: var(--text-strong); }
+.review-label[aria-expanded="true"] { background: var(--accent-soft); }
+.review-note { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--accent-text); border-radius: var(--radius-md); background: var(--bg-header); color: var(--text); white-space: normal; }
+.review-note[hidden] { display: none; }
+.review-note strong { color: var(--text-strong); font-size: 14px; }
+.review-note p { margin: 3px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.review-thread { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.review-ask { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.review-ask input { flex: 1; min-width: 160px; min-height: 32px; box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
+/* One card for each workspace, then a part of its own for adding one. */
+#workspace-list { display: flex; flex: 0 1 auto; flex-direction: column; gap: 10px; min-height: 120px; max-height: none; }
+/* While changes are open, only their own workspace stays above them. */
+#changes-panel:not(:has(#changes-body:empty)) #workspace-list { min-height: 0; max-height: 45vh; }
+#changes-panel:not(:has(#changes-body:empty)) :is(.workspace:not(.active), .workspace-new, .workspace-add) { display: none; }
+#workspace-list p { margin: 0; font-size: 13px; line-height: 1.5; }
+#changes-body:empty, #review-list[hidden] { display: none; }
+.workspace { display: grid; flex: none; gap: 10px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-subtle); }
+.workspace.active { border-color: var(--accent-text); }
+.workspace-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.workspace-x { flex: none; width: 28px; height: 28px; margin: -5px -5px -5px 0; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-muted); font: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.workspace-x:not(:disabled):hover { background: var(--bg-input); color: var(--text-strong); }
+.workspace-x:disabled { opacity: .45; cursor: default; }
+.workspace-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.workspace-channel { padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--accent-text); font-size: 12px; overflow-wrap: anywhere; }
+.workspace h3 { margin: 0; font-size: 15px; color: var(--text-strong); overflow-wrap: anywhere; }
+.workspace .review-dim { display: block; overflow-wrap: anywhere; }
+.workspace-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workspace-folder { padding-top: 10px; border-top: 1px solid var(--border); }
+.workspace-folder .review-dim { flex: 0 0 100%; min-width: 0; }
+.workspace-manage { display: contents; }
+.workspace-manage input { flex: 1 1 160px; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text); font: inherit; }
+.workspace-sure { flex: 1 1 100%; color: var(--text-strong); }
+.workspace-folder strong { color: var(--text-strong); overflow-wrap: anywhere; }
+.workspace-local-path { display: block; margin-top: 4px; overflow-wrap: anywhere; user-select: text; }
+.workspace .workspace-use { margin: 0; }
+.workspace-new { display: grid; flex: none; gap: 8px; padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); }
+.workspace-new h3 { margin: 0 0 2px; font-size: 15px; color: var(--text-strong); }
+.workspace-new :is(label, .workspace-label) { font-size: 13px; font-weight: 600; color: var(--text); }
+.workspace-new input { width: 100%; min-height: 34px; box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
+.workspace-picked { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; color: var(--text-strong); }
+.workspace-new .workspace-row:last-child { justify-content: flex-end; margin-top: 4px; }
+.workspace-add { align-self: flex-start; }
+#workspace-list .workspace-off { font-size: 12px; color: var(--text-muted); }
+.workspace-start { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+#workspace-list > .review-warn-text:empty { display: none; }
+.changes-title { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.changes-title h3 { flex: 1; min-width: 0; margin: 0; font-size: 14px; color: var(--text-strong); overflow-wrap: anywhere; }
+
+.review-dialog { container-type: inline-size; }
+@container (max-width: 760px) {
+    .review-head { flex-wrap: wrap; }
+    .review-words { flex-basis: 100%; }
+    .review-head > .review-words { flex-basis: calc(100% - 50px); }
+    .review-file { flex-wrap: wrap; }
+    .review-file > strong { flex-basis: 100%; }
+    .review-head > .review-x { order: 1; align-self: flex-start; }  /* × stays top right, the other buttons go below */
+    .review-head > :not(.review-words, .review-x) { order: 2; }
+    .review-sentence { white-space: normal; }
+    .review-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .review-side { max-height: 22vh; border-right: 0; border-bottom: 1px solid var(--border); }
+}
+@media (max-width: 760px) {
+    #review-card { flex-wrap: wrap; max-width: calc(100% - 24px); margin: 0 12px 8px; }
+    .review-card-words { flex-basis: 60%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+}
+
+/* Sharing a review, and the card of a shared one in the chat. */
+.review-from { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.5; color: var(--text); background: var(--accent-soft); }
+.review-share { box-sizing: border-box; margin: auto; width: min(560px, 94vw); max-height: 84vh; overflow: auto; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text); }
+.review-share::backdrop { background: var(--bg-overlay); }
+.review-share h2 { font-size: 17px; color: var(--text-strong); }
+.review-share > p { margin: 8px 0; font-size: 13px; line-height: 1.5; }
+.review-share-files { max-height: 40vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.review-share-file { display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; }
+.review-share-file:hover { background: var(--accent-hover); }
+.review-share-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.review-file-card { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; max-width: 100%; padding: 10px 12px; border: 1px solid var(--accent-text); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text-strong); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.review-file-card strong { overflow-wrap: anywhere; }
+.review-file-card .review-card-open { padding: 4px 12px; border-radius: var(--radius-md); background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+.review-file-card:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+
+/* Working in another member's copy of a workspace (workspace-use.js). */
+#workspace-asks { margin: 0 16px; }
+#workspace-asks[hidden] { display: none; }
+.workspace-use { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 4px 8px; padding: 6px 0 6px 10px; border-left: 2px solid var(--border-strong); }
+.workspace-use .review-words { flex: 1 1 150px; display: grid; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.workspace-why { display: block; line-height: 1.45; }
+.review-share-file input { flex: none; }
+.review-share p { margin: 8px 0; font-size: 13px; line-height: 1.5; }
+.review-share .workspace-say { padding: 8px 10px; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--text-strong); }
+.workspace-more { margin-top: 8px; font-size: 13px; }
+.workspace-more summary { width: max-content; padding: 4px 0; cursor: pointer; color: var(--text-strong); }
+.workspace-extra { display: grid; gap: 4px; padding: 8px 10px; font-size: 13px; }
+:is(.workspace-extra input, .workspace-find, .workspace-note) { box-sizing: border-box; width: 100%; min-height: 34px; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
+.workspace-danger { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; padding: 10px; border: 1px solid var(--error-color); border-radius: var(--radius-md); font-size: 13px; line-height: 1.5; color: var(--text-strong); cursor: pointer; }
+.workspace-danger[hidden] { display: none; }
+.workspace-danger input { flex: none; margin-top: 3px; }
+.workspace-find { margin-bottom: 8px; }
+.workspace-file { display: flex; flex-direction: column; min-height: 0; padding: 12px; gap: 8px; background: var(--bg); }
+.workspace-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--text-strong); overflow-wrap: anywhere; }
+.workspace-text { flex: 1; min-height: 120px; box-sizing: border-box; width: 100%; resize: none; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; overflow: auto; tab-size: 4; }
+.workspace-text.code { padding: 0; overflow: hidden; }
+:is(.line-folded, .file-folded) { display: none !important; }
+.workspace-why { max-height: 7.5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-file .review-share-row { margin: 0; }
+[data-state].review-item::after { content: attr(data-state); margin-left: 8px; color: var(--text-muted); font-size: 12px; }
+.workspace-views { display: flex; gap: 6px; }
+.workspace-views button[aria-pressed=true] { border-color: var(--accent-text); color: var(--text-strong); }
+.workspace-compare { flex: 1; min-height: 0; overflow: auto; }
+.workspace-compare p { margin: 0 0 8px; }
+.workspace-file.comparing > :not(.workspace-path, .workspace-views, .workspace-compare, .workspace-undone) { display: none; }
+.workspace-note { flex: 1 1 200px; width: auto; }
+:is(.workspace-use button, .workspace-file :is(textarea, input, button), .workspace-find, .review-share :is(summary, input, button)):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.review-share h2 { margin-bottom: 10px; }
+.agent-request button.review-main { border-color: transparent; background: var(--accent); color: var(--text-on-accent); }
+.workspace-hidden { margin: 10px 0 0; font-size: 12px; line-height: 1.45; }
+.workspace-find + .review-plain { margin-bottom: 8px; }
+#workspace-asks .agent-request-words .workspace-answer { display: block; max-height: 7.5em; overflow: auto; white-space: pre-wrap; color: var(--text-strong); }
+#workspace-asks .agent-request-words span:not(.workspace-answer) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+
+/* Who is working on what (team-work.js). */
+.workspace-use.team-met { border-left-color: var(--warning-color, var(--error-color)); }
+.workspace-use .workspace-more { flex-basis: 100%; margin: 0; }
+.workspace-use .workspace-more:not([open]) { flex-basis: auto; }
+.team-files { margin: 4px 0; padding-left: 18px; max-height: 160px; overflow: auto; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; color: var(--text-strong); }
+.team-said { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-strong); overflow-wrap: anywhere; }
+.team-said:empty { display: none; }
+.team-preview { margin: 8px 0; padding: 10px; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--text-strong); font-size: 13px; }
+.team-preview p { margin: 4px 0; line-height: 1.45; }
+.team-commits { max-height: 40vh; overflow: auto; }
+.team-commits .review-words { display: grid; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.workspace-extra select { box-sizing: border-box; width: 100%; min-height: 34px; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
+.workspace-extra[hidden] { display: none; }
+.team-look { padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 12px; cursor: pointer; }
+:is(.team-look, .workspace-extra select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+/* An explained file: no before and after, one column of line numbers, and a field for a small edit. */
+.review-lines.whole .ln:first-child { display: none; }
+.review-lines.whole .changes-line { grid-template-columns: 3.6em max-content; }
+.review-asked { margin: 6px 12px; }
+.review-editor { box-sizing: border-box; display: block; width: 100%; height: calc(100% - 60px); min-height: 220px; padding: 10px 14px; border: 0; background: var(--bg); color: var(--text); font: 13px/20px ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 4; resize: none; }
+.review-editor[hidden], .review-preview[hidden] { display: none; }
+.review-editor:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.review-file { flex-wrap: wrap; }
+.review-lines.whole .told { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent-text); }
+.review-new { align-self: flex-start; margin-top: 3px; padding: 1px 7px; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 600; }
+.workspace-undone { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--accent-text); border-radius: var(--radius-md); color: var(--text-strong); font-size: 13px; }

@@ -1,0 +1,419 @@
+"""Session store — persists active session runs to JSON."""
+
+import json
+import time
+import threading
+import logging
+from pathlib import Path
+
+from wingsdesk.server.work_store import read_rows, write_json
+
+log = logging.getLogger(__name__)
+
+RUNNING = ("active", "waiting", "paused", "review")  # review: the result is written and a person reads it
+
+
+class SessionStore:
+    def __init__(self, path: str, templates_dir: str | None = None):
+        self._path = Path(path)
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._sessions: list[dict] = []
+        self._next_id = 1
+        self._lock = threading.Lock()
+        self._callbacks: list = []
+        self._templates: dict[str, dict] = {}
+        self._load()
+
+        # Warn about legacy file
+        legacy = self._path.parent / "sessions.json"
+        if legacy.exists() and legacy != self._path:
+            log.info("Ignoring legacy sessions.json; Sessions uses %s", self._path.name)
+
+        if templates_dir:
+            self._load_templates(Path(templates_dir))
+
+        # Load custom (user/agent-created) templates
+        custom_path = self._path.parent / "custom_templates.json"
+        for tmpl in self._custom(custom_path):
+            tmpl["is_custom"] = True
+            self._templates[tmpl["id"]] = tmpl
+            log.info("Loaded custom template: %s", tmpl["id"])
+
+    # --- Persistence ---
+
+    def _load(self):
+        self._sessions = read_rows(self._path, "sessions", lambda s: type(s.get("id")) is int
+                                   and isinstance(s.get("channel"), str) and isinstance(s.get("state"), str))
+        self._next_id = max((s["id"] for s in self._sessions), default=0) + 1
+
+    def _save(self):
+        write_json(self._path, self._sessions, indent=2, ensure_ascii=False)
+
+    @staticmethod
+    def _custom(path):
+        return read_rows(path, "your own session templates", lambda t: isinstance(t.get("id"), str) and t["id"])
+
+    # --- Templates ---
+
+    def _load_templates(self, directory: Path):
+        if not directory.exists():
+            log.warning("Session templates directory not found: %s", directory)
+            return
+        for f in sorted(directory.glob("*.json")):
+            try:
+                tmpl = json.loads(f.read_text("utf-8"))
+                tid = tmpl.get("id", f.stem)
+                tmpl["id"] = tid
+                tmpl.setdefault("is_custom", False)
+                self._templates[tid] = tmpl
+                log.info("Loaded session template: %s", tid)
+            except (json.JSONDecodeError, KeyError) as exc:
+                log.warning("Failed to load template %s: %s", f.name, exc)
+
+    def get_templates(self) -> list[dict]:
+        return sorted(self._templates.values(), key=lambda t: (t.get("is_custom", False), t.get("order", 99)))
+
+    def get_template(self, template_id: str) -> dict | None:
+        return self._templates.get(template_id)
+
+    def save_custom_template(self, tmpl: dict) -> dict:
+        custom_path = self._path.parent / "custom_templates.json"
+        custom = self._custom(custom_path)
+
+        saved = dict(tmpl)
+        saved["is_custom"] = True
+        custom = [t for t in custom if t.get("id") != saved.get("id")]
+        custom.append(saved)
+        write_json(custom_path, custom, indent=2, ensure_ascii=False)
+        self._templates[saved["id"]] = saved
+        return saved
+
+    def delete_custom_template(self, template_id: str) -> bool:
+        tmpl = self._templates.get(template_id)
+        if not tmpl or not tmpl.get("is_custom"):
+            return False
+
+        custom_path = self._path.parent / "custom_templates.json"
+        custom = self._custom(custom_path)
+
+        new_custom = [t for t in custom if t.get("id") != template_id]
+        if len(new_custom) != len(custom):
+            write_json(custom_path, new_custom, indent=2, ensure_ascii=False)
+
+        self._templates.pop(template_id, None)
+        return True
+
+    # --- Callbacks ---
+
+    def on_change(self, callback):
+        """Register a callback(action, session) on any change.
+        action: 'create', 'update', 'complete', 'interrupt'."""
+        self._callbacks.append(callback)
+
+    def _fire(self, action: str, session: dict):
+        for cb in self._callbacks:
+            try:
+                cb(action, session)
+            except Exception:
+                pass
+
+    # --- Session lifecycle ---
+
+    def create(self, template_id: str, channel: str, cast: dict,
+               started_by: str, goal: str = "", setup: dict | None = None, plan: dict | None = None) -> dict | None:
+        """Create and persist a new session run."""
+        tmpl = plan or self._templates.get(template_id)
+        if not tmpl:
+            return None
+
+        with self._lock:
+            # One active session per channel
+            for s in self._sessions:
+                if s.get("channel") == channel and s.get("state") in RUNNING:
+                    return None
+
+            session = {
+                "id": self._next_id,
+                "template_id": template_id,
+                "template_name": tmpl.get("name", template_id),
+                "channel": channel,
+                "cast": cast,
+                "state": "active",
+                "current_phase": 0,
+                "current_turn": 0,
+                "started_by": started_by,
+                "started_at": time.time(),
+                "updated_at": time.time(),
+                "last_message_id": None,
+                "output_message_id": None,
+                "goal": goal.strip()[:500],
+                "setup": setup or {},
+                "plan": plan,
+            }
+            self._next_id += 1
+            self._sessions.append(session)
+            try:
+                self._save()
+            except OSError:
+                self._sessions.remove(session)  # or it would keep the channel busy although its start was refused
+                raise
+
+        self._fire("create", session)
+        return session
+
+    def asked_in(self, message_id: int) -> bool:
+        """Did this message of a person already start a session?"""
+        with self._lock:
+            return any(s.get("asked_in") == message_id for s in self._sessions)
+
+    def rename_channel(self, old_name: str, new_name: str):
+        with self._lock:
+            moved = [s for s in self._sessions if s.get("channel") == old_name]
+            for s in moved:
+                s["channel"] = new_name
+            for s in self._sessions:
+                setup = s.get("setup") or {}
+                if setup.get("origin") == old_name:
+                    setup["origin"], moved = new_name, True
+                if old_name in setup.get("channels", []):
+                    setup["channels"], moved = [new_name if c == old_name else c for c in setup["channels"]], True
+            if moved:
+                self._save()
+
+    def delete_channel(self, name: str):
+        """A new channel of the same name does not get the results of the old one."""
+        with self._lock:
+            for s in self._sessions:
+                if s.get("channel") == name:
+                    s["channel_deleted"] = True
+                if (s.get("setup") or {}).get("origin") == name:
+                    s["setup"]["origin"] = ""
+            self._save()
+
+    def get(self, session_id: int) -> dict | None:
+        with self._lock:
+            for s in self._sessions:
+                if s["id"] == session_id:
+                    return dict(s)
+            return None
+
+    def get_active(self, channel: str) -> dict | None:
+        """Get the active/waiting/paused session for a channel."""
+        with self._lock:
+            for s in self._sessions:
+                if s.get("channel") == channel and s.get("state") in RUNNING:
+                    return dict(s)
+            return None
+
+    def list_all(self, channel: str | None = None) -> list[dict]:
+        with self._lock:
+            result = list(self._sessions)
+        if channel:
+            result = [s for s in result if s.get("channel") == channel]
+        return result
+
+    def past(self, channel: str, most: int = 10) -> list[dict]:
+        """Finished sessions with a result, newest first: those of this channel and those started from it."""
+        with self._lock:
+            found = [dict(s) for s in self._sessions if s["state"] == "complete" and s.get("output_message_id") is not None
+                     and not s.get("removed")
+                     and (channel == s.get("channel") and not s.get("channel_deleted") or channel == (s.get("setup") or {}).get("origin"))]
+        return sorted(found, key=lambda s: -s["updated_at"])[:most]
+
+    def change_result(self, session_id: int, **values) -> dict | None:
+        """A name of its own for a result, or `removed`: no longer listed. The messages in the chat stay."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] != "complete" or session.get("removed"):
+                return None
+            session.update(values)  # updated_at stays: it is the day of the result
+            self._save()
+            return dict(session)
+
+    def go_to(self, session_id: int, phase: int, message_id: int | None = None, **values) -> dict | None:
+        """The first turn of any step: the next round of a discussion, or back to it from the result."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] not in RUNNING:
+                return None
+            session.update(values, current_phase=phase, current_turn=0, state="active", updated_at=time.time())
+            if message_id is not None:
+                session["last_message_id"] = message_id
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
+
+    def advance_turn(self, session_id: int, message_id: int | None = None) -> dict | None:
+        """Advance to the next turn within the current phase."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] not in ("active", "waiting"):
+                return None
+            session["current_turn"] += 1
+            session["state"] = "active"
+            session["updated_at"] = time.time()
+            if message_id is not None:
+                session["last_message_id"] = message_id
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
+
+    def set_waiting(self, session_id: int, agent: str) -> dict | None:
+        """Mark session as waiting on a specific agent."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] not in RUNNING:  # ended meanwhile: it must not come back
+                return None
+            session["state"] = "waiting"
+            session["waiting_on"] = agent
+            session["updated_at"] = time.time()
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
+
+    def set_choice(self, session_id: int, message_id: int | None) -> dict | None:
+        """Keep the current turn while its participant asks the human a question."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] not in RUNNING:
+                return None
+            session["choice_message_id"] = message_id
+            if message_id is not None:
+                session["last_choice_message_id"] = message_id
+            session["updated_at"] = time.time()
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
+
+    def change(self, session_id: int, **values) -> dict | None:
+        """Other things a running session has to remember."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] not in RUNNING:
+                return None
+            session.update(values, updated_at=time.time())
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
+
+    def pause(self, session_id: int) -> dict | None:
+        """Pause session: an answer that comes meanwhile waits until it goes on."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] not in ("active", "waiting"):
+                return None
+            session["state"] = "paused"
+            session["updated_at"] = time.time()
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
+
+    def resume(self, session_id: int) -> dict | None:
+        """Resume a paused session."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] != "paused":
+                return None
+            session["state"] = "active"
+            session["updated_at"] = time.time()
+            self._save()
+            result = dict(session)
+        self._fire("update", result)
+        return result
+
+    def complete(self, session_id: int, output_message_id: int | None = None, **values) -> dict | None:
+        """Mark session as complete."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session:
+                return None
+            session.update(values, state="complete")
+            session["updated_at"] = time.time()
+            if output_message_id is not None:
+                session["output_message_id"] = output_message_id
+            self._save()
+            result = dict(session)
+        self._fire("complete", result)
+        return result
+
+    def interrupt(self, session_id: int, reason: str = "ended by user") -> dict | None:
+        """End session early."""
+        with self._lock:
+            session = self._find(session_id)
+            if not session or session["state"] in ("complete", "interrupted"):
+                return None
+            session["state"] = "interrupted"
+            session["interrupt_reason"] = reason
+            session["updated_at"] = time.time()
+            self._save()
+            result = dict(session)
+        self._fire("interrupt", result)
+        return result
+
+    def _find(self, session_id: int) -> dict | None:
+        """Find session by ID (caller must hold lock)."""
+        for s in self._sessions:
+            if s["id"] == session_id:
+                return s
+        return None
+
+
+def validate_session_template(tmpl: dict) -> list[str]:
+    """Validate a session template dict. Returns list of errors (empty = valid)."""
+    errors = []
+
+    if not isinstance(tmpl, dict):
+        return ["Template must be a JSON object"]
+
+    if not tmpl.get("name") or not isinstance(tmpl.get("name"), str):
+        errors.append("Missing or invalid 'name' (string required)")
+
+    roles = tmpl.get("roles", [])
+    if not isinstance(roles, list) or len(roles) == 0:
+        errors.append("'roles' must be a non-empty array")
+    elif len(roles) > 6:
+        errors.append(f"Too many roles ({len(roles)}). Use at most 6")
+
+    phases = tmpl.get("phases", [])
+    if not isinstance(phases, list) or len(phases) == 0:
+        errors.append("'phases' must be a non-empty array")
+    elif len(phases) > 8:
+        errors.append(f"Too many steps ({len(phases)}). Use at most 8")
+
+    roles_set = set(roles) if isinstance(roles, list) else set()
+    output_count = 0
+
+    for i, phase in enumerate(phases if isinstance(phases, list) else []):
+        if not isinstance(phase, dict):
+            errors.append(f"Phase {i + 1}: must be an object")
+            continue
+        if not phase.get("name"):
+            errors.append(f"Phase {i + 1}: missing 'name'")
+        participants = phase.get("participants", [])
+        if not isinstance(participants, list) or len(participants) == 0:
+            errors.append(f"Phase {i + 1}: 'participants' must be a non-empty array")
+        elif len(participants) > 4:
+            errors.append(f"Phase {i + 1}: too many participants ({len(participants)}, max 4)")
+        for p in (participants if isinstance(participants, list) else []):
+            if p not in roles_set:
+                errors.append(f"Phase {i + 1}: participant '{p}' not in roles list")
+        prompt = phase.get("prompt", "")
+        if isinstance(prompt, str) and len(prompt) > 400:
+            errors.append(f"Phase {i + 1}: prompt too long ({len(prompt)} chars, max 400)")
+        if phase.get("is_output"):
+            output_count += 1
+        if phase.get("talk") and isinstance(participants, list) and len(set(participants)) < 2:
+            errors.append(f"Phase {i + 1}: a discussion needs two participants")
+
+    if output_count == 0 and isinstance(phases, list) and len(phases) > 0:
+        errors.append("No phase marked as 'is_output: true'")
+    elif output_count > 1:
+        errors.append(f"Multiple phases marked as output ({output_count}, expected 1)")
+
+    return errors

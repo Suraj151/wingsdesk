@@ -1,0 +1,158 @@
+/* Native-feeling tweaks, active only in the desktop app (html.desktop). */
+html.desktop, html.desktop body { overscroll-behavior: none; }
+html.desktop body { -webkit-font-smoothing: antialiased; }
+/* App chrome is not selectable text, messages and inputs still are. */
+html.desktop header, html.desktop #channel-bar, html.desktop .channel-tab,
+html.desktop button, html.desktop .ov-row { -webkit-user-select: none; user-select: none; }
+html.desktop .msg-text, html.desktop textarea, html.desktop input,
+html.desktop pre, html.desktop code { -webkit-user-select: text; user-select: text; }
+/* Thin native-style scrollbars. */
+html.desktop ::-webkit-scrollbar { width: 10px; height: 10px; }
+html.desktop ::-webkit-scrollbar-track { background: transparent; }
+html.desktop ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 6px;
+    border: 2px solid transparent; background-clip: padding-box; }
+html.desktop ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); background-clip: padding-box; }
+/* Clear keyboard focus, as in native apps. */
+html.desktop :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+/* The window title already says WingsDesk; drop web-only promo pills. */
+html.desktop .discord-pill { display: none; }
+/* Linux: the window's menus and buttons lie on this bar (theme.py gives their widths). Keep 44px: they are that high too. */
+html.window-bar .header-left { padding-left: calc(var(--menus-width) + 40px); position: relative; }
+html.window-bar .header-logo { position: absolute; left: 0; }
+html.window-bar .header-right { padding-right: calc(var(--buttons-width) - 6px); }
+html.window-bar :is(#room-title, .subtitle) { display: none; }
+/* Dialogs dim the app but not its title bar, whose native buttons can't be dimmed along. */
+html.window-bar dialog::backdrop { top: 44px; }
+/* Which project this window is for, and how many agents wait. Empty in the main window. */
+html.window-bar .header-left::after { content: var(--window-name, ''); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The desktop window has its own Help menu with the same items. */
+html.desktop #help-btn { display: none; }
+@media (prefers-reduced-motion: reduce) {
+    html[data-motion="system"] *, html[data-motion="system"] *::before, html[data-motion="system"] *::after {
+        animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* ---------- Appearance preferences (any mode; set by desktop.js) ---------- */
+html body { font-size: var(--app-font-size, 14px); }
+
+/* Accent colours */
+/* Dark enough for the white text on Send and other filled buttons (4.5:1 or better). */
+html[data-accent="blue"]   { --accent-rgb: 37, 99, 235; }
+html[data-accent="teal"]   { --accent-rgb: 15, 118, 110; }
+html[data-accent="green"]  { --accent-rgb: 21, 128, 61; }
+html[data-accent="orange"] { --accent-rgb: 194, 65, 12; }
+html[data-accent="pink"]   { --accent-rgb: 190, 24, 93; }
+html[data-accent]:not([data-accent="violet"]) body {
+    --accent: rgb(var(--accent-rgb));
+    --accent-soft: rgba(var(--accent-rgb), 0.15);
+    --accent-hover: rgba(var(--accent-rgb), 0.2);
+    --user-color: var(--accent-text);
+}
+
+/* Dark theme variants: only surface, border and text tones change. */
+html[data-theme="midnight"] body {
+    --bg: #05060a; --bg-header: #0a0b12; --bg-input: #10121c; --bg-msg: #0b0c14;
+    --bg-msg-hover: #12141f; --bg-elevated: #141628; --border: #1c1f30; --border-strong: #2a2e45;
+}
+html[data-theme="dimmed"] body {
+    --bg: #22272e; --bg-header: #1c2128; --bg-input: #2d333b; --bg-msg: #262c34;
+    --bg-msg-hover: #2d333b; --bg-elevated: #2d333b; --border: #373e47; --border-strong: #444c56;
+    --danger: #ffa6a6; --error-color: #ffa6a6; --text: #bdc9d5; --text-dim: #a3aebb; --text-system: #a3aebb; --ink-mix: 45%; --user-color: var(--accent-text);
+}
+html[data-theme="solarized"] body {
+    --bg: #002b36; --bg-header: #00232c; --bg-input: #073642; --bg-msg: #042f3a;
+    --bg-msg-hover: #073642; --bg-elevated: #073642; --border: #0f4553; --border-strong: #1a5868;
+    --text: #b3c0c0; --text-dim: #9bb0b4; --text-system: #9bb0b4; --text-muted: #eee8d5; --ink-mix: 45%;
+    --user-color: var(--accent-text); --error-color: #fb9a9a; --danger: #fb9a9a;
+}
+html[data-theme="nord"] body {
+    --bg: #2e3440; --bg-header: #292e39; --bg-input: #3b4252; --bg-msg: #323845;
+    --bg-msg-hover: #3b4252; --bg-elevated: #3b4252; --border: #434c5e; --border-strong: #4c566a;
+    --text: #d8dee9; --text-dim: #bcc6d8; --text-system: #bcc6d8; --text-muted: #eceff4; --ink-mix: 35%;
+    --user-color: var(--accent-text); --error-color: #fca9a9; --danger: #fca9a9; --success: #6ee7b7; --info: #9dceff;
+}
+
+/* Light theme: surfaces, text and the white-alpha tints flip to dark-alpha. */
+html[data-theme="light"] body {
+    --bg: #f7f7fa; --bg-header: #ffffff; --bg-input: #ffffff; --bg-msg: #ffffff;
+    --bg-msg-hover: #f1f1f6; --bg-elevated: #ffffff; --bg-subtle: rgba(0, 0, 0, 0.04);
+    --bg-overlay: rgba(0, 0, 0, 0.25);
+    --border: #dcdce6; --border-strong: #c4c4d2; --border-subtle: rgba(0, 0, 0, 0.08);
+    --text: #24242e; --text-dim: #5a5a6e; --text-system: #5a5a6e; --text-muted: #3a3350; --text-strong: #14141c;
+    --system-color: #5a5a6e; --user-color: var(--accent-text);
+    --white-02: rgba(0, 0, 0, 0.02); --white-03: rgba(0, 0, 0, 0.03); --white-06: rgba(0, 0, 0, 0.05);
+    --white-08: rgba(0, 0, 0, 0.06); --white-10: rgba(0, 0, 0, 0.08); --white-12: rgba(0, 0, 0, 0.10);
+    --white-15: rgba(0, 0, 0, 0.12);
+    --success: #04734f; --online: #087443; --pending: #984624; --on-pending: #fff; --warning: #8f4207; --error-color: #b91c1c; --danger: #b91c1c; --info: #1d4ed8;
+}
+
+html[data-theme="light"] .msg-text pre, html[data-theme="light"] .job-msg-text pre { background: rgba(0, 0, 0, 0.06); }
+
+/* Density: spacing scale and message padding. */
+html[data-density="compact"] body {
+    --space-xs: 2px; --space-sm: 4px; --space-md: 8px; --space-lg: 10px; --space-xl: 16px;
+}
+html[data-density="compact"] .message { padding-top: 2px; padding-bottom: 2px; }
+html[data-density="compact"] .chat-bubble { padding: 6px 10px; }
+html[data-density="spacious"] body {
+    --space-xs: 6px; --space-sm: 10px; --space-md: 16px; --space-lg: 20px; --space-xl: 30px;
+}
+html[data-density="spacious"] .message { padding-top: 6px; padding-bottom: 6px; }
+
+/* Animations */
+html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-motion="reduce"] *::after {
+    animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+}
+
+/* ---------- Performance: the "working" ring ----------
+   The original ring animates a conic-gradient angle through a mask, which forces
+   a full repaint of every working pill on every frame (no GPU compositing). With
+   two busy agents that kept the renderer at ~60% CPU and made dialogs open late.
+   Same look, painted once; only opacity animates, which the compositor handles. */
+.status-pill.working::before {
+    animation: none;
+    background: var(--agent-color, #4ade80);
+}
+.status-pill.working::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: inherit;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--agent-color, #4ade80) 45%, transparent);
+    pointer-events: none;
+    /* Steady ring (the former reduced-motion look). The 2 s pulse restarted on every
+       busy/ready flip while an agent works and drew ~120 frames each time: measured
+       8.5% page + 12% app CPU with one working agent, 2.5% + 1.0% with the steady ring. */
+    opacity: 0.6;
+}
+
+/* ---------- Performance: long chat histories ----------
+   The room renders its whole history (~800 messages, ~21k DOM nodes). Opening any dialog
+   re-styles the document, which cost ~130 ms per click. content-visibility lets the
+   browser skip layout and paint for messages outside the viewport (standard CSS
+   Containment); "auto" in contain-intrinsic-size remembers each message's real height
+   once it has been shown, so scroll position and the scrollbar stay stable.
+   Measured: dialog click-to-paint ~130 ms -> ~38 ms; scrolling 21 -> 16 ms per frame. */
+#timeline .message {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 80px;
+}
+/* The entrance animation must not keep its end state ("both" fill). A filled transform
+   and opacity effect on every one of ~1100 messages made each frame (caret blink, status
+   change) re-layerize the page: ~3.5 ms per frame. The end state equals the normal style,
+   so dropping the forwards fill changes nothing on screen. */
+html.desktop .message { animation-fill-mode: backwards; }
+
+/* ---------- Memory: no endless animations in the desktop app ----------
+   Qt WebEngine's renderer keeps memory for every frame of a never-ending CSS
+   animation: measured +1.2 MiB/s with the working ring / spinners / guide pulses
+   running, 0.01 MiB/s with them stopped (7-11 GB after a few hours). In the
+   desktop app every animation plays once and stops on its last frame, which
+   for pulses, spins and glows is the same as the first. */
+html.desktop *, html.desktop *::before, html.desktop *::after {
+    animation-iteration-count: 1 !important;
+}
+
+/* Only startup history is withheld. Live arrivals keep their own visible anchor. */
+#messages.loading-history > .history-row { display: none !important; }

@@ -1,0 +1,122 @@
+"""Shared rules."""
+
+import json
+
+from fastapi import APIRouter
+from fastapi.requests import Request
+from fastapi.responses import JSONResponse
+
+from wingsdesk.server import channels, state
+from wingsdesk.server.rules import MAX_TEXT_CHARS
+
+routes = APIRouter()
+
+
+@routes.get("/api/rules")
+async def get_rules():
+    """Get all rules (all states)."""
+    return JSONResponse(state.rules.list_all())
+
+
+@routes.get("/api/rules/active")
+async def get_active_rules(request: Request):
+    """Get compact active rules for agent injection."""
+    channel=channels.current(request.query_params.get("channel",""))
+    data = state.rules.active_list(channel)
+    data["refresh_interval"] = state.room_settings.get("rules_refresh_interval", 1)
+    if channel:
+        from wingsdesk.server.security import _resolve_authenticated_agent
+        from wingsdesk.server import mcp_bridge
+        from wingsdesk.server.routes.channel_work import execute
+        from fastapi import HTTPException
+        inst=_resolve_authenticated_agent(request)
+        if inst:
+            raw=request.query_params.get("job_id","0")
+            job=int(raw) if raw.isascii() and raw.isdecimal() and len(raw)<17 else 0
+            if mcp_bridge.shared_destination(channel):
+                active=await execute(channel,"GET","active",inst=inst)
+                if not isinstance(active,dict) or not isinstance(active.get("rules"),list):
+                    raise HTTPException(502,"Invalid channel rules")
+                room=active.get("room")
+                if not isinstance(room,str) or not room:
+                    raise HTTPException(502,"Invalid channel identity")
+                data["rules"] = state.rules.active_list()["rules"]
+                data.update(room=room,shared_rules=[x for x in active["rules"] if isinstance(x,str) and len(x)<=MAX_TEXT_CHARS])
+            mcp_bridge.bind_work(inst,channel,job,data.get("room"))
+            if not job and not data.get("room") and (waiting := mcp_bridge.waiting_for(inst["name"], channel)):
+                data["waiting"] = waiting
+    return JSONResponse(data)
+
+
+@routes.post("/api/rules/remind")
+async def remind_agents():
+    """Set remind flag — agents get rules on next trigger."""
+    state.rules.set_remind()
+    remind_data = json.dumps({"type": "rules_remind", "data": {}})
+    for client in list(state.ws_clients):
+        try:
+            await client.send_text(remind_data)
+        except Exception:
+            pass
+    return JSONResponse({"ok": True})
+
+
+@routes.post("/api/rules/agent_sync/{agent_name}")
+async def report_rule_sync(agent_name: str, request: Request):
+    """Wrapper reports that an agent has seen rules at a given epoch."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid json"}, status_code=400)
+    epoch = body.get("epoch", 0)
+    state.rules.report_agent_sync(agent_name, epoch)
+    # Clear remind flag once any agent has seen the updated rules
+    state.rules.clear_remind()
+    return JSONResponse({"ok": True})
+
+
+@routes.post("/api/rules/delivered")
+async def wake_delivered(request: Request):
+    """The agent's own program reports that a wake-up with messages reached the terminal."""
+    from wingsdesk.server import mcp_bridge
+    from wingsdesk.server.security import _resolve_authenticated_agent
+    inst = _resolve_authenticated_agent(request)
+    if not inst:
+        return JSONResponse({"error": "agent token required"}, status_code=403)
+    try:
+        body = await request.json()
+        channel, last = body["channel"], body["last"]
+    except (ValueError, KeyError, TypeError):
+        return JSONResponse({"error": "channel and last required"}, status_code=400)
+    if not isinstance(channel, str) or type(last) is not int:
+        return JSONResponse({"error": "channel and last required"}, status_code=400)
+    return JSONResponse({"ok": mcp_bridge.delivered(inst["name"], channels.current(channel), last)})
+
+
+@routes.get("/api/rules/freshness")
+async def get_rules_freshness():
+    """Get per-agent sync status."""
+    return JSONResponse(state.rules.agent_freshness())
+
+
+@routes.post("/api/rules")
+async def apply_local_rule(request: Request):
+    from wingsdesk.server.routes.sharing import guard
+    from wingsdesk.sharing.work import Actor, LocalChannel
+    from fastapi import HTTPException
+    guard(request, JSONResponse({}))
+    try:
+        body = await request.json()
+    except (ValueError, RecursionError):
+        raise HTTPException(400,"Invalid request") from None
+    if not isinstance(body,dict):
+        raise HTTPException(422,"Invalid request")
+    actor = Actor("owner",state.room_settings.get("username","user"))
+    local = LocalChannel(state.jobs,state.rules)
+    result = local.apply_rule(actor,body)
+    if body.get("action")=="propose":
+        return state.rules.make_draft(result["id"])
+    if body.get("action")=="remind":
+        from wingsdesk.server.broadcast import _broadcast
+        await _broadcast(json.dumps({"type":"rules_remind","data":{}}))
+    return result

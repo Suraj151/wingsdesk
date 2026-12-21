@@ -1,5 +1,5 @@
 @echo off
-REM agentchattr - starts server (if not running) + GitHub Copilot CLI wrapper
+REM wingsdesk - starts server (if not running) + GitHub Copilot CLI wrapper
 REM Usage: start_copilot.bat
 REM Requires the copilot CLI on PATH. First launch prompts GitHub login.
 cd /d "%~dp0.."
@@ -26,7 +26,7 @@ if %errorlevel% neq 0 (
 REM Start server if not already running, then wait for it
 python -c "import socket; socket.create_connection(('127.0.0.1', 8300), 1)" >nul 2>&1
 if %errorlevel% neq 0 (
-    start "agentchattr server" cmd /c "python run.py"
+    start "WingsDesk server" cmd /c "python run.py"
 )
 :wait_server
 python -c "import socket; socket.create_connection(('127.0.0.1', 8300), 1)" >nul 2>&1

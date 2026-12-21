@@ -1,12 +1,15 @@
 """Voice editing/lifecycle regression checks in the real browser UI.
 
-Run an isolated Agentchattr server, install Playwright/Chromium in a test env,
+Run an isolated WingsDesk server, install Playwright/Chromium in a test env,
 then run: python tests/browser/voice_typing.py http://127.0.0.1:PORT
 This clicks/types in the app and sends one uniquely named test message.
 SpeechRecognition is replaced at the browser API boundary: these checks do
 not test microphone hardware, recognition accuracy, or the speech service.
 """
 import argparse
+import os
+import re
+from urllib.parse import urlsplit
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
@@ -181,20 +184,85 @@ def stop_during_edit_restart(page):
     expect(page.locator('#input')).to_have_value('Keep edit')
 
 
+def host_voice(page):
+    page.on("dialog", lambda d: d.accept())
+    page.evaluate("""() => {
+        window.stops = 0;
+        window.uploads = 0;
+        navigator.mediaDevices.getUserMedia = async () => ({getTracks: () => [{stop: () => stops++}]});
+        window.AudioContext = class {
+            sampleRate = 16000;
+            async resume() {}
+            async close() {}
+            createMediaStreamSource() { return {connect(){}}; }
+            createScriptProcessor() {
+                return {connect() {
+                    this.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(2048)}});
+                }, disconnect(){}};
+            }
+        };
+        const original = window.fetch;
+        window.fetch = (url, opts) => {
+            if (url !== '/api/voice') return original(url, opts);
+            uploads++;
+            return Promise.resolve(new Response(JSON.stringify({text:'hello'})));
+        };
+    }""")
+    field = page.locator("#input")
+    field.fill("one two")
+    field.evaluate("e=>e.setSelectionRange(4,4)")
+    page.evaluate("toggleVoice(true)")
+    mic = page.locator("#mic")
+    expect(mic).to_have_attribute("aria-pressed", "true")
+    mic.click()
+    expect(field).to_have_value("one hello two")
+    page.evaluate("toggleVoice(true)")
+    expect(mic).to_have_attribute("aria-pressed", "true")
+    field.fill("edited")
+    expect(mic).to_have_attribute("aria-pressed", "false")
+    assert page.evaluate("uploads") == 1
+    assert page.evaluate("stops") >= 2
+
+
+def sample_voice(page):
+    page.on("dialog", lambda d: d.accept())
+    page.evaluate("toggleVoice(true)")
+    mic = page.locator("#mic")
+    expect(mic).to_have_attribute("aria-pressed", "true")
+    page.wait_for_timeout(8500)
+    mic.click()
+    expect(page.locator("#input")).to_have_value(re.compile(".*one zero.*"), timeout=30000)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('url', help='URL of the isolated test app')
+    parser.add_argument('--channel', help='Use an installed browser, e.g. chrome')
+    parser.add_argument('--speech-wav', help='Optional 16 kHz sample containing “one zero” for the real host engine')
     args = parser.parse_args()
-    checks = [manual_edit, automatic_restart, interim_results, stopped_result,
+    url = urlsplit(args.url)
+    if url.hostname not in ('localhost', '127.0.0.1', '::1') or url.path not in ('', '/') or url.query or url.fragment:
+        parser.error('Use an isolated loopback room origin')
+    key = os.environ.get('TEST_ROOM_KEY')
+    flags = []
+    if args.speech_wav:
+        flags = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+                 '--use-file-for-fake-audio-capture=' + args.speech_wav]
+    checks = [host_voice, manual_edit, automatic_restart, interim_results, stopped_result,
               stop_during_startup, send_while_listening, stale_callbacks,
               denied_permission, start_failure, rapid_typing, stop_during_edit_restart]
+    if args.speech_wav:
+        checks.insert(0, sample_voice)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = playwright.chromium.launch(channel=args.channel, headless=True, args=flags)
         try:
             for check in checks:
                 page = browser.new_page(viewport={'width': 1280, 'height': 900})
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
+                if key:
+                    page.route(args.url.rstrip('/') + '/**', lambda route: route.continue_(
+                        headers={**route.request.headers, 'x-wingsdesk-desktop': key}))
                 page.add_init_script(SPEECH_API)
                 try:
                     page.goto(args.url)

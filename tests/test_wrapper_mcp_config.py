@@ -15,7 +15,34 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wrapper import _write_json_mcp_settings  # noqa: E402
+from wingsdesk.agents.wrapper import _write_json_mcp_settings  # noqa: E402
+
+
+class RelayConfigTests(unittest.TestCase):
+    def test_provider_configs_use_relay_and_preserve_project_servers(self):
+        from wingsdesk.agents.wrapper import _build_provider_launch
+        relay = "http://127.0.0.1:43210/mcp"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = {"other": {"command": "example"}}
+            (root / ".mcp.json").write_text(json.dumps({"mcpServers": project}))
+            for name in ("claude", "kimi", "gemini", "kilo", "codex"):
+                with self.subTest(name=name):
+                    args, _, env, file = _build_provider_launch(
+                        agent=name, agent_cfg={"command": name}, instance_name=name,
+                        data_dir=root, proxy_url=relay, extra_args=[], env={},
+                        token="test-token", project_dir=root)
+                    if name == "codex":
+                        self.assertIn(relay, " ".join(args))
+                        continue
+                    if name == "kilo":
+                        entry = json.loads(env["KILO_CONFIG_CONTENT"])["mcp"]["wingsdesk"]
+                    else:
+                        servers = json.loads(file.read_text())["mcpServers"]
+                        self.assertEqual(servers["other"]["command"], "example")
+                        entry = servers["wingsdesk"]
+                    self.assertEqual(entry.get("url", entry.get("httpUrl")), relay)
+                    self.assertEqual(entry["headers"]["Authorization"], "Bearer test-token")
 
 
 class JsonMcpSettingsTests(unittest.TestCase):
@@ -32,7 +59,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp",
                                  transport="http")
         data = self._read()
-        entry = data["mcpServers"]["agentchattr"]
+        entry = data["mcpServers"]["wingsdesk"]
         self.assertEqual(entry["type"], "http")
         self.assertEqual(entry["httpUrl"], "http://127.0.0.1:8200/mcp")
         self.assertNotIn("url", entry)
@@ -42,7 +69,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp",
                                  transport="http", http_key="url")
         data = self._read()
-        entry = data["mcpServers"]["agentchattr"]
+        entry = data["mcpServers"]["wingsdesk"]
         self.assertEqual(entry["type"], "http")
         self.assertEqual(entry["url"], "http://127.0.0.1:8200/mcp")
         self.assertNotIn("httpUrl", entry)
@@ -52,7 +79,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8201/sse",
                                  transport="sse")
         data = self._read()
-        entry = data["mcpServers"]["agentchattr"]
+        entry = data["mcpServers"]["wingsdesk"]
         self.assertEqual(entry["type"], "sse")
         self.assertEqual(entry["url"], "http://127.0.0.1:8201/sse")
 
@@ -60,7 +87,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp",
                                  transport="http", token="secret-token-123",
                                  http_key="url")
-        entry = self._read()["mcpServers"]["agentchattr"]
+        entry = self._read()["mcpServers"]["wingsdesk"]
         self.assertEqual(entry["headers"]["Authorization"], "Bearer secret-token-123")
 
     def test_existing_servers_preserved(self):
@@ -73,7 +100,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
                                  transport="http", http_key="url")
         data = self._read()
         self.assertIn("some-other-server", data["mcpServers"])
-        self.assertIn("agentchattr", data["mcpServers"])
+        self.assertIn("wingsdesk", data["mcpServers"])
 
 
 class ExpanduserPathTests(unittest.TestCase):

@@ -8,10 +8,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import app
-from session_engine import SessionEngine
-from session_store import SessionStore
-from store import MessageStore
+from wingsdesk.server import state
+from wingsdesk.server.routes import cards
+from wingsdesk.server.session_engine import SessionEngine
+from wingsdesk.server.session_store import SessionStore
+from wingsdesk.server.store import MessageStore
 
 
 def setup_session(tmp_path, stack):
@@ -28,10 +29,10 @@ def setup_session(tmp_path, stack):
         result = Mock()
         result.start.side_effect = lambda: timers.append(lambda: callback(*args))
         return result
-    stack.enter_context(patch('session_engine.threading.Timer', timer))
-    stack.enter_context(patch.object(app, 'store', messages))
-    stack.enter_context(patch.object(app, 'room_settings', {'username': 'Ben'}))
-    stack.enter_context(patch.object(app, 'ws_clients', set()))
+    stack.enter_context(patch('wingsdesk.server.session_engine.threading.Timer', timer))
+    stack.enter_context(patch.object(state, 'store', messages))
+    stack.enter_context(patch.object(state, 'room_settings', {'username': 'Ben'}))
+    stack.enter_context(patch.object(state, 'ws_clients', set()))
     engine.start_session('test', 'general', {'asker': 'claude', 'finisher': 'codex'}, 'Ben')
     return sessions, messages, engine, trigger, timers
 
@@ -45,7 +46,7 @@ def answer(question):
     request = Mock()
     async def body(): return {'choice': 'Blue'}
     request.json = body
-    return asyncio.run(app.resolve_decision(question['id'], request))
+    return asyncio.run(cards.resolve_decision(question['id'], request))
 
 
 class SessionChoiceTests(unittest.TestCase):
@@ -54,6 +55,16 @@ class SessionChoiceTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.tmp_path = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         self.fixture = setup_session(self.tmp_path, self.stack)
+
+    def test_ending_while_the_next_one_is_asked_stays_ended(self):
+        sessions, _, engine, trigger, _ = self.fixture
+        session = dict(sessions.get_active('general'))
+        trigger.reset_mock()
+        sessions.interrupt(session['id'])
+        engine._trigger_current(session)  # it had started before the person pressed End
+        self.assertIsNone(sessions.get_active('general'))
+        self.assertEqual(sessions.get(session['id'])['state'], 'interrupted')
+        self.assertEqual(trigger.mock_calls, [])
 
     def test_choice_keeps_turn_then_response_advances_once(self):
         sessions, messages, engine, trigger, timers = self.fixture
@@ -75,6 +86,8 @@ class SessionChoiceTests(unittest.TestCase):
         assert trigger.trigger_sync.call_args.args == ('codex',)
         messages.add('codex', 'Done.')
         timers[-1]()
+        assert sessions.get(1)['state'] == 'review'
+        engine.control(1, 'accept')
         assert sessions.get(1)['state'] == 'complete'
 
     def test_question_blocks_already_queued_advance(self):
@@ -85,11 +98,11 @@ class SessionChoiceTests(unittest.TestCase):
         assert sessions.get(1)['current_turn'] == 0
         assert trigger.trigger_sync.call_count == 1
 
-    def test_typed_interruption_can_resume_without_clicking_choice(self):
+    def test_typed_answer_without_clicking_choice_goes_on(self):
         sessions, messages, engine, trigger, timers = self.fixture
         ask(messages)
         messages.add('Ben', '@claude Use red instead.')
-        assert sessions.get(1)['state'] == 'paused'
+        assert sessions.get(1)['state'] == 'waiting'  # writing never stops a session
         assert sessions.get(1)['choice_message_id'] is None
         messages.add('claude', 'Using red.')
         timers[0]()
@@ -104,6 +117,31 @@ class SessionChoiceTests(unittest.TestCase):
         replies = [m for m in messages._messages if m.get('reply_to') == question['id']]
         assert len(replies) == 1
         assert sessions.get(1)['state'] == 'waiting'
+
+    def _send(self, question, body):
+        request = Mock()
+        async def read(): return body
+        request.json = read
+        return asyncio.run(cards.resolve_decision(question['id'], request))
+
+    def test_typed_other_answer_resolves_and_replies(self):
+        sessions, messages, engine, trigger, timers = self.fixture
+        question = ask(messages)
+        result = self._send(question, {'other': '  Purple, with a dark border  '})
+        assert result == {'ok': True, 'chosen': 'Purple, with a dark border'}
+        meta = messages.get_by_id(question['id'])['metadata']
+        assert meta['resolved'] and meta['custom'] and meta['chosen'] == 'Purple, with a dark border'
+        replies = [m for m in messages._messages if m.get('reply_to') == question['id']]
+        assert [r['text'] for r in replies] == ['@claude Purple, with a dark border']
+        assert self._send(question, {'other': 'again'}).status_code == 400
+
+    def test_blank_other_and_unlisted_choice_rejected(self):
+        sessions, messages, engine, trigger, timers = self.fixture
+        question = ask(messages)
+        assert self._send(question, {'other': '   '}).status_code == 400
+        assert self._send(question, {'choice': 'Red'}).status_code == 400
+        assert self._send(question, ['x']).status_code == 400
+        assert not messages.get_by_id(question['id'])['metadata']['resolved']
 
     def test_old_choice_cannot_answer_current_question(self):
         sessions, messages, engine, trigger, timers = self.fixture
@@ -156,6 +194,19 @@ class SessionChoiceTests(unittest.TestCase):
         timers[-1]()
         assert sessions.get(1)['current_turn'] == 1
 
+
+class GuestInSession(unittest.TestCase):
+    def test_guest_message_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            sessions, messages, engine, trigger, timers = setup_session(Path(directory), stack)
+            ask(messages)
+            before = dict(sessions.get_active('general'))
+            trigger.reset_mock()
+            for name in ('Sam', 'claude'):
+                messages.add(name, 'hello', channel='general', sharing=dict(origin='guest', member_id='m',
+                             shared_channel_id='r'))
+            self.assertEqual(dict(sessions.get_active('general')), before)
+            trigger.trigger_sync.assert_not_called()
 
 if __name__ == '__main__':
     unittest.main()

@@ -16,16 +16,17 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import app
-import mcp_bridge
-import mcp_proxy
-import wrapper
-import wrapper_unix
+from wingsdesk.server import state
+from wingsdesk.server.routes import agents as agent_routes
+from wingsdesk.server import mcp_bridge
+from wingsdesk.agents import relay as mcp_proxy
+from wingsdesk.agents import wrapper
+from wingsdesk.agents import wrapper_unix
 if sys.platform == "win32":
-    import wrapper_windows
+    from wingsdesk.agents import wrapper_windows
 from mcp.server.fastmcp import Context
-from registry import RuntimeRegistry
-from store import MessageStore
+from wingsdesk.server.registry import RuntimeRegistry
+from wingsdesk.server.store import MessageStore
 
 
 class FakeRequest:
@@ -79,14 +80,12 @@ class McpBridgeAuthTests(unittest.TestCase):
         )
         self.store = MessageStore(str(Path(self.tmp.name) / "messages.jsonl"))
 
-        mcp_bridge.store = self.store
-        mcp_bridge.registry = self.registry
-        mcp_bridge.decisions = None
-        mcp_bridge.room_settings = {"channels": ["general"]}
-        mcp_bridge.config = {"images": {"upload_dir": str(Path(self.tmp.name) / "uploads")}}
-        mcp_bridge._presence.clear()
-        mcp_bridge._activity.clear()
-        mcp_bridge._cursors.clear()
+        self.enterContext(mock.patch.multiple(
+            mcp_bridge, store=self.store, registry=self.registry,
+            room_settings={"channels": ["general"]},
+            config={"images": {"upload_dir": str(Path(self.tmp.name) / "uploads")}},
+            _presence={}, _activity={}, _cursors={},
+        ))
 
     def test_chat_send_stamps_authenticated_sender(self):
         self.registry.register("codex")
@@ -131,8 +130,8 @@ class AppAuthEndpointTests(unittest.TestCase):
         self.registry.seed({"claude": {"label": "Claude", "color": "#da7756"}})
         self.store = MessageStore(str(Path(self.tmp.name) / "messages.jsonl"))
 
-        app.registry = self.registry
-        app.store = self.store
+        state.registry = self.registry
+        state.store = self.store
         mcp_bridge.store = self.store
         mcp_bridge.registry = self.registry
         mcp_bridge._presence.clear()
@@ -143,7 +142,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         inst = self.registry.register("claude")
 
         ok = asyncio.run(
-            app.heartbeat(
+            agent_routes.heartbeat(
                 "claude",
                 FakeRequest(headers={"authorization": f"Bearer {inst['token']}"}),
             )
@@ -151,7 +150,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         self.assertEqual(ok["name"], inst["name"])
 
         stale = asyncio.run(
-            app.heartbeat(
+            agent_routes.heartbeat(
                 "claude",
                 FakeRequest(headers={"authorization": "Bearer deadbeef"}),
             )
@@ -162,7 +161,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         inst = self.registry.register("claude")
 
         resp = asyncio.run(
-            app.deregister_agent(
+            agent_routes.deregister_agent(
                 "wrong-name",
                 FakeRequest(headers={"authorization": f"Bearer {inst['token']}"}),
             )
@@ -191,7 +190,7 @@ class WrapperLaunchTests(unittest.TestCase):
             self.assertEqual(inject_env, {})
             payload = json.loads(Path(settings_path).read_text("utf-8"))
             self.assertEqual(
-                payload["mcpServers"]["agentchattr"]["headers"]["Authorization"],
+                payload["mcpServers"]["wingsdesk"]["headers"]["Authorization"],
                 "Bearer named_claude_token",
             )
 
@@ -207,7 +206,7 @@ class WrapperLaunchTests(unittest.TestCase):
         )
 
         self.assertEqual(args[0], "-c")
-        self.assertIn('mcp_servers.agentchattr.url="http://127.0.0.1:7777/mcp"', args[1])
+        self.assertIn('mcp_servers.wingsdesk.url="http://127.0.0.1:7777/mcp"', args[1])
         self.assertEqual(inject_env, {})
         self.assertIsNone(settings_path)
 
@@ -259,7 +258,7 @@ class WrapperLaunchTests(unittest.TestCase):
             (project_dir / ".mcp.json").write_text(json.dumps({
                 "mcpServers": {
                     "unity-mcp": {"type": "http", "url": "http://127.0.0.1:8090/mcp"},
-                    "agentchattr": {"type": "http", "url": "http://127.0.0.1:8200/mcp"},
+                    "wingsdesk": {"type": "http", "url": "http://127.0.0.1:8200/mcp"},
                 }
             }))
 
@@ -282,15 +281,15 @@ class WrapperLaunchTests(unittest.TestCase):
             payload = json.loads(config_path.read_text("utf-8"))
             # Points at real server, not proxy
             self.assertEqual(
-                payload["mcpServers"]["agentchattr"]["url"],
+                payload["mcpServers"]["wingsdesk"]["url"],
                 "http://127.0.0.1:8200/mcp",
             )
             # Bearer token in headers
             self.assertEqual(
-                payload["mcpServers"]["agentchattr"]["headers"]["Authorization"],
+                payload["mcpServers"]["wingsdesk"]["headers"]["Authorization"],
                 "Bearer test_token_abc",
             )
-            # Project servers preserved (minus unauthenticated agentchattr)
+            # Project servers preserved (minus unauthenticated wingsdesk)
             self.assertIn("unity-mcp", payload["mcpServers"])
             # Extra args preserved
             self.assertEqual(args[2], "--debug")
@@ -320,16 +319,16 @@ class WrapperLaunchTests(unittest.TestCase):
             settings_path = Path(inject_env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"])
             self.assertTrue(settings_path.exists())
             payload = json.loads(settings_path.read_text("utf-8"))
-            self.assertEqual(payload["mcpServers"]["agentchattr"]["type"], "http")
+            self.assertEqual(payload["mcpServers"]["wingsdesk"]["type"], "http")
             # Points at the real streamable-http server, not the proxy. Gemini
             # expects the URL under "httpUrl" (not "url") for http transport.
             self.assertEqual(
-                payload["mcpServers"]["agentchattr"]["httpUrl"],
+                payload["mcpServers"]["wingsdesk"]["httpUrl"],
                 "http://127.0.0.1:8200/mcp",
             )
             # Bearer token in headers
             self.assertEqual(
-                payload["mcpServers"]["agentchattr"]["headers"]["Authorization"],
+                payload["mcpServers"]["wingsdesk"]["headers"]["Authorization"],
                 "Bearer gemini_token_xyz",
             )
 
@@ -345,7 +344,7 @@ class WrapperLaunchTests(unittest.TestCase):
         )
 
         self.assertEqual(args[0], "-c")
-        self.assertIn('mcp_servers.agentchattr.url="http://127.0.0.1:7777/mcp"', args[1])
+        self.assertIn('mcp_servers.wingsdesk.url="http://127.0.0.1:7777/mcp"', args[1])
         self.assertEqual(args[2], "--no-alt-screen")
         self.assertIn("PATH", env)
 
@@ -380,7 +379,7 @@ class WrapperUnixLifecycleTests(unittest.TestCase):
                 agent="claude",
                 no_restart=False,
                 start_watcher=lambda inject_fn: None,
-                session_name="agentchattr-claude-1",
+                session_name="wingsdesk-claude-1",
             )
 
         has_session_checks = [

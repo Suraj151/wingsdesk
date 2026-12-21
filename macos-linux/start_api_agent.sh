@@ -1,12 +1,12 @@
 #!/usr/bin/env sh
-# agentchattr — starts server (if not running) + API agent wrapper
+# wingsdesk — starts server (if not running) + API agent wrapper
 # Usage: sh start_api_agent.sh <agent_name>
-# Example: sh start_api_agent.sh qwen
+# Example: sh start_api_agent.sh mymodel
 cd "$(dirname "$0")/.."
 
 if [ -z "$1" ]; then
     echo "Usage: start_api_agent.sh <agent_name>"
-    echo "Example: start_api_agent.sh qwen"
+    echo "Example: start_api_agent.sh mymodel"
     exit 1
 fi
 
@@ -69,4 +69,4 @@ if ! is_server_running; then
     done
 fi
 
-.venv/bin/python wrapper_api.py "$1"
+.venv/bin/python -m wingsdesk.agents.wrapper_api "$1"

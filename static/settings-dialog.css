@@ -1,0 +1,82 @@
+/* Settings dialog (settings-dialog.js). A page in the middle, see .tool-page in overview.css.
+   Static styles only (no keyframes): desktop mode forbids endless ones, see desktop.css. */
+#settings-dialog .sd-body { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+#settings-dialog .tool-body :is(button, .settings-btn) {
+    background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong);
+    border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer;
+}
+#settings-dialog .tool-body :is(button, .settings-btn):hover { border-color: var(--accent); background: var(--accent-soft); }
+#settings-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.sd-search {
+    width: 100%; box-sizing: border-box; padding: 8px 12px; font: inherit; font-size: 14px;
+    color: var(--text); background: var(--bg-input); border: 1px solid var(--border-strong);
+    border-radius: 8px; outline: none; flex: none;
+}
+.sd-search:focus { border-color: var(--accent); }
+
+.sd-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; min-height: 0; flex: 1; }
+.sd-nav { display: flex; flex-direction: column; gap: 2px; overflow: auto; min-height: 0; }
+#settings-dialog .sd-nav .sd-tab {
+    text-align: left; background: transparent; border: 1px solid transparent; color: var(--text);
+    padding: 7px 10px; border-radius: 8px;
+}
+#settings-dialog .sd-nav .sd-tab[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--text-muted); font-weight: 600; }
+#settings-dialog.sd-searching .sd-nav .sd-tab[aria-selected="true"] { background: transparent; border-color: transparent; font-weight: 400; }
+#settings-dialog .sd-nav .sd-tab.sd-dim { opacity: .45; }
+.sd-main { overflow: auto; min-height: 0; padding-right: 4px; }
+.sd-panel[hidden] { display: none; }
+.sd-panel-title { font-size: 16px; margin: 0 0 8px; color: var(--text-muted); }
+#settings-dialog:not(.sd-searching) .sd-panel-title { margin-top: 2px; }
+.sd-panel + .sd-panel { margin-top: 18px; }
+.sd-intro, .sd-empty { color: var(--text); font-size: 12px; margin: 0 0 10px; }
+
+.sd-setting { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.sd-setting[hidden], .sd-nomatch { display: none !important; }
+.sd-head { display: flex; align-items: center; gap: 8px; }
+.sd-label { font-weight: 600; color: var(--text-muted); font-size: 14px; margin: 0; }
+.sd-badge {
+    font-size: 10px; text-transform: uppercase; letter-spacing: .5px; padding: 1px 6px;
+    border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-dim);
+}
+#settings-dialog .sd-main .sd-help-btn {
+    width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 12px; font-weight: 700;
+    line-height: 1; flex: none; margin-left: auto;
+}
+#settings-dialog .sd-main .sd-help-btn[aria-expanded="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
+.sd-note { margin: 2px 0 8px; font-size: 12px; color: var(--text); }
+.sd-help { margin: 8px 0 0; font-size: 12px; color: var(--text); background: var(--bg-msg);
+    border-left: 3px solid var(--accent); border-radius: 6px; padding: 8px 10px; }
+.sd-setting { max-width: 760px; }
+.sd-control { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sd-control input[type="text"], .sd-control select {
+    background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 6px;
+    color: var(--text); padding: 6px 8px; font: inherit; font-size: 13px; outline: none;
+    width: min(280px, 100%); box-sizing: border-box;
+}
+.sd-control input:focus, .sd-control select:focus { border-color: var(--accent); }
+.sd-control .settings-history-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.sd-value { font-size: 13px; color: var(--text); }
+
+/* Sound rows are built by chat.js; lay them out as normal settings. */
+#settings-dialog #sound-settings { display: block; }
+#settings-dialog .sound-row { display: block; }
+#settings-dialog .sound-row .sd-setting { padding: 12px 0; }
+#settings-dialog .sound-select { width: min(280px, 100%); padding: 6px 8px; font-size: 13px; }
+
+.sd-keys dl, .sd-about { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 8px 0 0; font-size: 13px; }
+.sd-keys dd, .sd-about dd { margin: 0; color: var(--text); }
+.sd-about dt { color: var(--text-muted); font-weight: 600; }
+.sd-keys kbd {
+    font: 12px/1.4 ui-monospace, monospace; padding: 1px 6px; border-radius: 5px;
+    border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--text-muted); white-space: nowrap;
+}
+
+/* Narrow windows: categories stack on top as a wrapping row. */
+@container tool (max-width: 620px) {
+    .sd-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 10px; }
+    .sd-nav { flex-direction: row; flex-wrap: wrap; overflow: visible; gap: 4px; }
+    #settings-dialog .sd-nav .sd-tab { padding: 5px 9px; font-size: 12px; }
+    .sd-keys dl, .sd-about { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+    .sd-keys dd, .sd-about dd { margin-bottom: 6px; }
+}

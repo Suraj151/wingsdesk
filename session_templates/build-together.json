@@ -1,0 +1,100 @@
+{
+  "id": "build-together",
+  "name": "Build Together",
+  "order": 6,
+  "description": "Plan a small feature, build it, test it and review it.",
+  "goal": "For example: an export button for the report",
+  "roles": [
+    "planner",
+    "builder",
+    "tester"
+  ],
+  "options": [
+    {
+      "key": "rounds",
+      "label": "Most rounds of discussion",
+      "choices": [
+        "3",
+        "2",
+        "5"
+      ]
+    },
+    {
+      "key": "done",
+      "label": "Done when",
+      "placeholder": "For example: the file opens in Excel"
+    },
+    {
+      "key": "focus",
+      "label": "Changes",
+      "choices": [
+        "Change the files, no commit",
+        "Only propose code"
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "Plan",
+      "participants": [
+        "planner"
+      ],
+      "prompt": "Write the smallest plan that reaches the goal: files, numbered steps and how it will be tested.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Discussion",
+      "participants": [
+        "builder",
+        "tester",
+        "planner"
+      ],
+      "prompt": "Builder: what is hard, missing or not needed in the plan. Tester: how a user could break it. Planner: answer each point and change the plan. Agree on the plan before anything is built.",
+      "turn_order": "sequential",
+      "talk": true
+    },
+    {
+      "name": "Build",
+      "participants": [
+        "builder"
+      ],
+      "prompt": "Build it as agreed. Respect CHANGES. Never commit or push. Say where you left the plan.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Test",
+      "participants": [
+        "tester"
+      ],
+      "prompt": "Test it like a user who makes mistakes. List what fails with exact steps.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Correct",
+      "participants": [
+        "builder"
+      ],
+      "prompt": "Correct what failed. Say what you did not correct and why.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Test again",
+      "participants": [
+        "tester"
+      ],
+      "prompt": "Repeat every step that failed and what the corrections could break. Say what passes now and what does not.",
+      "turn_order": "sequential"
+    },
+    {
+      "name": "Result",
+      "participants": [
+        "planner"
+      ],
+      "prompt": "Compare the result with the goal. Say what works, what was tested, what is open or disputed and how to try it.",
+      "turn_order": "sequential",
+      "is_output": true
+    }
+  ],
+  "user_required": false,
+  "gives": "A small feature, built, tested and corrected."
+}

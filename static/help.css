@@ -1,0 +1,64 @@
+/* Help menu, About / Update dialogs and the bottom-right update notice (help.js). */
+.help-menu {
+    position: fixed; z-index: 1000; min-width: 220px; padding: 6px; border-radius: 10px;
+    background: var(--bg-header); border: 1px solid var(--border-strong); box-shadow: 0 10px 30px rgba(0,0,0,.35);
+}
+.help-menu[hidden] { display: none; }
+.help-menu hr { border: 0; border-top: 1px solid var(--border); margin: 5px 2px; }
+.help-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%;
+    padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-muted);
+    font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.help-item:hover, .help-item:focus-visible { background: var(--accent-hover); outline: none; }
+.help-item kbd { font-size: 11px; color: var(--text-dim); }
+.help-dialog {
+    margin: auto; width: min(520px, 94vw); max-height: 86dvh; overflow: auto; padding: clamp(14px, 3vw, 22px);
+    border-radius: 16px; border: 1px solid var(--border-strong); background: var(--bg-header); color: var(--text-muted);
+    font-size: 14px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.help-dialog::backdrop { background: rgba(5,5,14,.7); }
+.help-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+/* The title and the × stay in sight while a long window scrolls. */
+.help-dialog { --pad: clamp(14px, 3vw, 22px); }
+.help-dialog > .help-top { position: sticky; top: calc(-1 * var(--pad)); z-index: 1; margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0; padding: var(--pad) var(--pad) 6px; background: var(--bg-header); }
+.help-top h2 { margin: 0; font-size: 19px; }
+.help-close { background: none; border: 0; color: inherit; font-size: 22px; cursor: pointer; line-height: 1; }
+.help-body h3 { font-size: 14px; margin: 16px 0 6px; }
+.help-lead { margin: 10px 0 14px; }
+.help-muted { color: var(--text); font-size: 12px; }
+.help-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 14px; font-size: 13px; }
+.help-dl dt { color: var(--text); }
+.help-dl dd { margin: 0; font-variant-numeric: tabular-nums; }
+.help-state { font-weight: 600; font-size: 15px; margin: 12px 0 6px; }
+.help-state.available { color: var(--warning); }
+.help-state.current { color: var(--success); }
+.help-notes { white-space: pre-wrap; font-size: 13px; background: var(--bg-subtle); padding: 8px 10px; border-radius: 8px; }
+.help-steps { padding-left: 20px; margin: 6px 0 10px; }
+.help-steps li { margin: 4px 0; }
+.help-steps code {
+    background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px;
+    cursor: copy; font-size: 12.5px;
+}
+.help-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
+.help-actions button {
+    background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong);
+    border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.help-actions button:hover { background: var(--accent); color: var(--text-on-accent); }
+.help-link { color: var(--accent-text); font-size: 13px; }
+.update-notice {
+    position: fixed; right: 16px; bottom: 16px; z-index: 900; display: flex; align-items: center; gap: 10px;
+    max-width: min(360px, calc(100vw - 32px)); padding: 10px 10px 10px 14px; border-radius: 12px;
+    background: var(--bg-header); border: 1px solid var(--warning); box-shadow: 0 8px 24px rgba(0,0,0,.35);
+    color: var(--text-muted); font-size: 13px;
+}
+.update-notice[hidden] { display: none; }
+.update-notice-text { display: flex; flex-direction: column; min-width: 0; }
+.update-notice-text strong { color: var(--warning); }
+.update-notice-how {
+    background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong);
+    border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.update-notice-how:hover { background: var(--accent); color: var(--text-on-accent); }
+.update-notice-close { background: none; border: 0; color: inherit; font-size: 18px; cursor: pointer; padding: 0 4px; }

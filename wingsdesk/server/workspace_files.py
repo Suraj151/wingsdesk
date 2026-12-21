@@ -1,0 +1,508 @@
+"""Owner-local text files. The transport never supplies a root or a command."""
+from contextlib import contextmanager
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import threading
+import time
+import uuid
+
+from .changes import ChangesError
+
+MAX = 512 * 1024
+SECRET = re.compile(r"(^\.|credential|password|secret|token(?!i[sz])|id_(rsa|dsa|ed25519|ecdsa)|"
+                    r"(^|[._-])keys?([._-]|$)|\.(env|key|pem|p12|pfx|jks|kdbx|keystore)$)", re.I)
+
+
+PRIVATE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+
+
+def check(condition, message="Invalid file request", status=422):
+    if not condition:
+        raise ChangesError(status, message)
+
+
+def parts(path):
+    check(isinstance(path, str) and 0 < len(path) <= 1024 and path.isprintable())
+    check("\\" not in path and ":" not in path, "A name can’t contain \\ or :. Folders are separated with /, for example src/cart.py.")
+    items = path.split("/")
+    check(len(items) <= 64 and all(x not in ("", ".", "..") and x.casefold() not in
+          (".git", ".hg", ".svn", "commondir") and len(x.encode()) <= 255 for x in items),
+          "This name can’t be used. Write it like src/cart.py, without / at the start or end.")
+    return items
+
+
+def no_repository(folder, name):
+    """Refuses a folder that is, or with a file of this name would be, Git's own: its settings can run commands here."""
+    for part in ("HEAD", "objects", "refs"):
+        if name.casefold() != part.casefold():
+            try:
+                os.stat(part, dir_fd=folder, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+    check(False, "Protected folder", 403)
+
+
+def version(text):
+    return hashlib.sha256(text.encode()).hexdigest() if text is not None else ""
+
+
+def identity(s):
+    return [s.st_dev, s.st_ino, s.st_mtime_ns, s.st_ctime_ns, s.st_mode]
+
+
+def ignored(root, paths):
+    if not paths:
+        return set()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    result = subprocess.run(["git", "-c", "core.fsmonitor=false", "check-ignore",
+                             "--no-index", "-z", "--stdin"], cwd=root, env=env,
+                            input=b"".join(p.encode() + b"\0" for p in paths),
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+    if result.returncode not in (0, 1):
+        # Non-Git folders can be shared. Never guess about ignore rules.
+        check(not any((p / ".git").exists() or (p / ".gitignore").exists()
+                      for p in [root, *root.parents]), "Git could not check this name, so it is not shared.", 403)
+        return {path for path in paths if any((p / ".gitignore").exists()
+                for p in (root / path).parents if root in p.parents)}
+    return {s.decode() for s in result.stdout.split(b"\0") if s}
+
+
+def git_state(root):
+    """Changes with a commit, with what is staged, and with the rules for ignored files outside of this folder."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    notes = ("index", "config", "info/exclude")
+    said = os.fsdecode(subprocess.run(["git", "rev-parse", *(x for n in notes for x in ("--git-path", n)), "HEAD"], cwd=root, env=env,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout)
+    state = [said]
+    for path in [*(root / p for p in said.split("\n")[:len(notes)]), *(p / ".gitignore" for p in root.parents)]:
+        try:
+            state.append(identity(os.stat(path)))
+        except OSError:
+            state.append(None)
+    return state
+
+
+def inside_repository(fd, name):
+    """Whether this folder is a repository's insides (a bare one, or a .git folder under another name)."""
+    try:
+        return all(_there(fd, f"{name}/{n}") for n in ("HEAD", "objects", "refs"))
+    except OSError:
+        return False
+
+
+def own_repository(fd, name):
+    """"submodule" for a folder with a .git file (as Git makes them for submodules), "repo" for one with a .git folder."""
+    try:
+        s = os.stat(f"{name}/.git", dir_fd=fd, follow_symlinks=False)
+    except OSError:
+        return ""
+    return "repo" if stat.S_ISDIR(s.st_mode) else "submodule" if stat.S_ISREG(s.st_mode) else ""
+
+
+_modules = {}  # .gitmodules -> (its identity, the submodules' paths below the workspace)
+
+
+def submodules(root, folder):
+    """The submodules of the repository that holds this folder, from its .gitmodules. Read again only when it changed."""
+    from .workspace_status import repository
+    base = repository(str(root), folder)
+    file = os.path.join(root, base, ".gitmodules")
+    try:
+        s = os.stat(file, follow_symlinks=False)
+    except OSError:
+        return set()
+    if not stat.S_ISREG(s.st_mode):
+        return set()
+    known = _modules.get(file)
+    if known and known[0] == identity(s):
+        return known[1]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        raw = subprocess.run(["git", "config", "--file", file, "--null", "--get-regexp", r"^submodule\..*\.path$"], env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    lead = base + "/" if base else ""
+    paths = {lead + item.partition(b"\n")[2].decode(errors="replace").strip("/") for item in raw.split(b"\0") if b"\n" in item}
+    _modules[file] = identity(s), paths
+    while len(_modules) > 100:
+        _modules.pop(next(iter(_modules)))
+    return paths
+
+
+def _there(fd, path):
+    try:
+        os.stat(path, dir_fd=fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def inside_git(folder):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        return subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=folder, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=5).stdout.strip() == b"true"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def names_in(folder, args, deadline):
+    """Git's -z output, name by name, while it comes. Stopped at `deadline`, or when the caller has enough."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return
+    with subprocess.Popen(["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", *args], cwd=folder,
+                          env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        timer = threading.Timer(left, proc.kill)
+        timer.start()
+        try:
+            rest = b""
+            while chunk := proc.stdout.read1(1 << 16):
+                *items, rest = (rest + chunk).split(b"\0")
+                for item in items:
+                    try:
+                        yield item.decode()
+                    except UnicodeError:
+                        continue
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+
+
+class NoFolder(FileNotFoundError):
+    """A folder on the way to a file is not there (yet)."""
+
+
+class Tree:
+    def __init__(self, root, exceptions):
+        self.root = root
+        self.temps = {}
+        self.made = {}  # folder made here -> its identity
+        self.published = None
+        self.exceptions = exceptions
+        self.node = identity(root.stat())[:2]
+
+    def allowed(self, paths):
+        candidates = {p for p in paths if p not in self.exceptions}
+        denied = ignored(self.root, candidates)
+        return {p for p in paths if p in self.exceptions or
+                (p not in denied and not any(SECRET.search(x) for x in parts(p)))}
+
+    @contextmanager
+    def parent(self, path, make=False):
+        """The folder of a file, opened step by step without following links. `make` creates what is missing on the way."""
+        names = parts(path)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open(self.root, flags)
+        try:
+            check(identity(os.fstat(fd))[:2] == self.node, "Folder changed", 409)
+            for depth, item in enumerate(names[:-1], 1):
+                no_repository(fd, item)
+                child = self.step(fd, item, flags, "/".join(names[:depth]) if make else "")
+                os.close(fd)
+                fd = child
+                check(os.fstat(fd).st_dev == self.node[0], "Different filesystem", 403)
+            no_repository(fd, names[-1])
+            yield fd, names[-1]
+        finally:
+            os.close(fd)
+
+    def step(self, fd, item, flags, make):
+        try:
+            return os.open(item, flags, dir_fd=fd)
+        except FileNotFoundError as error:
+            if not make:
+                raise NoFolder(item) from error
+        except NotADirectoryError as error:
+            raise ChangesError(409, f"“{item}” is not a folder here. Choose another name.") from error
+        try:
+            os.mkdir(item, dir_fd=fd)
+            self.made[make] = identity(os.stat(item, dir_fd=fd, follow_symlinks=False))[:2]
+            os.fsync(fd)
+        except FileExistsError:
+            pass  # somebody else just made it
+        return os.open(item, flags, dir_fd=fd)
+
+    def snapshot(self, path):
+        try:
+            with self.parent(path) as (fd, name):
+                return self.load(fd, name, path in self.exceptions)
+        except NoFolder:
+            return None, None
+
+    def missing(self, path):
+        """The folders that have to be made for this file, outermost first."""
+        names = parts(path)[:-1]
+        folders = ["/".join(names[:i + 1]) for i in range(len(names))]
+        return [f for f in folders if not os.path.lexists(self.root / f)]
+
+    def remove_empty(self, made):
+        """Takes back folders that were made for a file: {folder: identity}. One with anything in it, and one that somebody
+        else made, stays. After a crash the identity is not known (None): then only its being empty counts."""
+        for folder in sorted(made, key=len, reverse=True):
+            try:
+                with self.parent(folder) as (fd, name):
+                    if made[folder] in (None, identity(os.stat(name, dir_fd=fd, follow_symlinks=False))[:2]):
+                        os.rmdir(name, dir_fd=fd)
+                        os.fsync(fd)
+            except (OSError, ChangesError):
+                continue  # not there, or not empty; the one above may still be ours
+
+    @staticmethod
+    def load(fd, name, allow_secret=False):
+        try:
+            before = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None, None
+        check(not stat.S_ISDIR(before.st_mode), f"“{name}” is a folder. Add a file name behind it, for example {name}/notes.txt.", 409)
+        check(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size <= MAX,
+              "Only text files up to 512 KB can be used here.", 403)
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd), "rb") as stream:
+            s = os.fstat(stream.fileno())
+            check(identity(before) == identity(s), "File changed", 409)
+            raw = stream.read(MAX + 1)
+            check(len(raw) <= MAX and b"\0" not in raw, "Unsupported file", 403)
+            check(identity(os.fstat(stream.fileno())) == identity(s), "File changed", 409)
+        text = raw.decode()
+        check(allow_secret or not PRIVATE.search(text),
+              "Protected file", 403)
+        return text, identity(s)
+
+    def hidden(self, path, folder=False):
+        """A name that is not shown: Git's own, or one that looks like a key or a password. A folder stays when a hidden file
+        that the owner opened by name is in it."""
+        try:
+            names = parts(path)
+        except ChangesError:
+            return True
+        if path in self.exceptions or folder and any(x.startswith(path + "/") for x in self.exceptions):
+            return False
+        return any(SECRET.search(x) for x in names)
+
+    def scan(self, folder):
+        """The direct entries of one folder: ({file: size}, [folder], a mark that changes with any of them). Links are not
+        followed, and what is on another file system, Git's own folders and other repositories' insides are left out."""
+        if folder:
+            parts(folder)
+        prefix = folder + "/" if folder else ""
+        files, folders, mark = {}, {}, hashlib.sha256()
+        modules = submodules(self.root, folder)
+        with self.parent(prefix + "placeholder") as (fd, _):
+            names = sorted(os.listdir(fd))
+            here = set(names)
+            if {"HEAD", "objects", "refs"} <= here and all(stat.S_ISDIR(os.stat(n, dir_fd=fd, follow_symlinks=False).st_mode)
+                                                           for n in ("objects", "refs")):
+                return files, folders, mark.digest()  # a repository's insides: its settings can run commands
+            for name in names:
+                path = prefix + name
+                try:
+                    if name.casefold() in (".git", ".hg", ".svn") or self.hidden(path, True) and self.hidden(path):
+                        continue
+                    s = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except (OSError, UnicodeError):
+                    continue
+                mark.update(f"{name}\0{s.st_ino} {s.st_mode} {s.st_size} {s.st_mtime_ns} {s.st_ctime_ns}\0".encode(errors="surrogateescape"))
+                if stat.S_ISDIR(s.st_mode):
+                    if s.st_dev == self.node[0] and not self.hidden(path, True) and not inside_repository(fd, name):
+                        folders[path] = own_repository(fd, name) or ("submodule" if path in modules else "")
+                elif stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and s.st_size <= MAX and not self.hidden(path):
+                    files[path] = s.st_size
+        mark.update(json.dumps(folders).encode())  # a submodule that was added to .gitmodules
+        return files, folders, mark.digest()
+
+    def ignore_files(self, folder):
+        """The .gitignore files that decide about this folder's entries, as they are now."""
+        names = folder.split("/") if folder else []
+        found = []
+        for depth in range(len(names) + 1):
+            try:
+                found.append(identity(os.stat(os.path.join(self.root, *names[:depth], ".gitignore"), follow_symlinks=False)))
+            except OSError:
+                found.append(None)
+        return json.dumps(found)
+
+    def rows(self, scanned):
+        """What of a scanned folder may be shared, folders first: [{path, size}] and [{path, folder: True, repo?}]. `repo`:
+        "submodule" (in .gitmodules, or with a .git file) or "repo" (a repository of its own, with a .git folder)."""
+        files, folders, _ = scanned
+        exceptional = {f for f in folders if any(x.startswith(f + "/") for x in self.exceptions)}
+        denied = ignored(self.root, [p for p in [*files, *folders] if p not in self.exceptions and p not in exceptional])
+        return ([dict(path=p, folder=True, **({"repo": folders[p]} if folders[p] else {})) for p in folders if p not in denied] +
+                [dict(path=p, size=files[p]) for p in files if p not in denied])
+
+    def shared_folder(self, folder):
+        """A folder whose entries may be listed: not hidden, not ignored by Git, and really a folder here."""
+        if not folder:
+            return True
+        if self.hidden(folder, True):
+            return False
+        return any(x.startswith(folder + "/") for x in self.exceptions) or folder not in ignored(self.root, [folder])
+
+    def everything(self, deadline):
+        """Every file below the root that may be shown, until `deadline` (time.monotonic). First the files Git keeps, in all
+        repositories (a submodule is asked by itself), then the new ones that Git does not ignore: what a project is made of
+        comes before what was just put into it. Without Git, the folders are read one by one. Names come before `allowed`
+        is asked: callers ask it for what they keep."""
+        repositories, queue = [], [""]
+        while queue and time.monotonic() < deadline:
+            base = queue.pop(0)
+            cwd = self.root / base if base else self.root
+            try:
+                if base and (cwd.resolve() != cwd or not cwd.is_dir()):
+                    continue
+                if not base and not inside_git(cwd):
+                    yield from self.walk_names(deadline)
+                    return
+            except OSError:
+                continue
+            repositories.append(base)
+            lead = base + "/" if base else ""
+            for name in names_in(cwd, ["ls-files", "-z", "-s", "--cached"], deadline):
+                info, _, path = name.partition("\t")
+                path = lead + path
+                if info.startswith("160000 "):  # a submodule
+                    if not self.hidden(path, True):
+                        queue.append(path)
+                elif not self.hidden(path):
+                    yield path
+        for base in repositories:
+            lead = base + "/" if base else ""
+            for path in names_in(self.root / base if base else self.root, ["ls-files", "-z", "--others", "--exclude-standard"], deadline):
+                path = lead + path
+                if path.endswith("/"):  # a repository of its own that Git does not manage here
+                    if not self.hidden(path[:-1], True):
+                        yield from self.inner(path[:-1], deadline)
+                elif not self.hidden(path):
+                    yield path
+
+    def inner(self, base, deadline):
+        """The files of a repository inside that its parent does not manage (one that was cloned into the workspace)."""
+        cwd = self.root / base
+        try:
+            if cwd.resolve() != cwd or not cwd.is_dir():
+                return
+        except OSError:
+            return
+        for args in (["ls-files", "-z", "--cached"], ["ls-files", "-z", "--others", "--exclude-standard"]):
+            for path in names_in(cwd, args, deadline):
+                path = base + "/" + path
+                if not path.endswith("/") and not self.hidden(path):
+                    yield path
+
+    def walk_names(self, deadline):
+        """The same for a folder without Git: one folder after the other, with the rules of the tree."""
+        queue = [""]
+        while queue and time.monotonic() < deadline:
+            folder = queue.pop(0)
+            try:
+                rows = self.rows(self.scan(folder))
+            except (ChangesError, OSError, subprocess.SubprocessError):
+                continue
+            for row in rows:
+                if row.get("folder"):
+                    queue.append(row["path"])
+                else:
+                    yield row["path"]
+
+    def replace(self, path, expected, text, mode):
+        """Writes one file in a single step: whoever reads it sees the old or the new text, never none or half. A save
+        by somebody else in between is put back and reported."""
+        with self.parent(path, make=text is not None) as (fd, name):
+            check(self.load(fd, name, True)[1] == expected, "File changed. Refresh first.", 409)
+            tmp = self.temps.get(path) or ".wd-" + uuid.uuid4().hex
+            ours = linked = False
+            try:
+                if text is not None:
+                    out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+                    ours = True
+                    with os.fdopen(out, "wb") as stream:
+                        stream.write(text.encode())
+                        stream.flush()
+                        os.fchmod(out, mode & 0o777)
+                        os.fsync(out)
+                if not expected:
+                    os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)  # refuses an existing file
+                    linked = True
+                else:
+                    if text is None:
+                        os.rename(name, tmp, src_dir_fd=fd, dst_dir_fd=fd)
+                        ours = True
+                    else:
+                        swap(fd, tmp, name)
+                    saved = os.stat(tmp, dir_fd=fd, follow_symlinks=False)
+                    if identity(saved)[:3] != expected[:3] or saved.st_nlink != 1:
+                        ours = False  # somebody's work: from here on it is never deleted
+                        if text is None:
+                            os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                        else:
+                            swap(fd, tmp, name)
+                        ours = True
+                        raise ChangesError(409, "File changed during save")
+                if self.published:
+                    stamp = identity(os.stat(name, dir_fd=fd, follow_symlinks=False)) if text is not None else None
+                    self.published(path, stamp)
+            finally:
+                if ours:
+                    os.unlink(tmp, dir_fd=fd)
+                    if linked and self.published:  # taking the second name away changed the time of the new file
+                        self.published(path, identity(os.stat(name, dir_fd=fd, follow_symlinks=False)))
+                os.fsync(fd)
+            return identity(os.stat(name, dir_fd=fd, follow_symlinks=False)) if text is not None else None
+
+    def tidy(self, path, tmp, texts):
+        """Clean only this journal's staging names, including an interrupted hard link."""
+        if not tmp or not re.fullmatch(r"\.wd-[0-9a-f]{32}", tmp):
+            return
+        self.temps[path] = tmp
+        if self.missing(path):
+            return  # stopped before its folder was made
+        with self.parent(path) as (fd, target):
+            for name in (tmp, tmp + "-old"):
+                try:
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                if info.st_nlink == 2:
+                    current = os.stat(target, dir_fd=fd, follow_symlinks=False)
+                    if os.path.samestat(info, current):
+                        os.unlink(name, dir_fd=fd)
+                elif info.st_nlink == 1 and info.st_size <= MAX:
+                    # A concurrent editor's version may have been swapped into
+                    # this name. Keep it unless its bytes match our journal.
+                    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
+                                           dir_fd=fd), "rb") as stream:
+                        raw = stream.read(MAX + 1)
+                    if any(t is not None and t.encode().startswith(raw) for t in texts):
+                        os.unlink(name, dir_fd=fd)
+
+
+_libc = ctypes.CDLL(None, use_errno=True) if os.name == "posix" else None
+_swap = getattr(_libc, "renameat2", None) or getattr(_libc, "renameatx_np", None)  # Linux, macOS
+
+
+def swap(fd, a, b):
+    """Exchanges two files of one folder in one step."""
+    if _swap and not _swap(fd, os.fsencode(a), fd, os.fsencode(b), 2):
+        return
+    # A file system without it: the old text stays reachable under the other name, and the new one replaces it.
+    spare = a + "-old"
+    os.link(b, spare, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+    try:
+        os.replace(a, b, src_dir_fd=fd, dst_dir_fd=fd)
+    except BaseException:
+        os.unlink(spare, dir_fd=fd)
+        raise
+    os.rename(spare, a, src_dir_fd=fd, dst_dir_fd=fd)

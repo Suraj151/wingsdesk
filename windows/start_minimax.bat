@@ -1,5 +1,5 @@
 @echo off
-REM agentchattr — starts server (if not running) + MiniMax API agent wrapper
+REM wingsdesk — starts server (if not running) + MiniMax API agent wrapper
 REM Usage: start_minimax.bat
 REM Requires MINIMAX_API_KEY environment variable.
 cd /d "%~dp0.."
@@ -25,7 +25,7 @@ if "%MINIMAX_API_KEY%"=="" (
 REM Start server if not already running, then wait for it
 python -c "import socket; socket.create_connection(('127.0.0.1', 8300), 1)" >nul 2>&1
 if %errorlevel% neq 0 (
-    start "agentchattr server" cmd /c "python run.py"
+    start "WingsDesk server" cmd /c "python run.py"
 )
 :wait_server
 python -c "import socket; socket.create_connection(('127.0.0.1', 8300), 1)" >nul 2>&1
@@ -34,7 +34,7 @@ if %errorlevel% neq 0 (
     goto :wait_server
 )
 
-python wrapper_api.py minimax
+python -m wingsdesk.agents.wrapper_api minimax
 if %errorlevel% neq 0 (
     echo.
     echo   Agent exited unexpectedly. Check the output above.

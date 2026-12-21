@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# agentchattr — starts server (if not running) + MiniMax API agent wrapper
+# wingsdesk — starts server (if not running) + MiniMax API agent wrapper
 # Usage: sh start_minimax.sh
 # Requires MINIMAX_API_KEY environment variable.
 cd "$(dirname "$0")/.."
@@ -71,4 +71,4 @@ if ! is_server_running; then
     done
 fi
 
-.venv/bin/python wrapper_api.py minimax
+.venv/bin/python -m wingsdesk.agents.wrapper_api minimax

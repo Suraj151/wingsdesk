@@ -33,7 +33,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import wrapper_unix  # noqa: E402
+from wingsdesk.agents import wrapper_unix  # noqa: E402
 
 OPEN = b"\x1b[200~"
 CLOSE = b"\x1b[201~"
@@ -106,8 +106,8 @@ class InjectTransportTests(unittest.TestCase):
     """Real tmux, real pty, raw-mode reader pane."""
 
     def _run(self, mode: str, payload: str, delay: float = 1.0):
-        session = f"agentchattr-test-inject-{os.getpid()}-{mode}"
-        tmp = tempfile.mkdtemp(prefix="agentchattr-inject-")
+        session = f"wingsdesk-test-inject-{os.getpid()}-{mode}"
+        tmp = tempfile.mkdtemp(prefix="wingsdesk-inject-")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         reader = os.path.join(tmp, "reader.py")
         with open(reader, "w", encoding="utf-8") as f:
@@ -144,6 +144,13 @@ class InjectTransportTests(unittest.TestCase):
                          f"stream must be one framed paste then Enter; reads={sizes}")
         self.assertIs(ok, True, "inject must report delivery")
 
+    def test_longest_wake_up_in_other_scripts(self):
+        for length in (8000, 8001):
+            payload = ("पंख 🪽 «zwei» żółć 漢字 " * 600)[:length - 4] + " end"
+            ok, data, _ = self._run("bracketed", payload)
+            self.assertEqual(data, OPEN + payload.encode("utf-8") + CLOSE + b"\r")
+            self.assertIs(ok, True)
+
     def test_plain_pane_receives_raw_bytes_then_enter(self):
         payload = _payload()
         ok, data, sizes = self._run("plain", payload)
@@ -153,12 +160,12 @@ class InjectTransportTests(unittest.TestCase):
         self.assertIs(ok, True, "inject must report delivery")
 
     def test_missing_target_returns_false_and_leaves_no_buffer(self):
-        ok = wrapper_unix.inject("hello", tmux_session="agentchattr-test-no-such-session",
+        ok = wrapper_unix.inject("hello", tmux_session="wingsdesk-test-no-such-session",
                                  delay=0.1)
         self.assertIs(ok, False)
         result = subprocess.run(["tmux", "list-buffers", "-F", "#{buffer_name}"],
                                 capture_output=True, text=True)
-        leftovers = [b for b in result.stdout.split() if b.startswith("agentchattr-inject-")]
+        leftovers = [b for b in result.stdout.split() if b.startswith(f"wingsdesk-inject-{os.getpid()}-")]  # not those of agents running now
         self.assertEqual(leftovers, [], "a failed injection must not leak its paste buffer")
 
 

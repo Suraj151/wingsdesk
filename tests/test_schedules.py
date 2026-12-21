@@ -6,12 +6,15 @@ import time
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from schedules import ScheduleStore
+from wingsdesk.server import state
+from wingsdesk.server.routes import schedules as schedule_routes
+from wingsdesk.server.schedules import ScheduleStore
 
 
 def _store():
@@ -194,19 +197,110 @@ class _FakeRequest:
         return self._payload
 
 
+class DueTogetherTests(unittest.TestCase):
+    """Two messages are due at once; while the first is being sent, somebody changes the second."""
+
+    def _send(self, change, **second):
+        from wingsdesk.server.background import _dispatch_due
+        store, said = _store(), []
+        for text in ("first", "second"):
+            store.create(text, ["claude"], send_at=time.time() + 60, **({"one_shot": True} | (second if text == "second" else {})))
+        for s in store._schedules:
+            s["next_run"] = time.time() - 1
+        key = store.list_all()[1]["id"]
+
+        class Chat:
+            def add(self, sender, text, **more):
+                said.append(text)
+                if text.endswith(" first"):
+                    change(store, key)
+        with mock.patch.object(state, "sharing", None):
+            _dispatch_due(store, Chat())
+        return store, said
+
+    def test_deleted_meanwhile_is_not_sent(self):
+        store, said = self._send(lambda store, key: store.delete(key))
+        self.assertEqual((said, store.list_all()), (["@claude first"], []))
+
+    def test_paused_meanwhile_is_not_sent_and_stays(self):
+        store, said = self._send(lambda store, key: store.toggle(key))
+        self.assertEqual((said, [s["active"] for s in store.list_all()]), (["@claude first"], [False]))
+
+    def test_a_new_time_and_text_stay(self):
+        later = time.time() + 3600
+        store, said = self._send(lambda store, key: store.update(key, "new words", {"one_shot": True, "next_run": later}))
+        self.assertEqual(said, ["@claude first"])
+        self.assertEqual([(s["prompt"], s["next_run"]) for s in store.list_all()], [("new words", later)])
+
+    def test_new_words_are_the_ones_sent(self):
+        store, said = self._send(lambda store, key: store.update(key, "new words"))
+        self.assertEqual((said, store.list_all()), (["@claude first", "@claude new words"], []))
+
+    def test_a_new_time_chosen_while_it_is_being_sent_stays(self):
+        store = _store()
+        s = store.create("tick", ["claude"], one_shot=True, send_at=time.time() + 60)
+        store.update(s["id"], "tick", {"one_shot": True, "next_run": s["next_run"] + 3600})
+        store.sent(s)
+        self.assertEqual(len(store.list_all()), 1)
+
+
+class SentIsOneStepTests(unittest.TestCase):
+    def test_a_new_time_can_not_slip_between_the_comparison_and_the_writing(self):
+        """A lock that lets somebody else in whenever it is released: every step of sent() must be in one lock."""
+        store = _store()
+        s = store.create("tick", ["claude"], one_shot=True, send_at=time.time() + 60)
+        later, lock, said = s["next_run"] + 3600, store._lock, []
+
+        class Lock:
+            def __enter__(self):
+                lock.acquire()
+
+            def __exit__(self, *problem):
+                lock.release()
+                if not said:
+                    said.append(1)
+                    said.append(store.update(s["id"], "tick", {"one_shot": True, "next_run": later}))
+        store._lock = Lock()
+        store.sent(s)
+        left = store.list_all()
+        # Either it was over before the new time came, and whoever chose it is told so, or the new time stays.
+        self.assertEqual([r["next_run"] for r in left], [later] if said[1] else [], said)
+        self.assertEqual(json.loads(store._path.read_text()), left)
+
+    def test_update_first_then_sent_keeps_the_new_time(self):
+        store = _store()
+        s = store.create("tick", ["claude"], one_shot=True, send_at=time.time() + 60)
+        store.update(s["id"], "tock", {"one_shot": True, "next_run": s["next_run"] + 5})
+        self.assertIsNone(store.sent(s))
+        self.assertEqual(store.list_all()[0]["prompt"], "tock")
+
+
 class CreateEndpointTests(unittest.TestCase):
     def setUp(self):
-        import app
-
-        self.app = app
-        self._saved = app.schedules
-        app.schedules = _store()
-        self.addCleanup(lambda: setattr(app, "schedules", self._saved))
+        self._saved = state.schedules
+        state.schedules = _store()
+        self.addCleanup(lambda: setattr(state, "schedules", self._saved))
 
     def _post(self, **body):
         payload = {"prompt": "ping", "targets": ["claude"]}
         payload.update(body)
-        return asyncio.run(self.app.create_schedule(_FakeRequest(payload)))
+        return asyncio.run(schedule_routes.create_schedule(_FakeRequest(payload)))
+
+    def test_a_long_message_is_kept_whole_and_one_too_long_is_refused_in_words(self):
+        later = time.time() + 600
+        self.assertEqual(self._post(prompt="x" * 3000, spec="in 10m", one_shot=True, send_at=later).status_code, 200)
+        self.assertEqual(len(state.schedules.list_all()[0]["prompt"]), 3000)
+        response = self._post(prompt="x" * 10_001, spec="in 10m", one_shot=True, send_at=later)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("too long to schedule", response.body.decode())
+        self.assertEqual(len(state.schedules.list_all()), 1)
+
+    def test_somebody_elses_agent_is_refused(self):
+        for targets in (["asha/codex"], ["claude", "asha/codex"], "claude", [7]):
+            response = self._post(targets=targets, spec="every 1h")
+            self.assertEqual(response.status_code, 400, targets)
+        self.assertIn("your own agents", response.body.decode())
+        self.assertEqual(state.schedules.list_all(), [])
 
     def test_a_past_send_time_is_refused_with_400_not_a_server_error(self):
         past = datetime.datetime.now() - datetime.timedelta(hours=2)
@@ -218,7 +312,7 @@ class CreateEndpointTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(state.schedules.list_all(), [])
 
     def test_a_future_send_time_is_still_accepted(self):
         future = datetime.datetime.now() + datetime.timedelta(hours=2)
@@ -230,7 +324,7 @@ class CreateEndpointTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(self.app.schedules.list_all()), 1)
+        self.assertEqual(len(state.schedules.list_all()), 1)
 
 
 class RelativeSendAtTests(unittest.TestCase):
@@ -241,17 +335,14 @@ class RelativeSendAtTests(unittest.TestCase):
     """
 
     def setUp(self):
-        import app
-
-        self.app = app
-        self._saved = app.schedules
-        app.schedules = _store()
-        self.addCleanup(lambda: setattr(app, "schedules", self._saved))
+        self._saved = state.schedules
+        state.schedules = _store()
+        self.addCleanup(lambda: setattr(state, "schedules", self._saved))
 
     def _post(self, **body):
         payload = {"prompt": "ping", "targets": ["claude"]}
         payload.update(body)
-        return asyncio.run(self.app.create_schedule(_FakeRequest(payload)))
+        return asyncio.run(schedule_routes.create_schedule(_FakeRequest(payload)))
 
     def test_an_explicit_send_at_epoch_is_honoured(self):
         target = time.time() + 9000
@@ -259,7 +350,7 @@ class RelativeSendAtTests(unittest.TestCase):
         response = self._post(spec="in 2h 30m", one_shot=True, send_at=target)
 
         self.assertEqual(response.status_code, 200)
-        stored = self.app.schedules.list_all()[0]
+        stored = state.schedules.list_all()[0]
         self.assertAlmostEqual(stored["next_run"], target, places=3)
 
     def test_a_relative_schedule_is_a_one_shot_not_a_daily_rule(self):
@@ -268,7 +359,7 @@ class RelativeSendAtTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        stored = self.app.schedules.list_all()[0]
+        stored = state.schedules.list_all()[0]
         self.assertTrue(stored["one_shot"])
         self.assertIsNone(stored["daily_at"])
 
@@ -279,7 +370,7 @@ class RelativeSendAtTests(unittest.TestCase):
         # Assert WHY it was refused: a bare 400 also passes when the spec is
         # simply unparseable, which would prove nothing about the time check.
         self.assertIn("already passed", json.loads(response.body)["error"])
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(state.schedules.list_all(), [])
 
     def test_a_non_finite_send_at_is_refused_before_it_reaches_the_store(self):
         for bad in ("NaN", "Infinity", float("nan"), float("inf")):
@@ -287,7 +378,7 @@ class RelativeSendAtTests(unittest.TestCase):
                 response = self._post(spec="in 2h", one_shot=True, send_at=bad)
 
                 self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(state.schedules.list_all(), [])
 
     def test_a_send_at_without_one_shot_cannot_smuggle_in_a_bad_spec(self):
         """An unparseable spec must still 400, not become a daily repeat.
@@ -299,14 +390,14 @@ class RelativeSendAtTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("banana", json.loads(response.body)["error"])
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(state.schedules.list_all(), [])
 
     def test_a_recurring_request_still_succeeds_when_a_stray_send_at_rides_along(self):
         """Compatibility: this request returned 200 before send_at existed."""
         response = self._post(spec="every 2h", send_at=time.time() + 3600)
 
         self.assertEqual(response.status_code, 200)
-        stored = self.app.schedules.list_all()[0]
+        stored = state.schedules.list_all()[0]
         self.assertFalse(stored["one_shot"])
         self.assertEqual(stored["interval_seconds"], 7200)
 
@@ -315,14 +406,14 @@ class RelativeSendAtTests(unittest.TestCase):
         response = self._post(spec="in 2h", one_shot=True, send_at=int("9" * 400))
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(state.schedules.list_all(), [])
 
     def test_a_send_time_beyond_any_plausible_date_is_refused(self):
         """1e300 is finite, never fires, and sticks in the list forever."""
         response = self._post(spec="in 2h", one_shot=True, send_at=1e300)
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(state.schedules.list_all(), [])
 
     def test_an_unparseable_spec_is_still_refused_when_no_send_at_is_given(self):
         """Control: relaxing the spec check must not disable it generally."""

@@ -13,12 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import app
-import archive
-from jobs import JobStore
-from rules import RuleStore
-from store import MessageStore
-from summaries import SummaryStore
+from wingsdesk import former_name
+from wingsdesk.server import state
+from wingsdesk.server.routes import history
+from wingsdesk.server import archive
+from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.rules import RuleStore
+from wingsdesk.server.store import MessageStore
+from wingsdesk.server.summaries import SummaryStore
 
 
 def make_stores(root: Path):
@@ -192,6 +194,23 @@ class ArchiveRoundTripTests(unittest.TestCase):
         self.assertEqual(second_report["sections"]["rules"]["duplicates"], 2)
         self.assertEqual(self.target_rules.epoch, epoch_before)
 
+    def test_an_archive_with_many_channels_keeps_every_channel(self):
+        # 30 channels: none may land in general (there used to be a cut at 8). Only a name that can't be a channel does.
+        names = [f"team-{n}" for n in range(30)]
+        for n, name in enumerate(names):
+            self.source_store.add("ben", f"message {n}", channel=name)
+        self.source_store.add("ben", "a bad name", channel="Not A Channel!")
+        blob = archive.build_export(self.source_store, self.source_jobs, self.source_rules, self.source_summaries, app_version="test")
+        channel_list = ["general"]
+        report = archive.import_archive(blob, self.target_store, self.target_jobs, self.target_rules, self.target_summaries, channel_list)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["channels"]["created"], names)
+        self.assertEqual(channel_list, ["general", *names])
+        self.assertEqual([r["from"] for r in report["channels"]["remapped"]], ["Not A Channel!"])
+        got = {m["text"]: m.get("channel") for m in self.target_store.get_recent(1000)}
+        self.assertEqual(got["message 29"], "team-29")
+        self.assertEqual(got["a bad name"], "general")
+
     def test_rejects_newer_schema_version(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -229,21 +248,21 @@ class ImportExportApiTests(unittest.TestCase):
         # Don't seed — import target should be empty so imported records are new
 
         self._saved = {
-            "store": getattr(app, "store", None),
-            "jobs": getattr(app, "jobs", None),
-            "rules": getattr(app, "rules", None),
-            "summaries": getattr(app, "summaries", None),
-            "config": getattr(app, "config", None),
-            "room_settings": dict(getattr(app, "room_settings", {})),
+            "store": getattr(state, "store", None),
+            "jobs": getattr(state, "jobs", None),
+            "rules": getattr(state, "rules", None),
+            "summaries": getattr(state, "summaries", None),
+            "config": getattr(state, "config", None),
+            "room_settings": dict(getattr(state, "room_settings", {})),
         }
 
-        app.store = self.store
-        app.jobs = self.jobs
-        app.rules = self.rules
-        app.summaries = self.summaries
-        app.config = {"server": {"data_dir": str(self.root / "appdata"), "version": "test"}}
-        app.room_settings = {
-            "title": "agentchattr",
+        state.store = self.store
+        state.jobs = self.jobs
+        state.rules = self.rules
+        state.summaries = self.summaries
+        state.config = {"server": {"data_dir": str(self.root / "appdata"), "version": "test"}}
+        state.room_settings = {
+            "title": former_name.NAME,
             "username": "user",
             "font": "sans",
             "channels": ["general"],
@@ -253,18 +272,18 @@ class ImportExportApiTests(unittest.TestCase):
         }
 
         def restore():
-            app.store = self._saved["store"]
-            app.jobs = self._saved["jobs"]
-            app.rules = self._saved["rules"]
-            app.summaries = self._saved["summaries"]
-            app.config = self._saved["config"]
-            app.room_settings = self._saved["room_settings"]
+            state.store = self._saved["store"]
+            state.jobs = self._saved["jobs"]
+            state.rules = self._saved["rules"]
+            state.summaries = self._saved["summaries"]
+            state.config = self._saved["config"]
+            state.room_settings = self._saved["room_settings"]
 
         self.addCleanup(restore)
 
     def test_export_endpoint_returns_zip_with_manifest(self):
         seed_history(self.store, self.jobs, self.rules, self.summaries)
-        response = asyncio.run(app.export_history())
+        response = asyncio.run(history.export_history())
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.media_type, "application/zip")
@@ -288,19 +307,19 @@ class ImportExportApiTests(unittest.TestCase):
         )
 
         upload = UploadFile(filename="history.zip", file=io.BytesIO(blob))
-        response = asyncio.run(app.import_history(upload))
+        response = asyncio.run(history.import_history(upload))
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.body.decode("utf-8"))
         self.assertTrue(payload["ok"])
-        self.assertIn("planning", app.room_settings["channels"])
+        self.assertIn("planning", state.room_settings["channels"])
         self.assertEqual(payload["sections"]["messages"]["created"], 2)
         self.assertEqual(payload["sections"]["jobs"]["created"], 1)
 
     def test_import_endpoint_rejects_wrong_extension(self):
         upload = UploadFile(filename="history.txt", file=io.BytesIO(b"nope"))
 
-        response = asyncio.run(app.import_history(upload))
+        response = asyncio.run(history.import_history(upload))
 
         self.assertEqual(response.status_code, 400)
         payload = json.loads(response.body.decode("utf-8"))

@@ -1,6 +1,8 @@
 """Entry point — starts MCP server (port 8200) + web UI (port 8300)."""
 
 import argparse
+import hashlib
+import os
 import asyncio
 import secrets
 import sys
@@ -16,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 def _parse_args():
     parser = argparse.ArgumentParser(
-        description="Start agentchattr (web UI + MCP server).",
+        description="Start WingsDesk (web UI + MCP server).",
         epilog="Flags override config.toml for this invocation. The same flags "
                "are also accepted by wrapper.py and wrapper_api.py so a launcher "
                "can isolate per-project instances by passing matching values to "
@@ -32,7 +34,31 @@ def _parse_args():
     return parser.parse_args()
 
 
+def _wait_for_ports(*ports, limit=0.5):
+    """Return as soon as the agents' ports answer, so the window opens sooner. Never wait longer than the limit."""
+    import socket
+    until = time.monotonic() + limit
+    for port in ports:
+        while time.monotonic() < until:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
+                break
+            except OSError:
+                time.sleep(0.01)
+
+
+def _answers(port):
+    import socket
+    try:
+        socket.create_connection(("127.0.0.1", int(port)), timeout=0.3).close()
+        return True
+    except OSError:
+        return False
+
+
 def main():
+    from wingsdesk.server.config import desktop_tools
+    desktop_tools()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
@@ -44,26 +70,55 @@ def main():
     # wrappers use identical extraction logic.
     _parse_args()
 
-    from config_loader import apply_cli_overrides, load_config
+    from wingsdesk.server.config import apply_cli_overrides, load_config
     apply_cli_overrides()
 
-    config_path = ROOT / "config.toml"
-    if not config_path.exists():
-        print(f"Error: {config_path} not found")
+    from wingsdesk import former_name
+    former_name.own_folders()
+    former_name.move_state()
+    from wingsdesk import paths, places
+    try:
+        paths.ready(ROOT)
+        config = load_config(ROOT)
+    except places.RecoveryRequired as exc:
+        print(f"\n  WingsDesk did not start, so that no chat is lost. {exc}\n")
         sys.exit(1)
-
-    config = load_config(ROOT)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc.filename} not found")
+        sys.exit(1)
 
     # --- Security: generate a random session token (in-memory only) ---
     session_token = secrets.token_hex(32)
 
     # Configure the FastAPI app (creates shared store)
-    from app import app, configure, set_event_loop, store as _store_ref
-    configure(config, session_token=session_token)
+    from wingsdesk.server.app import app, configure
+    from wingsdesk.server.events import set_event_loop
+    server_cfg = config.get("server", {})
+    chat_data = ROOT / server_cfg.get("data_dir", "./data")
+    ownership = former_name.only_server(chat_data, wait=10)  # kept until this server ends
+    alone = ownership.__enter__()
+    if alone is False:
+        # Two servers would give two messages the same number, and each would write over what the other saved.
+        print(f"\n  Another WingsDesk server is already using this data: {chat_data}")
+        print("  Close it first, or choose another folder with --data-dir.\n")
+        sys.exit(former_name.IN_USE)
+    if alone and not _answers(server_cfg.get("port", 8300)):
+        former_name.move_chat(chat_data)  # nobody else is writing the chat file
+    from wingsdesk.server.channels import RenameUnfinished
+    try:
+        configure(config, session_token=session_token)
+    except RenameUnfinished as exc:
+        print(f"\n  {exc}\n")
+        sys.exit(former_name.RENAME_UNFINISHED)  # the window explains it
+
+    # Desktop-only UI: a fresh per-port key that only the desktop app can read.
+    from wingsdesk.server import state as _app_module
+    from wingsdesk.server import gate as desktop_gate
+    _app_module.desktop_key = desktop_gate.new_key()  # saved to disk only after the port is bound
 
     # Share stores with the MCP bridge
-    from app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine, session_store
-    import mcp_bridge
+    from wingsdesk.server.state import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine, session_store
+    from wingsdesk.server import mcp_bridge
     mcp_bridge.store = store
     mcp_bridge.rules = rules
     mcp_bridge.summaries = summaries
@@ -89,7 +144,7 @@ def main():
 
     threading.Thread(target=mcp_bridge.run_http_server, daemon=True).start()
     threading.Thread(target=mcp_bridge.run_sse_server, daemon=True).start()
-    time.sleep(0.5)
+    _wait_for_ports(http_port, sse_port)
     logging.getLogger(__name__).info("MCP streamable-http on port %d, SSE on port %d", http_port, sse_port)
 
     # Mount static files
@@ -98,8 +153,18 @@ def main():
 
     static_dir = ROOT / "static"
 
+    # A per-session discriminator lets an app opened from a second checkout
+    # distinguish this room without returning the local path to the browser.
+    room_tag = hashlib.sha256((session_token + os.path.normcase(str(data_dir.resolve()))).encode()).hexdigest()
+
+    from fastapi import Request as _Request
+
     @app.get("/")
-    async def index():
+    async def index(request: _Request):
+        key = _app_module.desktop_key
+        if not desktop_gate.is_desktop(request.headers, key):
+            # Ordinary browser tabs get a notice only: no session token, no room data.
+            return HTMLResponse(desktop_gate.NOTICE_HTML, status_code=403, headers={"Cache-Control": "no-store"})
         # Read index.html fresh each request so changes take effect without restart.
         # Inject the session token into the HTML so the browser client can use it.
         # This is safe: same-origin policy prevents cross-origin pages from reading
@@ -109,7 +174,10 @@ def main():
             "</head>",
             f'<script>window.__SESSION_TOKEN__="{session_token}";</script>\n</head>',
         )
-        return HTMLResponse(injected, headers={"Cache-Control": "no-store"})
+        response = HTMLResponse(injected, headers={"Cache-Control": "no-store", "X-WingsDesk-Room": room_tag})
+        response.set_cookie(desktop_gate.COOKIE, desktop_gate.cookie_value(key), httponly=True,
+                            samesite="strict", path="/")
+        return response
 
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
@@ -117,9 +185,18 @@ def main():
     @app.on_event("startup")
     async def on_startup():
         set_event_loop(asyncio.get_running_loop())
+        if (paths.current(ROOT).data / "desktop-pairing.json").is_file() and host in ("localhost", "127.0.0.1") and port == 8300:
+            from wingsdesk.approvals.setup import start_panel
+            app.state.owner_panel = await start_panel(ROOT)
         # Resume any sessions that were active before restart
         if session_engine:
             session_engine.resume_active_sessions()
+
+    @app.on_event("shutdown")
+    async def stop_owner_panel():
+        if getattr(app.state, "owner_panel", None):
+            from wingsdesk.approvals.setup import stop_panel
+            await stop_panel(app.state.owner_panel)
 
     # Run web server
     import uvicorn
@@ -129,7 +206,7 @@ def main():
     # --- Security: warn if binding to a non-localhost address ---
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(f"\n  !! SECURITY WARNING — binding to {host} !!")
-        print("  This exposes agentchattr to your local network.")
+        print("  This exposes WingsDesk to your local network.")
         print()
         print("  Risks:")
         print("  - No TLS: traffic (including session token) is plaintext")
@@ -151,7 +228,7 @@ def main():
                 print("  Aborted.\n")
                 sys.exit(1)
 
-    print(f"\n  agentchattr")
+    print(f"\n  WingsDesk")
     print(f"  Web UI:  http://{host}:{port}")
     print(f"  MCP HTTP: http://{host}:{http_port}/mcp  (Claude, Codex)")
     print(f"  MCP SSE:  http://{host}:{sse_port}/sse   (Gemini)")
@@ -164,9 +241,26 @@ def main():
     # places at once, and stops sending to it.
     import uvicorn.config as _uvicorn_config
     ws_impl = "websockets-sansio" if "websockets-sansio" in getattr(_uvicorn_config, "WS_PROTOCOLS", {}) else "auto"
-    uvicorn.run(app, host=host, port=port, log_level="info", ws=ws_impl)
+    # Bind first, then publish the desktop key: a second server that cannot bind the
+    # port exits here and never replaces the running server's key file.
+    import socket as _socket
+    sock = _socket.socket(_socket.AF_INET6 if ":" in host else _socket.AF_INET)
+    sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((host, port))
+    except OSError as exc:
+        sock.close()
+        print(f"  Port {port} is not available: {exc}")
+        sys.exit(1)
+    desktop_gate.write_key(port, key=_app_module.desktop_key)
+    # No per-request access log: the page polls every few seconds; errors and startup lines are still logged.
+    # Compressing the chat history only costs time when the page is on this computer.
+    # A request that is still open, such as the check for updates on a slow network, must not hold up closing the app:
+    # the window waits 8 seconds and then ends the server by force.
+    server = uvicorn.Server(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl, timeout_graceful_shutdown=3,
+                                           ws_per_message_deflate=host not in ("127.0.0.1", "localhost", "::1")))
+    server.run(sockets=[sock])
 
 
 if __name__ == "__main__":
     main()
-

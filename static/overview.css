@@ -1,0 +1,222 @@
+#overview-toggle, #approvals-toggle, #agent-overview button, #agent-overview select, #approvals-dialog button {
+    background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong);
+    border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer;
+}
+#overview-toggle, #approvals-toggle { font-size: 13px; flex: none; }
+#overview-toggle:hover, #approvals-toggle:hover, #agent-overview button:hover, #approvals-dialog button:hover { background: var(--accent); color: var(--text-on-accent); }
+#approvals-toggle.ov-pending { background: var(--warning); color: var(--bg-header); border-color: var(--warning); font-weight: 600; }
+/* Not paired: a quiet dot. A waiting request (ov-pending) is the strong signal. */
+#approvals-toggle.ov-unpaired:not(.ov-pending)::after { content: ""; display: inline-block; flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--warning); }
+:not(#side-foot) > #app-tools > #approvals-toggle.ov-unpaired:not(.ov-pending)::after { margin-left: 8px; }
+#pair-about { max-width: 640px; margin: 0 0 14px; color: var(--text); font-size: 14px; line-height: 1.5; }
+#pair-about[hidden] { display: none; }
+#pair-about h3 { margin: 0 0 8px; font-size: 17px; color: var(--text-strong); }
+#pair-about p { margin: 0 0 8px; }
+#pair-about ul { margin: 0; padding-left: 20px; }
+#pair-about li { margin: 4px 0; }
+/* --- Agents, Approvals and Settings as pages in the middle (toolPage in chat.js) --- */
+#app-main > .tool-page { container: tool / inline-size; background: var(--bg); }
+/* Not display:none: the same <dialog> can also open above a window that is in use. */
+#app-main > .tool-page.hidden { display: contents; }
+.tool-page > dialog { color: var(--text-muted); background: var(--bg); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; box-sizing: border-box; padding: 0; }
+.tool-page > dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.tool-page > dialog:not(:modal) { position: static; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; }
+.tool-page > dialog:modal { width: min(640px, 94vw); max-height: 86dvh; margin: auto; border: 1px solid var(--border-strong); border-radius: 18px; }
+.tool-page > dialog:modal .page-back { display: none; }
+.tool-page > dialog::backdrop { background: rgba(5,5,14,.75); }
+#app-main .tool-page .tool-head { position: relative; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 52px; padding: 8px 56px 8px 16px; background: var(--bg-header); }
+.tool-head h2 { margin: 0; color: var(--text-strong); font-size: 14px; font-weight: 600; line-height: 1.3; }
+.tool-head small { color: var(--text); font-size: var(--fs-detail); font-weight: 400; }
+/* As wide as the page, so a scroll bar stands at its edge. The padding keeps the content in a readable column. */
+.tool-body { --column: 1184px; flex: 1; min-height: 0; overflow: auto; box-sizing: border-box; width: 100%; padding: 20px max(clamp(12px, 3cqw, 28px), (100% - var(--column)) / 2); }
+#side-foot #app-tools button[aria-current="page"] { border-color: var(--accent-text); background: var(--accent-soft); color: var(--text-strong); font-weight: 600; }
+
+/* Wide: the agents on the left, the chosen one beside them, and what counts from the next start in its own column. */
+/* The frame with the requests takes the height that is left, and scrolls by itself when there are many. */
+#approvals-dialog .tool-body { --column: 844px; display: flex; flex-direction: column; }
+#approvals-dialog .tool-body > * { flex: none; }
+#approvals-dialog .tool-body > :is(#pair-about, #ov-panel)[hidden] { display: none; }
+#ov-foot { margin: 16px 0 0; }
+@container tool (min-width: 720px) {
+    .ov-layout { display: grid; grid-template: "pick list" auto "pick foot" 1fr / minmax(200px, 260px) minmax(0, 1fr); gap: 0 20px; }
+    .ov-layout:has(> .ov-pick[hidden]) { grid-template: "list" auto "foot" auto / minmax(0, 1fr); }
+    .ov-layout > .ov-pick { grid-area: pick; }
+    .ov-layout > #overview-list { grid-area: list; align-content: start; }
+    .ov-layout > #ov-foot { grid-area: foot; }
+    #ov-picklist { max-height: none; }
+}
+@container tool (min-width: 980px) {
+    /* Only the last row stretches: the column on the right may be higher than everything on the left. */
+    .ov-agent:has(> .ov-settings) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, 1fr); grid-template-rows: repeat(19, auto) 1fr; column-gap: 24px; align-items: start; }
+    .ov-agent:has(> .ov-settings) > * { grid-column: 1; min-width: 0; }
+    .ov-agent > .ov-settings { grid-column: 2; grid-row: 1 / span 20; padding: 0 0 0 24px; border-top: 0; border-left: 1px solid var(--border); align-self: stretch; }
+}
+.ov-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.ov-actions:empty { display: none; }
+.ov-top, .ov-line { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.ov-top h2 { font-size: 20px; letter-spacing: -.4px; margin: 0; }
+.ov-help, .ov-agent small { color: var(--text); font-size: 12px; }
+#overview-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.ov-agent { background: var(--bg-msg); border-radius: 14px; border: 1px solid var(--border); padding: 15px; min-width: 0; }
+.ov-agent h3 { font-size: 17px; margin: 0; }
+.ov-agent .ov-live { color: var(--success); }
+.ov-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 16px 0; }
+.ov-metric { display: flex; flex-direction: column; padding: 10px; gap: 3px; background: var(--bg-subtle); border-radius: 10px; }
+.ov-metric strong { font-size: 23px; font-variant-numeric: tabular-nums; }
+.ov-metric progress { width: 100%; height: 7px; accent-color: var(--success); margin-bottom: 4px; }
+.ov-line { font-size: 13px; margin: 8px 0; }
+.ov-agent details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.ov-agent summary { cursor: pointer; }
+.ov-help { margin: 16px 0 0; }
+@media (max-width: 620px) {
+    #overview-toggle, #approvals-toggle { font-size: 12px; padding: 5px; }
+}
+
+.ov-alert:not([hidden]) {
+    color: var(--warning); background: var(--bg-msg); padding: 10px 14px;
+    border-left: 3px solid var(--warning); font-size: 14px; overflow-wrap: anywhere;
+    max-height: 24vh; overflow-y: auto; flex-shrink: 0;
+}
+.ov-agent .ov-alert { margin-top: 12px; }
+.ov-alert p { margin: 6px 0 0; color: var(--text); font-size: 12px; }
+
+#approvals-dialog .tool-body > #ov-panel { flex: 1 0 240px; width: 100cqw; margin: 0 calc(50% - 50cqw) -20px; border: 0; background: var(--bg); }
+#ov-terminal-list:empty {display:none}
+#ov-terminal-list {margin: 0 0 12px; display: grid; gap: 8px}
+.ov-term-item {padding: 10px 12px; border-radius: 10px; background: var(--bg-msg); border-left: 3px solid var(--warning)}
+.ov-term-item strong {color: var(--text)}
+#ov-count {color: var(--warning)}
+
+#live-room { width:100%; flex:1; border:none; min-height:0; }
+#ov-chat { background:var(--accent); color:var(--text-on-accent); border:0; border-radius:8px; padding:8px 12px; cursor:pointer; }
+
+/* All agents in one row while they fit, else in as few rows as they need. */
+.ov-strip {flex:none; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 330px), 1fr)); column-gap:12px; padding:2px 12px; background:var(--bg-header); border-top:1px solid var(--border); max-height:120px; overflow:auto}
+.ov-row, .ov-name {font:inherit; font-size:12px; display:flex; align-items:center; gap:8px; min-width:0; cursor:pointer; color:var(--text-muted); background:transparent; border:0; border-radius:6px; padding:2px 6px}
+.ov-row:hover, .ov-name:hover {background:var(--accent-soft)}
+.ov-row strong {flex:0 1 auto; min-width:40px; max-width:50%; text-align:left; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.ov-row span {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.ov-row::before, .ov-name::before {content:""; width:7px; height:7px; flex:none; border-radius:50%; background:var(--text-dim)}
+:is(.ov-row,.ov-name):is([data-state=working],[data-state=tool],[data-state=active])::before {background:var(--success); box-shadow:0 0 7px var(--success-soft)}
+:is(.ov-row,.ov-name)[data-state=approval]::before {background:var(--warning)}
+.ov-chosen {border-color:var(--accent)}
+#ov-names {display:flex; gap:6px}
+#ov-names .ov-name {background:var(--bg-input); padding:6px 10px}
+#live-room {display:block; flex:1 1 0; min-height:0; min-width:0}
+@media(max-width:500px){.ov-row strong {flex-basis:min(48%,170px)}.ov-strip {padding:3px}.ov-row {font-size:11px}}
+
+.ov-settings {padding:12px 0; border-top:1px solid var(--border);font-size:13px}
+.ov-settings select {max-width:65%;min-width:0;text-overflow:ellipsis}
+.ov-settings small {display:block}
+.ov-settings .ov-save {margin-top:8px}
+.ov-save:disabled {opacity:.55;cursor:default}
+
+#overview-toggle.ov-pending {
+    background: #ffcc61; border-color: #ffda86; color: #251a04;
+    font-weight: 700; font-variant-numeric: tabular-nums;
+}
+#overview-toggle.ov-pending:hover { background: #ffe19d; }
+
+.ov-settings .ov-line {flex-direction:column;align-items:stretch;gap:4px}
+.ov-settings .ov-line select {max-width:100%;width:100%}
+.ov-settings .ov-policy {color:var(--text-strong);margin:8px 0}
+
+/* Waiting on the user; must be readable as text on every theme. */
+body { --wait: #ffcc61; }
+html[data-theme="light"] body { --wait: var(--warning); }
+#agent-status .ov-answer {
+    background: var(--wait); color: var(--bg-header);
+    padding: 2px 6px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    white-space: nowrap; cursor: pointer;
+}
+#agent-status .status-pill.ov-terminal {border-color:var(--wait);background:color-mix(in srgb, var(--wait) 16%, var(--bg-header))}
+#agent-status .ov-terminal .status-dot {background:var(--wait);animation:none}
+#agent-status .ov-terminal .status-label, .ov-agent .ov-terminal,
+.ov-row[data-state=approval], .ov-row[data-state=approval] strong {color:var(--wait)}
+.ov-row[data-state=approval]::before {background:var(--wait)}
+.ov-row[data-state=approval] span {font-weight:600}
+
+#agent-status .status-pill:not(.pending) .status-dot {background: var(--text-dim); transition: none}
+#agent-status .status-pill.working .status-dot {background: var(--success)}
+#agent-status .status-pill.ov-terminal .status-dot {background: var(--wait)}
+#agent-status .status-pill.ov-problem .status-dot,
+:is(.ov-row,.ov-name):is([data-state=limited],[data-state=signin],[data-state=billing],[data-state=failed],[data-state=context_full],[data-state=question])::before {
+    background: var(--danger); animation: none;
+}
+.ov-row:is([data-state=limited],[data-state=signin],[data-state=billing],[data-state=failed],[data-state=context_full],[data-state=question]) span {
+    color: var(--error-color); font-weight: 600;
+}
+
+/* Agent quick settings: search + compact list; only the selected agent's card is rendered (scales to 50+). */
+.ov-pick { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+.ov-pick[hidden] { display: none; }
+#ov-search {
+    width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; font: inherit;
+    background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong);
+}
+#ov-picklist { display: flex; flex-direction: column; gap: 2px; max-height: 168px; overflow-y: auto; contain: content; }
+#agent-overview .ov-pickitem {
+    display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: center; text-align: left;
+    padding: 5px 8px; border-radius: 7px; border-color: transparent; background: transparent; color: var(--text-muted);
+}
+#agent-overview .ov-pickitem[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); }
+#agent-overview .ov-pickitem:hover { background: var(--accent-hover); color: var(--text-strong); }
+.ov-pickitem > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; opacity: .8; }
+.ov-pickdot { width: 8px; height: 8px; border-radius: 50%; background: var(--text); opacity: .5; }
+.ov-pickitem[data-state="working"] .ov-pickdot { background: var(--success); opacity: 1; }
+.ov-pickitem[data-state="attention"] .ov-pickdot { background: var(--warning); opacity: 1; }
+.ov-pickitem[data-state="offline"] .ov-pickdot { opacity: .2; }
+.ov-empty { margin: 4px 2px; font-size: 13px; }
+/* Something waits for the owner while a large window covers the Approvals button. */
+.waits-above { flex: none; min-height: 32px; padding: 0 12px; border: 1px solid var(--warning); border-radius: var(--radius-md); background: color-mix(in srgb, var(--warning) 22%, var(--bg-header)); color: var(--text-strong); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.waits-above:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--warning) 38%, var(--bg-header)); }
+.waits-above.floating { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 5; box-shadow: 0 4px 18px rgb(0 0 0 / .4); }
+
+/* Add agent (add-agent.js): the tabs, the form, and the rows of agents and models. */
+.ov-tabs { display: flex; gap: 4px; }
+.ov-tabs[hidden], #ov-add[hidden] { display: none; }
+#agent-overview .ov-tabs button { padding: 4px 10px; font-size: 13px; border-color: transparent; background: transparent; color: var(--text); }
+#agent-overview .ov-tabs button[aria-selected="true"], #agent-overview .add-agent-places button[aria-pressed="true"] { border-color: var(--accent-text); background: var(--accent-soft); color: var(--text-strong); font-weight: 600; }
+#agent-overview .review-main { border-color: transparent; background: var(--accent); color: var(--text-on-accent); }
+#agent-overview .review-plain:hover { background: var(--accent-hover); color: var(--text-strong); }
+#agent-overview :is(button, input, summary):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+#ov-add { margin-left: auto; }
+.add-agent-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 24px 32px; margin-top: 16px; align-items: start; }
+.add-agent-columns > * { min-width: 0; box-sizing: border-box; }
+form.add-agent-form { width: auto; max-width: 520px; }
+:is(.add-agent-form, .add-agent-known, #ov-models) h3 { margin: 0; color: var(--text-strong); font-size: 15px; font-weight: 600; }
+:is(.add-agent-form, .add-agent-known) .ov-help { margin: 4px 0 12px; }
+.add-agent-form small { display: block; color: var(--text); font-size: 12px; }
+.add-agent-form input::placeholder { color: var(--text); opacity: 1; font-style: italic; }
+.add-agent-form input[aria-invalid] { border-color: var(--error-color); }
+.add-agent-form details { margin-top: 14px; }
+.add-agent-form summary { cursor: pointer; font-size: 13px; }
+.add-agent-places, .add-agent-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-agent-form .add-agent-buttons { justify-content: flex-end; margin-top: 14px; }
+.add-agent-result { margin: 14px 0 0; padding: 8px 12px; border-left: 3px solid var(--border-strong); background: var(--bg-msg); color: var(--text-strong); font-size: 13px; }
+.add-agent-result:empty { display: none; }
+.add-agent-result[data-kind="good"] { border-color: var(--success); }
+.add-agent-result[data-kind="bad"] { border-color: var(--error-color); }
+.add-agent-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.add-agent-rows[hidden] { display: none; }
+#ov-models { margin-bottom: 20px; }
+.add-agent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-msg); }
+.add-agent-row > :first-child { flex: 1 1 200px; min-width: 0; }
+.add-agent-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--text-strong); }
+.add-agent-row :is(p, small) { margin: 0; color: var(--text); font-size: 12px; }
+.add-agent-row p { margin-top: 2px; }
+.add-agent-row .add-agent-on { color: color-mix(in srgb, var(--success) 60%, var(--text-strong)); }
+.add-agent-row .shared-error { color: color-mix(in srgb, var(--error-color) 80%, var(--text-strong)); }
+.add-agent-buttons button[aria-disabled="true"] { opacity: .5; cursor: default; }
+.ov-terminal-path { display: block; overflow-wrap: anywhere; color: var(--text-dim); }
+.ov-term-item > .review-plain { margin-top: 6px; }
+/* Name and colour of the agent, moved here from the old top-bar pill menu. */
+.ov-look {display:grid;gap:6px;margin:10px 0;padding:10px;border:1px solid var(--border);border-left:3px solid var(--agent-color, var(--border));border-radius:8px}
+.ov-look-row {display:flex;gap:6px;min-width:0}
+.ov-look-name {flex:1 1 auto;min-width:0;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-input, var(--bg-secondary));color:var(--text);font:inherit}
+.ov-look-colours {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ov-look .color-swatch {width:22px;height:22px;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer}
+.ov-look .color-swatch.active {border-color:var(--text)}
+.ov-look .color-swatch:focus-visible, .ov-look-custom:focus-visible {outline:2px solid var(--accent, var(--text));outline-offset:2px}
+.ov-look-custom {width:30px;height:24px;padding:0;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer}
+.ov-look-note:empty {display:none}

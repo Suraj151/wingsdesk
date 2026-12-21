@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from jobs import JobStore
+from wingsdesk.server.jobs import JobStore
 
 
 class JobStoreTests(unittest.TestCase):
@@ -56,6 +56,32 @@ class JobStoreTests(unittest.TestCase):
         self.assertEqual(moved_b["sort_order"], 2)
         self.assertEqual(same_status["sort_order"], 2)
         self.assertIsNone(self.store.update_status(a["id"], "not-a-status"))
+
+    def test_a_job_is_ready_when_everyone_asked_has_reported(self):
+        job = self.store.create("A", "job", "general", "ben", status="open")["id"]
+        self.store.ask(job, ["claude", "codex"])
+        now = self.store.get(job)["asked_at"] + 1
+        self.assertEqual(self.store.report(job, "claude", now), "waiting")
+        self.assertNotIn("ready", self.store.get(job))
+        self.assertEqual(self.store.report(job, "codex", now), "ready")
+        self.assertEqual(self.store.report(job, "codex", now), "again")
+        self.assertEqual(self.store.get(job)["status"], "done")
+        self.assertTrue(JobStore(str(self.path)).get(job)["ready"])
+
+    def test_an_old_report_does_not_answer_a_new_request(self):
+        job = self.store.create("A", "job", "general", "ben")["id"]
+        self.assertEqual(self.store.report(job, "claude"), "ready")
+        self.store.ask(job, ["claude"])
+        self.assertNotIn("ready", self.store.get(job))
+        self.assertEqual(self.store.report(job, "claude", self.store.get(job)["asked_at"] - 1), "unread")
+        self.assertEqual(self.store.report(job, "claude", self.store.get(job)["asked_at"] + 1), "ready")
+
+    def test_a_person_decides_and_a_closed_job_takes_no_report(self):
+        job = self.store.create("A", "job", "general", "ben")["id"]
+        self.store.report(job, "claude")
+        self.assertNotIn("ready", self.store.update_status(job, "archived"))
+        self.assertEqual(self.store.report(job, "claude"), "closed")
+        self.assertEqual(self.store.report(99, "claude"), "missing")
 
     def test_reorder_uses_explicit_order_and_appends_others(self):
         j1 = self.store.create("One", "job", "general", "ben")

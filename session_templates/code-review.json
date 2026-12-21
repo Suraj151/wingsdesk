@@ -2,33 +2,87 @@
   "id": "code-review",
   "name": "Code Review",
   "description": "Structured code review with builder, reviewer, and red team.",
-  "roles": ["builder", "reviewer", "red_team", "synthesiser"],
+  "roles": [
+    "builder",
+    "reviewer",
+    "red_team",
+    "synthesiser"
+  ],
   "user_required": false,
   "phases": [
     {
       "name": "Submit",
-      "participants": ["builder"],
-      "prompt": "Present the code or feature you want reviewed. Explain what changed and why.",
+      "participants": [
+        "builder"
+      ],
+      "prompt": "Present the change: what it should do, what changed and where, and what was tested.",
       "turn_order": "sequential"
     },
     {
       "name": "Review",
-      "participants": ["reviewer", "red_team"],
-      "prompt": "Review the submission. Identify issues, suggest improvements. Be specific and evidence-based.",
+      "participants": [
+        "reviewer"
+      ],
+      "prompt": "Check that it does what it should: follow the main paths in the code. Number the problems, each with file, line and a suggested fix.",
       "turn_order": "sequential"
     },
     {
-      "name": "Respond",
-      "participants": ["builder"],
-      "prompt": "Address the feedback. What will you change? What do you disagree with and why?",
+      "name": "Break it",
+      "participants": [
+        "red_team"
+      ],
+      "prompt": "Find an input, order or failure that breaks it. Show how, with file and line. Leave out what is already found.",
       "turn_order": "sequential"
     },
     {
-      "name": "Summary",
-      "participants": ["synthesiser"],
-      "prompt": "Summarise: what was agreed, what changes are needed, what remains unresolved.",
+      "name": "Discussion",
+      "participants": [
+        "builder",
+        "reviewer",
+        "red_team"
+      ],
+      "prompt": "Builder: answer each problem: the fix, or why it is none, with proof. The others: check the answer to your own problems in the code before you call them settled.",
+      "turn_order": "sequential",
+      "talk": true
+    },
+    {
+      "name": "Result",
+      "participants": [
+        "synthesiser"
+      ],
+      "prompt": "Start with the decision in one or two sentences. Then one table: problem, file and line, what was argued, fix or no fix and why. Then “Still disputed” with each side’s reason, or “Nothing”. Then the first step. Report what was really said, also against your own view. Worst first.",
       "turn_order": "sequential",
       "is_output": true
     }
-  ]
+  ],
+  "order": 1,
+  "goal": "For example: the new login check is ready to merge",
+  "options": [
+    {
+      "key": "rounds",
+      "label": "Most rounds of discussion",
+      "choices": [
+        "3",
+        "2",
+        "5"
+      ]
+    },
+    {
+      "key": "focus",
+      "label": "Look most at",
+      "choices": [
+        "Everything",
+        "Bugs",
+        "Security",
+        "Speed",
+        "Readability"
+      ]
+    },
+    {
+      "key": "what",
+      "label": "What to review",
+      "placeholder": "For example: uncommitted changes, or the last commit"
+    }
+  ],
+  "gives": "A list of problems with suggested fixes, checked by a second agent."
 }

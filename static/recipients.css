@@ -1,0 +1,22 @@
+/* The note beside Send when a message is not for everyone, and the "No agent was asked" line (recipients.js). */
+.recipients-note {
+    flex: 0 1 auto; min-width: 0; max-width: min(260px, 40cqi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 0 6px; font-size: 12px; font-weight: 600; color: var(--accent-text);
+}
+.recipients-note[hidden], .ask-line[hidden] { display: none; }
+.recipients-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+:is(.ask-line, .not-asked) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text); }
+.ask-text { margin-right: 2px; }
+.ask-btn {
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+    padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-full);
+    background: var(--bg-input); color: var(--text); font: inherit; font-weight: 600;
+}
+.ask-btn:hover { border-color: var(--accent-text); color: var(--text-strong); }
+.ask-line.busy .ask-btn { cursor: default; border-style: dashed; }
+.ask-btn:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+@media (max-width: 480px) {
+    #input-row .sender-label { display: none; }
+}

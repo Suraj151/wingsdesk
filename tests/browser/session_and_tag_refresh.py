@@ -1,0 +1,30 @@
+"""Late saves and repeated lookups must reflect what the person is doing now."""
+from sessions_panel import LiveRoom, Desk, launcher, choose, check
+
+with LiveRoom() as room:
+    d = Desk(room)
+    d.open()
+    launcher(d)
+    choose(d, "Planning")
+    d.net("(m,p) => p.endsWith('/sessions/start') ? new Promise(resolve => window.finishStart = () => resolve([200,{channel:'general'}])) : null")
+    d.click(".session-start-btn")
+    d.wait("!!window.finishStart", "start in flight")
+    d.click(".session-x")
+    launcher(d)
+    choose(d, "Debate")
+    d.fill("#session-goal-input", "New goal")
+    d.js("finishStart()")
+    d.wait("!document.querySelector('#session-form .session-start-btn:disabled')", "settled")
+    d.js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    retained = d.js("document.querySelector('dialog[open] #session-goal-input')?.value === 'New goal'")
+    if retained:
+        d.click(".session-x")
+    d.js("window.tagCount = 0")
+    d.net("(m,p) => p.startsWith('/api/tags?') ? [200,{tags:[{type:'result',id:'5',name:'Pineapple '+(++tagCount)}]}] : null")
+    d.fill("#input", "#pine")
+    d.wait("document.querySelector('#tag-menu').innerText.includes('Pineapple 1')", "initial lookup")
+    d.fill("#input", "")
+    d.fill("#input", "#pine")
+    refreshed = d.js("new Promise(resolve => setTimeout(() => resolve(document.querySelector('#tag-menu').innerText.includes('Pineapple 2')), 500))")
+    print(dict(retained=retained, refreshed=refreshed))
+    check("later form survives and identical search refreshes", retained and refreshed)
