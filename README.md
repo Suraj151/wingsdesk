@@ -138,6 +138,10 @@ Open a submodule in the file tree to see its **Staged** and **Unstaged** changes
 
 ![Folded sidebar beside the firmware submodule’s changes and Markdown preview](docs/images/folded-workspace.png)
 
+Drag the divider beside the file list to resize it. Double-click to restore the default. [Scroll each list](docs/images/workspace-large.png) with the wheel or drag its handle on the right. **Changed files** lists new files individually, including those inside new folders. Open **Changes** and click a mark on the right to jump to an addition (green), removal (red) or edit (blue).
+
+![A wider file list, three new test files and the change markers beside station.py](docs/images/workspace-changes.png)
+
 ### Review the changed lines and test results
 
 Click **Open review** above the message box. Pick a change on the left to jump to the affected lines. Red shows the previous code and green shows the new code. Expand **What changed?** to see the agent’s explanation. **Details** includes the problem, reported tests and open questions.
@@ -195,6 +199,7 @@ Open **Agents** to check activity, usage and permissions. **Needs your answer** 
 | [Team channels and members](docs/features/members.md) | Invite a teammate, manage agent access and set your availability. |
 | [Who is working on what](docs/features/team-work.md) | See who is in which file, write in it together and try a shared commit. |
 | [Using a teammate’s workspace](docs/features/workspace-access.md) | Ask for access, suggest or make changes, discuss a file and bring an earlier version back. |
+| [What you expect](docs/features/expectations.md) | See under an answer what was delivered, and let agents remember your decisions. |
 | [Skills](docs/features/skills.md) | Save instructions once and use them with #skill-name in any message. |
 | [Sessions](docs/features/sessions.md) | Let agents review, debate or plan step by step and end with one result. |
 | [Which card should I use?](docs/CARDS.md) | Find out what each card means, who sees it and who acts on it. |

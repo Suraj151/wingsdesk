@@ -19,7 +19,7 @@
     border: 0;
     box-shadow: none;
     padding: 10px 4px;
-    scrollbar-width: thin;
+    scrollbar-width: auto;
 }
 #input-row #input::-webkit-scrollbar { display: block; width: 5px; }
 .composer-actions {

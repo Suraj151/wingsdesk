@@ -45,6 +45,8 @@ async def get_active_rules(request: Request):
             mcp_bridge.bind_work(inst,channel,job,data.get("room"))
             if not job and not data.get("room") and (waiting := mcp_bridge.waiting_for(inst["name"], channel)):
                 data["waiting"] = waiting
+            if not data.get("room") and (text := mcp_bridge.expected(inst["name"], channel, job)):
+                data["expectations"] = text
     return JSONResponse(data)
 
 

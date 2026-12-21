@@ -130,7 +130,7 @@ async def _handle_new_message(msg: dict):
     _session_draft_re = _re.compile(r'```session\s*\n(.*?)\n```', _re.DOTALL)
     draft_match = _session_draft_re.search(text)
     if sender in known_agents and msg_type in ("chat", "decision"):
-        _progress.finish(sender, channel)
+        _progress.replied(sender, channel)
     is_agent_session_draft = bool(draft_match and sender in known_agents)
     is_hidden_session_request = msg_type == "session_request"
 

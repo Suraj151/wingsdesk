@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=302">
-    <link rel="stylesheet" href="/static/sessions.css?v=238">
+    <link rel="stylesheet" href="/static/style.css?v=303">
+    <link rel="stylesheet" href="/static/sessions.css?v=239">
     <link rel="stylesheet" href="/static/jobs.css?v=241">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
@@ -14,20 +14,21 @@
     <link rel="stylesheet" href="/static/desktop.css?v=14">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=3">
     <link rel="stylesheet" href="/static/activity.css?v=4">
+    <link rel="stylesheet" href="/static/expectations.css?v=1">
     <link rel="stylesheet" href="/static/help.css?v=3">
     <link rel="stylesheet" href="/static/recipients.css?v=7">
     <script src="/static/desktop.js?v=9"></script>
-    <link rel="stylesheet" href="/static/changes.css?v=10">
+    <link rel="stylesheet" href="/static/changes.css?v=11">
     <link rel="stylesheet" href="/static/reviews.css?v=15">
     <link rel="stylesheet" href="/static/live.css?v=2">
-    <link rel="stylesheet" href="/static/workspace-tree.css?v=4">
-    <link rel="stylesheet" href="/static/workspace-window.css?v=4">
+    <link rel="stylesheet" href="/static/workspace-tree.css?v=5">
+    <link rel="stylesheet" href="/static/workspace-window.css?v=6">
     <link rel="stylesheet" href="/static/save-decision.css?v=1">
     <link rel="stylesheet" href="/static/nearby.css?v=2">
     <link rel="stylesheet" href="/static/shared.css?v=13">
     <link rel="stylesheet" href="/static/find.css?v=2">
     <link rel="stylesheet" href="/static/search.css?v=8">
-    <link rel="stylesheet" href="/static/composer.css?v=9">
+    <link rel="stylesheet" href="/static/composer.css?v=10">
     <link rel="stylesheet" href="/static/left-rail.css?v=7">
 </head>
 <body>
@@ -527,6 +528,7 @@
                     <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button>
                     <span id="rules-title">Rules</span>
                     <span class="rules-counter" id="rules-counter"></span>
+                    <button type="button" class="review-plain" id="rules-decisions" onclick="Expect.decisions()" title="What you decided in this channel, in your own words">Decisions</button>
                     <button class="jobs-create-btn" onclick="showCreateRule()">+ New rule</button>
                 </div>
                 <div class="rule-filters">
@@ -559,28 +561,29 @@
     <script src="/static/channel-data.js?v=1"></script>
     <script src="/static/jobs.js?v=260"></script>
     <script src="/static/job-copy.js?v=3"></script>
-    <script src="/static/channels.js?v=261"></script>
-    <script src="/static/all-channels.js?v=3"></script>
+    <script src="/static/channels.js?v=263"></script>
+    <script src="/static/all-channels.js?v=4"></script>
     <script src="/static/left-rail.js?v=3"></script>
     <script src="/static/channel-picker.js?v=1"></script>
     <script src="/static/skills-page.js?v=2"></script>
+    <script src="/static/expectations.js?v=1"></script>
     <script src="/static/rules-panel.js?v=251"></script>
     <script src="/static/activity.js?v=6"></script>
     <script src="/static/help.js?v=8"></script>
     <script src="/static/agent-commands.js?v=8"></script>
     <script src="/static/voice.js?v=2"></script>
-    <script src="/static/changes.js?v=20"></script>
+    <script src="/static/changes.js?v=23"></script>
     <script src="/static/suggestions.js?v=3"></script>
     <script src="/static/tags.js?v=17"></script>
     <script src="/static/workspaces.js?v=19"></script>
     <script src="/static/side-lists.js?v=16"></script>
-    <script src="/static/code-colors.js?v=2"></script>
+    <script src="/static/code-colors.js?v=3"></script>
     <script src="/static/reviews.js?v=13"></script>
     <script src="/static/review-share.js?v=3"></script>
     <script src="/static/live-people.js?v=2"></script>
     <script src="/static/file-feedback.js?v=4"></script>
     <script src="/static/workspace-tree.js?v=7"></script>
-    <script src="/static/workspace-window.js?v=10"></script>
+    <script src="/static/workspace-window.js?v=11"></script>
     <script src="/static/workspace-use.js?v=16"></script>
     <script src="/static/team-work.js?v=8"></script>
     <script src="/static/workspace-lines.js?v=2"></script>
@@ -592,7 +595,7 @@
     <script src="/static/recipients.js?v=11"></script>
     <script src="/static/schedule-edit.js?v=4"></script>
     <script src="/static/save-decision.js?v=3"></script>
-    <script src="/static/chat.js?v=363"></script>
+    <script src="/static/chat.js?v=364"></script>
     <script src="/static/markdown-preview.js?v=2"></script>
     <script src="/static/composer.js?v=2"></script>
     <script src="/static/editor-links.js?v=2"></script>

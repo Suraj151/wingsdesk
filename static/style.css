@@ -3915,23 +3915,31 @@ body.chat-empty #clear-chat-btn { display: none; }  /* nothing to clear */
     color: var(--accent-text);
 }
 
-/* --- Scrollbar --- */
+/* --- Scrollbar: only the handle shows, no track and no arrows ---
+   Don't set scrollbar-width: thin or scrollbar-color on a list: Chrome then
+   ignores these rules and draws its own bar, with track and arrows. */
 
 ::-webkit-scrollbar {
     width: 8px;
+    height: 8px;
 }
 
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
     background: transparent;
 }
 
+@supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+}
+
 ::-webkit-scrollbar-thumb {
-    background: var(--border);
+    background: var(--border-strong);
     border-radius: var(--radius-sm);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: var(--border-strong);
+    background: var(--text-dim);
 }
 
 

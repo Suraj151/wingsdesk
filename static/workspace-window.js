@@ -66,7 +66,65 @@
         const top = el('div', 'workspace-top');
         top.append(bar, corner);
         main.append(top, stage);
-        body.append(side, main);
+        const divider = el('div', 'workspace-tree-divider');
+        body.append(side, divider, main);
+        divider.tabIndex = 0;
+        divider.title = 'Resize file list · Double-click to reset';
+        divider.setAttribute('role', 'separator');
+        divider.setAttribute('aria-label', 'Resize file list');
+        const pref = 'wingsdesk-tree-size';
+        const savedSize = remembered(pref);
+        const sizes = {width: savedSize.width, height: savedSize.height};
+        let drag;
+        function bounds() {
+            const stacked = divider.offsetWidth > divider.offsetHeight;
+            const length = stacked ? body.clientHeight : body.clientWidth;
+            const min = stacked ? Math.min(120, Math.floor(length / 3)) : 200;
+            const max = Math.max(min, length - (stacked ? 180 : 326));
+            return {stacked, min, max, axis: stacked ? 'height' : 'width'};
+        }
+        function resizeTree(value) {
+            const {stacked, min, max, axis} = bounds();
+            if (value === null) delete sizes[axis];
+            else if (Number.isFinite(value)) sizes[axis] = Math.round(Math.max(min, Math.min(max, value)));
+            const fallback = stacked ? body.clientHeight * .34 : body.clientWidth <= 760 ? 200 : 280;
+            const px = Math.round(Math.max(min, Math.min(max, Number.isFinite(sizes[axis]) ? sizes[axis] : fallback)));
+            body.style.setProperty('--tree-size', px + 'px');
+            divider.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
+            divider.setAttribute('aria-valuemin', min);
+            divider.setAttribute('aria-valuemax', max);
+            divider.setAttribute('aria-valuenow', px);
+            divider.setAttribute('aria-valuetext', px + ' pixels');
+        }
+        function rememberSize() {
+            try { localStorage.setItem(pref, JSON.stringify(sizes)); } catch { /* session only */ }
+        }
+        divider.onpointerdown = e => {
+            if (e.button !== 0 || !e.isPrimary) return;
+            e.preventDefault();
+            divider.setPointerCapture(e.pointerId);
+            const {stacked} = bounds();
+            drag = {id: e.pointerId, stacked, start: stacked ? e.clientY : e.clientX,
+                    size: stacked ? side.offsetHeight : side.offsetWidth};
+        };
+        divider.onpointermove = e => {
+            if (drag?.id !== e.pointerId || drag.stacked !== bounds().stacked) return;
+            resizeTree(drag.size + (drag.stacked ? e.clientY : e.clientX) - drag.start);
+        };
+        divider.onlostpointercapture = () => { drag = null; rememberSize(); };
+        divider.ondblclick = () => { resizeTree(null); rememberSize(); };
+        divider.onkeydown = e => {
+            const {stacked, min, max} = bounds();
+            const px = Number(divider.getAttribute('aria-valuenow'));
+            const step = e.shiftKey ? 40 : 10;
+            const keys = stacked ? {ArrowUp: px - step, ArrowDown: px + step} : {ArrowLeft: px - step, ArrowRight: px + step};
+            const value = {Home: min, End: max, Enter: null, ...keys}[e.key];
+            if (value === undefined) return;
+            e.preventDefault();
+            e.stopPropagation();
+            resizeTree(value);
+            rememberSize();
+        };
         d.append(body, grip());
         /** Between the chat and the files. The arrow keys move it too. */
         function grip() {
@@ -726,10 +784,7 @@
                     const got = await kit.ask('/read', { channel: origin, workspace: w.id, owner: c.member, path, want: 'changes' });
                     if (which !== 'Changes') return;
                     if (!got.diff) return view.replaceChildren(el('p', 'review-empty', 'Nothing changed since the last commit.'));
-                    const diff = Changes.diffLines(got.diff, Code.painter(path, got.diff), true), lines = el('div', 'changes-lines review-lines'), more = button('Show more', () => next());
-                    const next = () => { lines.append(diff.next(2000)); more.hidden = !diff.left; };
-                    view.replaceChildren(el('p', 'review-dim', got.cut ? 'Changed since the last commit. Only the first part is shown.' : 'Changed since the last commit:'), lines, more);
-                    next();
+                    Changes.workspaceDiff(view, got, path);
                 } catch (e) { if (which === 'Changes') view.replaceChildren(el('p', 'review-empty', e.message)); }
             }
             /** Earlier texts. Bringing one back is a change like any other: everyone sees it, and it can be taken back the same way. */
@@ -951,7 +1006,8 @@
         mode(false);
         if (!openReader(d)) { tree.destroy(); clearInterval(every); return; }
         // The chat gets exactly what the window leaves free.
-        const size = new ResizeObserver(() => requestAnimationFrame(() => { if (closed) return; document.getElementById('app-main').style.setProperty('--reader-px', d.offsetWidth + 'px'); people(); }));
+        const size = new ResizeObserver(() => requestAnimationFrame(() => { if (closed) return; resizeTree(); document.getElementById('app-main').style.setProperty('--reader-px', d.offsetWidth + 'px'); people(); }));
+        resizeTree();
         size.observe(d);
         beside(false);
         Hub.on('live_file', onLive);

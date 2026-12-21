@@ -7,6 +7,7 @@ Not part of `discover -s tests`: it takes some minutes and needs Xvnc, metacity 
 """
 import json
 from pathlib import Path
+import shutil
 import sys
 import time
 import unittest
@@ -113,11 +114,11 @@ class RealWindow(OnScreen):
                    ("WingsDesk", "Accounts…"): "Accounts", ("WingsDesk", "Terminals…"): "Terminals",
                    ("WingsDesk", "New window…"): "Choose the project folder for the new window",
                    ("WingsDesk", "Tests and runs…"): "Tests and runs", ("WingsDesk", "Server", "Restart Server…"): "Restart Server?",
-                   ("WingsDesk", "Quit WingsDesk…"): "WingsDesk", ("Help", "Repair WingsDesk…"): "Repair WingsDesk"}
+                   ("Help", "Repair WingsDesk…"): "Repair WingsDesk"}
         pages = {("WingsDesk", "Settings…"): ("settings-dialog", "Settings"), ("Help", "Keyboard shortcuts"): ("settings-dialog", "Ctrl+K"),
                  ("Help", "Check for updates…"): ("update-dialog", "Software update"), ("Help", "About WingsDesk"): ("about-dialog", "About WingsDesk")}
         others = {("WingsDesk", "Do Not Disturb"), ("WingsDesk", "Stop agent"), ("View", "Zoom in"), ("View", "Zoom out"),
-                  ("View", "Actual size"), ("View", "Reload page"), ("Help", "Guide")}
+                  ("View", "Actual size"), ("View", "Reload page"), ("Help", "Guide"), ("WingsDesk", "Quit WingsDesk…")}
         tried = {(way[0], way[1]) for way in [*windows, *pages, *others]}
         self.assertEqual(tried, {(menu, entry) for menu, (_, entries) in MENUS.items() for entry in entries if entry})
 
@@ -165,6 +166,7 @@ class RealWindow(OnScreen):
         d.menu("View", "Reload page")
         d.wait("!window.before", "the page is loaded again")
         d.ready()
+        self.quit()
 
     def test_keys_and_messages(self):
         d = self.desk
@@ -239,6 +241,42 @@ class RealWindow(OnScreen):
         d.start()
         d.wait("['before the restart', 'it still works'].every(t => document.getElementById('messages').innerText.includes(t))", "the messages are there")
 
+    def test_the_pointer_follows_the_screens_scaling(self):
+        if not shutil.which("xrdb") or not Path("/usr/share/icons/Yaru/cursors").is_dir():
+            self.skipTest("needs xrdb and the Yaru pointers")
+        d = self.desk
+        d.screen.pointer_size(24)
+        d.start()
+        x, y = d.page_at()
+        spot = d.js("(() => { const r = document.querySelector('.channel-sidebar-grip').getBoundingClientRect(), z = devicePixelRatio;"
+                    " return [(r.left + r.width / 2) * z, (r.top + r.height / 2) * z]; })()")
+        window = d.main()
+        places = {"the divider": (x + spot[0], y + spot[1]), "the message field": None, "the bar": (window.x + window.width // 2, window.y + 20)}
+        field = d.js("(() => { const r = document.querySelector('#input').getBoundingClientRect(), z = devicePixelRatio;"
+                     " return [(r.left + r.width / 2) * z, (r.top + r.height / 2) * z]; })()")
+        places["the message field"] = x + field[0], y + field[1]
+
+        def widths():
+            found = {}
+            for name, (at_x, at_y) in places.items():
+                d.screen.move(at_x - 1, at_y)
+                d.screen.move(at_x, at_y)
+                time.sleep(.3)
+                found[name] = d.screen.pointer()
+            return found
+        small = widths()
+        for _ in range(3):
+            d.screen.pointer_size(48)
+            time.sleep(.5)
+            large = widths()
+            for name in places:
+                self.assertGreaterEqual(large[name], small[name] * 1.6, f"{name}: {small} then {large}")
+            d.screen.pointer_size(24)
+            time.sleep(.5)
+            self.assertEqual(widths(), small)
+        self.assertNotIn("Using Qt cursors", (d.tmp / "app.log").read_text() + d.log())
+        self.quit()
+
     def test_the_window_keeps_its_size(self):
         """Asking, the tray and a second start bring the window to the front. It must not shrink or move."""
         d = self.desk
@@ -250,11 +288,11 @@ class RealWindow(OnScreen):
             self.assertEqual(place(), before, what)
 
         def ask(before, what):
-            d.menu("WingsDesk", "Quit WingsDesk…")
-            d.dialog("WingsDesk")
+            d.menu("Help", "Repair WingsDesk…")
+            d.dialog("Repair WingsDesk")
             same(before, what + ", while asking")
             d.key("Escape")
-            d.closed("WingsDesk")
+            d.closed("Repair WingsDesk")
             same(before, what + ", after Cancel")
         normal = place()
         ask(normal, "a normal window")

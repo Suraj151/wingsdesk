@@ -3,8 +3,11 @@
 .with-chat > .workspace-grip { display: block; position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 6px; cursor: col-resize; touch-action: none; }
 .workspace-grip:is(:hover, :focus-visible) { background: var(--accent); }
 @media (max-width: 900px) { .with-chat > .workspace-grip { display: none; } }
-.workspace-window .review-body { grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); }
+.workspace-window .review-body { grid-template-columns: var(--tree-size, 280px) 6px minmax(0, 1fr); }
 .workspace-name { display: flex; flex: none; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px; }
+.workspace-tree-divider { cursor: col-resize; touch-action: none; user-select: none; background: var(--bg-header); }
+.workspace-tree-divider:is(:hover, :active, :focus-visible) { background: var(--accent); }
+@container (max-width: 560px) { .workspace-tree-divider { cursor: row-resize; } }
 .workspace-name h2 { min-width: 0; overflow: hidden; color: var(--text-strong); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-top { display: flex; flex: none; border-bottom: 1px solid var(--border); background: var(--bg-header); }
 .workspace-top .workspace-tabs { flex: 1; min-width: 0; min-height: 38px; border-bottom: 0; }
@@ -36,7 +39,7 @@
 .workspace-hit mark { border-radius: 2px; background: color-mix(in srgb, var(--accent-text) 30%, transparent); color: var(--text-strong); }
 
 .workspace-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
-.workspace-tabs { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--border); background: var(--bg-header); }
+.workspace-tabs { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--bg-header); }
 .workspace-tab { display: flex; flex: none; align-items: center; max-width: 240px; border-right: 1px solid var(--border); color: var(--text-muted); }
 .workspace-tab.active { background: var(--bg); color: var(--text-strong); box-shadow: inset 0 2px 0 var(--accent-text); }
 .workspace-tab button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -67,13 +70,13 @@
 .workspace-undone span { flex: 1 1 220px; }
 .workspace-window :is(button, input):focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 @container (min-width: 561px) and (max-width: 760px) {
-    .workspace-window .review-body { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+    .workspace-window .review-body { grid-template-columns: var(--tree-size, 200px) 6px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
     .workspace-window .review-side { max-height: none; border-right: 1px solid var(--border); border-bottom: 0; }
 }
 @container (max-width: 560px) {
     .workspace-corner { position: absolute; top: 6px; right: 0; }
     .workspace-name { padding-right: 176px; }
-    .workspace-window .review-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 34%) minmax(0, 1fr); }
+    .workspace-window .review-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--tree-size, 34%) 6px minmax(0, 1fr); }
     .workspace-window .review-side { max-height: none; }
     .workspace-file.split { display: flex; }
     .workspace-file.split > .workspace-aside { flex: 1 1 40%; border-left: 0; border-top: 1px solid var(--border); }

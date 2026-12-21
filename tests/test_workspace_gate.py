@@ -307,8 +307,8 @@ class GateTests(unittest.TestCase):
             self.assertEqual(rows, {"app.py": "modified", "gone.txt": "deleted", "same.txt": None, "note.txt": "modified", "new folder": True})
             self.assertEqual([(f["path"], f["status"]) for f in self.g.files(*self.a, "new folder")], [("new folder/आशा.txt", "added")])
             changed = self.g.changed(*self.a)["files"]
-            self.assertEqual({f["path"]: f["status"] for f in changed}, {"app.py": "modified", "gone.txt": "deleted", "note.txt": "modified", "new folder": "added"})
-            self.assertTrue(next(f for f in changed if f["path"] == "new folder")["folder"])
+            self.assertEqual({f["path"]: f["status"] for f in changed}, {"app.py": "modified", "gone.txt": "deleted", "note.txt": "modified", "new folder/आशा.txt": "added"})
+            self.assertFalse(any(f.get("folder") for f in changed))
         diff = self.g.compare(*self.a, "app.py")["diff"]
         self.assertIn("-before\n+after\n", diff)
         self.assertIn("+hello", self.g.compare(*self.a, "new folder/आशा.txt")["diff"])

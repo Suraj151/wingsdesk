@@ -49,7 +49,8 @@ if __name__ == '__main__':
         page.call('Page.addScriptToEvaluateOnNewDocument', source="localStorage.setItem('help_seen','1')")
         page.open_page()
         page.wait("typeof historyLoading !== 'undefined' && !historyLoading", "history loaded", 600)
-        assert page.js('hasMessage(0) && hasMessage(11999) && hasMessage(14999)')
+        # The newest are here; the oldest page is fetched when a search result leads there.
+        assert page.js('!hasMessage(0) && hasMessage(11999) && hasMessage(14999)')
         page.js("""document.querySelector('#local-search-toggle').click();
             const f = document.querySelector('#local-search form');
             f.elements.q.value = 'checkpoint 000'; f.requestSubmit()""")

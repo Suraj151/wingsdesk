@@ -358,22 +358,20 @@ class Gate:
         """Every changed file Git knows of in one repository, for the list under the tree: {tag, repo_path, repo_kind, files, cut,
         pending} or {tag, same}. `repo`: any folder; the repository that holds it answers (a submodule for itself), the workspace's
         own one if that folder is gone or not shared. Rows are {path, status, staged?, unstaged?}, with a status for what is staged
-        and for what is not. A folder that is new as a whole, or a submodule with changes, is one row with folder: True."""
+        and for what is not. Only Git repository boundaries remain folder rows."""
         check(isinstance(repo, str) and len(repo) <= 1024)
         with self.session(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             tree = tx.tree
         base, repo_kind = self.repository(tree, repo)
-        if base:
-            try:
-                fresh = git_state(tree.root / base)
-            except (OSError, subprocess.SubprocessError):
-                fresh = None
-            result, busy = self.marks.get(str(tree.root), base, ".", fresh)
-        else:
-            result, busy = self.git_marks(tree)("")
+        try:
+            fresh = git_state(tree.root / base)
+        except (OSError, subprocess.SubprocessError):
+            fresh = None
+        result, busy = self.marks.get(str(tree.root), base, ".", fresh, expand=True)
         rows, cut = [], False
         if result:
+            cut = result.clipped
             for path, (staged, unstaged) in sorted(result.sides.items()):
                 # Staged as new and deleted since: Git has nothing to compare, but it is still staged.
                 status = result.found.get(path, "deleted")

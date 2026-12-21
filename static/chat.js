@@ -1051,6 +1051,8 @@ function handleServerEvent(event) {
             todos[d.id] = d.status;
         }
         updateTodoState(d.id, d.status);
+    } else if (event.type === 'expectations_changed') {
+        window.Expect?.changed();
     } else if (event.type === 'skills_changed') {
         window.Skills?.changed(event.data);
     } else if (event.type === 'reviews_changed') {
@@ -1614,6 +1616,7 @@ function appendMessage(msg, options = {}) {
         loadPictures(el);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
         window.Recipients?.addLine(el, msg, !options.history);
+        if (!who && !options.aside) window.Expect?.row(el, msg, isSelf);
         if (!options.history && !isSelf && (msg.channel || 'general') === activeChannel) window.pageNews?.();
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');
@@ -1734,6 +1737,7 @@ function scrollToBottom(instant = false) {
     updateScrollAnchor();
 }
 window.scrollToBottom = scrollToBottom;
+window.autoScrollNow = () => autoScroll;
 window.appendMessage = appendMessage;
 
 function updateScrollAnchor() {

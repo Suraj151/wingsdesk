@@ -18,7 +18,7 @@
 .wt-split { cursor: row-resize; display: grid; align-items: center; touch-action: none; }
 .wt-split::before { content: ''; height: 1px; width: 100%; background: var(--border-strong); }
 .wt-split:hover::before, .wt-split:focus-visible::before, .wt-split:active::before { height: 3px; background: var(--accent-text); }
-.wt-scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; overscroll-behavior: contain; outline: none; }
+.wt-scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; outline: none; }
 .wt-pad { position: relative; }
 .wt-row { position: absolute; left: 0; right: 0; height: 28px; box-sizing: border-box; gap: 5px; padding-right: 8px; cursor: pointer; overflow: hidden; }
 .wt-row:hover, .wt-tool:hover, .wt-command:hover, .wt-command:focus-visible { background: var(--bg-msg-hover); }

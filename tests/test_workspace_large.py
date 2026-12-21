@@ -393,7 +393,8 @@ class Large(unittest.TestCase):
         changed = {f["path"]: (f["status"], f.get("folder", False)) for f in self.gate.changed(self.link, "ben")["files"]}
         self.assertEqual(changed["apps/board/src/deep/thermometer.py"], ("modified", False))
         self.assertEqual(changed["README.md"], ("deleted", False))
-        self.assertEqual(changed["fresh"], ("added", True))
+        self.assertNotIn("fresh", changed)
+        self.assertEqual(changed["fresh/new.txt"], ("added", False))
         self.assertNotIn(".env", changed)
         top = {r["path"]: r for r in self.folder()["rows"]}
         self.assertEqual(top["README.md"]["status"], "deleted")

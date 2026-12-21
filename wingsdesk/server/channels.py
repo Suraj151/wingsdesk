@@ -80,7 +80,7 @@ def rename(old, new):
     _renamed[old] = new
     if state.sharing:
         state.sharing.rename(old, new)
-    for store in (state.store, state.jobs, state.rules, state.skills, state.session_store, state.schedules, state.summaries, state.router,
+    for store in (state.store, state.jobs, state.rules, state.skills, state.expectations, state.session_store, state.schedules, state.summaries, state.router,
                   state.session_engine, mcp_bridge.mentions, _progress):
         if store:
             store.rename_channel(old, new)
@@ -97,7 +97,7 @@ def delete(name):
     _renamed.pop(name, None)
     if state.sharing:
         state.sharing.delete(name)
-    for store in (state.store, state.jobs, state.rules, state.skills, state.session_store, state.schedules, state.summaries, state.router,
+    for store in (state.store, state.jobs, state.rules, state.skills, state.expectations, state.session_store, state.schedules, state.summaries, state.router,
                   mcp_bridge.mentions, _progress):
         if store:
             store.delete_channel(name)

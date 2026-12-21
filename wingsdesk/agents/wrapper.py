@@ -583,6 +583,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
     last_rules_epoch = 0  # 0 = unknown/cold start — will inject on first trigger
     last_rules = None  # the rules the agent was last told: channels can have their own
     last_scope = None
+    had_expectations = False
     trigger_count = 0
     while stop_event is None or not stop_event.is_set():
         try:
@@ -685,6 +686,20 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                                 # fails or raises. Never replay a possibly partial paste.
                                 last_rules_epoch = 0
 
+                        # Task guidance can change even when the rules epoch stays the same.
+                        # Never carry a private room's decisions into a hosted or guest task.
+                        guidance = (rules_data or {}).get("expectations")
+                        if (scope != "local" or scoped or channel.startswith("shared-")
+                                or not isinstance(guidance, str)):
+                            guidance = ""
+                        guidance = " ".join("".join(
+                            c if c.isprintable() else " " for c in guidance
+                        ).split())
+                        if guidance:
+                            prompt += "\n\nExpectations for this request only: " + guidance
+                        elif had_expectations:
+                            prompt += "\n\nDiscard expectations from previous requests."
+
                         if first_mention and is_multi_instance:
                             prompt += _IDENTITY_HINT
                         # Flatten to single line — multi-line text triggers paste
@@ -709,6 +724,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                         if snapshot.deliver(end, lambda: inject_fn(prompt.replace("\n", " "))):
                             first_mention = False
                             last_scope = scope
+                            had_expectations = bool(guidance)
                             if waiting:
                                 _report_delivered(server_port, channel, waiting["last"], _token)
                             if pending_epoch is not None:

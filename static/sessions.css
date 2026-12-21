@@ -544,7 +544,10 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 .side-list { --side-row: max(32px, calc(var(--fs-main) * 2.9)); --side-under: calc(var(--fs-main) * 2); }
 .side-list:has(.side-item) { min-height: calc(var(--side-row) + var(--side-under)); }
 .side-list:has(.side-item + .side-item) { min-height: calc(var(--side-row) * 2 + var(--side-under)); }
-.side-list:has(.side-item + .side-item + .side-item) { min-height: calc(var(--side-row) * 3 + var(--side-under)); }
+/* A low window promises two, so that the last group stays in sight. Free space is used all the same. */
+@media (min-height: 800px) {
+    .side-list:has(.side-item + .side-item + .side-item) { min-height: calc(var(--side-row) * 3 + var(--side-under)); }
+}
 #channel-sidebar-list { min-height: calc(var(--fs-main) * 2.7); }
 #channel-sidebar { overflow: hidden auto; }
 #channel-sidebar > #side-foot { position: sticky; bottom: 0; z-index: 1; background: var(--bg-header); }

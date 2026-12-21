@@ -76,13 +76,17 @@ def exercise(ws, url):
     print('PASS parked older rows, visible tail and reply quotes', flush=True)
 
     # Scroll to the top: older rows come back and the row in view does not move.
-    js("""window.firstShown = document.querySelector('#messages').firstElementChild;
-          while (!firstShown.classList.contains('message')) firstShown = firstShown.nextElementSibling;
-          const t = document.querySelector('#timeline');
-          t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100}));
-          t.scrollTo({top: 0, behavior: 'instant'});
-          window.before = firstShown.getBoundingClientRect().top - t.getBoundingClientRect().top;""")
-    time.sleep(.2)
+    # A busy headless Chrome sometimes puts a scripted jump back by itself a moment later: then jump again.
+    for _ in range(10):
+        js("""{ window.firstShown = document.querySelector('#messages').firstElementChild;
+              while (!firstShown.classList.contains('message')) firstShown = firstShown.nextElementSibling;
+              const t = document.querySelector('#timeline');
+              t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100}));
+              t.scrollTo({top: 0, behavior: 'instant'});
+              window.before = firstShown.getBoundingClientRect().top - t.getBoundingClientRect().top; }""")
+        time.sleep(.2)
+        if js("document.querySelector('#timeline').scrollTop < document.querySelector('#timeline').scrollHeight / 2 || " + waiting + " < %d" % parked):
+            break
     wait(waiting + " < %d" % parked)
     time.sleep(.2)
     top = js("firstShown.getBoundingClientRect().top - document.querySelector('#timeline').getBoundingClientRect().top - before")

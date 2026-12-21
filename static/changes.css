@@ -154,3 +154,10 @@
     #changes-body:has(.changes-file) > .changes-diffbox:empty::before { content: 'Click a file on the left to see its changes.'; display: block; padding: 24px; color: var(--text-muted); font-size: 13px; }
 }
 .changes-diff-bar .changes-ask { padding: 2px 10px; border-color: var(--border-strong); font-size: 12px; }
+
+/* Workspace Changes keeps its overview fixed beside both scroll axes. */
+.diff-frame { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.diff-scroll { flex: 1; min-width: 0; overflow: auto; overflow-anchor: none; }
+.diff-scroll .changes-line { height: var(--diff-height); line-height: var(--diff-height); }
+.diff-overview { width: 12px; height: 100%; flex: none; cursor: pointer; background: var(--bg-header); image-rendering: pixelated; }
+.diff-overview:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }

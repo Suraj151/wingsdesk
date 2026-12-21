@@ -318,6 +318,7 @@ async def _serve_page(websocket: WebSocket):
                 ids = event.get("ids", [])
                 if ids:
                     deleted = state.store.delete([int(i) for i in ids])
+                    state.expectations.deleted(deleted)
                     if deleted:
                         data = json.dumps({"type": "delete", "ids": deleted})
                         dead = set()

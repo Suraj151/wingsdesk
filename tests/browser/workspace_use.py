@@ -723,7 +723,10 @@ with LiveRoom() as maya, LiveRoom() as ben:
     put(ben, ".review-share input", "src/tokenizer.py")
     click(ben, "Create", "document.querySelector('.review-share')")
     ben.wait(f"{OPENED}?.dataset.path === 'src/tokenizer.py' && !!{OPENED}.querySelector('.cm-content')", "the new file is open", 400)
-    check("and in the list", "src/tokenizer.py" in find_files(ben, "tokenizer"))
+    end = time.monotonic() + 5  # the list follows the open file by a moment
+    while "src/tokenizer.py" not in (listed := find_files(ben, "tokenizer")) and time.monotonic() < end:
+        time.sleep(.1)
+    check("and in the list", "src/tokenizer.py" in listed, listed)
     type_text(ben, "words = []\n")
     shot(ben, "new")
     save_key(ben, mac=True)

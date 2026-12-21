@@ -363,6 +363,7 @@ function switchChannel(name) {
     filterMessagesByChannel();
     window.fillVisibleHistory?.();
     redrawChannelRows(before, name);
+    window.Expect?.schedule();
     Store.set('activeChannel', name);
     document.querySelector('#channel-tabs .channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     // Restore: scroll to saved message, or bottom if none saved
@@ -708,9 +709,9 @@ function _channelsInit() {
     setupChannelSidebarGrip();
     _restoreSidebarState();
     placeAppTools();
-    new ResizeObserver(placeAppTools).observe(document.getElementById('channel-sidebar'));  // also when it is hidden
+    new ResizeObserver(() => requestAnimationFrame(placeAppTools)).observe(document.getElementById('channel-sidebar'));  // also when it is hidden
     const tabs = document.getElementById('channel-tabs');  // in a narrower window the open channel stays in sight
-    new ResizeObserver(() => tabs.querySelector('.channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })).observe(tabs);
+    new ResizeObserver(() => requestAnimationFrame(() => tabs.querySelector('.channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))).observe(tabs);
 
     const setting = document.getElementById('setting-channel-sidebar');
     if (setting) {

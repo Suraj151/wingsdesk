@@ -11,9 +11,11 @@ import time
 
 from every_page import Faults, House
 
-NOT_HERE = ("Export history", "Import history", "iframe", "select|", "a||", "textarea|input", "Close", "Back to chat", "Cancel")
+NOT_HERE = ("Export history", "Import history", "iframe", "select|", "a||", "textarea|input", "Close", "Back to chat", "Cancel",
+            "+ New rule")  # closes an open form; the next press shows it again with its words
 WORDS = "Kept 7 words"
-QUIET = r"/\/(preview|live|seen|heartbeat|presence|delivered|read)(\/|\?|$)/"  # asked by the page itself, not by the press
+QUIET = r"/\/(preview|live|seen|heartbeat|presence|delivered|read|find)(\/|\?|$)/"  # asked by the page itself, not by the press.
+# (find: is the search engine there? If not, the page searches by itself. A search that fails: find_bar.py, find_lists.py)
 FILL = r"""((key, n) => {  // the empty fields of the part of the page where the control is
   const e = __find(key, n), part = e?.closest('dialog, form, aside, footer, .job-create-form, .workspace-new, [role=dialog]');
   if (!part) return [];

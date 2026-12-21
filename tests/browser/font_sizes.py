@@ -48,6 +48,9 @@ def main():
                 for at in ("0", "1e6"):
                     desk.js(f"document.querySelector('#side-job .side-rows').scrollTop = {at}")
                     got = {s: desk.js(f"{seen}({s!r})") for s in ("#side-job .side-more", "#rules-toggle", "#side-workspace .side-more", "#settings-toggle")}
+                    if (size, height) == (18, 760):  # four groups in large letters: the panel itself scrolls to the last one
+                        got["#side-workspace .side-more"] = desk.js("(() => { const p = document.querySelector('#channel-sidebar'), e = document.querySelector('#side-workspace .side-more'); p.scrollTop = 1e6;"
+                            " const ok = e.getBoundingClientRect().bottom <= document.querySelector('#side-foot').getBoundingClientRect().top + 1; p.scrollTop = 0; return ok; })()")
                     check(f"in sight at {size} px, height {height}, scrolled {at}", all(got.values()), got)
                 check("the last job can be reached", desk.js("(() => { const r = document.querySelector('#side-job .side-rows'), l = [...r.querySelectorAll('.side-item')].at(-1); return r.scrollHeight > r.clientHeight && l.getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1; })()"))
             if "--shot" in sys.argv:
