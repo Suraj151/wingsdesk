@@ -4574,6 +4574,8 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
    not every message below them. A child that needs it takes it with `inherit`. */
 @property --channel-sidebar-w { syntax: '*'; inherits: false; }
 @property --page-w { syntax: '*'; inherits: false; }
+@property --tree-size { syntax: '*'; inherits: false; }
+@property --wt-top { syntax: '*'; inherits: false; }
 @property --reader-w { syntax: '*'; inherits: false; }
 @property --reader-px { syntax: '*'; inherits: false; }
 #app-main { --page-w: 40vw; }

@@ -107,7 +107,8 @@ const theme = cm.EditorView.theme({
     '&': {height: '100%', background: 'var(--bg-editor, var(--bg-input))', color: 'var(--text-strong)',
         '--wd-selection': 'color-mix(in srgb, var(--accent-text) 32%, var(--bg-editor, var(--bg-input)))'},
     '&.cm-focused': {outline: '1px solid var(--accent-text)', outlineOffset: '-1px'},
-    '.cm-scroller': {font: 'inherit', overflow: 'auto', cursor: 'text', fontVariantLigatures: 'none'},
+    // contain: a key lays out the text here, not the whole page.
+    '.cm-scroller': {font: 'inherit', overflow: 'auto', contain: 'strict', cursor: 'text', fontVariantLigatures: 'none'},
     '.cm-content, .cm-content *': {cursor: 'text'},
     '.cm-content': {caretColor: 'var(--text-strong)', padding: '8px 0'},
     '.cm-line': {position: 'relative', padding: '0 10px'},
@@ -331,7 +332,7 @@ function collaboration(live) {
             items = items.map(i => ({...i, from: changes.mapPos(i.from)}));
         }
         view.dispatch(transaction);
-        view.dispatch({effects: repaint.of(null)});
+        if (people.length || items.length) view.dispatch({effects: repaint.of(null)});
         cursor();
         const next = pending()[0];
         if (!next || key(next) !== waiting) {  // nothing is missing any more: no need to ask, the next change can go

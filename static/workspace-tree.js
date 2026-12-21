@@ -325,22 +325,24 @@ window.WorkspaceTree = (() => {
             order(item);
             if (page.more && kept.size < LIMIT) {
                 item.loading = true;
-                load(folder, page.more).then(p => setFolder(folder, p, true), e => setFolder(folder, {error: e.message}));
+                fetchPage(folder, page.more).then(p => setFolder(folder, p, true), e => setFolder(folder, {error: e.message}));
             } else if (page.more) item.note = `Only the first ${LIMIT.toLocaleString()} entries are shown here. Find a file finds the others.`;
-            for (const child of item.sorted) if (child.folder && !child.loaded && state.expanded.has(child.path)) request(child.path);
+            for (const child of item.sorted) if (child.folder && !child.loaded && state.expanded.has(child.path)) request(child.path, false);
             rebuild();
             settle(item);
         }
         function settle(item) { for (const ok of (item.waiters || []).splice(0)) ok(); }
-        /** Asks for a folder's entries. Resolves when they are there. */
-        function request(folder) {
+        /** load(), but an error thrown right away also comes back as a rejection. */
+        async function fetchPage(folder, after) { return load(folder, after); }
+        /** Asks for a folder's entries. Resolves when they are there. `drawLoading` false: the caller rebuilds the list itself. */
+        function request(folder, drawLoading = true) {
             const item = folder ? paths?.get(folder) : root;
             if (!lazy || !item?.folder) return Promise.resolve();
             const done = new Promise(ok => (item.waiters ||= []).push(ok));
             if (!item.loading) {
                 item.loading = true;
-                rebuild();
-                load(folder, '').then(p => setFolder(folder, p), e => setFolder(folder, {error: e.message}));
+                fetchPage(folder, '').then(p => setFolder(folder, p), e => setFolder(folder, {error: e.message}));
+                if (drawLoading) rebuild();
             }
             return done;
         }
@@ -538,12 +540,12 @@ window.WorkspaceTree = (() => {
             onSelect?.(n.path, !!n.folder);
             if (n.folder && part === changes) {
                 if (n.repo) follow(n.path);  // a new folder in the changed files: shown open in the tree
-                reveal(n.path + '/x').then(() => { state.expanded.add(n.path); if (paths.get(n.path) && !paths.get(n.path).loaded) request(n.path); rebuild(); show(n.path); });
+                reveal(n.path + '/x').then(() => { state.expanded.add(n.path); if (paths.get(n.path) && !paths.get(n.path).loaded) request(n.path, false); rebuild(); show(n.path); });
             } else if (n.folder) {
                 follow(holder(n.path));
                 if (!state.expanded.delete(n.path)) {
                     state.expanded.add(n.path);
-                    if (lazy) request(n.path);  // opened again: what it shows may have changed meanwhile
+                    if (lazy) request(n.path, false);  // opened again: what it shows may have changed meanwhile
                 }
                 rebuild();
                 reveal_(tree);

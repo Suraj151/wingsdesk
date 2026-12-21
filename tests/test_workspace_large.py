@@ -88,6 +88,84 @@ class Large(unittest.TestCase):
         return lib
 
     # --- Every kind of workspace folder ---
+    def test_inner_git_state_failure_does_not_hide_siblings_or_reuse_old_rules(self):
+        self.grant()
+        for name in ("slow", "healthy"):
+            git(self.root, "init", "-q", name)
+            write(self.root / name / "src/a.txt", "one")
+            write(self.root / name / "src/b.txt", "two")
+        rule = self.root / "slow/.git/info/exclude"
+        ask = [{"folder": name + "/src"} for name in ("slow", "healthy")]
+        from wingsdesk.server.workspace_files import git_state
+        for error in (subprocess.TimeoutExpired("git", 5), FileNotFoundError("git")):
+            def notes(path):
+                if path.name == "slow":
+                    raise error
+                return git_state(path)
+            with patch("wingsdesk.server.workspace_files.git_state", side_effect=notes):
+                for hidden, visible in (("a", "b"), ("b", "a")):
+                    write(rule, hidden + ".txt\n")
+                    slow, healthy = self.gate.folders(self.link, "ben", ask)
+                    self.assertEqual([r["path"] for r in slow["rows"]], ["slow/src/" + visible + ".txt"])
+                    self.assertEqual(len(healthy["rows"]), 2)
+            write(rule, "")
+            self.assertEqual(len(self.paths("slow/src")), 2)
+
+    def test_nested_excludes_change_without_a_directory_edit(self):
+        self.grant()
+        folder = "project/src"
+        write(self.root / folder / "mine.txt", "one")
+        write(self.root / folder / "other.txt", "two")
+        self.assertEqual(len(self.paths(folder)), 2)
+        git(self.root / "project", "init", "-q")
+        rule = self.root / "project/.git/info/exclude"
+        write(rule, "mine.txt\n")
+        self.assertEqual(self.paths(folder), ["project/src/other.txt"])
+        write(rule, "other.txt\n")
+        self.assertEqual(self.paths(folder), ["project/src/mine.txt"])
+        write(rule, "")
+        self.assertEqual(len(self.paths(folder)), 2)
+
+    def test_one_git_state_per_request_and_failure(self):
+        self.grant()
+        write(self.root / "a.txt", "text")
+        with patch("wingsdesk.server.workspace_gate.git_state", side_effect=OSError):
+            self.assertEqual(self.paths(), ["a.txt"])
+        with patch("wingsdesk.server.workspace_gate.git_state", return_value=[""]) as state:
+            self.assertEqual(self.paths(), ["a.txt"])
+            state.assert_called_once_with(self.root)
+
+
+    def test_a_project_where_git_hangs_says_so_and_the_others_still_open(self):
+        self.project(self.root / "slow")
+        self.project(self.root / "healthy")
+        self.grant()
+        real = subprocess.run
+
+        def run(command, *args, **more):
+            if command[0] == "git" and Path(more.get("cwd") or ".").name == "slow":
+                raise subprocess.TimeoutExpired(command, 5)
+            return real(command, *args, **more)
+        with patch("wingsdesk.server.workspace_files.subprocess.run", side_effect=run):
+            slow, healthy = self.gate.folders(self.link, "ben", [dict(folder="slow"), dict(folder="healthy")])
+            self.assertIn("Git could not check", slow["error"])
+            self.assertEqual([r["path"] for r in healthy["rows"]], ["healthy/src", "healthy/public.tmp"])
+        self.shows("slow")
+
+    def test_folders_asked_together_keep_the_reason_of_a_project_git_cannot_read(self):
+        self.project(self.root / "slow")
+        self.project(self.root / "healthy")
+        self.grant()
+        real = subprocess.run
+
+        def run(command, *args, **more):
+            if command[0] == "git" and Path(more.get("cwd") or ".").name == "slow":
+                raise subprocess.TimeoutExpired(command, 5)
+            return real(command, *args, **more)
+        with patch("wingsdesk.server.workspace_files.subprocess.run", side_effect=run):
+            slow, healthy = self.gate.folders(self.link, "ben", [dict(folder="slow/src"), dict(folder="healthy/src")])
+        self.assertIn("Git could not check", slow["error"])
+        self.assertNotIn("error", healthy)
 
     def project(self, folder, repository=True):
         if repository:

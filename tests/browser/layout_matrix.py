@@ -70,6 +70,8 @@ window.__audit = (root) => {
   return out;
 };
 window.__contrast = (root) => {
+  // The colours as they stay: after a change of theme some of them fade for a moment, longer on a busy computer.
+  for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
   const cv = document.createElement('canvas'); cv.width = cv.height = 1;
   const cx = cv.getContext('2d', {willReadFrequently: true}), memo = new Map();
   const rgba = c => { if (!memo.has(c)) { cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); const d = cx.getImageData(0, 0, 1, 1).data; memo.set(c, [d[0], d[1], d[2], d[3] / 255]); } return memo.get(c); };

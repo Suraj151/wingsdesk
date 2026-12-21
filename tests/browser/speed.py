@@ -40,7 +40,7 @@ def main():
         for channel in ("side", "general", "rare", "side", "general"):
             room.js(f"switchChannel('{channel}')")
             shown, moved = room.js(SHOWN), room.js("document.querySelector('#messages').childElementCount")
-            check(f"#{channel} shows its newest rows", shown == 3 if channel == "rare" else 150 <= shown <= 250, shown)
+            check(f"#{channel} shows its newest rows", shown == 3 if channel == "rare" else 80 <= shown <= 180, shown)
             check(f"#{channel} leaves other channels' rows parked", moved < 900, moved)
             ids = room.js(IDS)
             check(f"#{channel} keeps every message in order", ids == sorted(ids) and len(ids) == {"side": 300, "rare": 3, "general": 2697}[channel], len(ids))
@@ -50,6 +50,11 @@ def main():
         room.js("new Promise(done => setTimeout(done, 300))")  # nobody scrolls in the very frame of a switch
         room.js("""{ const t = document.querySelector('#timeline'); t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100}));
             window.first = document.querySelector('#message-2000'); t.scrollTo({top: 0, behavior: 'instant'}); }""")
+        for _ in range(8):  # each scroll to the top brings the next older ones
+            if room.js(SHOWN) == 300:
+                break
+            room.js("new Promise(done => setTimeout(done, 400))")
+            room.js("{ const t = document.querySelector('#timeline'); t.dispatchEvent(new WheelEvent('wheel', {deltaY: -100})); t.scrollTo({top: 0, behavior: 'instant'}); }")
         room.wait(SHOWN + " === 300", "older messages of #side")
         check("scrolling up brings the rest", True)
         room.js("switchChannel('general'); scrollToMessage(1041)")

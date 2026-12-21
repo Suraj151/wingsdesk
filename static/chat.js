@@ -527,8 +527,8 @@ function finishLiveDuringHistory() {
 // all of them (3,000 messages: 20 ms a key, without them 6 ms).
 // Scrolling near the top, or jumping to a parked message, brings them back in order.
 // So look for messages with messageRow, messageRows and messageParts, never in the document alone.
-const HISTORY_KEEP = 150;
-const HISTORY_REVEAL = 100;
+const HISTORY_KEEP = 80;  // fills a 4K screen with the shortest messages, and a channel opens faster than with 150
+const HISTORY_REVEAL = 80;
 const parked = document.createElement('div');
 window.parkedMessages = parked;
 

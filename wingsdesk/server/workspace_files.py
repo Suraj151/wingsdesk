@@ -61,10 +61,13 @@ def _check_ignore(root, paths, *git):
     """What Git's ignore rules hide, or None when Git can't tell."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(["git", *git, "-c", "core.fsmonitor=false", "check-ignore",
-                             "--no-index", "-z", "--stdin"], cwd=root, env=env,
-                            input=b"".join(p.encode() + b"\0" for p in paths),
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+    try:
+        result = subprocess.run(["git", *git, "-c", "core.fsmonitor=false", "check-ignore",
+                                 "--no-index", "-z", "--stdin"], cwd=root, env=env,
+                                input=b"".join(p.encode() + b"\0" for p in paths),
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError):  # no Git here, or it took too long
+        return None
     return {s.decode() for s in result.stdout.split(b"\0") if s} if result.returncode in (0, 1) else None
 
 
@@ -89,13 +92,13 @@ def _repository(folder):
     return (folder / text[7:].strip()).exists() if text.startswith("gitdir:") else os.path.lexists(note)
 
 
-def ignored(root, paths):
+def ignored(root, paths, *, plain=False):
     """What Git's ignore rules hide: those around the root, and those of every repository inside it."""
     if not paths:
         return set()
     paths = list(paths)
     unsure = "Git could not check this name, so it is not shared."  # never guess about ignore rules
-    denied = _check_ignore(root, paths)
+    denied = None if plain else _check_ignore(root, paths)
     if denied is None:
         check(not any(_repository(p) for p in [root, *root.parents]), unsure, 403)
         denied = _outside_repository(root, paths)
@@ -363,33 +366,54 @@ class Tree:
         mark.update(json.dumps(folders).encode())  # a submodule that was added to .gitmodules
         return files, folders, mark.digest()
 
-    def ignore_files(self, folder):
+    def ignore_files(self, folder, repositories=None):
         """The .gitignore files that decide about this folder's entries, as they are now."""
         names = folder.split("/") if folder else []
         found = []
+        if repositories is None:
+            repositories = {}
         for depth in range(len(names) + 1):
+            if depth:
+                base = self.root.joinpath(*names[:depth])
+                if base not in repositories:
+                    try:
+                        repositories[base] = git_state(base) if _repository(base) else None
+                    except (OSError, subprocess.SubprocessError):
+                        # Unknown rules must never reuse an earlier listing or seed a later cache hit.
+                        repositories[base] = uuid.uuid4().hex
+                found.append(repositories[base])
             try:
                 found.append(identity(os.stat(os.path.join(self.root, *names[:depth], ".gitignore"), follow_symlinks=False)))
             except OSError:
                 found.append(None)
         return json.dumps(found)
 
-    def rows(self, scanned):
+    def rows(self, scanned, *, plain=False):
         """What of a scanned folder may be shared, folders first: [{path, size}] and [{path, folder: True, repo?}]. `repo`:
         "submodule" (in .gitmodules, or with a .git file) or "repo" (a repository of its own, with a .git folder)."""
         files, folders, _ = scanned
         exceptional = {f for f in folders if any(x.startswith(f + "/") for x in self.exceptions)}
-        denied = ignored(self.root, [p for p in [*files, *folders] if p not in self.exceptions and p not in exceptional])
+        denied = ignored(self.root, [p for p in [*files, *folders] if p not in self.exceptions and p not in exceptional], plain=plain)
         return ([dict(path=p, folder=True, **({"repo": folders[p]} if folders[p] else {})) for p in folders if p not in denied] +
                 [dict(path=p, size=files[p]) for p in files if p not in denied])
 
-    def shared_folder(self, folder):
-        """A folder whose entries may be listed: not hidden, not ignored by Git, and really a folder here."""
-        if not folder:
-            return True
-        if self.hidden(folder, True):
-            return False
-        return any(x.startswith(folder + "/") for x in self.exceptions) or folder not in ignored(self.root, [folder])
+    def shared_folders(self, folders, *, plain=False):
+        """Check the requested folders together before scanning any of them."""
+        allowed = set()
+        candidates = []
+        for folder in dict.fromkeys(folders):
+            if folder and self.hidden(folder, True):
+                continue
+            if not folder or any(x.startswith(folder + "/") for x in self.exceptions):
+                allowed.add(folder)
+            else:
+                candidates.append(folder)
+        denied = ignored(self.root, candidates, plain=plain)
+        allowed.update(folder for folder in candidates if folder not in denied)
+        return allowed
+
+    def shared_folder(self, folder, *, plain=False):
+        return folder in self.shared_folders([folder], plain=plain)
 
     def everything(self, deadline, query=""):
         """Every file below the root that may be shown, until `deadline` (time.monotonic). First the files Git keeps, in all

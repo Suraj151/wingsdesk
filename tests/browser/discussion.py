@@ -16,7 +16,7 @@ with LiveRoom() as room:
         await import('/static/file-feedback.js');
         const link = document.createElement('link');
         link.rel = 'stylesheet'; link.href = '/static/live.css'; document.head.append(link);
-        const mod = await import('/static/code-editor.js?v=7');
+        const mod = await import('/static/code-editor.js?v=8');
         const surface = document.createElement('div');
         surface.style.cssText='position:fixed;inset:0;z-index:99999;background:var(--bg);display:grid;grid-template-columns:1fr 350px';
         document.body.append(surface);

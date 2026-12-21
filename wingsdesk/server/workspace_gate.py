@@ -251,22 +251,34 @@ class Gate:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             tree, exceptions = tx.tree, tuple(tx.tree.exceptions)
             try:
-                rules = json.dumps(git_state(tree.root))  # Git's own notes: what it ignores can change with them
+                top = git_state(tree.root)
+                rules = json.dumps(top)  # Git's own notes: what it ignores can change with them
             except (OSError, subprocess.SubprocessError):
-                rules = ""
+                top, rules = None, ""
+            plain = bool(top and not top[0])
+            repositories = {}
+            shared = set()
+            if len(asked) > 1:
+                names = [a.get("folder") or "" for a in asked]
+                try:
+                    shared = tree.shared_folders(
+                        [name for name in names if isinstance(name, str) and len(name) <= 1024], plain=plain)
+                except (ChangesError, OSError):
+                    pass  # one bad name makes Git refuse all of them: each is asked alone below
             for a in asked:
                 folder = a.get("folder") or ""
                 try:
                     check(isinstance(folder, str) and len(folder) <= 1024)
-                    check(tree.shared_folder(folder), "This folder is not shared.", 403)
+                    # Asked alone when the answer was no: then the reason is said too.
+                    check(folder in shared or tree.shared_folder(folder, plain=plain), "This folder is not shared.", 403)
                     scanned = tree.scan(folder)
                     key = (*tx.scope, folder, exceptions)
                     known = self.lists.get(key)
-                    mark = scanned[2], rules, tree.ignore_files(folder)
+                    mark = scanned[2], rules, tree.ignore_files(folder, repositories)
                     if not known or known[0] != mark:
                         if known and known[0][0] != mark[0]:
                             self.marks.forget(tree.root)  # something changed here: Git is asked again
-                        known = mark, tree.rows(scanned)
+                        known = mark, tree.rows(scanned, plain=plain)
                         self.lists.pop(key, None)
                         self.lists[key] = known
                         while len(self.lists) > 400:
@@ -288,17 +300,13 @@ class Gate:
                 continue
             a, folder, ((mark, *_), rows) = item
             if state is None:
-                state = self.git_marks(tree)
+                state = self.git_marks(tree, top)
             result.append(self.page(tree, folder, mark, rows, state(folder), a))
         return result
 
-    def git_marks(self, tree):
+    def git_marks(self, tree, top):
         """folder -> (Result or None, busy). The workspace's own repository is asked once for all of its folders."""
         root = str(tree.root)
-        try:
-            top = git_state(tree.root)
-        except (OSError, subprocess.SubprocessError):
-            top = None
 
         def marks(folder):
             base = workspace_status.repository(root, folder)

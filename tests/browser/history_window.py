@@ -62,7 +62,7 @@ def exercise(ws, url):
     waiting = "[...undrawnMessages.values()].flat().length"
     parked = js(waiting)
     shown = js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length")
-    assert parked > 700 and 140 <= shown <= 160, (parked, shown)
+    assert parked > 700 and 70 <= shown <= 90, (parked, shown)
     # No message is missing, and none is drawn before it is needed. Looking one up for reading draws nothing else.
     total = "everywhere('.message[data-id]').length + " + waiting
     assert js(total) == 1000 and js("hasMessage(3) && !drawnRow(3) && !hasMessage(5000)")
@@ -129,7 +129,7 @@ def exercise(ws, url):
     time.sleep(.3)
     assert js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='side' && e.offsetHeight>0).length") == 0
     # Back on general, older rows are parked again: only the newest are rendered.
-    assert 140 <= js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length") <= 160
+    assert 70 <= js("[...document.querySelectorAll('#messages > .message')].filter(e=>e.dataset.channel==='general').length") <= 90
     assert js(total) == 1000
     print('PASS channel switch fills from parked rows', flush=True)
 
@@ -197,7 +197,7 @@ def exercise(ws, url):
         js(live % (n, n + 20))
         time.sleep(.03)
     time.sleep(.3)
-    assert 150 <= js(shown) <= 200, (js(shown), js("[autoScroll, liveRows, historyLoading, deleteMode, document.activeElement.outerHTML.slice(0,80), getSelection().isCollapsed]"))
+    assert 80 <= js(shown) <= 130, (js(shown), js("[autoScroll, liveRows, historyLoading, deleteMode, document.activeElement.outerHTML.slice(0,80), getSelection().isCollapsed]"))
     assert js("everywhere('.message[data-id]').length + [...undrawnMessages.values()].flat().length") == 1369
     assert js("parkedMessages.contains(messageRow(1001)) && !messageRow(1001).querySelector('.msg-actions, .bubble-copy, .convert-job-pill')")
     assert js(gap) <= 2 and js("autoScroll"), js(gap)
@@ -220,7 +220,7 @@ def exercise(ws, url):
         js(drop)
         js(live % (n + 60, n + 120))
         time.sleep(.2)
-        assert js(shown) <= 200 and js("parkedMessages.contains(held)")
+        assert js(shown) <= 130 and js("parkedMessages.contains(held)")
     assert not js("window.testErrors.length"), js("window.testErrors")
     print('PASS live messages park older rows; reading, selection and focus are left alone', flush=True)
 

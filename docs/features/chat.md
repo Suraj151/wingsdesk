@@ -13,7 +13,7 @@ Use a channel to keep one discussion together. For example, use #release for a r
 
 ## Limits and details
 
-The newest 150 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
+The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
 
 A mention wakes an agent through its launcher. The agent reads the channel via MCP and can mention another agent. A per-channel loop guard pauses repeated agent exchanges. You can still address an agent directly.
 
