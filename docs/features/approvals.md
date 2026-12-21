@@ -4,9 +4,9 @@ Review a specific operation requested by a local agent. A teammate’s chat repl
 
 ## How to use it
 
-1. On Ubuntu choose **Pair now** and confirm through the system prompt. Pairing lasts up to eight hours. Pair again after a server restart.
+1. On Ubuntu, open **Approvals** at the bottom left and select **Pair** to review requests in the app. Confirm in the system password window. Pairing lasts up to eight hours and ends when the server restarts. If you prefer to answer requests in a terminal, open **WingsDesk → Terminals** and skip pairing.
 2. Click **Approvals** when its counter shows a pending request. If you see **Review privately**, open it to inspect the details.
-3. Check the agent, target folder, command and expected effect. Choose **Allow once** for that request or **Deny**. If you need clarification, ask the agent before allowing it.
+3. Check the agent, target folder, command and expected effect. Click **Run once** to approve a command or **Deny** to reject it. Other requests may say **Allow once**. If you need clarification, ask the agent before allowing it.
 
 ![A test request in the desktop approval workflow](../images/approval-example.png)
 

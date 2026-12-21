@@ -184,7 +184,7 @@ OPEN = {
     "approvals": "document.querySelector('#approvals-toggle').click()",
     "search": "document.querySelector('#local-search-toggle').click()",
     "help": "toggleHelp()",
-    "pill": "document.querySelector('.status-pill').click()",
+    # "pill" is gone: the top-bar agent tags were removed (name and colour are in the agent's window, "agents").
     "schedule": "document.querySelector('#input').value = 'later'; document.querySelector('#input').dispatchEvent(new Event('input')); document.querySelector('#schedule-btn').click()",
     "mentions": "document.querySelector('#input').focus(); document.querySelector('#input').value = '@'; document.querySelector('#input').dispatchEvent(new Event('input'))",
     "commands": "document.querySelector('#input').focus(); document.querySelector('#input').value = '/'; document.querySelector('#input').dispatchEvent(new Event('input'))",

@@ -7,6 +7,11 @@
 // State (local to channels)
 // ---------------------------------------------------------------------------
 
+// The same rule as wingsdesk/channel_name.py.
+const CHANNEL_NAME_MOST = 100;
+window.CHANNEL_NAME_MOST = CHANNEL_NAME_MOST;
+window.channelNameFits = name => name.length <= CHANNEL_NAME_MOST && /^[a-z0-9][a-z0-9-]*$/.test(name);
+
 const _channelScrollMsg = {};  // channel name -> message ID at top of viewport
 
 // ---------------------------------------------------------------------------
@@ -64,16 +69,20 @@ function updateNeeds() {
 /** The unread count of one tab or sidebar row, in front of its Rename and Delete buttons. */
 function _showUnread(row, cls) {
     const name = row.dataset.channel;
-    const unread = name === window.activeChannel ? 0 : window.channelUnread[name] || 0;
+    // The open channel counts too while a page covers its chat.
+    const unread = name === window.activeChannel ? window.coveredNews || 0 : window.channelUnread[name] || 0;
     _showNeeds(row, name);
     let dot = row.querySelector('.' + cls);
-    if (!unread) { dot?.remove(); return; }
+    // The left panel's rows name the channel when pointed at (folded, only initials show); a top-bar tab keeps its own title.
+    const titled = cls !== 'channel-unread-dot';
+    if (!unread) { dot?.remove(); if (titled) row.title = '#' + (window.Shared?.label(name) ?? name); return; }
     if (!dot) {
         dot = document.createElement('span');
         dot.className = cls;
         row.insertBefore(dot, row.querySelector('.channel-tab-actions, .channel-sidebar-row-actions'));
     }
     dot.textContent = unread > 99 ? '99+' : unread;
+    if (titled) row.title = `#${window.Shared?.label(name) ?? name}: ${unread} unread`;
 }
 
 /** A message arrived in another channel: only its count changes. Building every tab again cost more than the message. */
@@ -82,9 +91,85 @@ function updateUnread(name) {
         const row = [...document.getElementById(list)?.children || []].find(e => e.dataset.channel === name);
         if (row) _showUnread(row, cls);
     }
+    window.AllChannels?.changed();
+}
+
+/** Every channel in the order of the lists: the own ones, then those of other people. */
+const _channelNames = () => [...window.channelList, ...(window.Shared?.keys() || [])];
+
+/** One tab, as it has to look now. */
+function _channelTab(name) {
+    const tab = document.createElement('button');
+    tab.className = 'channel-tab' + (name === window.activeChannel ? ' active' : '');
+    tab.dataset.channel = name;
+    tab.title = '#' + name;
+
+    const label = document.createElement('span');
+    label.className = 'channel-tab-label';
+    label.textContent = '# ' + (window.Shared?.label(name) ?? name);
+    tab.appendChild(label);
+    window.Shared?.mark(tab, name);
+
+    _showUnread(tab, 'channel-unread-dot');
+
+    // Edit + delete icons for non-general tabs (visible on hover via CSS)
+    if (name !== 'general' && !window.Shared?.is(name)) {
+        const actions = document.createElement('span');
+        actions.className = 'channel-tab-actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.className = 'ch-edit-btn';
+        editBtn.title = 'Rename';
+        editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+        editBtn.onclick = (e) => { e.stopPropagation(); showChannelRenameDialog(name); };
+        actions.appendChild(editBtn);
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'ch-delete-btn';
+        delBtn.title = 'Delete';
+        delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(name); };
+        actions.appendChild(delBtn);
+
+        tab.appendChild(actions);
+    }
+
+    tab.onclick = (e) => {
+        if (e.target.closest('.channel-tab-actions')) return;
+        if (name === window.activeChannel) {
+            // Second click on active tab -- toggle edit controls
+            tab.classList.toggle('editing');
+        } else {
+            // Clear any editing state, switch channel
+            document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
+            switchChannel(name);
+            if (name === window.activeChannel) writeHere();
+        }
+    };
+    return tab;
+}
+
+/** Another channel was opened, or its draft changed: only these rows look different. Drawing every row again took longer
+ *  than the switch itself with hundreds of channels. If the lists are not up to date, they are drawn as a whole. */
+function redrawChannelRows(...changed) {
+    const names = _channelNames(), lists = [['channel-tabs', _channelTab], ['channel-sidebar-list', _sidebarRow]].map(([id, draw]) =>
+        [[...document.getElementById(id)?.children || []].filter(e => e.dataset.channel), draw]);
+    if (lists.some(([rows]) => rows.length !== names.length || rows.some((row, i) => row.dataset.channel !== names[i]))) return renderChannelTabs();
+    for (const [rows, draw] of lists) {
+        for (const name of new Set(changed)) {
+            const old = rows[names.indexOf(name)];
+            if (!old) continue;
+            const row = draw(name);
+            row.style.display = old.style.display;  // its name is being changed in a box
+            old.replaceWith(row);
+        }
+    }
+    document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
+    document.getElementById('channel-tabs').dataset.shown = window.activeChannel;
 }
 
 function renderChannelTabs() {
+    window.Workspaces?.channels(_channelNames());
     const container = document.getElementById('channel-tabs');
     if (!container) return;
 
@@ -94,56 +179,7 @@ function renderChannelTabs() {
     const scrollLeft = container.scrollLeft;
     container.innerHTML = '';
 
-    for (const name of [...window.channelList, ...(window.Shared?.keys() || [])]) {
-        const tab = document.createElement('button');
-        tab.className = 'channel-tab' + (name === window.activeChannel ? ' active' : '');
-        tab.dataset.channel = name;
-        tab.title = '#' + name;
-
-        const label = document.createElement('span');
-        label.className = 'channel-tab-label';
-        label.textContent = '# ' + (window.Shared?.label(name) ?? name);
-        tab.appendChild(label);
-        window.Shared?.mark(tab, name);
-
-        _showUnread(tab, 'channel-unread-dot');
-
-        // Edit + delete icons for non-general tabs (visible on hover via CSS)
-        if (name !== 'general' && !window.Shared?.is(name)) {
-            const actions = document.createElement('span');
-            actions.className = 'channel-tab-actions';
-
-            const editBtn = document.createElement('button');
-            editBtn.className = 'ch-edit-btn';
-            editBtn.title = 'Rename';
-            editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
-            editBtn.onclick = (e) => { e.stopPropagation(); showChannelRenameDialog(name); };
-            actions.appendChild(editBtn);
-
-            const delBtn = document.createElement('button');
-            delBtn.className = 'ch-delete-btn';
-            delBtn.title = 'Delete';
-            delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-            delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(name); };
-            actions.appendChild(delBtn);
-
-            tab.appendChild(actions);
-        }
-
-        tab.onclick = (e) => {
-            if (e.target.closest('.channel-tab-actions')) return;
-            if (name === window.activeChannel) {
-                // Second click on active tab -- toggle edit controls
-                tab.classList.toggle('editing');
-            } else {
-                // Clear any editing state, switch channel
-                document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
-                switchChannel(name);
-            }
-        };
-
-        container.appendChild(tab);
-    }
+    for (const name of _channelNames()) container.appendChild(_channelTab(name));
 
     // The box for a name stays open
     _keepNameBox(container, existingCreate, typing);
@@ -170,6 +206,56 @@ function renderChannelTabs() {
 // Sidebar (Discord/Slack-style vertical list)
 // ---------------------------------------------------------------------------
 
+/** The first letter of a name, for the round buttons of the folded left panel. */
+function initialOf(name) {
+    return ([...String(name || '')].find(c => /[\p{L}\p{N}]/u.test(c)) || '').toUpperCase();
+}
+window.initialOf = initialOf;
+
+/** One row of the sidebar, as it has to look now. */
+function _sidebarRow(name) {
+    const row = document.createElement('button');
+    row.className = 'channel-sidebar-row' + (name === window.activeChannel ? ' active' : '');
+    row.dataset.channel = name;
+    row.title = '#' + name;
+
+    const label = document.createElement('span');
+    label.className = 'channel-sidebar-row-label';
+    label.textContent = '# ' + (window.Shared?.label(name) ?? name);
+    row.appendChild(label);
+    // Shown instead of the name while the left panel is folded to icons (left-rail.js).
+    row.dataset.initial = initialOf(window.Shared?.label(name) ?? name);
+    window.Shared?.mark(row, name);
+
+    _showUnread(row, 'channel-sidebar-row-unread');
+
+    if (name !== 'general' && !window.Shared?.is(name)) {
+        const actions = document.createElement('span');
+        actions.className = 'channel-sidebar-row-actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.title = 'Rename';
+        editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+        editBtn.onclick = (e) => { e.stopPropagation(); _showSidebarRenameDialog(name); };
+        actions.appendChild(editBtn);
+
+        const delBtn = document.createElement('button');
+        delBtn.title = 'Delete';
+        delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(name); };
+        actions.appendChild(delBtn);
+
+        row.appendChild(actions);
+    }
+
+    row.onclick = (e) => {
+        if (e.target.closest('.channel-sidebar-row-actions')) return;
+        switchChannel(name);  // also the open one: from a job or workspace it leads back to the chat
+        if (name === window.activeChannel) writeHere();
+    };
+    return row;
+}
+
 function renderChannelSidebar() {
     const list = document.getElementById('channel-sidebar-list');
     if (!list) return;
@@ -179,48 +265,10 @@ function renderChannelSidebar() {
     const typing = existingCreate?.contains(document.activeElement);
     list.innerHTML = '';
 
-    for (const name of [...window.channelList, ...(window.Shared?.keys() || [])]) {
-        const row = document.createElement('button');
-        row.className = 'channel-sidebar-row' + (name === window.activeChannel ? ' active' : '');
-        row.dataset.channel = name;
-        row.title = '#' + name;
-
-        const label = document.createElement('span');
-        label.className = 'channel-sidebar-row-label';
-        label.textContent = '# ' + (window.Shared?.label(name) ?? name);
-        row.appendChild(label);
-        window.Shared?.mark(row, name);
-
-        _showUnread(row, 'channel-sidebar-row-unread');
-
-        if (name !== 'general' && !window.Shared?.is(name)) {
-            const actions = document.createElement('span');
-            actions.className = 'channel-sidebar-row-actions';
-
-            const editBtn = document.createElement('button');
-            editBtn.title = 'Rename';
-            editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
-            editBtn.onclick = (e) => { e.stopPropagation(); _showSidebarRenameDialog(name); };
-            actions.appendChild(editBtn);
-
-            const delBtn = document.createElement('button');
-            delBtn.title = 'Delete';
-            delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-            delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(name); };
-            actions.appendChild(delBtn);
-
-            row.appendChild(actions);
-        }
-
-        row.onclick = (e) => {
-            if (e.target.closest('.channel-sidebar-row-actions')) return;
-            switchChannel(name);  // also the open one: from a job or workspace it leads back to the chat
-        };
-
-        list.appendChild(row);
-    }
+    for (const name of _channelNames()) list.appendChild(_sidebarRow(name));
 
     _keepNameBox(list, existingCreate, typing);
+    window.AllChannels?.changed();
 }
 
 function _showSidebarRenameDialog(oldName) {
@@ -240,7 +288,7 @@ function _showSidebarRenameDialog(oldName) {
 
     const input = document.createElement('input');
     input.type = 'text';
-    input.maxLength = 20;
+    input.maxLength = CHANNEL_NAME_MOST;
     input.value = oldName;
     wrapper.appendChild(input);
 
@@ -249,6 +297,7 @@ function _showSidebarRenameDialog(oldName) {
         wrapper.remove();
         const row = list.querySelector(`.channel-sidebar-row[data-channel="${oldName}"]`);  // drawn again since, maybe
         if (row) row.style.display = '';
+        if (document.activeElement === document.body) writeHere();  // the box had the keyboard
     };
     wrapper.leave = cleanup;  // another box opens instead
 
@@ -278,7 +327,7 @@ function _showSidebarRenameDialog(oldName) {
         if (e.key === 'Escape') cleanup();
     });
     input.addEventListener('input', () => {
-        input.value = input.value.toLowerCase().replace(/[^a-z0-9\-]/g, '');
+        _cleanName(input);
     });
 
     if (targetRow) {
@@ -298,19 +347,22 @@ function switchChannel(name) {
     if (!closeReader()) return;
     window.HostVoice?.cancel();
     if (typeof isListening !== 'undefined' && isListening) stopVoice();
+    const covered = window.coveredNews || 0;
     window.showChat?.();
     if (name === window.activeChannel) return;
+    if (covered) window.channelUnread[window.activeChannel] = covered;  // came while a page covered the chat: still not seen
     // Save top-visible message ID for current channel
     // (only while reading history: someone at the bottom comes back to the newest message)
     const topId = autoScroll ? null : _getTopVisibleMsgId();
     if (topId) _channelScrollMsg[window.activeChannel] = topId;
     else delete _channelScrollMsg[window.activeChannel];
+    const before = window.activeChannel;
     window._setActiveChannel(name);
     window.channelUnread[name] = 0;
     localStorage.setItem('wingsdesk-channel', name);
     filterMessagesByChannel();
     window.fillVisibleHistory?.();
-    renderChannelTabs();
+    redrawChannelRows(before, name);
     Store.set('activeChannel', name);
     document.querySelector('#channel-tabs .channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     // Restore: scroll to saved message, or bottom if none saved
@@ -370,7 +422,7 @@ function showChannelCreateDialog() {
 
     const input = document.createElement('input');
     input.type = 'text';
-    input.maxLength = 20;
+    input.maxLength = CHANNEL_NAME_MOST;
     input.placeholder = 'channel-name';
     wrapper.appendChild(input);
 
@@ -397,7 +449,7 @@ function showChannelCreateDialog() {
         if (e.key === 'Escape') cleanup();
     });
     input.addEventListener('input', () => {
-        input.value = input.value.toLowerCase().replace(/[^a-z0-9\-]/g, '');
+        _cleanName(input);
     });
 
     tabs.appendChild(wrapper);
@@ -412,17 +464,32 @@ function _askServer(request) {
     return open;
 }
 
+/** What may stand in a channel name, while it is typed: “Web site” becomes web-site. */
+function _cleanName(input) {
+    const at = input.selectionStart, clean = text => text.toLowerCase().replace(/[\s_]/g, '-').replace(/[^a-z0-9\-]/g, '');
+    const value = clean(input.value);
+    if (value === input.value) return;
+    const caret = clean(input.value.slice(0, at)).length;
+    input.value = value;
+    input.setSelectionRange(caret, caret);
+}
+
+/** Who opens a chat wants to write in it. Not on a touch screen, where the keyboard would cover the messages. */
+function writeHere() {
+    if (!matchMedia('(pointer: coarse)').matches) document.getElementById('input').focus({ preventScroll: true });
+}
+
 /** Say why a name is refused; the box used to do nothing at all. */
 function _channelNameOk(name) {
-    const problem = !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(name) ? 'Start the channel name with a letter or number.'
-        : name.startsWith('shared-') ? 'Names that start with “shared-” are kept for shared channels.'
+    const problem = !window.channelNameFits(name) ? 'Start the channel name with a letter or number.'
+        : name.startsWith('shared-') ? 'Names that start with “shared-” are kept for team channels.'
         : window.channelList.includes(name) ? 'There is already a channel called #' + name + '.' : '';
     if (problem) showToast(problem, 'error');
     return !problem;
 }
 
 function _submitInlineCreate(input, wrapper) {
-    const name = input.value.trim().toLowerCase();
+    const name = input.value.trim().toLowerCase().replace(/-+$/, '');
     if (!_channelNameOk(name)) { input.focus(); return; }
     if (!_askServer({ type: 'channel_create', name })) { input.focus(); return; }
     window._setPendingChannelSwitch(name);
@@ -450,7 +517,7 @@ function showChannelRenameDialog(oldName) {
 
     const input = document.createElement('input');
     input.type = 'text';
-    input.maxLength = 20;
+    input.maxLength = CHANNEL_NAME_MOST;
     input.value = oldName;
     wrapper.appendChild(input);
 
@@ -459,6 +526,7 @@ function showChannelRenameDialog(oldName) {
         wrapper.remove();
         const tab = tabs.querySelector(`.channel-tab[data-channel="${oldName}"]`);  // drawn again since, maybe
         if (tab) tab.style.display = '';
+        if (document.activeElement === document.body) writeHere();  // the box had the keyboard
     };
     wrapper.leave = cleanup;
 
@@ -488,7 +556,7 @@ function showChannelRenameDialog(oldName) {
         if (e.key === 'Escape') cleanup();
     });
     input.addEventListener('input', () => {
-        input.value = input.value.toLowerCase().replace(/[^a-z0-9\-]/g, '');
+        _cleanName(input);
     });
 
     // Insert inline next to the tab, hide the original tab
@@ -509,7 +577,7 @@ function showChannelRenameDialog(oldName) {
 function _deleteLines(name) {
     const count = (n, one, many) => n === 1 ? `Its ${one}` : `Its ${n} ${many}`, shared = !!window.Shared?.host(name);
     const jobs = localBoard.jobs.filter(j => (j.channel || 'general') === name).length;
-    const rules = localRules.rules.filter(r => r.channel === name && r.status !== 'pending').length;
+    const rules = localRules.rules.filter(r => (r.channels ? !r.all && r.channels.length === 1 && r.channels[0] === name : r.channel === name) && r.status !== 'pending').length;
     const later = schedulesList.filter(s => (s.channel || 'general') === name).length;
     return [
         shared ? 'All its messages, jobs and rules are deleted, for every member. This can’t be undone.' : 'All its messages are deleted, with the session results in them. This can’t be undone.',
@@ -586,8 +654,12 @@ function setupChannelSidebarGrip() {
     document.addEventListener('mousemove', (e) => {
         if (!dragging) return;
         // Sidebar is on the left, so dragging right grows it (positive delta).
-        const delta = e.clientX - startX;
-        const newWidth = Math.min(Math.max(startWidth + delta, 140), 400);
+        const delta = e.clientX - startX, wish = startWidth + delta;
+        // Narrower than the threshold folds the panel to icons; dragging the icons wider opens it again (left-rail.js).
+        const rail = window.LeftRail;
+        if (rail && wish < rail.SNAP) { if (!rail.folded()) rail.fold(true, false); return; }
+        if (rail?.folded()) rail.fold(false, false);
+        const newWidth = Math.min(Math.max(wish, 140), 400);
         panel.style.setProperty('--channel-sidebar-w', newWidth + 'px');
         panel.style.width = newWidth + 'px';
     });
@@ -599,6 +671,8 @@ function setupChannelSidebarGrip() {
         panel.style.transition = '';
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
+        if (window.LeftRail?.folded()) { window.LeftRail.fold(true); return; }  // remembered folded; the width stays as it was
+        window.LeftRail?.fold(false);
         localStorage.setItem(SIDEBAR_WIDTH_KEY, panel.offsetWidth);
     });
 }
@@ -635,6 +709,8 @@ function _channelsInit() {
     _restoreSidebarState();
     placeAppTools();
     new ResizeObserver(placeAppTools).observe(document.getElementById('channel-sidebar'));  // also when it is hidden
+    const tabs = document.getElementById('channel-tabs');  // in a narrower window the open channel stays in sight
+    new ResizeObserver(() => tabs.querySelector('.channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })).observe(tabs);
 
     const setting = document.getElementById('setting-channel-sidebar');
     if (setting) {
@@ -655,4 +731,12 @@ window.deleteChannel = deleteChannel;
 window.showChannelRenameDialog = showChannelRenameDialog;
 window.renderChannelSidebar = renderChannelSidebar;
 window.setChannelSidebarMode = setChannelSidebarMode;
-window.Channels = { init: _channelsInit };
+/** Every channel, own ones first; and a rename from outside the left panel (All channels), with the same checks. */
+window.channelNames = _channelNames;
+function renameChannel(oldName, newName) {
+    newName = newName.trim().toLowerCase();
+    if (newName === oldName) return true;
+    if (!_channelNameOk(newName)) return false;
+    return _askServer({ type: 'channel_rename', old_name: oldName, new_name: newName });
+}
+window.Channels = { init: _channelsInit, rename: renameChannel, cleanName: _cleanName };

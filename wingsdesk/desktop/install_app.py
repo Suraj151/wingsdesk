@@ -177,7 +177,7 @@ def agree_empty(old, args):
 
 
 REPO = "https://github.com/Suraj151/wingsdesk"
-ZIP = REPO + "/archive/refs/heads/dev.zip"
+ZIP = REPO + "/archive/refs/heads/main.zip"  # the release branch; development goes on in dev
 
 
 @contextlib.contextmanager

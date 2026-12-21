@@ -20,6 +20,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "qa"))
 os.environ.setdefault("QT_API", "pyside6")
 
+from wingsdesk.desktop.main import prepare_video_environment  # noqa: E402
+prepare_video_environment(os.environ, sys.platform)
 import webview  # noqa: E402
 from wingsdesk.desktop import ui as du  # noqa: E402
 from fake_server import FakeServer, free_port  # noqa: E402
@@ -113,20 +115,40 @@ def s_basic(ui, srv):
     ui.quit()
 
 
+def answer_quit(*answers):
+    """Exercise the native dialog, including the safe default, in the fake room."""
+    from wingsdesk.desktop import quit_flow
+    from qtpy import QtCore, QtWidgets
+    show = quit_flow.show_dialog
+    choices = iter(answers)
+
+    def choose(parent, dialog, title):
+        label = next(choices)
+
+        def click():
+            box = QtWidgets.QApplication.activeModalWidget()
+            if box.defaultButton().text() != "Cancel":
+                box.reject()
+                return
+            next(b for b in box.buttons() if b.text() == label).click()
+
+        QtCore.QTimer.singleShot(0, click)
+        return show(parent, dialog, title)
+
+    quit_flow.show_dialog = choose
+
+
 def s_no_tray_close(ui, srv):
     w = ui.window
     assert wait_for(lambda: api_ready(w))
     time.sleep(0.5)
     result(tray_available=ui.tray_available())
-    # Trayless close with active/unknown agents asks first (asynchronously):
-    # answer "No" once (window must stay), then "Yes" (app must quit).
-    answers = iter([False, True])
-    w.create_confirmation_dialog = lambda *a, **k: next(answers)
-    gui_call(lambda: w.native.close())  # what the window manager's close button does
-    time.sleep(1.0)
-    if not ui.quitting:
-        result(close_cancelled_first=True, visible_after_no=gui_call(lambda: w.native.isVisible()))
-        gui_call(lambda: w.native.close())
+    answer_quit("Cancel", "Quit")
+    gui_call(lambda: w.native.close())
+    assert wait_for(lambda: not ui._asking.is_set())
+    assert not ui.quitting and gui_call(lambda: w.native.isVisible())
+    result(close_cancelled_first=True, visible_after_no=True)
+    gui_call(lambda: w.native.close())
 
 
 def s_tray_close(ui, srv):
@@ -140,7 +162,7 @@ def s_tray_close(ui, srv):
     ui.show()
     time.sleep(0.5)
     result(visible_after_show=gui_call(lambda: w.native.isVisible()))
-    w.create_confirmation_dialog = lambda *a, **k: True
+    answer_quit("Quit")
     ui.confirm_quit()
 
 
@@ -208,7 +230,7 @@ def s_soak(ui, srv):
     n_visible = gui_call(lambda: len(ui.tray._menu.actions()))
     result(tray_updates=TRAY_UPDATES[0], apply_threads=sorted(APPLY_THREADS), flips=i,
            menu_qaction_children=n_children, menu_visible_actions=n_visible)
-    w.create_confirmation_dialog = lambda *a, **k: True
+    answer_quit("Quit")
     ui.confirm_quit()
 
 

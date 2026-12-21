@@ -27,6 +27,9 @@ let channelList = ['general'];
 let channelUnread = {};  // { channelName: count }
 let agentHats = {};  // { agent_name: svg_string }
 window.customRoles = [];  // saved custom roles from settings
+// Roles are off for this release (owner, 2026-12-21): they come back per agent, per channel,
+// per member. Matches ROLES_ENABLED in wingsdesk/server/mcp_bridge.py.
+const ROLES_ENABLED = false;
 let colorOverrides = JSON.parse(localStorage.getItem('wingsdesk-color-overrides') || '{}');
 let schedulesList = [];  // array of schedule objects from server
 
@@ -286,7 +289,7 @@ const SAFE_ATTRS = { A: ['href', 'title'], IMG: ['src', 'alt', 'title'], CODE: [
     TD: ['align'], TH: ['align'], INPUT: ['checked'] };
 const SAFE_LINKS = { href: ['http:', 'https:', 'mailto:'], src: ['http:', 'https:'] };
 
-function safeHtml(html) {
+function sanitizedMarkdown(html) {
     // A template's content is inert: nothing in it loads or runs.
     const root = document.createElement('template');
     root.innerHTML = html;
@@ -309,6 +312,11 @@ function safeHtml(html) {
         if (el.tagName === 'INPUT') { el.type = 'checkbox'; el.disabled = true; }
         if (el.tagName === 'A') { el.target = '_blank'; el.rel = 'noopener'; }
     }
+    return root;
+}
+
+function safeHtml(html) {
+    const root = sanitizedMarkdown(html);
     // Highlight only plain message text. Keep attributes, links and code literal.
     if (html.includes('==')) {
         const walker = document.createTreeWalker(root.content, NodeFilter.SHOW_TEXT);
@@ -719,7 +727,35 @@ window.fillVisibleHistory = fillVisibleHistory;
 
 let revealPending = false;
 let allShownIn = null;  // the channel without parked rows, so scrolling there does not look for them each time
+const olderPages = new Map(), paging = new Map();
+function requestOlder(channel) {
+    if (paging.has(channel)) return paging.get(channel).promise;
+    const cursor = olderPages.get(channel);
+    if (!cursor || ws?.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+    let finish;
+    const promise = new Promise(resolve => { finish = resolve; });
+    const timer = setTimeout(() => paging.get(channel)?.done(false), 15000);
+    paging.set(channel, {promise, done(ok) {
+        clearTimeout(timer);
+        paging.delete(channel);
+        finish(ok);
+    }});
+    ws.send(JSON.stringify({type:'older_history', channel, cursor}));
+    return promise;
+}
+window.loadHistoryHit = async (channel, id, dialog) => {
+    while (dialog.open && !hasMessage(id) && olderPages.has(channel) && id < olderPages.get(channel)[0]) {
+        if (!await requestOlder(channel)) break;
+    }
+};
 function maybeRevealOnScroll(timeline) {
+    if (!historyLoading && timeline.scrollTop <= timeline.clientHeight && olderPages.has(activeChannel)
+        && !undrawn.has(activeChannel) && !paging.has(activeChannel)) {
+        const channel = activeChannel;
+        requestOlder(channel).then(ok => {
+            if (ok && channel === activeChannel) maybeRevealOnScroll(timeline);
+        });
+    }
     if (historyLoading || revealPending || timeline.scrollTop > timeline.clientHeight || allShownIn === activeChannel || !olderHistoryBox() && !undrawn.has(activeChannel)) return;
     revealPending = true;
     requestAnimationFrame(() => {
@@ -832,8 +868,8 @@ function finishHistory() {
 // What was sent and has not come back in the chat yet. If the server ends before it saved a message, the words return to the box.
 const UNSEEN = 'wingsdesk-unseen';
 let unseen = [];
-function expectBack({ uid, text, channel, attachments }) {
-    if (!/^(@[\w-]+\s+)*\//.test(text)) unseen.push({ uid, text, channel, files: attachments });  // a command may never show up
+function expectBack({ uid, text, channel, attachments }, who) {
+    if (!/^(@[\w-]+\s+)*\//.test(text)) unseen.push({ uid, text, channel, files: attachments, who });  // a command may never show up
 }
 /** The message with this number is in the chat, or was refused: it is not waited for any more. */
 function settled(uid) {
@@ -854,7 +890,11 @@ function writingElsewhere() {
 }
 
 function handleServerEvent(event) {
-    if (event.type === 'message') settled(event.data.uid);
+    if (event.type === 'message') {
+        const sent = settled(event.data.uid);
+        // Once it is drawn: which members' agents it names that this person may not use yet.
+        if (sent?.who?.missing.length && window.Shared?.host(sent.channel)) setTimeout(() => Shared.notAsked(sent.channel, event.data, sent.who));
+    }
     if (historyLoading && event.type === 'message' && !showingLiveDuringHistory) {
         // A new message is shown now, not after the whole history has drawn.
         showLiveDuringHistory(event);
@@ -874,7 +914,24 @@ function handleServerEvent(event) {
         for (const m of event.messages.slice(-50)) window.Reviews?.message(m);
         return;
     }
+    if (event.type === 'older_history') {
+        const channel = event.channel;
+        if (olderPages.get(channel)?.[0] !== event.before || !paging.has(channel)) return;
+        const rows = event.messages.filter(m => !hasMessage(m.id));
+        // Existing rows keep their index entries when we prepend a page.
+        if (rows.length) {
+            for (const m of rows) undrawnById.set(String(m.id), m);
+            undrawn.set(channel, rows.concat(undrawn.get(channel) || []));
+        }
+        if (event.cursor) olderPages.set(channel, event.cursor);
+        else olderPages.delete(channel);
+        allShownIn = null;
+        paging.get(channel).done(true);
+        return;
+    }
     if (event.type === 'history_complete') {
+        olderPages.clear();
+        for (const [channel, cursor] of Object.entries(event.older || {})) olderPages.set(channel, cursor);
         historyReceived = true;
         giveBack();
         if (!firstHistory) forgetDeleted();
@@ -908,6 +965,13 @@ function handleServerEvent(event) {
         appendMessage(event.data);
     } else if (event.type === 'agent_renamed') {
         window.Recipients?.rename(event.old_name, event.new_name);
+        // The colour chosen for the agent goes with its new name (before getColor below).
+        if (colorOverrides[event.old_name]) {
+            colorOverrides[event.new_name] = colorOverrides[event.old_name];
+            delete colorOverrides[event.old_name];
+            localStorage.setItem('wingsdesk-color-overrides', JSON.stringify(colorOverrides));
+        }
+        window.AgentLook?._renamed(event.old_name, event.new_name);
         // Update sender name, color, and avatar on all existing messages in the DOM
         const newColor = getColor(event.new_name);
         const newAvatar = getAvatarSvg(event.new_name);
@@ -987,6 +1051,8 @@ function handleServerEvent(event) {
             todos[d.id] = d.status;
         }
         updateTodoState(d.id, d.status);
+    } else if (event.type === 'skills_changed') {
+        window.Skills?.changed(event.data);
     } else if (event.type === 'reviews_changed') {
         window.Reviews?.changed(event.channel);
     } else if (event.type === 'status') {
@@ -1024,6 +1090,11 @@ function handleServerEvent(event) {
         });
         _showNextPendingName();
     } else if (event.type === 'channel_renamed') {
+        paging.get(event.old_name)?.done(false);
+        if (olderPages.has(event.old_name)) {
+            olderPages.set(event.new_name, olderPages.get(event.old_name));
+            olderPages.delete(event.old_name);
+        }
         // Migrate per-channel client state to the new name
         const channelIndex = channelList.indexOf(event.old_name);
         if (channelIndex !== -1) {
@@ -1194,6 +1265,7 @@ function connectWebSocket() {
     ws.onmessage = (e) => handleServerEvent(JSON.parse(e.data));
 
     ws.onclose = (e) => {
+        for (const pending of paging.values()) pending.done(false);
         window.People?.disconnected();
         // Server sends 4003 when session token is invalid (server restarted).
         // Auto-reload to pick up the fresh token from the new HTML page.
@@ -1343,9 +1415,26 @@ const messageState = msg => `${msg.type}|${JSON.stringify(msg.metadata ?? null)}
 
 // History keeps searchable text and reply targets. Build its controls only when the row is shown.
 function addMessageTools(el, inJoined) {
-    const id = el.dataset.id, statusLabel = todoStatusLabel(todos[id]);
-    el.querySelector('.chat-bubble').insertAdjacentHTML('beforeend', `${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${id}); event.stopPropagation();" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`);
+    const id = el.dataset.id, statusLabel = todoStatusLabel(inJoined ? Shared.pinState(id) : todos[id]);
+    el.querySelector('.chat-bubble').insertAdjacentHTML('beforeend', `${`<button class="convert-job-pill" onclick="startJobFromMessage('${id}'); event.stopPropagation();" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`);
     el.insertAdjacentHTML('beforeend', `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${id}', event)">reply</button><button class="save-decision" title="Save decision" aria-label="Save decision" aria-haspopup="dialog" onclick="saveDecision(this); event.stopPropagation();"></button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`);
+    if (inJoined) {
+        const actions = el.querySelector('.msg-actions');
+        const pin = document.createElement('button');
+        pin.className = 'todo-hint';
+        pin.title = pin.textContent = statusLabel;
+        pin.onclick = e => { e.stopPropagation(); personalPin(id, 'cycle'); };
+        actions.append(pin);
+        if (el.classList.contains('self')) {
+            const remove = document.createElement('button');
+            remove.className = 'delete-btn';
+            remove.title = 'Delete';
+            remove.setAttribute('aria-label', 'Delete');
+            remove.textContent = 'del';
+            remove.onclick = e => { e.stopPropagation(); Shared.removeOwn(el, remove); };
+            actions.append(remove);
+        }
+    }
     el._pendingTools = false;
 }
 
@@ -1430,9 +1519,9 @@ function appendMessage(msg, options = {}) {
                 <div class="rule-proposal-text">${ruleText}</div>
                 ${isPending ? `
                     <div class="proposal-actions">
-                        <button class="proposal-accept" onclick="resolveRuleProposal(${msg.id}, 'activate')">Activate</button>
-                        <button class="proposal-request-changes" onclick="resolveRuleProposal(${msg.id}, 'draft')">Add to drafts</button>
-                        <button class="proposal-dismiss" onclick="dismissRuleProposal(${msg.id})">Dismiss</button>
+                        <button class="proposal-accept" onclick="resolveRuleProposal(${msg.id}, 'activate', this)">Activate</button>
+                        <button class="proposal-request-changes" onclick="resolveRuleProposal(${msg.id}, 'draft', this)">Add to drafts</button>
+                        <button class="proposal-dismiss" onclick="dismissRuleProposal(${msg.id}, this)">Dismiss</button>
                     </div>
                 ` : `
                     <div class="proposal-status-resolved">${status === 'activated' ? 'Activated' : status === 'drafted' ? 'Added to drafts' : 'Dismissed'}</div>
@@ -1445,6 +1534,7 @@ function appendMessage(msg, options = {}) {
         el.classList.add('system-msg');
         el.innerHTML = `<span class="msg-text">${escapeHtml(msg.text)}</span>`;
         window.TeamWork?.line(el, msg);
+        window.WorkspaceLines?.line(el, msg);
     } else {
         const isError = msg.text.startsWith('[') && msg.text.includes('error');
         if (isError) el.classList.add('error-msg');
@@ -1483,7 +1573,7 @@ function appendMessage(msg, options = {}) {
             attachmentsHtml += '</div>';
         }
 
-        const todoStatus = todos[msg.id] || null;
+        const todoStatus = inJoined ? Shared.pinState(msg.id) : todos[msg.id] || null;
 
         // Reply quote (if this message is a reply)
         let replyHtml = '';
@@ -1510,7 +1600,7 @@ function appendMessage(msg, options = {}) {
         el._drawnWith = drawnWith(msg.sender, msg.text);
         const senderRole = _agentRoles[msg.sender] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
-        const rolePillHtml = who ? '' : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole ? escapeHtml(senderRole) : 'Choose a role'}</button>` : '';
+        const rolePillHtml = who || !ROLES_ENABLED ? '' : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole ? escapeHtml(senderRole) : 'Choose a role'}</button>` : '';
         // In a shared channel an agent is owner/agent. The slot is there for its own agents too: the channel may be shared later.
         const owner = window.Shared?.ownerOf(msg) || '';
         const ownerHtml = isSelf || (who && !owner) ? '' : `<span class="msg-owner"${who ? ' data-agent="1"' : ''}>${owner ? escapeHtml(owner) + '/' : ''}</span>`;
@@ -1925,8 +2015,61 @@ function buildStatusPills() {
         });
         container.appendChild(pill);
     }
+    showStatusPills();
     enableDragScroll(container);
 }
+/** Only the agents of the open channel. One that still needs its name stays in sight everywhere. */
+function showStatusPills() {
+    for (const pill of document.querySelectorAll('#agent-status .status-pill')) {
+        const here = window.Shared?.isIn(pill.id.slice('status-'.length)) ?? true;
+        pill.hidden = !here && !pill.classList.contains('pending');
+    }
+}
+
+// --- Agent name and colour (used by the agent's own window in Agents) ---
+const AGENT_SWATCHES = ['#ef4444','#da7756','#f97316','#f59e0b','#84cc16','#10a37f','#14b8a6','#06b6d4','#1783ff','#4285f4','#6366f1','#8b5cf6','#ec4899','#ff6b35'];
+window.AgentLook = {
+    swatches: AGENT_SWATCHES,
+    defaultColor: name => agentConfig[name]?.color || '#888888',
+    colorOf: name => colorOverrides[name] || agentConfig[name]?.color || '#888888',
+    custom: name => !!colorOverrides[name],
+    /** Same as the old pill menu: a colour kept in this browser; null resets to the default. */
+    setColor(name, color) {
+        if (color) colorOverrides[name] = color;
+        else delete colorOverrides[name];
+        localStorage.setItem('wingsdesk-color-overrides', JSON.stringify(colorOverrides));
+        document.getElementById(`status-${name}`)?.style.setProperty('--agent-color', this.colorOf(name));
+        recolorMessages();
+    },
+    _waits: [],
+    _renamed(oldName, newName) {
+        for (const w of this._waits.splice(0)) if (w.name === oldName) w.done({ ok: true, name: newName }); else this._waits.push(w);
+    },
+    /** Same message the old pill menu sent. Resolves only on the server's answer:
+     *  {ok, name} on a new name, {ok, name, kept} when only the shown name changed, {ok: false} otherwise. */
+    rename(name, label) {
+        label = String(label || '').trim();
+        if (!label || !ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, why: 'offline' });
+        const wanted = label.toLowerCase().replace(/ /g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '') || name;
+        return new Promise(resolve => {
+            const started = Date.now();
+            const w = { name, done: r => { clearInterval(timer); resolve(r); } };
+            const timer = setInterval(() => {
+                if (!this._waits.includes(w)) return clearInterval(timer);
+                // Same id, or the server kept the id because the name is taken: only the label changes.
+                if (agentConfig[name]?.label === label && Date.now() - started > (wanted === name ? 0 : 1500)) {
+                    this._waits.splice(this._waits.indexOf(w), 1);
+                    w.done({ ok: true, name, kept: wanted !== name });
+                } else if (Date.now() - started > 6000) {
+                    this._waits.splice(this._waits.indexOf(w), 1);
+                    w.done({ ok: false, why: 'unconfirmed' });
+                }
+            }, 150);
+            this._waits.push(w);
+            ws.send(JSON.stringify({ type: 'rename_agent', name, label }));
+        });
+    },
+};
 
 // --- Role presets (shared by pill popover + bubble picker) ---
 
@@ -1954,105 +2097,11 @@ function _showNextPendingName() {
     // Only show if still pending in agentConfig
     const cfg = agentConfig[next.name];
     if (cfg && cfg.state === 'pending') {
-        const pillEl = document.getElementById(`status-${next.name}`);
-        showPillPopover(pillEl || null, { ...next, mode: 'pending' });
+        // The top-bar pills are gone: the naming window opens in the middle.
+        showPillPopover(null, { ...next, mode: 'pending' });
     } else {
         _showNextPendingName(); // skip stale entries
     }
-}
-
-function showAgentNameModal(opts) {
-    // opts: { name, label, color, base, mode: 'pending' | 'rename' }
-    _nameModalActive = true;
-    let modal = document.getElementById('agent-name-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'agent-name-modal';
-        modal.className = 'agent-name-modal hidden';
-        modal.innerHTML = `
-            <div class="agent-name-dialog">
-                <div class="agent-name-header">
-                    <div class="agent-name-avatar"></div>
-                    <h3 class="agent-name-title"></h3>
-                </div>
-                <p class="agent-name-subtitle"></p>
-                <input type="text" class="agent-name-input" maxlength="24" spellcheck="false" autocomplete="off" />
-                <div class="agent-name-actions">
-                    <button class="agent-name-cancel">Cancel</button>
-                    <button class="agent-name-confirm">Confirm</button>
-                </div>
-            </div>`;
-        // Close on backdrop click
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) _closeAgentNameModal();
-        });
-        document.body.appendChild(modal);
-    }
-
-    const avatarEl = modal.querySelector('.agent-name-avatar');
-    const titleEl = modal.querySelector('.agent-name-title');
-    const subtitleEl = modal.querySelector('.agent-name-subtitle');
-    const inputEl = modal.querySelector('.agent-name-input');
-    const cancelBtn = modal.querySelector('.agent-name-cancel');
-    const confirmBtn = modal.querySelector('.agent-name-confirm');
-
-    // Set agent color accent
-    modal.style.setProperty('--agent-color', opts.color);
-
-    // Avatar from brand
-    const brandKey = opts.base || opts.name.replace(/-\d+$/, '');
-    avatarEl.innerHTML = BRAND_AVATARS[brandKey] || USER_AVATAR;
-    avatarEl.style.background = opts.color;
-
-    if (opts.mode === 'pending') {
-        const familyLabel = (baseColors[opts.base] || {}).label || opts.base || 'agent';
-        titleEl.textContent = 'Name this agent';
-        subtitleEl.textContent = `Another ${familyLabel} has connected`;
-    } else {
-        titleEl.textContent = 'Rename agent';
-        subtitleEl.textContent = `Current ID: @${opts.name}`;
-    }
-
-    inputEl.value = opts.label;
-    inputEl.placeholder = opts.label;
-
-    // Remove old listeners by cloning
-    const newCancel = cancelBtn.cloneNode(true);
-    cancelBtn.parentNode.replaceChild(newCancel, cancelBtn);
-    const newConfirm = confirmBtn.cloneNode(true);
-    confirmBtn.parentNode.replaceChild(newConfirm, confirmBtn);
-
-    newCancel.addEventListener('click', () => _closeAgentNameModal());
-    newConfirm.addEventListener('click', () => {
-        const label = inputEl.value.trim();
-        if (!label) return;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            if (opts.mode === 'pending') {
-                ws.send(JSON.stringify({ type: 'name_pending', name: opts.name, label }));
-            } else {
-                ws.send(JSON.stringify({ type: 'rename_agent', name: opts.name, label }));
-            }
-        }
-        _closeAgentNameModal();
-    });
-
-    // Enter key confirms
-    inputEl.onkeydown = (e) => {
-        if (e.key === 'Enter') { newConfirm.click(); e.preventDefault(); }
-        if (e.key === 'Escape') { _closeAgentNameModal(); e.preventDefault(); }
-    };
-
-    modal.classList.remove('hidden');
-    // Focus and select input text after animation frame
-    requestAnimationFrame(() => { inputEl.focus(); inputEl.select(); });
-}
-
-function _closeAgentNameModal() {
-    const modal = document.getElementById('agent-name-modal');
-    if (modal) modal.classList.add('hidden');
-    _nameModalActive = false;
-    // Show next pending if queued
-    setTimeout(_showNextPendingName, 200);
 }
 
 // --- Pill popover (rename + role) ---
@@ -2085,7 +2134,7 @@ function showPillPopover(pillEl, opts) {
                 <button class="pill-popover-confirm">${opts.mode === 'pending' ? 'Confirm' : 'Rename'}</button>
             </div>
         </div>
-        <div class="pill-popover-section">
+        ${ROLES_ENABLED ? `<div class="pill-popover-section">
             <label class="pill-popover-label">Role</label>
             <div class="pill-popover-roles">
                 <button class="role-preset-chip pill-role-chip ${!currentRole ? 'active' : ''}" data-role="">None</button>
@@ -2095,7 +2144,7 @@ function showPillPopover(pillEl, opts) {
             <div class="pill-popover-custom-row">
                 <input type="text" class="pill-popover-custom-input" placeholder="Custom role..." maxlength="20" />
             </div>
-        </div>
+        </div>` : ''}
         ${(() => {
             // Resolve the actual current color: override → pill CSS var → config → fallback
             let current = colorOverrides[opts.name] || '';
@@ -2105,7 +2154,7 @@ function showPillPopover(pillEl, opts) {
             }
             if (!current) current = opts.color || '';
             current = current.toLowerCase();
-            const swatches = ['#ef4444','#da7756','#f97316','#f59e0b','#84cc16','#10a37f','#14b8a6','#06b6d4','#1783ff','#4285f4','#6366f1','#8b5cf6','#ec4899','#ff6b35'];
+            const swatches = AGENT_SWATCHES;
             const matchesSwatch = swatches.some(c => current === c.toLowerCase());
             const colorInputVal = (current && !current.startsWith('var(')) ? current : (opts.color || '#888888');
             return `<div class="pill-popover-section">
@@ -2144,7 +2193,7 @@ function showPillPopover(pillEl, opts) {
         }
     };
 
-    if (pillEl && opts.mode !== 'pending' && window.pywebview?.api?.open_terminal && window.AgentsPanel) {
+    if (pillEl && opts.mode !== 'pending' && window.AgentsPanel && !window.AgentsPanel.terminalRoute(opts.name)) {
         const open = document.createElement('button');
         open.className = 'pill-popover-confirm pill-open-terminal';
         open.textContent = 'Open terminal';
@@ -2199,7 +2248,6 @@ function showPillPopover(pillEl, opts) {
     // Custom chip: trash icon → confirm mode (red chip with tick/cross)
     popover.querySelectorAll('.pill-custom-chip').forEach(chip => {
         const trash = chip.querySelector('.pill-custom-trash');
-        const confirmEl = chip.querySelector('.pill-custom-confirm');
         const yesBtn = chip.querySelector('.pill-confirm-yes');
         const noBtn = chip.querySelector('.pill-confirm-no');
 
@@ -2218,7 +2266,7 @@ function showPillPopover(pillEl, opts) {
         });
     });
 
-    customInput.addEventListener('keydown', (e) => {
+    customInput?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
             const val = customInput.value.trim();
             if (val) { _setRole(opts.name, val); closePopover(); }
@@ -2489,11 +2537,6 @@ function fetchRoles() {
     }).catch(() => {});
 }
 
-const _ROLE_EMOJI = {
-    'planner': '📋', 'builder': '🔨', 'reviewer': '🔍', 'researcher': '🔬',
-    'chaos gremlin': '😈', 'red team': '🛡️', 'roast': '🔥', 'hype': '🎉',
-};
-
 /** What the colour of the agent's tag says: working, waiting (for the owner), problem or idle. */
 function agentStateOf(name) {
     const tag = document.getElementById(`status-${name}`)?.classList;
@@ -2550,57 +2593,61 @@ let terminalQuestions = new Map();
 document.addEventListener('agents-overview', event => {
     const box = document.getElementById('terminal-questions');
     if (!box) return;
-    const next = new Map(event.detail.filter(a => a.state === 'question' || a.error).map(a => [a.name, a.state === 'question'
-        ? `${a.label || a.name} needs your answer in the terminal. `
-        : `${a.label || a.name} stopped with an error: ${a.error} `]));
-    if (next.size === terminalQuestions.size && [...next].every(([n, label]) => terminalQuestions.get(n) === label)) return;
+    const waiting = event.detail.filter(a => a.state === 'question' || a.error);
+    const next = new Map(waiting.map(a => [a.name, JSON.stringify([a.label, a.state, a.error, window.AgentsPanel?.terminalRoute(a)])]));
+    if (next.size === terminalQuestions.size && [...next].every(([n, key]) => terminalQuestions.get(n) === key)) return;
     terminalQuestions = next;
     box.replaceChildren();
-    for (const [name, label] of next) {
+    for (const agent of waiting) {
         const row = document.createElement('div');
-        row.textContent = label;
-        if (window.pywebview?.api?.open_terminal) {
-            const open = document.createElement('button');
-            open.type = 'button';
-            open.className = 'review-plain';
-            open.textContent = 'Open terminal';
-            open.onclick = () => window.AgentsPanel.answer(name);
-            row.append(open);
-        }
+        row.textContent = (agent.label || agent.name) + (agent.state === 'question'
+            ? ' needs your answer in the terminal. ' : ' stopped with an error: ' + agent.error + ' ');
+        if (window.AgentsPanel) row.append(window.AgentsPanel.terminalControl(agent));
         box.append(row);
     }
     box.hidden = !next.size;
     updateUnreadNotice(lastUnreadStatus);
 });
 
-/** One line per agent that has not read the owner's mention yet. */
+/** One line per agent that has not read the owner's mention in the open channel yet. */
 function updateUnreadNotice(data) {
     lastUnreadStatus = data;
     const box = document.getElementById('unread-notice');
     if (!box) return;
     const lines = [];
     for (const [name, info] of Object.entries(data)) {
-        if (name === 'paused' || !info.unread || terminalQuestions.has(name)) continue;
-        const mins = Math.floor(info.unread.seconds / 60);
+        const unread = name !== 'paused' && info.unread?.[activeChannel];
+        if (!unread || terminalQuestions.has(name)) continue;
+        const mins = Math.floor(unread.seconds / 60);
         const label = info.label || name;
         const wait = mins < 1 ? 'yet' : `for ${mins} min`;
-        lines.push(`${label} hasn't read your message #${info.unread.id} ${wait}. ` + (!info.available
+        const message = `${label} hasn't read your message #${unread.id} ${wait}. ` + (!info.available
             ? 'It is offline.'
             : info.busy
                 ? 'It is still working and will see it next.'
-                : 'It isn’t working on it. Reminding it automatically. If that doesn’t help, look at its terminal for an error.'));
+                : 'Reminding it automatically. ');
+        const target = info.available && !info.busy && window.AgentsPanel ? name : null;
+        lines.push([message, target, target && window.AgentsPanel.terminalRoute(target)]);
     }
-    const text = lines.join('\n');
-    if (box.textContent === text) return;
-    box.textContent = text;
-    box.classList.toggle('hidden', !text);
-    if (text && autoScroll) scrollToBottom();
+    const text = JSON.stringify(lines);
+    if (box._notice === text) return;
+    box._notice = text;
+    box.replaceChildren();
+    for (const [message, name] of lines) {
+        const row = document.createElement('div');
+        row.textContent = message;
+        if (name) row.append(window.AgentsPanel.terminalControl({name}));
+        box.append(row);
+    }
+    box.classList.toggle('hidden', !lines.length);
+    if (lines.length && autoScroll) scrollToBottom();
 }
 
 // --- Settings ---
 
 let pendingChannelSwitch = null;
 
+let drawnChannels = '';  // the channel list as applySettings last drew it
 function applySettings(data) {
     if (data.title) {
         document.getElementById('room-title').textContent = data.title;
@@ -2651,18 +2698,23 @@ function applySettings(data) {
             filterMessagesByChannel();
         }
         gone.forEach(forgetChannel);
-        renderChannelTabs();
+        // Saving a setting sends the same list back: drawn again, a row could vanish from under the mouse that is pressing it.
+        if (gone.length || drawnChannels !== channelList.join('\n')) renderChannelTabs();
+        drawnChannels = channelList.join('\n');
 
         if (pendingChannelSwitch && channelList.includes(pendingChannelSwitch)) {
             const name = pendingChannelSwitch;
             pendingChannelSwitch = null;
             switchChannel(name);
+            if (document.activeElement === document.body) writeHere();
         }
     }
 }
 
 /** A deleted channel leaves nothing on the page: a new one with its name starts empty. */
 function forgetChannel(name) {
+    paging.get(name)?.done(false);
+    olderPages.delete(name);
     const there = m => (m.channel || 'general') !== name;
     pendingHistory = pendingHistory.filter(there);
     setUndrawn(name, []);
@@ -2711,7 +2763,7 @@ function clearChat() {
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', 'Clear chat');
     const words = document.createElement('p');
-    words.textContent = `Clear all messages in #${channel}?`;
+    words.textContent = window.Shared?.host(channel) ? `Clear all messages in #${channel} for every member?` : `Clear all messages in #${channel}?`;
     const button = (text, name, run) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -2754,7 +2806,7 @@ function saveSettings() {
                 username: newUsername || 'user',
                 subtitle: newSubtitle,
                 font: newFont,
-                max_agent_hops: parseInt(newHops) || 4,
+                max_agent_hops: Number.isNaN(parseInt(newHops)) ? 100 : parseInt(newHops),
                 history_limit: newHistory,
                 contrast: newContrast,
                 rules_refresh_interval: parseInt(newRulesRefresh) || 0,
@@ -2892,11 +2944,11 @@ async function importHistory(input) {
     try {
         const formData = new FormData();
         formData.append('file', file);
-        const resp = await fetch('/api/import', {
+        const resp = await Busy.wait('Importing messages…', fetch('/api/import', {
             method: 'POST',
             headers: { 'X-Session-Token': SESSION_TOKEN },
             body: formData,
-        });
+        }));
         const data = await resp.json();
         if (!resp.ok || !data.ok) {
             showToast(data.error || 'Import failed', 'error');
@@ -2935,8 +2987,6 @@ function setupKeyboardShortcuts() {
         const modalOpen = modal && !modal.classList.contains('hidden');
 
         if (e.key === 'Escape') {
-            const nameModal = document.getElementById('agent-name-modal');
-            if (nameModal && !nameModal.classList.contains('hidden')) { _closeAgentNameModal(); return; }
             const convertModal = document.getElementById('convert-job-modal');
             if (convertModal && !convertModal.classList.contains('hidden')) { closeConvertJobModal(); return; }
             if (modalOpen) { closeImageModal(); return; }
@@ -3257,15 +3307,29 @@ function setupInput() {
     input.addEventListener('compositionend', onInputChange);
     input.addEventListener('change', onInputChange);
     // Fallback poll for speech-to-text that bypasses all events
-    setInterval(() => {
-        // Dictation only types into the focused composer; skip the check otherwise.
-        if (document.hidden || document.activeElement !== input) return;
+    let dictationTimer;
+    function checkDictation() {
+        // A background webview can lose the active element without a blur event.
+        if (document.hidden || document.activeElement !== input) {
+            clearInterval(dictationTimer);
+            return;
+        }
         if (input.value !== _lastInputVal) {
             _lastInputVal = input.value;
             updateSendButton();
             window.Recipients?.renderInput();
         }
-    }, 300);
+    }
+    function syncDictation() {
+        clearInterval(dictationTimer);
+        if (!document.hidden && document.activeElement === input) {
+            dictationTimer = setInterval(checkDictation, 300);
+        }
+    }
+    input.addEventListener('focus', syncDictation);
+    input.addEventListener('blur', syncDictation);
+    document.addEventListener('visibilitychange', syncDictation);
+    syncDictation();
     updateSendButton();
 }
 
@@ -3289,6 +3353,7 @@ function sendMessage() {
     let text = input.value.trim();
 
     if (channelUploads > 0 || (!text && pendingAttachments.length === 0)) return;
+    if (window.Tags?.ready?.(input) === false) return;
     if (window.Shared?.is(activeChannel)) return Shared.send(text);
     if (!ws || ws.readyState !== WebSocket.OPEN) {
         document.getElementById('attachment-status').textContent = UNSENT;
@@ -3338,7 +3403,7 @@ function sendMessage() {
 
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
-        expectBack(payload);
+        expectBack(payload, recipients);
         if (recipients) Recipients.sent(recipients);
         const status = document.getElementById('attachment-status');
         if (status.textContent === AGAIN) status.textContent = '';
@@ -3424,7 +3489,7 @@ async function uploadImage(file, channel = activeChannel) {
     updateSendButton();
     status.textContent = `Uploading ${file.name}…`;
     try {
-        const data = await uploadAttachment(file, channel);
+        const data = await Busy.wait('Uploading file…', uploadAttachment(file, channel));
         if (channel !== activeChannel) throw new Error('Channel changed. Please attach the file again.');
         pendingAttachments.push(data);
         renderAttachments();
@@ -3570,10 +3635,16 @@ function openReader(d) {
     const close = d.close.bind(d);
     d.close = () => {
         if (!d.open) return;
+        main.classList.remove('reader-beside');
         covered.forEach(e => e.inert = false);
         close();
         d.remove();
         if (opener?.isConnected) opener.focus({preventScroll: true});
+    };
+    /** The chat stays usable on the left, and the window takes the rest. */
+    d.beside = on => {
+        main.classList.toggle('reader-beside', on);
+        covered.forEach(e => { e.inert = on ? e.matches('aside') : true; });
     };
     d.show();
     return true;
@@ -3612,6 +3683,7 @@ function showPage(panel, on = panel.classList.contains('hidden')) {
 }
 
 // Jobs, rules, workspaces and pins open in the middle, over the chat. One at a time.
+window.PageStart ||= {};
 function setupPanelRoom() {
     const close = {
         'jobs-panel': () => toggleJobsPanel(),
@@ -3635,11 +3707,12 @@ function setupPanelRoom() {
     const beside = () => wish && !narrow.matches && !tool();
     const icon = shape => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${shape}</svg>`;
     const back = () => {
-        const waits = asks.some(a => a && !a.hidden && a.childElementCount);
+        const open = asks.filter(a => a && !a.hidden && a.childElementCount), waits = open.length, answer = open.every(a => a.dataset.answers === 'only');
         document.querySelectorAll('.page-back').forEach(b => {
-            b.textContent = waits ? '← Back to chat (a request waits)' : news ? `← Back to chat (${news} new)` : '← Back to chat';
+            b.textContent = waits ? `← Back to chat (${answer ? 'you have an answer' : 'a request waits'})` : news ? `← Back to chat (${news} new)` : '← Back to chat';
             b.classList.toggle('plain', !waits && !news);
         });
+        if (window.coveredNews !== news) { window.coveredNews = news; updateUnread(activeChannel); }
         document.querySelectorAll('.page-mode').forEach(b => {
             b.innerHTML = icon(beside() ? '<rect x="4" y="4" width="16" height="16" rx="2"/>' : '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M13 4v16"/>');
             b.title = b.ariaLabel = beside() ? 'Full width' : 'Beside the chat';
@@ -3685,13 +3758,24 @@ function setupPanelRoom() {
     window.showChat = () => { if (!beside()) window.closePages(); };
     document.addEventListener('click', e => {
         if (!e.target.closest('#channel-sidebar, #overview-toggle, #settings-toggle') ||
-            e.target.closest('.side-fold, .channel-sidebar-grip, #approvals-toggle, input, textarea') ||
+            e.target.closest('#channel-sidebar-add, .channel-sidebar-row-actions, .channel-inline-create') ||
+            e.target.closest('.side-name[data-shown], .side-fold, .channel-sidebar-grip, #side-rail-toggle, #approvals-toggle, input, textarea') ||
             !e.target.closest('button, a, [role="button"], .channel-tab')) return;
+        if (e.target.closest('.side-hash') && main.classList.contains('reader-beside')) return;  // into the message, which is in sight
         if (!closeReader()) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
     window.closePages = () => panels.filter(isOpen).forEach(p => close[p.id]());
+    /** A page's own button leads to its first view, whatever was open there last. Pressed on that view it leads back to the chat,
+        unless it should `stay`. Links to one job, workspace, agent or setting don't come here: they open that place.
+        Each page says where it stands: PageStart[id] = { at: () => is this the first view?, show: opens it }. */
+    window.pageButton = (id, stay = false) => {
+        const start = window.PageStart[id];
+        if (!isOpen(document.getElementById(id)) || !start.at()) start.show();
+        else if (!stay) close[id]();
+    };
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('dialog:modal')) return;
+        if (e.target.closest?.('.channel-inline-create')) return;
         if (main.querySelector(':scope > .center-reader[open]')) {
             e.preventDefault();
             closeReader();
@@ -3720,7 +3804,10 @@ function setupPanelRoom() {
         back();
         if (!panels.some(isOpen)) {
             if (news) { news = 0; back(); }
-            if (opener && (document.activeElement === document.body || panels.some(p => p.contains(document.activeElement)))) opener.focus({ preventScroll: true });
+            if (document.activeElement === document.body || panels.some(p => p.contains(document.activeElement))) {
+                // Back where it was. A row of the left panel may have been drawn anew meanwhile.
+                if (opener?.isConnected) opener.focus({ preventScroll: true }); else writeHere();
+            }
             opener = null;
         }
         window.SideLists?.draw();
@@ -3847,6 +3934,8 @@ function scrollToMessage(msgId, instant = false) {
     autoScroll = false;
     handAt = performance.now();
     revealMessage(el);
+    const group = el.closest('.job-group:not(.expanded)');  // folded into "2 jobs were added": open it, or nothing is seen
+    if (group) group.querySelector('.job-group-summary').click();
     // Long jumps go straight there (as scrollToBottom does): a smooth scroll over rows
     // with estimated heights (content-visibility) can stop short of the target.
     const timeline = document.getElementById('timeline');
@@ -3865,35 +3954,45 @@ function todoStatusLabel(status) {
     return 'Unpin';
 }
 
-function todoCycle(msgId) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    const status = todos[msgId] || null;
-    if (!status) {
-        ws.send(JSON.stringify({ type: 'todo_add', id: msgId }));
-    } else if (status === 'todo') {
-        ws.send(JSON.stringify({ type: 'todo_toggle', id: msgId }));
-    } else {
-        // done → remove
-        ws.send(JSON.stringify({ type: 'todo_remove', id: msgId }));
-    }
+// A pin change goes out once: until the answer for that message has come (or a few seconds have passed),
+// a second click or a held key on its Pin, tick or Unpin button is ignored, and the change sent is the one the button showed.
+const todoSending = new Map();
+function todoSend(msgId, type) {
+    if (!ws || ws.readyState !== WebSocket.OPEN || todoSending.has(String(msgId))) return;
+    todoSending.set(String(msgId), setTimeout(() => todoSending.delete(String(msgId)), 4000));
+    ws.send(JSON.stringify({ type, id: msgId }));
+}
+function todoSent(msgId) {
+    clearTimeout(todoSending.get(String(msgId)));
+    todoSending.delete(String(msgId));
 }
 
-function todoAdd(msgId) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: 'todo_add', id: msgId }));
+// A personal pin in a team channel is kept on this device and changes at once, so there is no answer to wait for:
+// a second click (or a held key) on the same pin within half a second is taken as part of the same click and ignored.
+const personalPinAt = new Map();
+function personalPin(id, action) {
+    const now = performance.now(), last = personalPinAt.get(id);
+    if (last !== undefined && now - last < 500) return;
+    personalPinAt.set(id, now);
+    setTimeout(() => { if (personalPinAt.get(id) === now) personalPinAt.delete(id); }, 600);
+    Shared.pin(id, action);
+}
+
+function todoCycle(msgId) {
+    const status = todos[msgId] || null;
+    todoSend(msgId, !status ? 'todo_add' : status === 'todo' ? 'todo_toggle' : 'todo_remove');  // done → remove
 }
 
 function todoToggle(msgId) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: 'todo_toggle', id: msgId }));
+    todoSend(msgId, 'todo_toggle');
 }
 
 function todoRemove(msgId) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: 'todo_remove', id: msgId }));
+    todoSend(msgId, 'todo_remove');
 }
 
 function updateTodoState(msgId, status) {
+    todoSent(msgId);
     const el = messageRow(msgId);
     if (!el) return;
 
@@ -4135,20 +4234,37 @@ function renderTodosPanel() {
     const list = document.getElementById('pins-list');
     list.innerHTML = '';
 
-    const todoIds = Object.keys(todos).filter(hasMessage);
+    const personal = window.Shared?.pinned() || {};
+    const todoIds = [...Object.keys(todos).map(Number).filter(hasMessage), ...Object.keys(personal)];
     if (todoIds.length === 0) {
         list.innerHTML = '<div class="pins-empty"><strong>No pinned messages</strong><span>Pin a message to find it again quickly: point at the message and click <b>pin</b>. Here you can open it, tick it as done or unpin it.</span></div>';
         return;
     }
 
     // Chronological order (by message ID)
-    const sorted = todoIds.map(Number).sort((a, b) => a - b);
+    const sorted = todoIds.sort((a, b) => Number(String(a).split('-').pop()) - Number(String(b).split('-').pop()));
 
     for (const id of sorted) {
         const el = peekRow(id);
+        if (!el && personal[id]) {
+            const key = id.slice(0, id.lastIndexOf('-'));
+            const item = document.createElement('div');
+            item.className = 'todo-item';
+            const open = document.createElement('button'), remove = document.createElement('button');
+            open.className = 'shared-link';
+            open.textContent = 'Open #' + Shared.label(key) + ' · message ' + id.slice(key.length + 1);
+            open.onclick = () => Shared.openPin(key, id, open);
+            remove.className = 'dismiss-btn danger';
+            remove.textContent = '×';
+            remove.setAttribute('aria-label', 'Unpin');
+            remove.onclick = () => personalPin(id, 'remove');
+            item.append(open, remove);
+            list.append(item);
+            continue;
+        }
         if (!el) continue;
 
-        const status = todos[id];
+        const status = personal[id] || todos[id];
         const item = document.createElement('div');
         item.className = `todo-item ${status === 'done' ? 'todo-done' : ''}`;
 
@@ -4161,7 +4277,9 @@ function renderTodosPanel() {
         const checkClass = status === 'done' ? 'todo-check done' : 'todo-check';
         const msgChannel = el.dataset.channel || 'general';
 
-        item.innerHTML = `<button class="${checkClass}" onclick="todoToggle(${id})" aria-label="${status === 'done' ? 'Mark as not done' : 'Mark as done'}" title="${status === 'done' ? 'Mark as not done' : 'Mark as done'}">${check}</button><span class="msg-time" style="color:var(--accent-text);font-weight:600;margin-right:4px">#${msgChannel}</span> <span class="msg-time">${escapeHtml(time)}</span> <span class="msg-sender" style="color: ${senderColor}">${escapeHtml(sender)}</span> <span class="msg-text">${escapeHtml(text)}</span><button class="dismiss-btn danger" onclick="todoRemove(${id})" title="Unpin" aria-label="Unpin">&times;</button>`;
+        item.innerHTML = `<button class="${checkClass}" aria-label="${status === 'done' ? 'Mark as not done' : 'Mark as done'}" title="${status === 'done' ? 'Mark as not done' : 'Mark as done'}">${check}</button><span class="msg-time" style="color:var(--accent-text);font-weight:600;margin-right:4px">#${escapeHtml(personal[id] ? Shared.label(msgChannel) : msgChannel)}</span> <span class="msg-time">${escapeHtml(time)}</span> <span class="msg-sender" style="color: ${senderColor}">${escapeHtml(sender)}</span> <span class="msg-text">${escapeHtml(text)}</span><button class="dismiss-btn danger" title="Unpin" aria-label="Unpin">&times;</button>`;
+        item.querySelector('.todo-check').onclick = () => personal[id] ? personalPin(id, 'toggle') : todoToggle(id);
+        item.querySelector('.dismiss-btn').onclick = () => personal[id] ? personalPin(id, 'remove') : todoRemove(id);
         item.querySelector('.msg-text').title = text.slice(0, 600);  // the row shows three lines
         item.addEventListener('click', (e) => {
             if (e.target.closest('button')) return;
@@ -4470,7 +4588,7 @@ window.escapeHtml = escapeHtml;
 
 /** Those of the open channel. A message that was sent counts as unread in its channel, like any other. */
 const schedulesHere = () => schedulesList.filter(s => (s.channel || 'general') === activeChannel);
-Store.watch('activeChannel', () => renderSchedulesBar());
+Store.watch('activeChannel', () => { renderSchedulesBar(); updateUnreadNotice(lastUnreadStatus); });
 
 function handleScheduleEvent(action, schedule) {
     if (action === 'create') {
@@ -4503,11 +4621,7 @@ function renderSchedulesBar() {
     const countEl = document.getElementById('schedules-count');
     const nextEl = document.getElementById('schedules-next');
 
-    // Clean up inline controls from previous render
     const summaryDiv = bar.querySelector('.schedules-bar-summary');
-    summaryDiv.querySelector('.schedule-toggle-inline')?.remove();
-    summaryDiv.querySelector('.schedule-delete-inline')?.remove();
-    summaryDiv.querySelector('.schedule-edit-inline')?.remove();
 
     if (schedules.length === 1) {
         const s = schedules[0];
@@ -4532,6 +4646,16 @@ function renderSchedulesBar() {
         nextEl.textContent = '';
     }
 
+    // The countdown above changes every few seconds. The buttons are drawn again only when the schedules changed:
+    // drawn anew, the button under the mouse or the keyboard would be gone.
+    const drawn = JSON.stringify(schedules);
+    if (bar.dataset.drawn === drawn) return;
+    bar.dataset.drawn = drawn;
+    // Clean up inline controls from previous render
+    summaryDiv.querySelector('.schedule-toggle-inline')?.remove();
+    summaryDiv.querySelector('.schedule-delete-inline')?.remove();
+    summaryDiv.querySelector('.schedule-edit-inline')?.remove();
+
     // Inline pause + trash when only 1 schedule; hide "See all" link
     const seeAllLink = summaryDiv.querySelector('.schedules-see-all');
     if (schedules.length === 1) {
@@ -4544,7 +4668,7 @@ function renderSchedulesBar() {
             ? '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M5 3l8 5-8 5V3z" fill="currentColor"/></svg>'
             : '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="4" y="3" width="3" height="10" rx="0.5" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx="0.5" fill="currentColor"/></svg>';
         pauseBtn.title = isPaused ? 'Resume' : 'Pause';
-        pauseBtn.onclick = () => toggleSchedule(s.id);
+        pauseBtn.onclick = () => toggleSchedule(s.id, pauseBtn);
 
         const trashBtn = document.createElement('button');
         trashBtn.className = 'schedule-delete-inline';
@@ -4595,7 +4719,7 @@ function renderSchedulesBar() {
         toggleBtn.className = 'schedule-toggle';
         toggleBtn.textContent = s.active === false ? '▶' : '⏸';
         toggleBtn.title = s.active === false ? 'Resume' : 'Pause';
-        toggleBtn.onclick = () => toggleSchedule(s.id);
+        toggleBtn.onclick = () => toggleSchedule(s.id, toggleBtn);
 
         const deleteBtn = document.createElement('button');
         deleteBtn.className = 'schedule-delete';
@@ -4664,13 +4788,19 @@ function toggleSchedulesExpand() {
     if (link) link.textContent = expanded ? 'Hide' : 'See all';
 }
 
-async function toggleSchedule(id) {
+/** Pause or Resume, once: while the answer is awaited the button is busy, and after it the button stays used until the
+    list is drawn again with the new state, so a double click does not pause and resume again. */
+async function toggleSchedule(id, button) {
+    if (button?.dataset.sent) return;
     try {
-        const resp = await fetch(`/api/schedules/${id}/toggle`, {
-            method: 'PATCH',
-            headers: { 'X-Session-Token': SESSION_TOKEN },
+        await Busy.run(button, 'Updating schedule…', async () => {
+            const resp = await fetch(`/api/schedules/${id}/toggle`, {
+                method: 'PATCH',
+                headers: { 'X-Session-Token': SESSION_TOKEN },
+            });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            if (button) button.dataset.sent = '1';
         });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
     } catch (e) {
         console.error('Failed to toggle schedule:', e);
         showToast('The schedule was not changed. Try again.', 'error');
@@ -5010,14 +5140,14 @@ async function submitSchedulePopover() {
         if (!recurring) body.one_shot = true;
         if (sendAtEpoch !== null) body.send_at = sendAtEpoch;
 
-        const resp = await fetch('/api/schedules', {
+        const resp = await Busy.wait('Updating schedule…', fetch('/api/schedules', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'X-Session-Token': SESSION_TOKEN,
             },
             body: JSON.stringify(body),
-        });
+        }));
         if (resp.ok) {
             // Only now: a rejection must leave the popover open with the
             // user's choices intact, rather than make them start over.
@@ -5182,7 +5312,7 @@ function renderQuestion(card, msg) {
         card.querySelectorAll('button,textarea').forEach(el => el.disabled = true);
         status.textContent = 'Sending…';
         try {
-            const result = await resolveDecision(msg.id, selected, custom.value);
+            const result = await Busy.wait('Sending answer…', resolveDecision(msg.id, selected, custom.value));
             showAnswer(card, result.chosen, result.custom ?? (selected === null));
         } catch (error) {
             sending = false;

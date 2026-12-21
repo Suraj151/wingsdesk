@@ -121,6 +121,8 @@ class RealGui(unittest.TestCase):
     def test_no_tray_close_quits_cleanly(self):
         r = run_scenario("no_tray_close", timeout=40)
         self.assertFalse(r.get("tray_available"))
+        self.assertTrue(r.get("close_cancelled_first"), r)
+        self.assertTrue(r.get("visible_after_no"), r)
         self.assertEqual(r["_rc"], 0, r["_stderr"][-3000:])
         self.assertTrue(r.get("loop_exited"), r)
 

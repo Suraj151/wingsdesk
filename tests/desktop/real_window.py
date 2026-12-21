@@ -388,7 +388,7 @@ class Desk:
                     "TMPDIR": str(self.tmp), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={run}/none", "PYTHONDONTWRITEBYTECODE": "1",
                     "http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9", "no_proxy": "127.0.0.1,localhost"}
         self.screen = Screen(*self.size, self.tmp, self.env)
-        self.app_env = dict(self.env, DISPLAY=self.screen.name, QT_QPA_PLATFORM="xcb", WINGSDESK_SKIP_TOOL_CHECK="1",
+        self.app_env = dict(self.env, DISPLAY=self.screen.name, QT_QPA_PLATFORM="xcb", WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off",
                             QTWEBENGINE_REMOTE_DEBUGGING=str(self.debug), LIBGL_ALWAYS_SOFTWARE="1")
         for name in ("click", "key", "type"):
             setattr(self, name, getattr(self.screen, name))

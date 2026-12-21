@@ -102,6 +102,21 @@ class WorkspaceSharing(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await client.get(url(self.fx.key))).json()["workspaces"][0]["linked"])
         self.assertEqual((await client.get(url("beta"))).json()["workspaces"], [])
         self.assertEqual((await client.get(url("alpha"),headers={"x-session-token":"bad"})).status_code,403)
+        # "All workspaces" also has those of the other channels, each with its channel and this computer's own folder.
+        async def elsewhere(channel):
+            rows = (await client.get("/api/workspaces/elsewhere?channel=" + channel)).json()["workspaces"]
+            return [(r["channel"], r["name"], r["linked"]) for r in rows]
+        with patch.object(test_channel_work.shared, "guest", self.fx.guest):
+            self.assertEqual(await elsewhere("beta"), [("alpha", "Board", False), (self.fx.key, "Board", True)])
+            self.assertEqual(await elsewhere("alpha"), [(self.fx.key, "Board", True)], "not those of the open channel")
+            self.assertEqual((await client.get("/api/workspaces/elsewhere?channel=beta", headers={"x-session-token": "bad"})).status_code, 403)
+            real = ws.entries
+            async def away(channel, new=None):
+                if channel == self.fx.key:
+                    raise HTTPException(503, "The host is away")
+                return await real(channel, new)
+            with patch.object(ws, "entries", away):
+                self.assertEqual(await elsewhere("beta"), [("alpha", "Board", False)], "a host who is away does not hide the others")
         remote = await self.fx.m.link.call("POST", "/work", dict(method="GET", path="workspaces", data={}))
         self.assertEqual(remote["result"], [dict(id=guest["id"], name="Board", copies=[])])
         result = await client.delete("/api/workspaces/" + guest["id"] + "/link?channel=" + self.fx.key)

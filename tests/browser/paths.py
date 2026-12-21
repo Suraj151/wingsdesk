@@ -51,6 +51,13 @@ def main():
             desk.js("Tags.clear()")
             desk.fill("#input", "")
 
+        desk.fill("#input", "#online-shop/src/pages/cart.py#discussion")
+        desk.wait(f"{BOX}.value.trim() === '#online-shop-discussion'", "discussion tag")
+        mark = desk.js(f"Tags.refs({BOX}.value)[0]")
+        check("only a mark and workspace for a private discussion", len(mark["file"]) == 24 and "cart.py" not in str(mark))
+        check("opens the matching private file", desk.js(f"WorkspaceUse.fileOf({mark['owner']!r}, 'online-shop', {mark['file']!r}, 'general', 'Discussion').then(f=>f?.path)") == 'src/pages/cart.py')
+        clean()
+
         # Enter before the server answers must not turn an exact path into plain text.
         desk.js("""window.originalPathFetch = fetch; window.fetch = async (url, options) => {
             if (String(url).startsWith('/api/tags?')) await new Promise(resolve => window.releasePath = resolve);
@@ -129,7 +136,7 @@ def main():
             check(f"typed: {text}", refs() == [tag] and desk.js(f"{BOX}.selectionStart") == len(left), refs())
         clean()
         desk.type("see #online-shop/src/app.py")
-        desk.wait(f"{ROWS}.length === 1", "the file")
+        desk.wait(f"{ROWS}.length === 2 && document.querySelector('#tag-menu').innerText.includes('Discussion')", "the file and its discussion")
         desk.key("Enter")
         desk.wait("[...document.querySelectorAll('#messages .msg-tag')].some(b => b.textContent.includes('app.py'))", "sent as a tag")
         check("the whole path and Enter sends the tag", value() == "", value())

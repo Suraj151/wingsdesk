@@ -9,7 +9,8 @@ result goes back to the channel it was started in (`origin`).
 import copy
 import re
 
-from wingsdesk.server import refs, state
+from wingsdesk.server import channel_agents, refs, state
+from wingsdesk.server.rules import applies
 
 MOST_RULES, MOST_CHANNELS = 10, 5
 
@@ -60,7 +61,7 @@ def resolve(tmpl, raw, channel):
         found["job"] = dict(id=job["id"], title=words(job["title"], 160))
     if raw.get("rules"):
         wanted = raw["rules"]
-        rules = {r["id"]: r["text"] for r in state.rules.list_all() if r["status"] == "active" and r.get("channel", "") in ("", channel)} if state.rules else {}
+        rules = {r["id"]: r["text"] for r in state.rules.list_all() if r["status"] == "active" and applies(r, channel)} if state.rules else {}
         if not isinstance(wanted, list) or len(wanted) > MOST_RULES or any(type(i) is not int or i not in rules for i in wanted):
             raise ValueError("A chosen rule is no longer active. Choose again.")
         found["rules"] = [words(rules[i], 300) for i in wanted]
@@ -78,7 +79,7 @@ def resolve(tmpl, raw, channel):
 
 
 def own_name(tmpl, goal, taken):
-    """A name for the session's own channel, made of its goal. It has at most 20 characters."""
+    """A name for the session's own channel, made of its goal. Short, so that it fits the left panel."""
     base = re.sub(r"[^a-z0-9]+", "-", (goal or tmpl["name"]).lower()).strip("-")[:17].strip("-")
     if not base or base.startswith("shared"):
         base = "session"
@@ -145,11 +146,15 @@ def begin_with(tmpl, channel, goal, started_by, cast=None, raw=None, asked_in=No
     """Start a session, for a person's form or for an agent that was asked to. -> (session, words, status)"""
     roles = tmpl.get("roles", [])
     if not cast:
-        cast = _auto_cast(roles, state.registry.get_active_names() if state.registry else [], started_by)
+        active = state.registry.get_active_names() if state.registry else []
+        cast = _auto_cast(roles, [n for n in active if channel_agents.allowed(channel, n)], started_by)
         if not cast:
             return None, "not enough agents online to fill all roles", 400
     if set(roles) - {r for r, who in cast.items() if isinstance(who, str) and who}:
         return None, "Choose someone for every role.", 400
+    away = sorted({who for who in cast.values() if state.registry and state.registry.is_registered(who) and not channel_agents.allowed(channel, who)})
+    if away:
+        return None, f"{' and '.join(away)} {'is' if len(away) == 1 else 'are'} not in #{channel}. Add them in Members or choose another agent.", 409
     try:
         setup, rounds = resolve(tmpl, raw, channel)
     except ValueError as error:
@@ -167,7 +172,8 @@ def begin_with(tmpl, channel, goal, started_by, cast=None, raw=None, asked_in=No
             meta.update(started_by_agent=by, asked_in=asked_in)
             text += f". {by} started it because {started_by} asked"
             state.session_store.change(session["id"], asked_in=asked_in)
-        state.store.add(sender="system", text=text, msg_type="session_start", channel=channel, metadata=meta)
+        state.store.add(sender="system", text=text, msg_type="session_start", channel=channel, metadata=meta,
+                        **(state.sharing.mark(channel, "system") if state.sharing else {}))
         state.session_engine.emit_current_phase_banner(session)
     session = state.session_engine.start_session(tmpl["id"], channel, cast, started_by, goal, setup, plan(tmpl, rounds), announce)
     if not session:

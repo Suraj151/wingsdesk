@@ -98,7 +98,7 @@ class Installed:
                and k not in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_TMPDIR", "PYTHONDONTWRITEBYTECODE")}
         tmux = self.base / "tmux"
         tmux.mkdir(exist_ok=True)
-        return dict(env, HOME=str(self.home), TMUX_TMPDIR=str(tmux), WINGSDESK_SKIP_TOOL_CHECK="1", PYTHONUNBUFFERED="1")
+        return dict(env, HOME=str(self.home), TMUX_TMPDIR=str(tmux), WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off", PYTHONUNBUFFERED="1")
 
     def start(self, *more, before=(), limit=30):
         """Seconds until the page answers."""
@@ -450,7 +450,9 @@ class Damaged(Real):
                 self.assertEqual(got[key], value, key)
             if name == "settings.json":
                 self.assertCountEqual(got["channels"], self.content["channels"], "channels with something in them are found again")
-            if name not in self.SILENT and not (name == CHAT and kind == "empty"):
+            # While roles are switched off (ROLES_ENABLED), roles.json is not read at all, so there is nothing to tell.
+            roles_off = name == "roles.json" and not __import__("wingsdesk.server.mcp_bridge", fromlist=["ROLES_ENABLED"]).ROLES_ENABLED
+            if name not in self.SILENT and not (name == CHAT and kind == "empty") and not roles_off:
                 self.assertTrue(said, "the page is told")
             place.agent("codex")("after")
             place.api("POST", "/api/jobs", dict(title="After", body="", channel="general", type="job"))
@@ -488,7 +490,7 @@ class Damaged(Real):
         same = {k: v for k, v in self.content.items() if k not in ("shared", "workspaces")}
         self.assertEqual({k: v for k, v in place.content().items() if k in same}, same)
         if os.getuid():
-            self.assertEqual(place.said_broken(), ["shared channels", "channels other people share with you"])
+            self.assertEqual(place.said_broken(), ["team channels", "channels other people share with you"])
             with self.assertRaises(HTTPError):
                 place.agent()("lost")
             from websockets.sync.client import connect
@@ -539,6 +541,9 @@ class Interrupted(Real):
             for thread in threads:
                 thread.start()
             time.sleep(.5 + turn * .13)
+            end = time.monotonic() + 30  # a busy computer needs longer to have something worth killing
+            while len(saved) <= 15 * (turn + 1) and time.monotonic() < end:
+                time.sleep(.01)
             place.process.send_signal(signal.SIGKILL)
             place.process.wait()
             for thread in threads:

@@ -1,4 +1,4 @@
-"""Jobs, rules and workspaces in the left panel, their # in a message, and the job's result in the channel.
+"""Jobs and workspaces in the left panel, their # in a message, and the job's result in the channel.
 
 Run: ../../.tools/desktop-qt/bin/python side_lists.py
 """
@@ -37,7 +37,7 @@ def main():
         desk.js("Tags.load('general')")
         desk.wait("document.querySelectorAll('#side-job .side-item').length === 2 && document.querySelectorAll('#side-workspace .side-item').length === 1", "the left lists")
         check("names are text", "Fix <b>cart</b> totals" in names(desk, "job"), names(desk, "job"))
-        check("no second button at the top", not desk.sees("#jobs-toggle") and not desk.sees("#rules-toggle") and not desk.sees("#changes-toggle") and desk.sees("#pins-toggle"))
+        check("no second button at the top", not desk.sees("#jobs-toggle") and desk.sees("#side-foot #rules-toggle + #approvals-toggle") and desk.sees("#rules-toggle") and not desk.js("!!document.querySelector('#side-rule')") and not desk.sees("#changes-toggle") and desk.sees("#pins-toggle"))
 
         desk.fill("#input", "Check #export")
         desk.type(" ")
@@ -100,10 +100,13 @@ def main():
         check("over the whole middle", max(box) < 2, box)
         claude.tool("chat_send", channel="general", message="The list is sorted now.", choices=[])
         desk.wait("document.querySelector('#jobs-conversation-view .page-back').textContent === '← Back to chat (1 new)'", "a message that came meanwhile is counted")
+        count = "document.querySelector('.channel-sidebar-row.active .channel-sidebar-row-unread')?.textContent || ''"
+        desk.wait(f"({count}) === '1'", "and on the left too, at the open channel")
         desk.click("#side-workspace .side-name")
         desk.wait("document.querySelector('#jobs-panel').classList.contains('hidden') && document.querySelector('#changes-panel').checkVisibility()", "one page at a time")
         desk.click("#changes-panel .page-back")
         desk.wait("!document.querySelector('#app-main > aside:not(.hidden)')", "back in the chat")
+        desk.wait(f"({count}) === ''", "the chat is in sight: no count on the left")
         check("the draft is still there", desk.js(f"{BOX}.value") == "half a message")
         desk.click("#side-job .side-more")
         desk.wait("document.querySelector('#jobs-list-view').checkVisibility()", "all jobs")
@@ -184,7 +187,11 @@ def main():
         desk.wait("document.querySelectorAll('#side-job .side-item').length === 1", "drawn again")
         check("the list stays closed", not desk.sees("#side-job") and desk.sees("#side-head-job"))
         for kind, field in (("job", ".job-create-title"), ("rule", ".rule-create-text"), ("workspace", "#workspace-name")):
-            desk.click(f"#side-head-{kind} .channel-sidebar-header-add")
+            if kind == "rule":
+                desk.click("#rules-toggle")
+                desk.click("#rules-panel .jobs-create-btn")
+            else:
+                desk.click(f"#side-head-{kind} .channel-sidebar-header-add")
             desk.wait(f"!!document.querySelector('{field}')?.checkVisibility()", f"a new {kind}")
             time.sleep(.2)
         claude.on = codex.on = False

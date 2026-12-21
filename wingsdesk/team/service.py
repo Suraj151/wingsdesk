@@ -13,6 +13,7 @@ import time
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from wingsdesk.message_limits import MESSAGE_CHARS
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from typing import Annotated
 
@@ -39,7 +40,7 @@ class Agents(Body):
 
 class Message(Body):
     client_id: str = Field(min_length=1, max_length=128)
-    text: str = Field(min_length=1, max_length=16384)
+    text: str = Field(min_length=1, max_length=MESSAGE_CHARS)
 
 
 def _hash(value):

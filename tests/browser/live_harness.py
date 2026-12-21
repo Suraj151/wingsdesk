@@ -151,7 +151,7 @@ class LiveRoom:
         port, http_port, sse_port = free_port(), free_port(), free_port()
         self.base = f"http://127.0.0.1:{port}"
         self.mcp_url = f"http://127.0.0.1:{http_port}/mcp"
-        env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", HOME=str(home))
+        env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off", HOME=str(home))
         self.server = subprocess.Popen(
             [sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
              "--mcp-sse-port", str(sse_port), "--data-dir", str(tmp / "data"), "--upload-dir", str(tmp / "uploads")],
@@ -205,3 +205,63 @@ class LiveRoom:
             self.server.kill()
         self._profile.cleanup()
         self._tmp.cleanup()
+
+
+# --- The window of a workspace (static/workspace-window.js), used like a person uses it ---
+
+WINDOW = "document.querySelector('.workspace-window')"
+OPENED = f"[...({WINDOW}?.querySelectorAll('.workspace-file') || [])].find(f => f.checkVisibility())"  # several are open, one is seen
+EDITOR = "(async () => { const {EditorView} = await import('/static/vendor/codemirror.js?v=3'); const c = (%s)?.querySelector('.workspace-place .cm-content'), v = c && EditorView.findFromDOM(c); %s })()"
+
+
+def files_ready(page, least=3, tries=400):
+    page.wait(f"{WINDOW}?.querySelectorAll('[aria-label=Files] [role=treeitem]').length >= {least}", "the files", tries)
+
+
+def find_files(page, words, part="Files"):
+    """What the tree lists for these words, {path: status}. Afterwards the words are taken out again."""
+    page.js(f"(() => {{ const i = {WINDOW}.querySelector('.wt-find'); i.value = {json.dumps(words)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
+    got = page.js(f"Object.fromEntries([...{WINDOW}.querySelectorAll('[role=tree][aria-label=\"{part}\"] [role=treeitem]')].map(e => [e.dataset.path, e.dataset.status || '']))")
+    page.js(f"(() => {{ const i = {WINDOW}.querySelector('.wt-find'); i.value = ''; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
+    return got
+
+
+def open_file(page, path, part="Files", twice=True, tries=400):
+    """Finds the file in the tree and opens it: with two clicks it stays open, with one the next file takes its place."""
+    row = f"[...({WINDOW}?.querySelectorAll('[role=tree][aria-label=\"{part}\"] [role=treeitem]') || [])].find(e => e.dataset.path === {json.dumps(path)})"
+    find = f"{WINDOW}?.querySelector('.wt-find')"
+    page.wait(f"!!{find}", "the window of the workspace", tries)
+    page.js(f"(i => {{ i.value = {json.dumps(path)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})({find})")
+    page.wait(f"!!{row}", "the tree shows " + path, tries)
+    page.js(f"{row}.dispatchEvent(new MouseEvent('click', {{bubbles: true, detail: {2 if twice else 1}}}))")
+    page.js(f"(i => {{ i.value = ''; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})({find})")
+    page.wait(f"{OPENED}?.dataset.path === {json.dumps(path)} && !!{OPENED}.querySelector('.cm-content, .review-lines, .review-empty:not(:empty)') && !{OPENED}.innerText.includes('Loading…')",
+              path + " is open", tries)
+
+
+def file_text(page):
+    """The text in the editor of the file that is seen, or None."""
+    return page.js(EDITOR % (OPENED, "return v ? v.state.doc.toString() : null;"))
+
+
+def file_locked(page):
+    return page.js(EDITOR % (OPENED, "return v ? v.state.readOnly : null;"))
+
+
+def wait_text(page, text, what, tries=400):
+    for _ in range(tries):
+        got = file_text(page)
+        if got == text:
+            return
+        time.sleep(.05)
+    raise AssertionError(f"{what}: {got!r} instead of {text!r}; " + str(page.js(f"{WINDOW}?.innerText")))
+
+
+def type_text(page, text, whole=True):
+    """Typed with the keyboard, over everything that is there or at the end."""
+    page.js(EDITOR % (OPENED, f"v.focus(); v.dispatch({{selection: {{anchor: {'0' if whole else 'v.state.doc.length'}, head: v.state.doc.length}}}});"))
+    if text:
+        page.call("Input.insertText", text=text)
+    else:
+        for kind in ("keyDown", "keyUp"):
+            page.call("Input.dispatchKeyEvent", type=kind, key="Delete", code="Delete", windowsVirtualKeyCode=46)

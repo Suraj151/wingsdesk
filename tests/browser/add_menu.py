@@ -10,7 +10,7 @@ HOLD = """localStorage.setItem('help_seen', '1'); window.held = {}; const real =
         {status, headers: {'Content-Type': 'application/json'}})); return new Promise(r => setTimeout(() => r(1), 80)); };"""
 PLUS = "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())"
 SEEN = "[...document.querySelectorAll('#channel-add-menu button')].map(b => [b.querySelector('span').textContent, b.ariaDisabled === 'true' ? 'waits' : 'ready'])"
-NEW, JOIN, SHARE = "New channel", "Join channel", "New shared channel"
+NEW, JOIN, SHARE = "New channel", "Join a team channel", "New team channel"
 
 
 def opened(room):

@@ -57,16 +57,17 @@ class MentionWatch:
         with self._lock:
             self._waiting.pop(agent, None)
 
+    def waiting_agents(self):
+        """Include new mentions before the dashboard reminder delay."""
+        with self._lock:
+            return {name for name, rows in self._waiting.items() if rows}
+
     def unread(self, agent):
-        """Oldest mention that has waited long enough to mention, or None."""
+        """The mentions that have waited long enough to say so, each in its own channel: {channel: {"id", "seconds"}}."""
         now = self._clock()
         with self._lock:
-            rows = [(row["at"], ch, row) for ch, row in self._waiting.get(agent, {}).items()
-                    if now - row["at"] >= SHOW_AFTER]
-            if not rows:
-                return None
-            at, channel, row = min(rows, key=lambda r: r[0])
-            return {"id": row["id"], "channel": channel, "seconds": int(now - at)}
+            return {ch: {"id": row["id"], "seconds": int(now - row["at"])}
+                    for ch, row in self._waiting.get(agent, {}).items() if now - row["at"] >= SHOW_AFTER}
 
     def due(self, is_busy):
         """Channels to prompt again: [(agent, channel)]. Busy agents already have the prompt queued."""

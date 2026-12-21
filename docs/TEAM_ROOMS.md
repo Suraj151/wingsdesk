@@ -1,24 +1,32 @@
-# Shared channels in WingsDesk
+# Team channels in WingsDesk
 
 Run the current version of WingsDesk on two computers on the same private IPv4 network. You can also try this with two projects on one computer. Keep the host awake and WingsDesk running. Each member keeps their own workspace. Joining a channel gives no direct access to another computer’s files, terminal or approvals.
 
 ## Invite someone
 
-1. Choose **+ → New shared channel** and select the agents you want, or open an existing channel. **#general** stays private.
+1. Choose **+ → New team channel** and select the agents you want, or open an existing channel. **#general** stays private.
 2. Click **Invite** at the top right of the channel.
-3. Choose a username if prompted. The default code works once for 15 minutes.
-   Choose **Change** to invite up to 50 people or extend the time to 24 hours.
-4. Click **Copy invite code**. Give it only to the intended recipients. Anyone
-   with a valid code can join while it has uses left.
+3. Set your name if prompted. Ask your teammate to open **Settings → General**, enter a name and check **Let teammates find me**. Visibility is on by default after you set a name, including after an update. Turn it off here or in **+ → Join a team channel**. Anyone on the network can see their name and optional device nickname while it is on. You can search while your own visibility is off.
+4. In **Find teammates**, search by name or device nickname. Click **Invite** beside the right device. The invitation goes out at once. Members show **In this channel** and have no **Invite** button. Every channel needs its own invitation. A teammate on the same computer can use another WingsDesk window.
+5. If the list shows similar names, or a familiar name on another device than before, a note appears below it. If you know who is who, click **Invite**. If not, click **Copy invite code** and send the code privately to the right person. A direct invite could bring in the wrong one.
+6. The recipient clicks **Review**, checks the channel, edits **Join as** if needed, then clicks **Join** or **Decline**. If their name is taken, WingsDesk fills in an available name for this channel only. Both people keep their profile names.
+
+**Names in the list are not checked.** Everyone on your network chooses their own name, and the list only shows who is online now. If you are not sure who it is, or you share the network with people you don't know, use an invite code. After an invitation, look at **Members**: the host can remove anyone there.
+
+WingsDesk remembers the devices of people who joined. **Forget** one in **Settings → General** if it no longer belongs to that person. **Block device** stops invitations from that device until you unblock it in Settings.
 
 Sharing begins when you create the first invite. People who join later can see
 messages from that point forward, including messages sent before they joined.
 Earlier conversations and other channels remain private.
 
-## Join from the other computer
+## Use an invite code instead
+
+If discovery is unavailable, click **Copy invite code** and give it privately to your teammate. By default it works once for 15 minutes. **Change** allows up to 50 people or 24 hours. Anyone with a valid code can join while it has uses left. The other computer must still be able to reach the host.
+
+## Join with a code from the other computer
 
 1. Open your project in WingsDesk. To test on the host computer, use **WingsDesk → New window…** and select another folder.
-2. In the new window choose **+ → Join channel** and paste the code.
+2. In the new window choose **+ → Join a team channel** and paste the code.
 3. Check the channel and host, choose a unique username and click **Join**.
    Capitalization alone does not make a name unique.
 4. Send a message in each direction. Reply to a message and try the paperclip

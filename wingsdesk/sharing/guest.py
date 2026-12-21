@@ -18,19 +18,23 @@ import tempfile
 import time
 from urllib.parse import quote, urlsplit
 
+import wingsdesk.channel_name as channel_name
 import wingsdesk.sharing.network as network
 import wingsdesk.sharing.safe_db as safe_db
 import wingsdesk.sharing.tags as tagging
+from wingsdesk.message_limits import MESSAGE_CHARS
 from wingsdesk.team.credentials import CredentialStore
 
 log = logging.getLogger(__name__)
 
 PREFIX = "shared-"
 KEY = re.compile(r"shared-[0-9a-f]{16}")
-CHANNELS = 20                                  # Memberships
+# Memberships: high enough that no person reaches it. It bounds the open connections (one for each
+# membership), the messages kept in memory and the size of the saved list.
+CHANNELS = 1000
 KEEP, KEEP_CHARS = 500, 2_000_000              # Newest messages kept in memory, for each membership
 REPLY_BYTES = 4 * 1024 * 1024
-TEXT, NAME, MEMBERS, AGENTS = 65536, 64, 500, 64
+TEXT, NAME, MEMBERS, AGENTS = MESSAGE_CHARS, 64, 500, 64
 FILES = 20                                     # For one message
 FILE_BYTES = 100 * 1024 * 1024                 # The host sets the normal limit; this one always holds
 FILE_TIME, TRANSFERS = 600, 4                  # Seconds for one upload; transfers at once for each membership
@@ -159,6 +163,8 @@ def _message(raw, channel):
                "owner_member_id": _id(raw.get("owner_member_id"))}
     if kind == "agent":
         message["owner"] = _line(raw.get("owner"))
+    if kind == "system" and isinstance(raw.get("file"), str) and re.fullmatch("[0-9a-f]{24}", raw["file"]):
+        message["file"] = raw["file"]  # which file a grey line is about, without its name
     # Seconds since 1970, from 2000 to a day ahead (clocks differ). Left out when unusable, never made up.
     if type(when) in (int, float) and 946_684_800 <= when <= time.time() + 86400:
         message["timestamp"] = when
@@ -312,6 +318,7 @@ class Membership:
         self.member_id, self.name = row["member_id"], row["name"]
         self.channel, self.owner, self.channel_id = row["channel"], row["owner"], row.get("channel_id")
         self.live_supported = False
+        self.agent_images = self.own_delete = False
         self.agent_tags = False            # The host knows agents as owner/agent
         self.members, self.allow_agents, self.status = [], False, "connecting"  # then live, offline or removed
         self.agent_access = None           # The host's agents and whether this person may use them
@@ -327,6 +334,7 @@ class Membership:
         self.task = None
         self.work_version = None
         self.letters = self.team = 0
+        self.quick = None      # The loop that takes quick messages, with a host that has them
 
     def public(self):
         return {**({"problem": "unreachable"} if self.silent else {}),
@@ -367,7 +375,7 @@ class Membership:
                 self.link.network.routes = routes
                 self.link.network.destination = updated
                 self.link.url = updated.encode()
-        channel = _need(_line(raw.get("channel")))
+        channel = _need(_line(raw.get("channel"), channel_name.MOST))
         rows, removed, revision = raw.get("messages"), raw.get("removed", []), raw.get("revision")
         if (not isinstance(rows, list) or len(rows) > 1000 or not isinstance(removed, list)
                 or type(raw.get("more")) is not bool
@@ -387,8 +395,9 @@ class Membership:
                 found[r["id"]]["no_trigger"] = True
         for number in (*self.gone, *removed):
             found.pop(number, None)
-        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"letters":_number(raw.get("letters")),"team":_number(raw.get("team")),"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
+        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"letters":_number(raw.get("letters")),"team":_number(raw.get("team")),"quick":raw.get("quick") is True,"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "barred": [n for n in raw["barred"][:MEMBERS*AGENTS] if _line(n)] if isinstance(raw.get("barred"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
                 "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access"),MEMBERS*AGENTS if raw.get("live") is True else AGENTS),
+                "agent_images": raw.get("agent_images") is True, "own_delete": raw.get("own_delete") is True,
                 "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
                 "end": max(numbers, default=since)}
@@ -486,6 +495,8 @@ class Membership:
         self.channel, self.owner, self.members = reply["channel"], reply["owner"], reply["members"]
         self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
         self.allow_agents, self.agent_access, self.status = reply["allow_agents"], reply["agent_access"], "live"
+        self.agent_images = reply.get("agent_images", False)
+        self.own_delete = reply.get("own_delete", False)
         self.agent_tags = reply["agent_tags"]
         self.presence_version = reply.get("presence_version")
         self.presence_supported = isinstance(reply.get("presence"), dict)
@@ -517,13 +528,15 @@ class Membership:
         shown, self.team = self.team, reply.get("team") or 0
         if shown != self.team:
             await self.guest.send(dict(type="team_work",channel=self.key))
+        if reply.get("quick") and (self.quick is None or self.quick.done()):
+            self.quick = asyncio.create_task(self.take_quick())
         if self.guest.local:
             if not continuous or previous is None:
                 reply["work_mentions"]=[]
             try:
                 await self.guest.local.receive(self,reply,rows if continuous else [])
             except Exception as error:  # A full disk, for example. The messages below must reach the page all the same.
-                log.warning("Agents of a shared channel were left out: %s", type(error).__name__)
+                log.warning("Agents of a team channel were left out: %s", type(error).__name__)
         self.ready.set()
         if was != self.public():
             if (was["channel"], was["owner"]) != (self.channel, self.owner):
@@ -592,7 +605,7 @@ class Membership:
             try:
                 return await self.keep_up()
             except Exception as error:  # A full disk, for example. Without this nobody would ask the host again.
-                log.warning("Shared channel starts again: %s", type(error).__name__)
+                log.warning("Team channel starts again: %s", type(error).__name__)
                 await asyncio.sleep(SURE)
 
     async def keep_up(self):
@@ -635,7 +648,7 @@ class Membership:
                     self.silent = True
                     await self.guest.announce()
             except Exception as error:  # Never print the reply: only the kind of error.
-                log.warning("Shared channel stopped for a moment: %s", type(error).__name__)
+                log.warning("Team channel stopped for a moment: %s", type(error).__name__)
             if self.status in ("live", "connecting") or self.link.network and self.link.network.mismatch:
                 self.status = "offline"
                 if self.guest.local:
@@ -651,15 +664,41 @@ class Membership:
                 pass
             delay = min(delay * 2, RETRY_MAX)
 
+    async def take_quick(self):
+        """Messages for editing a file together, on their own line so that nothing else holds them up."""
+        after, delay = "", 1
+        while True:
+            began = time.monotonic()
+            try:
+                if self.status != "live":
+                    raise Offline
+                got = await self.link.call("GET", "/quick", params={"after": after, "wait": WAIT}, wait=WAIT)
+                rows, after, delay = got.get("rows"), got.get("next"), 1
+                if not isinstance(rows, list) or not isinstance(after, str) or len(after) > 40:
+                    after = ""
+                    raise Offline
+                for row in rows:
+                    if isinstance(row, dict) and isinstance(row.get("from"), str) and isinstance(row.get("body"), dict):
+                        await self.guest.send(dict(type="quick", channel=self.key, sender=row["from"], body=row["body"]))
+                if not rows and time.monotonic() - began < 1:
+                    await asyncio.sleep(1)  # a host that answers at once without news
+            except (Refused, Offline):
+                await asyncio.sleep(retry_wait(delay, None))
+                delay = min(delay * 2, 10)
+            except Exception as error:
+                log.warning("A quick message was left out: %s", type(error).__name__)
+                await asyncio.sleep(1)
+
     def start(self):
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self.follow())
 
     async def stop(self):
-        task, self.task = self.task, None
-        if task:
+        tasks = [t for t in (self.task, self.quick) if t]
+        self.task = self.quick = None
+        for task in tasks:
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def close(self):
         await self.stop()
@@ -696,7 +735,7 @@ class Guest:
             with self.index.open("rb") as stream:
                 raw = stream.read(1024 * 1024 + 1)
             if len(raw) > 1024 * 1024:
-                raise SharedError(503, "The shared channel list is too large. Restore shared_channels.json "
+                raise SharedError(503, "The team channel list is too large. Restore shared_channels.json "
                                        "from a backup and restart WingsDesk.")
         except FileNotFoundError:
             return []
@@ -708,7 +747,7 @@ class Guest:
         for row in rows if isinstance(rows, list) else []:
             if (isinstance(row, dict) and isinstance(row.get("key"), str) and KEY.fullmatch(row["key"])
                     and row["key"] not in seen and _id(row.get("member_id"))
-                    and all(_line(row.get(k)) for k in ("name", "channel", "owner"))):
+                    and all(_line(row.get(k)) for k in ("name", "owner")) and _line(row.get("channel"), channel_name.MOST)):
                 seen.add(row["key"])
                 good.append(dict({k: row[k] for k in ("key", "member_id", "name", "channel", "owner")},
                                  channel_id=_id(row.get("channel_id"))))
@@ -734,7 +773,7 @@ class Guest:
                         continue
             safe_db.tell("channels other people share with you")
             return
-        raise OSError("Cannot preserve the damaged shared channel list")
+        raise OSError("Cannot preserve the damaged team channel list")
 
     def write_index(self, rows):
         self.data.mkdir(parents=True, exist_ok=True)
@@ -754,7 +793,7 @@ class Guest:
             try:
                 await asyncio.to_thread(self.write_index, rows)
             except OSError:
-                log.warning("The list of shared channels could not be saved")
+                log.warning("The list of team channels could not be saved")
 
     async def open(self):
         """Returns to saved memberships. Does nothing, and loads no network code, when there are none."""
@@ -814,7 +853,7 @@ class Guest:
     def get(self, key):
         member = self.all.get(key)
         if member is None:
-            raise SharedError(404, "This shared channel is no longer on this computer.")
+            raise SharedError(404, "This team channel is no longer on this computer.")
         return member
 
     @staticmethod
@@ -832,7 +871,7 @@ class Guest:
         raw = await link.call("POST", "/preview", {"invite": secret})
         if link.network and raw.get("channel_id") != link.network.destination.channel:
             raise SharedError(409, "The channel does not match this invite.")
-        return {"channel": _need(_line(raw.get("channel"))), "owner": _need(_line(raw.get("owner"))),
+        return {"channel": _need(_line(raw.get("channel"), channel_name.MOST)), "owner": _need(_line(raw.get("owner"))),
                 "channel_id": _id(raw.get("channel_id")), "member_count": _number(raw.get("member_count")),
                 "retry_join": raw.get("retry_join") is True}
 
@@ -880,7 +919,7 @@ class Guest:
             if self.closed:
                 raise SharedError(503, "WingsDesk is closing.")
             if len(self.all) + len(self.unread) >= CHANNELS:
-                raise SharedError(409, "You are in the most shared channels possible. Leave one first.")
+                raise SharedError(409, "You’ve reached the limit for team channels. Leave one first.")
             link, member = await asyncio.to_thread(Link, url, "", self.transport), None
             try:
                 attempt = (url, secret, name)
@@ -909,7 +948,7 @@ class Guest:
                 link._token = token
                 try:
                     row = {"member_id": _need(_id(raw.get("member_id"))), "name": name,
-                           "channel": _need(_line(raw.get("channel"))), "owner": _need(_line(raw.get("owner"))),
+                           "channel": _need(_line(raw.get("channel"), channel_name.MOST)), "owner": _need(_line(raw.get("owner"))),
                            "channel_id": _id(raw.get("channel_id")) or found["channel_id"]}
                 except Offline:
                     try:  # Do not stay behind as a member nobody can use.
@@ -1002,7 +1041,7 @@ class Guest:
                         raise
                     await self.end(member)
                     raise SharedError(403, f"{member.owner} removed you from this channel. The code is still good: "
-                                           "close this, then choose + and Join channel.") from None
+                                           "close this, then choose + and Join a team channel.") from None
                 if result.get("channel_id") != member.channel_id:
                     raise SharedError(409, "Different channel.")
                 await member.stop()
@@ -1021,7 +1060,7 @@ class Guest:
 
     async def post(self, key, text, client_id, files=None, reply_to=None, agent_id=None, tags=None):
         member, text, files = self.current(key), "" if text is None else text, files or []
-        if (not isinstance(text, str) or len(text) > 16384 or not _id(client_id) or not isinstance(files, list)
+        if (not isinstance(text, str) or len(text) > TEXT or not _id(client_id) or not isinstance(files, list)
                 or len(files) > FILES or not all(isinstance(f, str) and _FILE.fullmatch(f) for f in files)
                 or not (text.strip() or files) or reply_to is not None and not _number(reply_to)):
             raise SharedError(422, "This message cannot be sent. Shorten it or send it in parts.")
@@ -1061,6 +1100,23 @@ class Guest:
             raise SharedError(422, "The channel did not accept this message.") from None
         except Offline:
             raise SharedError(502, self.UNREACHABLE) from None
+
+    async def remove_message(self, key, number):
+        member = self.current(key)
+        if member.status != "live" or member.doubt is not None:
+            raise SharedError(409, "Reconnect to the host before deleting this message.")
+        if not member.own_delete:
+            raise SharedError(409, "The host needs to update WingsDesk to let members delete messages.")
+        if not _number(number):
+            raise SharedError(422, "Invalid message number.")
+        try:
+            result = await member.link.call("POST", f"/messages/{number}/remove", {})
+        except Refused as error:
+            raise SharedError(409, "Only your own available messages can be deleted.") from error
+        if result.get("removed") != number:
+            raise Offline
+        member.wake.set()
+        return {"removed": number}
 
     async def upload(self, key, content_type, length, chunks):
         """Passes the page's form on to the host unopened, so no part of the file is kept here."""

@@ -75,6 +75,7 @@ def compact_pane(identity, provider):
 
 def send_slash(identity, provider, command):
     """Only a verified empty CLI input. Never submit an existing draft or answer a menu."""
+    from wingsdesk.agents.claude_command import is_claude_command
     from wingsdesk.agents.wrapper_unix import _owned_pane
     from wingsdesk.approvals.requests import parse_prompt
     if command != "/compact" and (command != "/permissions" or provider != "codex"):
@@ -92,7 +93,9 @@ def send_slash(identity, provider, command):
             return None
         info = tmux("display-message", "-p", "-t", pane,
                     "#{cursor_x} #{cursor_y} #{pane_in_mode} #{pane_dead} #{pane_current_command}").strip().split()
-        if len(info) != 5 or info[2:4] != ["0", "0"] or info[4] != provider:
+        if len(info) != 5 or info[2:4] != ["0", "0"]:
+            return None
+        if not (is_claude_command(info[4], int(identity.split()[3])) if provider == "claude" else info[4] == provider):
             return None
         screen = tmux("capture-pane", "-p", "-t", pane)
         lines = screen.splitlines()

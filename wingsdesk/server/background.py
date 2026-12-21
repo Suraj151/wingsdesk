@@ -42,6 +42,7 @@ def _dispatch_due(schedules, store):
             sender,
             full_text,
             channel=channel,
+            **(state.sharing.mark(channel) if state.sharing else {}),
             **({"metadata": {"refs": tags}} if tags else {}),
         )
         schedules.sent(s)
@@ -59,9 +60,9 @@ def _check_unread_mentions():
             state.agents.trigger_sync(name, channel=channel, prompt=reminder(channel), guest=True)
     current = {}
     for name in state.registry.get_all_names():
-        row = mcp_bridge.mentions.unread(name)
-        if row:
-            current[name] = (row["id"], row["seconds"] // 60, mcp_bridge.is_active(name))
+        rows = mcp_bridge.mentions.unread(name)
+        if rows:
+            current[name] = ({ch: (row["id"], row["seconds"] // 60) for ch, row in rows.items()}, mcp_bridge.is_active(name))
     if current != _shown_unread:
         _shown_unread.clear()
         _shown_unread.update(current)
@@ -98,7 +99,7 @@ def start(data_dir):
                     state.store.add(
                         "system",
                         f"{agent_name} closed twice right after it started, so it isn't started again. Choose WingsDesk → "
-                        "Start agent to try once more. If it closes again, its terminal shows the reason for 10 seconds."
+                        "Terminals to read what it said last and to start it again."
                     )
             except Exception:
                 pass

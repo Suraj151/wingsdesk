@@ -11,7 +11,7 @@ from . import changes, workspaces
 from .changes import ChangesError
 from wingsdesk.sharing.safe_db import sound
 
-MAX_FILES = 40
+CARD_PAGE = 50
 
 
 def _database(config):
@@ -22,6 +22,7 @@ def _database(config):
     file.touch(mode=0o600, exist_ok=True)
     db = sqlite3.connect(file)
     db.execute("CREATE TABLE IF NOT EXISTS reviews (id TEXT PRIMARY KEY, channel TEXT, body TEXT)")
+    db.execute("CREATE INDEX IF NOT EXISTS reviews_channel ON reviews(channel)")
     return db
 
 
@@ -29,15 +30,24 @@ def _card(report):
     return {k: report[k] for k in ("id", "kind", "channel", "agent", "created", "title", "workspace") if k in report}
 
 
-def cards(config, channel):
+def card_page(config, channel, before=""):
     with closing(_database(config)) as db:
-        return [_card(json.loads(row[0])) for row in db.execute(
-            "SELECT body FROM reviews WHERE channel=? ORDER BY rowid DESC LIMIT 50", (channel,))]
+        query = "SELECT body FROM reviews WHERE channel=?"
+        args = [channel]
+        if before:
+            query += " AND rowid < (SELECT rowid FROM reviews WHERE id=? AND channel=?)"
+            args.extend([before, channel])
+        rows = [_card(json.loads(row[0])) for row in db.execute(
+            query + " ORDER BY rowid DESC LIMIT ?", (*args, CARD_PAGE + 1))]
+    return dict(reviews=rows[:CARD_PAGE], next=rows[CARD_PAGE - 1]["id"] if len(rows) > CARD_PAGE else None)
+
+
+def cards(config, channel):
+    return card_page(config, channel)["reviews"]
 
 
 def keep(db, report):
     db.execute("INSERT INTO reviews VALUES (?,?,?)", (report["id"], report["channel"], json.dumps(report)))
-    db.execute("DELETE FROM reviews WHERE rowid NOT IN (SELECT rowid FROM reviews ORDER BY rowid DESC LIMIT 100)")
 
 
 def rename_channel(config, old, new):
@@ -95,12 +105,8 @@ def _read(root, source, path=None, *, full=False):
 def _scan(root, source, priority):
     view = _read(root, source)
     files = sorted(view["files"], key=lambda f: f["path"] not in priority)
-    partial = view["truncated"] or len(files) > MAX_FILES
-    deadline = time.monotonic() + 8
-    for i, file in enumerate(files):
-        if i >= MAX_FILES or time.monotonic() > deadline:
-            partial = True
-            break
+    partial = view["truncated"]
+    for file in files:
         try:
             preview = _read(root, source, file["path"])
         except ChangesError as exc:

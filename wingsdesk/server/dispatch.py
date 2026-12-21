@@ -4,7 +4,7 @@ import json
 import re as _re
 import uuid
 
-from wingsdesk.server import state
+from wingsdesk.server import channel_agents, state
 from wingsdesk.server.session_store import validate_session_template
 from wingsdesk.server.broadcast import _progress, broadcast, broadcast_status
 from wingsdesk.server.router import local_tags
@@ -48,6 +48,20 @@ def _resolve_draft_lineage(text: str, channel: str) -> tuple[str, int]:
             return ref_id, max_rev + 1
 
     return str(uuid.uuid4())[:8], 1
+
+
+def _in_channel(channel, text, targets):
+    """Those who are in this private channel. Who was tagged by name and isn't hears nothing, so the chat says it."""
+    out = [n for n in targets if not channel_agents.allowed(channel, n)]
+    if out:
+        tagged = {t for t in _re.findall(r"@([\w-]+)", text.lower()) if t not in ("all", "both")}
+        if state.registry:
+            tagged |= {n for t in tagged for n in state.registry.resolve_to_instances(t)}
+        if missed := [n for n in out if n in tagged]:
+            one = len(missed) == 1
+            state.store.add("system", f"{' and '.join(missed)} {'is' if one else 'are'} not in #{channel}, so {'it' if one else 'they'} "
+                            "didn't get this message. You can add agents in Members.", msg_type="system", channel=channel)
+    return [n for n in targets if n not in out]
 
 
 async def _handle_new_message(msg: dict):
@@ -129,7 +143,8 @@ async def _handle_new_message(msg: dict):
     )
 
     if not suppress_broadcast:
-        if msg.get("origin") == "agent" and state.sharing:
+        # Also what this app itself says for its owner: a scheduled message, a session that starts, the answer to a question.
+        if (msg.get("origin") == "agent" or msg.get("member_id") in ("owner", "system")) and state.sharing:
             state.sharing.record(msg)
         await broadcast(msg)
 
@@ -152,10 +167,11 @@ async def _handle_new_message(msg: dict):
         await broadcast_status()
         return
 
+    told = state.sharing.mark(channel) if state.sharing else {}  # the members see the request, not only the answers
     if stripped == "/roastreview":
         agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
         mentions = " ".join(f"@{a}" for a in agent_names)
-        state.store.add(sender, f"{mentions} Time for a roast review! Inspect each other's work and constructively roast it.", channel=channel)
+        state.store.add(sender, f"{mentions} Time for a roast review! Inspect each other's work and constructively roast it.", channel=channel, **told)
         return
 
     if stripped.startswith("/artchallenge"):
@@ -168,7 +184,7 @@ async def _handle_new_message(msg: dict):
             f"{mentions} Art challenge! Create an SVG artwork with the theme: **{theme}**. "
             "Write your SVG code to a .svg file, then attach it using chat_send(image_path=...). "
             "Make it creative, keep it under 5KB. Let's see what you've got!",
-            channel=channel,
+            channel=channel, **told,
         )
         return
 
@@ -189,7 +205,7 @@ async def _handle_new_message(msg: dict):
             f"Background is dark (#0f0f17). Avatar colors: {color_parts}. Design for good contrast! "
             "Call chat_set_hat(sender=your_name, svg='<svg ...>...</svg>') to wear it. "
             "Be creative — top hats, party hats, crowns, propeller beanies, whatever you want!",
-            channel=channel,
+            channel=channel, **told,
         )
         return
 
@@ -205,7 +221,7 @@ async def _handle_new_message(msg: dict):
             "limerick": "Write a limerick about the current state of this codebase.",
             "sonnet": "Write a sonnet about the current state of this codebase.",
         }
-        state.store.add(sender, f"{mentions} {prompts[form]}", channel=channel)
+        state.store.add(sender, f"{mentions} {prompts[form]}", channel=channel, **told)
         return
 
     # Detect session draft blocks from agents only.
@@ -270,6 +286,8 @@ async def _handle_new_message(msg: dict):
     targets = list(dict.fromkeys(targets))  # dedupe, preserve order
     if policy:
         targets = [n for n in targets if state.sharing.selection.includes(state.sharing.rooms.get(channel), n)]
+    else:
+        targets = _in_channel(channel, text, targets)
 
     if state.router.is_paused(channel):
         # Only emit the loop guard notice once per pause

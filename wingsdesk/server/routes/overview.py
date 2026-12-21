@@ -2,28 +2,35 @@
 
 import asyncio
 import json
+import math
+import threading
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse, Response
 
 from wingsdesk.server import state, workspaces
-from wingsdesk.server.routes import job_copy
+from wingsdesk.server.routes import job_copy, shared
 from wingsdesk.server.routes.sharing import guard
 from wingsdesk.server.broadcast import _broadcast, _progress
 from wingsdesk.server.security import _overview_local
+from wingsdesk.server.store import reserved_channel
+from wingsdesk.sharing.guest import SharedError
 
 routes = APIRouter()
 
 
 @routes.get("/api/changes")
 async def folder_changes(request: Request, agent: str = "", path: str | None = None,
-                         status: bool = False, scope: str = "all", workspace: str = "", channel: str = "", job: int = 0):
+                         status: bool = False, scope: str = "all", workspace: str = "", channel: str = "", job: int = 0, offset: int = 0,
+                         selected: str = "", history: bool = False):
     from wingsdesk.server import changes
     headers = {"Cache-Control": "no-store"}
     if not _overview_local(request):
         return JSONResponse({"error": "Local desktop required"}, status_code=403, headers=headers)
     try:
+        if offset < 0:
+            raise changes.ChangesError(400, "Invalid page")
         token = None
         if job:
             if agent or workspace:
@@ -36,8 +43,19 @@ async def folder_changes(request: Request, agent: str = "", path: str | None = N
             token = next((row["link_id"] for row in rows if row["id"] == workspace), None)
             if not token:
                 raise changes.ChangesError(404, "Unknown workspace")
-        result = await asyncio.to_thread(changes.collect, state.config, state.registry.get_all(),
-                                         workspace or agent, path, status=status, scope=scope, link_token=token)
+        cancel = threading.Event()
+        task = asyncio.create_task(asyncio.to_thread(
+            changes.collect, state.config, state.registry.get_all(), workspace or agent, path,
+            status=status, scope=scope, link_token=token, offset=offset, selected=selected,
+            history=history, cancel=cancel))
+        try:
+            while not task.done():
+                done, _ = await asyncio.wait([task], timeout=.25)
+                if not done and await request.is_disconnected():
+                    cancel.set()
+            result = await task
+        finally:
+            cancel.set()
     except changes.ChangesError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status, headers=headers)
     return JSONResponse(result, headers=headers)
@@ -49,8 +67,29 @@ async def agent_overview(request: Request):
         return Response(status_code=403)
     from wingsdesk.agents import overview
     result = await asyncio.to_thread(overview.collect, state.config, state.registry.get_all(), state.agents.get_status())
+    if request.query_params.get("quit") == "1":
+        from wingsdesk.server.quit_activity import room_reasons, store_reasons
+        from wingsdesk.server.mcp_bridge import mentions
+        reasons = await asyncio.to_thread(store_reasons, state)
+        for name in mentions.waiting_agents():
+            reasons[name] = "Unread request"
+        result["hosting"] = bool(state.sharing and state.sharing.one("SELECT 1 FROM members LIMIT 1"))
+        result["quit_reasons"] = room_reasons(state, shared.guest, reasons)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
     _progress.overview(result["agents"])
-    result["ready_jobs"] = [[j["id"], j["ready"]] for j in state.jobs.list_all(status="done") if j.get("ready")]
+    reports = request.headers.get("X-WingsDesk-Reports")
+    if reports is None:
+        # Older desktop clients expect the complete list.
+        jobs = await asyncio.to_thread(state.jobs.list_all, status="done")
+        result["ready_jobs"] = [[j["id"], j["ready"]] for j in jobs if j.get("ready")]
+    elif reports != "skip":
+        try:
+            after = None if reports == "baseline" else float(reports)
+            if after is not None and (not math.isfinite(after) or after < 0):
+                raise ValueError
+        except ValueError:
+            return Response(status_code=400)
+        result["report_summary"] = await asyncio.to_thread(state.jobs.ready_summary, after)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -63,14 +102,14 @@ async def overview_preset(request: Request):
     return JSONResponse({"result": result}, status_code=200 if result == "saved" else 409)
 
 
-async def _review_response(request, key=None, path=None, channel=None, full=False):
+async def _review_response(request, key=None, path=None, channel=None, full=False, before=""):
     from wingsdesk.server import changes, reviews
     headers = {"Cache-Control": "no-store"}
     if not _overview_local(request):
         return Response(status_code=403, headers=headers)
     try:
         if key is None:
-            result = {"reviews": await asyncio.to_thread(reviews.cards, state.config, channel)}
+            result = await asyncio.to_thread(reviews.card_page, state.config, channel, before)
         else:
             result = await asyncio.to_thread(reviews.get, state.config, state.registry.get_all(), key, path, full=full)
     except changes.ChangesError as exc:
@@ -81,8 +120,8 @@ async def _review_response(request, key=None, path=None, channel=None, full=Fals
 
 
 @routes.get("/api/reviews")
-async def review_cards(request: Request, channel: str = "general"):
-    return await _review_response(request, channel=channel)
+async def review_cards(request: Request, channel: str = "general", before: str = ""):
+    return await _review_response(request, channel=channel, before=before)
 
 
 @routes.get("/api/reviews/{key}")
@@ -121,9 +160,11 @@ async def review_file(request: Request, key: str, path: str, full: bool = False)
 
 
 @routes.get("/api/tags", dependencies=[Depends(guard)])
-async def tags(channel: str, q: str = "", workspace: str = ""):
+async def tags(channel: str, q: str = "", workspace: str = "", owner: str = ""):
     """Commits, reviews and session results for the # list, or one folder of a workspace for #workspace/…"""
     from wingsdesk.server import refs
+    if workspace and (reserved_channel(channel) or state.sharing and channel in state.sharing.rooms):
+        return {"tags": await refs.shared_paths(channel, q[:300], workspace[:128], owner[:128])}
     if workspace:
         rows, exact = await asyncio.to_thread(refs.paths, channel, q[:300], workspace[:128])
         return {"tags": rows, "exact": exact}
@@ -135,6 +176,21 @@ async def tags(channel: str, q: str = "", workspace: str = ""):
 @routes.get("/api/workspaces", dependencies=[Depends(guard)])
 async def workspace_list(channel: str):
     return {"workspaces": await workspaces.entries(channel)}
+
+
+@routes.get("/api/workspaces/elsewhere", dependencies=[Depends(guard)])
+async def workspace_elsewhere(channel: str):
+    """Those of every other channel of this person, for "All workspaces". A channel whose host is away is left out."""
+    async def of(name):
+        try:
+            return [dict(row, channel=name) for row in await asyncio.wait_for(workspaces.entries(name), 3)]
+        except (HTTPException, SharedError, TimeoutError):
+            return []
+    # One look for all private channels without a workspace: opening the database for each of them held up every other request.
+    rooms, used = state.sharing.rooms if state.sharing else {}, workspaces.used(state.config)
+    names = [*(c for c in state.room_settings["channels"] if c in rooms or c in used or reserved_channel(c)),
+             *(c["key"] for c in (shared.guest.channels() if shared.guest else []))]
+    return {"workspaces": [row for rows in await asyncio.gather(*(of(n) for n in names if n != channel)) for row in rows]}
 
 
 async def _listed(channel):

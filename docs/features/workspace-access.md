@@ -1,46 +1,124 @@
 # Using a teammate’s workspace
 
-In a shared channel you can ask to use another member’s copy of a project. Its owner decides what you may do and can change or end it at any time.
+In a team channel you can ask to use another member’s copy of a project. Its owner decides what you may do and can change or end it at any time.
 
 ## How to use it
 
-1. Both join the same [shared channel](members.md). The owner links a folder to the [workspace](workspaces.md).
-2. Open **Workspaces**. Teammates’ copies appear under the workspace as `maya/shop`. Click **Ask to use**.
+1. Both join the same [team channel](members.md). The owner links a folder to the [workspace](workspaces.md).
+2. Open **Workspaces**. Teammates’ copies appear under the workspace as `maya/shop`. Click **Ask to use**. The card then says **Waiting for maya to give permission.**
 3. The owner sees the request above the message box, clicks **Choose access…** and selects one of these:
 
 | Access | What the teammate can do |
 |---|---|
 | **Read only** | Look at the files. |
 | **Suggest edits** | Send changes. Nothing is written until the owner accepts it. |
-| **Edit and review later** | Create and change files straight away. The owner reviews everything at the end. Deleting is off. |
-| **Full access** | The same, and files can be deleted too. The owner has to confirm a warning first. |
+| **Edit** | Create and change files, together with the owner and the others. It is saved straight away. Deleting is off. |
+| **Full access** | The same, and files can be renamed and deleted too. The owner has to confirm a warning first. |
 
 ![The owner chooses what a teammate may do, with a sentence that explains the choice](../images/workspace-access.png)
 
-4. You are told what is allowed. Click **Open files**, pick a file, edit it and send it. **New file…** and **Delete** appear if the owner allows them. Your own agent can do it as well. For example, ask `@codex fix the total in maya/shop and explain the change`.
-5. The owner clicks **Look at it** for a suggestion, or **Review changes** for everything written since the last look. Red is the old text and green is the new text. Accept, decline, keep or undo each file separately.
+4. The card shows what you may do, for example **Permission given: Edit**. Click **Open files** and pick a file. With **Edit** or **Full access** you type straight into it. It is saved by itself, and everyone who has the file open sees it.
+5. With **Suggest edits**, click **Suggest a change**, edit the text, say what you changed and click **Suggest to maya**. The owner clicks **Look at it**, then **Accept or decline…**. Red is the old text and green is the new text. Each file can be accepted or declined separately.
+
+Your own agent can do it as well. For example, ask `@codex fix the total in maya/shop and explain the change`.
 
 ![The owner reviews a teammate’s changes line by line](../images/workspace-review.png)
 
 ## Limits and details
 
-**Change…** and **Remove access** stay next to the teammate’s name. Removing access works immediately. Earlier changes stay in the folder and can still be reviewed.
+### The files window
+
+**Open files** opens the same window for everybody: for your own folder, for a teammate’s copy and in private channels.
+
+- **Files.** The files and folders are on the left, those changed since the last commit below them. Click a folder to open it. Double-click a file to keep its tab open. **Ctrl+P** goes to **Find a file**: it also finds files in folders you never opened. **Search**, or **Ctrl+Shift+F**, looks in all files.
+- **A large workspace.** A folder of any size opens, also one with many Git submodules, `node_modules` or build folders. Only the folders you open are read, one by one, and only those are checked for changes again. A folder with very many entries comes in parts; after 50,000 entries the list says so, and **Find a file** finds the others. A submodule, or a repository of its own inside the workspace, has its own folder icon; point at it to read its name. Files that Git ignores, Git's own folders, links and hidden files are never shown. Changed files get **M**, **A** or **D**, and a folder with changes in it a dot. In a very large project Git may need a moment: the files come at once, the marks a little later. **Find a file** and **Search** look for a few seconds and show what they found first; type more letters for the rest.
+
+![A large workspace: folders open one by one, a submodule with its own icon, dots on folders with changes](../images/workspace-large.png)
+
+- **New, renamed and deleted files.** Click the **New file** icon, or right-click a file for **New file**, **Rename** and **Delete**. You see only what you may do. A renamed file keeps its discussion and its versions. If an open file is deleted, its tab says so, and goes on by itself when the file is there again.
+- **Saving.** What you type is saved by itself. **Saved** appears only when the owner’s app has the text; otherwise the line says what isn’t saved and why. If the connection is lost, your text stays and is sent again. Closing a file, the window or WingsDesk asks first while text or a discussion draft isn’t sent. If your permission ends meanwhile, you can still copy your text.
+- **Who is here.** Pictures at the top, in the file list and beside the lines show who is where. Click a picture at the top to go to that person.
+- **Chat** keeps the conversation beside the files, and **Hide chat** gives the files the whole width again. **Ask an agent** opens the chat for your question and writes the file and the selected lines into the message box.
+- **Preview** uses the full editor width for Markdown and updates as people type. Scroll a wide table or code block sideways without moving the rest of the document. Images appear as descriptions. Click a local file link to open it in the workspace.
+- **Changed files** follows the repository containing the selected folder or file, including nested submodules. **Staged** lists changes in the Git index. **Unstaged** lists working copy changes and new files. A file you edit after staging appears in both groups and counts once in the total. Click **All** to return to the workspace repository.
+
+![Firmware changes grouped by Git state beside a full-width Markdown preview](../images/workspace-preview.png)
+
+These four views are available for every file. Markdown files also have **Preview**.
+
+| View | What it shows |
+|---|---|
+| **File** | The text. **Saving…**, **Saved** or **Read only** stands above it. |
+| **Changes** | What changed since the last commit. Removed lines are red, new ones green. |
+| **Discussion** | Messages about the file. Select text first to write about those lines. **Reply to thread** answers, **Mark done** closes it. Type `@` for a person or an agent and `#` for a tag. |
+| **Versions** | Earlier texts, with the time and who wrote them. **Bring this version back…** puts one into the file for everyone. The text of now stays in the list. |
+
+Everyone who may read the file can write in its **Discussion**. Only the person who started a discussion and the owner of the workspace can use **Mark done** and **Reopen**. A closed discussion shows who closed it. Who is named with `@` gets a message in the channel. A notice says who gets none: somebody who may not open the file, or an agent you may not ask. A click on its tag opens the discussion. Up to 60 versions of a file are kept, from the first change made in WingsDesk.
+
+Colours follow the file name. Click **Find** at the bottom to search in the open file. The arrow beside a line number hides or shows a block. Ctrl+Z takes back your own typing. Ctrl+[ and Ctrl+] change the indentation. On a Mac use Command in place of Ctrl. Tab moves to the next control.
+
+**Naming a file in a message**
+
+Type `#`, the workspace and `/`, for example `#shop/src`. The list shows the folders and files you may read in the owner’s copy, as in a private channel. If you name a person or their agent with `@`, it is that person’s copy. You can also type a name that does not exist yet. If the list is empty, it says why.
+
+**Suggestions and answers**
+
+The card says how many of your changes still wait for the owner. What happened stands in the channel as short grey lines. The owner opens a suggestion from its line with **Look at it**. Many lines of one kind in a row become one.
+
+The answer to a suggestion appears above the message box of the person who sent it, with the owner’s words. **Edit again** opens a declined change with the text that was sent. If the owner wrote a reason, it also stands in the file’s **Discussion**.
+
+**See what changed** shows the owner accepted suggestions, what a teammate’s agent wrote, and files that were created, renamed or deleted. Click **Seen** when you have read it. What people type in the files window is in **Versions** only.
+
+If the permission changes while a suggestion waits, the suggestion is not written. Its sender is told and can send it again.
+
+**Your agent works for a teammate**
+
+A member who may ask your agent can let it change files in your copy. The member’s own access decides, not the agent’s: with **Suggest edits** you are asked first, with **Edit** the agent writes at once.
+
+You can answer your agent in words:
+
+| You write | What happens |
+|---|---|
+| `@codex yes, only this once` | The change that waits is written. The next one asks again. |
+| `@codex yes, and go on with what asha asks` | It is written, and the access becomes **Edit**. |
+| `@codex ask me again before you change something for asha` | The access becomes **Suggest edits**. |
+
+Unclear words count as once. Only your own message to your agent counts, never one that quotes somebody else. The channel shows a line when the access changes. Deleting files still asks you, unless the member has **Full access**. While you look at a suggestion you can also tick **Don’t ask me again**. Both ways also cover changes the member makes by hand.
+
+**Change…** and **Remove access** stay next to the teammate’s name. Removing access works immediately. Earlier changes stay in the folder.
 
 **Customize** has single ticks for reading, creating, changing and deleting. It can also allow a hidden file by its exact name. Files whose name starts with a dot, files that look like keys or passwords (for example `.env` or `token.txt`) and anything Git ignores stay hidden, also with Full access.
 
+**Changes** can show lines that are only in the last commit and no longer in the file. If one of them is a private key, the changes of that file are not shown. Other old passwords in a committed file would be visible, so give read access only to people who may see the project’s last commit.
+
 The channel’s host passes requests and files on. Open a folder only in a channel whose host you trust. Give editing rights only to people whose code you would run, because a changed script or test runs when you start it.
 
-Access covers this one folder. It never includes the terminal, other folders or the owner’s agents. Only the owner’s own app writes to the folder, so the owner’s WingsDesk has to be running. A file that changed in the meantime is never overwritten. Text files up to 512 KB are supported, with 20 files in one change.
+Access covers this one folder. It never includes the terminal or other folders. Only the owner’s own app writes to the folder, so the owner’s WingsDesk has to be running. If another program changes an open file, its text appears for everyone. A suggestion never overwrites a file that changed in the meantime. Text files up to 512 KB are supported. A suggestion or an agent’s change can hold up to 20 files.
 
-An agent that other members may use cannot open a teammate’s workspace. This prevents one member from reaching files through another member’s agent. Use the Workspaces panel, or an agent that only you use. After you stop sharing an agent, restart it first.
+**A teammate’s agent works in your workspace**
 
-Everyone in the channel sees a short grey line for each request, decision and change. It names the workspace and the number of files, never their names or contents.
+You can ask a teammate’s agent about your own workspace, for example `@asha/claude check the files in #shop`. It works with the access you gave that teammate.
+
+| Who asks the agent | What it may do in your workspace |
+|---|---|
+| You or the teammate | What the teammate may do |
+| Another member who may ask the agent | Only what both of them may do |
+
+With **Suggest edits** for one of them, you are asked before a file changes. **Versions** shows who asked, for example “asha/claude, asked by ben”.
+
+- Your app checks the message that asks. Quoted and older requests don’t count.
+- Everybody in the channel must be allowed to read the workspace, because everybody reads the agent’s answers. Who joins later can read them too.
+- Both apps need this version of WingsDesk.
+
+Everyone in the channel sees short grey lines for requests, decisions and changes. Typing in a file, or discussing it, gives one line for each file. Those with access read the file’s name and can click **Who changed what** or **Open discussion**. The others read only “a file”.
 
 ## Troubleshooting
 
 - **No teammate’s copy in the list.** The owner has to link a folder and open Workspaces once. Both need this version of WingsDesk.
-- **The app of a teammate does not answer.** The teammate’s WingsDesk must be open and connected to read files. A change you send is kept for up to seven days and handled when their app opens. The list shows its state.
-- **File unavailable or changed.** Open the file again to get its newest text, then repeat your edit.
-- **Windows.** Opening your own folder to teammates currently works on Linux and macOS. On Windows you can still use a teammate’s workspace.
+- **The app of a teammate does not answer.** The teammate’s WingsDesk must be open and connected to read and edit files. A suggestion you send is kept for up to seven days and handled when their app opens.
+- **Not connected.** Your text stays in the window and is sent again by itself. If it can’t be sent, choose **Put my text in** or **Copy my text**.
+- **The file was changed or removed meanwhile.** Copy your suggestion, open the file again and repeat it.
+- **A name is not accepted.** Write the folder and the name, for example `notes/todo.txt`. A folder that doesn’t exist yet is made when the file is written. Names that start with a dot, look like a password or key, or are ignored by Git can’t be used.
+- **Windows.** **Open files** for your own folder, and opening it to teammates, currently work on Linux and macOS. On Windows you can still use a teammate’s workspace.
 
 [All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)

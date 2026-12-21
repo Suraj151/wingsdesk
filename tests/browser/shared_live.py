@@ -188,6 +188,7 @@ def restart(room):
     room.server.terminate()
     room.server.wait(timeout=15)
     ben.wait("/can’t be reached right now/.test(document.querySelector('#shared-note').innerText)", "host away is said", 1200)
+    check("offline pin works without contacting host", ben.js(f"({other}.querySelector('.todo-hint').click(), {other}.classList.contains('msg-todo'))"))
     send(ben, "Written while away")
     ben.wait("/^Not sent/.test(document.querySelector('#attachment-status').textContent) && document.querySelector('#input').value === 'Written while away'", "kept in the box", 600)
     print("ok: host away is said and the text is kept")
@@ -196,7 +197,7 @@ def restart(room):
     security = room.tmp / "data/network/channel.pem"
     good = security.read_bytes()
     security.write_bytes(b"damaged by a full disk")
-    env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", HOME=str(room.home))
+    env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off", HOME=str(room.home))
     room.server = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(room.tmp / "server2.err", "w"))
     key_file = next((room.home / ".local/state/wingsdesk").glob("desktop-*.key"))
     for _ in range(150):
@@ -213,10 +214,10 @@ def restart(room):
     # A damaged security file: the owner is told in the channel, and putting the file back is enough.
     room.js("switchChannel('launch')")
     NOTE = "document.querySelector('#shared-note')"
-    room.wait(f"!{NOTE}.hidden && /Nobody can connect to your shared channels.*channel\\.pem is damaged/.test({NOTE}.innerText)", "the damaged file is told", 400)
+    room.wait(f"!{NOTE}.hidden && /Nobody can connect to your team channels.*channel\\.pem is damaged/.test({NOTE}.innerText)", "the damaged file is told", 400)
     shots("damaged-security-file")
     room.js("document.querySelector('#shared-renew').click()")
-    room.wait("/everyone in all your shared channels must join again/.test(document.querySelector('#renew-dialog[open]')?.innerText)", "what a new file means is said first")
+    room.wait("/everyone in all your team channels must join again/.test(document.querySelector('#renew-dialog[open]')?.innerText)", "what a new file means is said first")
     room.js("[...document.querySelectorAll('#renew-dialog button')].find(b => b.textContent === 'Cancel').click()")
     room.wait("!document.querySelector('#renew-dialog')", "Cancel closes it")
     check("Cancel changes nothing", security.read_bytes() == b"damaged by a full disk")
@@ -228,6 +229,26 @@ FILE = """(async () => { const c = document.createElement('canvas'); c.width = c
   await uploadFiles([new File([await new Promise(r => c.toBlob(r))], '%s.png', {type: 'image/png'})]); })()"""
 FACE = """(async () => { const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d'); x.fillStyle = '%s'; x.fillRect(0, 0, 200, 200);
   await People.choose(new File([await new Promise(r => c.toBlob(r))], 'me.png', {type: 'image/png'})); })()"""
+
+def agent_picture(page, token, sender, channel, text):
+    path = page.tmp / 'sample.png'
+    path.write_bytes(base64.b64decode(page.js("document.createElement('canvas').toDataURL().split(',')[1]")))
+    result = asyncio.run(tool(page.mcp_url, token, "chat_send", dict(sender=sender, channel=channel, message=text, image_path=str(path))))
+    check("agent image accepted", "Sent" in result, result)
+    for window in (maya, ben):
+        sees(window, text, "e.querySelector('.msg-attachments img')?.naturalWidth === 300")
+    print("ok: agent picture in both windows", text)
+
+
+def quit_info(page):
+    from unittest.mock import patch
+    from wingsdesk.desktop.ui import OverviewClient
+    from wingsdesk.desktop.quit_activity import room_snapshot
+    with patch.dict(os.environ, {"HOME": str(page.home)}):
+        data = room_snapshot(OverviewClient(page.base))
+    assert data is not None, "quit status missing"
+    return data
+
 
 with LiveRoom() as maya, LiveRoom() as ben:
     agent, token = maya.register("claude")
@@ -259,7 +280,9 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
     send(maya, "Before sharing")
     sees(maya, "Before sharing")
+    check("no guest yet", not quit_info(maya)["hosting"])
     key = join(invite(), "ben", "Maya")
+    check("only Maya hosts", quit_info(maya)["hosting"] and not quit_info(ben)["hosting"])
     listed = ben.js("[document.querySelector('#members-btn').click(), document.querySelector('#members-dialog').innerText][1]")
     check("the guest sees two people and the host's agent with the host's name", "maya" in listed and "ben" in listed
           and "maya/claude" in listed and "ben/codex" in listed and "Not in this channel" in listed, listed)
@@ -323,6 +346,23 @@ with LiveRoom() as maya, LiveRoom() as ben:
         for page in (giver, taker):
             sees(page, name, "e.querySelector('.msg-attachments img')?.naturalWidth === 40")
         print("ok: file", name)
+    send(ben, "My temporary note")
+    for page in (maya, ben):
+        sees(page, "My temporary note")
+    mine = ROWS + ".find(e => e.dataset.rawText?.endsWith('My temporary note'))"
+    other = ROWS + ".find(e => e.dataset.rawText?.endsWith('from-maya'))"
+    check("guest can only delete own messages", ben.js(f"!!{mine}.querySelector('.delete-btn') && !{other}.querySelector('.delete-btn')"))
+    ben.js(f"{mine}.querySelector('.todo-hint').click(); renderTodosPanel()")
+    check("pin appears only for Ben", ben.js("document.querySelector('#pins-list').textContent.includes('My temporary note')") and not maya.js(f"{mine}.classList.contains('msg-todo')"))
+    ben.js(f"{mine}.querySelector('.todo-hint').click()")
+    check("marked done", ben.js(f"{mine}.classList.contains('msg-todo-done')"))
+    ben.js(f"{mine}.querySelector('.delete-btn').click(); document.querySelector('#ask-once .review-plain').click()")
+    sees(ben, "My temporary note")
+    ben.js(f"{mine}.querySelector('.delete-btn').click(); document.querySelector('#ask-once .review-main').click()")
+    for page in (ben, maya):
+        page.wait(f"!{mine}", "own message gone on both sides")
+    check("deleted pin gone", ben.js("!Object.keys(Shared.pinned()).length"))
+    agent_picture(maya, token, agent, "launch", "Picture from host agent")
     ben.js(FACE % "orange")
     maya.wait("[...document.querySelectorAll('#messages .person-avatar img')].length > 0", "the guest's picture", 600)
     asyncio.run(agent_says(maya.mcp_url, token, {"sender": agent, "message": "Agent here", "channel": "launch", "choices": []}))
@@ -344,6 +384,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.js(f"document.querySelector('#members-btn').click(); {row}.querySelector('button').click()")
     ben.wait(f"/Waiting for approval/.test({row}.innerText)", "ben waits", 400)
     maya.wait("/ben wants to use Claude in #launch/.test(document.querySelector('#agent-requests').innerText)", "maya is asked", 400)
+    check("host quit sees request", agent in quit_info(maya)["quit_reasons"])
     maya.js("document.querySelector('#agent-requests .accept').click()")
     ben.wait(f"!!{row}.querySelector('.access-badge.allowed')", "ben sees it is allowed", 600)
     ben.js("document.querySelector('#members-dialog').close()")
@@ -395,10 +436,23 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.js("document.querySelector('#members-btn').click()")
     theirs = of("document", "ben/codex")
     maya.wait(f"!!{theirs}?.querySelector('button')", "maya sees ben's agent", 400)
+    # Host removal affects this channel, and restoring the offer grants no access.
+    maya.js(f"[...{theirs}.querySelectorAll('button')].find(b => b.textContent === 'Remove').click()")
+    maya.js("document.querySelector('#members-dialog .danger').click()")
+    maya.wait(f"!!{theirs}?.querySelector('.add-agent')", "host can add the removed agent back", 400)
+    ben.js("document.querySelector('#members-btn').click()")
+    ben.wait("document.querySelector('#members-dialog').innerText.includes('Removed by the host')", "host removal visible", 400)
+    check("member cannot restore it", not ben.js("!!document.querySelector('#members-dialog .add-agent')"))
+    maya.js(f"{theirs}.querySelector('.add-agent').click()")
+    ben.wait("!!document.querySelector('#members-dialog [data-manage=codex]')", "member sees it restored", 400)
+    ben.js("document.querySelector('#members-dialog').close()")
+    maya.wait(f"!!{theirs}?.querySelector('button') && !{theirs}.querySelector('.add-agent')", "offer restored", 400)
+    check("no access granted by restoring an agent", not maya.js("Shared.usable().includes('ben/codex')"))
     maya.js(f"{theirs}.querySelector('button').click()")
     maya.wait(f"/Waiting for approval/.test({theirs}.innerText)", "maya waits", 400)
     maya.js("document.querySelector('#members-dialog').close()")
     ben.wait("/maya wants to use codex in #launch/i.test(document.querySelector('#agent-requests').innerText)", "ben is asked", 600)
+    check("guest quit sees request", own_agent in quit_info(ben)["quit_reasons"])
     ben.js("document.querySelector('#agent-requests .accept').click()")
     maya.wait("/ben allowed you to use ben.codex/.test(document.querySelector('#toasts')?.textContent)", "maya is told", 600)
     send(maya, "@ben/codex please look")
@@ -409,6 +463,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     asyncio.run(agent_says(ben.mcp_url, own_token, {"sender": own_agent, "message": "Looked, @all fine", "channel": key, "choices": []}))
     for page in (maya, ben):
         sees(page, "Looked, @all fine", "e.querySelector('.msg-owner')?.textContent === 'ben/' && e.querySelector('.msg-sender').textContent.toLowerCase() === 'codex'")
+    agent_picture(ben, own_token, own_agent, key, "Picture from member agent")
     before = asked()
     time.sleep(1.5)
     check("an agent's message starts no agent on either computer", woken() == 2 and asked() == before, [woken(), asked()])
@@ -476,7 +531,9 @@ with LiveRoom() as maya, LiveRoom() as ben:
     sees(maya, "While Maya is in general")
 
     # --- reload, unread, deletion, removal ---
+    ben.js(f"{other}.querySelector('.todo-hint').click()")
     ready(ben)
+    sees(ben, "from-maya", "e.classList.contains('msg-todo')")
     sees(ben, MARKER)
     ben.js("switchChannel('general')")
     send(maya, "Are you there?")
@@ -491,6 +548,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("nothing kept in the guest's folders", not found, found)
     maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [aria-label=\"Remove ben\"]').click(); document.querySelector('#members-dialog .danger').click()")
     ben.wait("/no longer have access/.test(document.querySelector('#shared-note').innerText) && document.querySelector('#input').disabled", "removed", 600)
+    check("removal clears local pins", ben.js("!Object.keys(Shared.pinned()).length && !Object.keys(localStorage).some(k=>k.startsWith('wingsdesk.pins.'))"))
     ben.js("document.querySelector('#shared-forget').click()")
     ben.wait("activeChannel === 'general'", "gone")
     sent = errors(maya) + errors(ben)
@@ -528,6 +586,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.wait(f"activeChannel === 'general' && !document.querySelector('.channel-tab[data-channel=\"{key}\"]')", "left", 400)
     maya.js("document.querySelector('#members-btn').click()")
     maya.wait("!/ben2/.test(document.querySelector('#members-dialog').innerText)", "gone from the host's members", 600)
+    check("last guest left", not quit_info(maya)["hosting"])
     print("ok: left, and gone from the host's list")
     broken = [e for e in errors(maya) + errors(ben) if e.startswith("exception")]
     check("no script errors around the restart", not broken, "\n".join(broken))

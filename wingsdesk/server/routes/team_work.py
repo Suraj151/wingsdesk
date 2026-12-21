@@ -32,10 +32,11 @@ def changed(channel):
 
 
 async def startup():
-    """Work that was shown before a restart is followed again."""
+    """Work that was shown with an older version is taken back."""
     async def begin():
         try:
             if (workspaces.directory(state.config) / "workspaces.sqlite3").exists():
+                team().retire()
                 team().start()
         except Exception:
             log.exception("Shared work is not followed")

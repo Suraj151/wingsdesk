@@ -26,7 +26,8 @@ class UpdateTests(unittest.TestCase):
         data = updates.check()
         self.assertTrue(data["available"])
         self.assertEqual(data["notes"], "Fix")
-        self.assertTrue(data["url"].endswith("/dev.zip"))
+        self.assertTrue(data["url"].endswith("/main.zip"))  # a ZIP comes from the release branch
+        self.fetch.assert_called_once_with("main")
         self.assertIn("uploads/", " ".join(data["steps"]))
 
     def test_current(self):
@@ -63,6 +64,38 @@ class UpdateTests(unittest.TestCase):
         with patch.object(updates, "_git", side_effect=["dev", "a"*40, "https://example.org/fork"]):
             self.assertEqual(updates.check()["state"], "unknown")
         self.fetch.assert_not_called()
+
+    def test_each_checkout_follows_its_own_branch(self):
+        # main is the release, dev is development: each is checked against itself; any other branch is named, not checked.
+        (self.root / ".git").mkdir()
+        for branch in ("main", "dev"):
+            self.fetch.reset_mock()
+            with patch.object(updates, "_cache", None), patch.object(
+                    updates, "_git", side_effect=[branch, "a"*40, "https://github.com/Suraj151/wingsdesk.git"]):
+                data = updates.check()
+            self.assertTrue(data["available"], branch)
+            self.assertTrue(data["url"].endswith("/tree/" + branch))
+            self.fetch.assert_called_once_with(branch)
+        self.fetch.reset_mock()
+        with patch.object(updates, "_cache", None), patch.object(
+                updates, "_git", side_effect=["feature-x", "a"*40, "https://github.com/Suraj151/wingsdesk.git"]):
+            data = updates.check()
+        self.assertEqual(data["state"], "unknown")
+        self.assertIn("main and dev branches only", data["error"])
+        self.assertIn("feature-x", data["error"])
+        self.fetch.assert_not_called()
+
+    def test_a_cached_answer_is_not_used_for_another_branch(self):
+        (self.root / ".git").mkdir()
+        with patch.object(updates.time, "monotonic", side_effect=[1, 2]):
+            for branch in ("main", "dev"):
+                with patch.object(updates, "_git", side_effect=[branch, "a"*40, "https://github.com/Suraj151/wingsdesk.git"]):
+                    updates.check()
+        self.assertEqual([c.args for c in self.fetch.call_args_list], [("main",), ("dev",)])
+
+    def test_the_installer_downloads_the_release_branch(self):
+        from wingsdesk.desktop import install_app
+        self.assertTrue(install_app.ZIP.endswith("/archive/refs/heads/main.zip"))
 
     def test_an_installed_app_says_one_command(self):
         with patch.object(updates.paths, "profile", return_value=self.root), patch.object(updates.platform, "system", return_value="Linux"):

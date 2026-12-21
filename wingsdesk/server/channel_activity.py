@@ -40,9 +40,11 @@ class Activity:
     def snapshot(self):
         return json.dumps(dict(type="activity", snapshot=True, data=self.rows))
 
-    def _put(self, name, channel, value):
+    def _put(self, name, channel, value, also=None):
         now = self.clock()
         old = self.rows.get(name)
+        if also is None:
+            also = old.get("also", []) if old else []
         if value == "idle":
             if not old:
                 return
@@ -51,10 +53,12 @@ class Activity:
             self.last_detail.pop(name, None)
         else:
             self.last_signal[name] = now
-            if old and old["channel"] == channel and old["activity"] == value:
+            if old and old["channel"] == channel and old["activity"] == value and old.get("also", []) == also:
                 return
         self.changed[name] = dict(channel=channel, activity=value, since=now)
         if value != "idle":
+            if also:
+                self.changed[name]["also"] = also
             self.rows[name] = self.changed[name]
         if self.timer is None:
             loop = asyncio.get_running_loop()
@@ -70,18 +74,34 @@ class Activity:
     def queued(self, name, channel):
         if not isinstance(channel, str) or not channel:
             return
-        self.last_detail.pop(name, None)
-        self._put(name, channel, "queued")
+        old = self.rows.get(name)
+        if old:
+            # Heartbeats describe the agent. Keep every pending channel until its own reply.
+            others = [c for c in [old["channel"], *old.get("also", [])] if c != channel]
+            self._put(name, channel, old["activity"], others)
+        else:
+            self._put(name, channel, "queued")
 
     def finish(self, name, channel=None):
         old = self.rows.get(name)
-        if old and (channel is None or channel == old["channel"]):
-            self._put(name, old["channel"], "idle")
+        if not old:
+            return
+        pending = [old["channel"], *old.get("also", [])]
+        if channel is not None:
+            if channel not in pending:
+                return
+            pending.remove(channel)
+            if pending:
+                self._put(name, pending[0], old["activity"], pending[1:])
+                return
+        self._put(name, old["channel"], "idle")
 
     def rename_channel(self, old_name, new_name):
         for name, row in list(self.rows.items()):
-            if row["channel"] == old_name:
-                self._put(name, new_name, row["activity"])
+            pending = [row["channel"], *row.get("also", [])]
+            if old_name in pending:
+                renamed = list(dict.fromkeys(new_name if c == old_name else c for c in pending))
+                self._put(name, renamed[0], row["activity"], renamed[1:])
 
     def delete_channel(self, channel):
         for name in list(self.rows):

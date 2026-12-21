@@ -9,7 +9,7 @@ import stat
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 import httpx
@@ -107,6 +107,32 @@ class Channels(Case):
         self.assertEqual(self.events[-1], {"type": "shared_channels", "channels": []})
         self.assertEqual(list((self.root / ".local/state/wingsdesk/team-credentials").iterdir()), [])
         await self.refuses(404, self.guest.post(key, "late", "c2"))
+
+    async def test_old_and_offline_hosts_do_not_receive_deletion(self):
+        room, key = await self.member()
+        member = self.guest.current(key)
+        with patch.object(member.link, "call", new_callable=AsyncMock) as request:
+            refused = await self.refuses(409, self.guest.remove_message(key, 1))
+            self.assertIn("update", str(refused))
+            member.status, member.own_delete = "offline", True
+            refused = await self.refuses(409, self.guest.remove_message(key, 1))
+            self.assertIn("Reconnect", str(refused))
+            request.assert_not_called()
+
+    async def test_a_channel_with_the_longest_name(self):
+        from wingsdesk.channel_name import MOST
+        room = self.host.room()
+        room.channel = "a" * MOST
+        invite = self.host.invite(room)
+        self.assertEqual((await self.guest.preview(invite))["channel"], "a" * MOST)
+        key = (await self.guest.join(invite, "Ravi"))["channel"]["key"]
+        self.host.say(room, "Asha", "Welcome")
+        await self.until(lambda: self.arrived(key) == ["Welcome"])
+        self.assertEqual(self.guest.channels()[0]["status"], "live")
+        room.channel = "b" * MOST
+        self.host.say(room, "Asha", "It has another name now")
+        await self.until(lambda: self.guest.channels()[0]["channel"] == "b" * MOST)
+        self.assertEqual(self.guest.channels()[0]["status"], "live")
 
     async def test_invites_and_addresses(self):
         room = self.host.room()
@@ -660,8 +686,9 @@ class Server(Case):
                                    base_url="http://127.0.0.1:8300", headers={"x-session-token": "page"})
         self.addAsyncCleanup(remote.aclose)
         calls = [(m, r.path) for r in self.shared.routes.routes for m in r.methods]
-        self.assertEqual(len(calls), 17)
+        self.assertEqual(len(calls), 19)
         for method, path in calls:
+            path = path.replace("{number}", "1")
             for client, headers in ((self.client, {"x-session-token": "no"}), (self.client, {"origin": "http://evil.example"}),
                                     (remote, {})):
                 self.assertEqual((await client.request(method, path, headers=headers)).status_code, 403, path)
@@ -674,11 +701,11 @@ class Server(Case):
 
 class Names(unittest.TestCase):
     def test_no_local_channel_can_have_a_shared_name(self):
-        from wingsdesk.server.settings import _CHANNEL_NAME_RE
+        from wingsdesk.channel_name import OWN
         for name in ("shared-", "shared-x", "shared-0123456789abcd"):
-            self.assertIsNone(_CHANNEL_NAME_RE.match(name))
+            self.assertIsNone(OWN.match(name))
         for name in ("shared", "share-x", "my-shared-x"):
-            self.assertIsNotNone(_CHANNEL_NAME_RE.match(name))
+            self.assertIsNotNone(OWN.match(name))
 
     def test_an_imported_archive_cannot_create_one(self):
         from wingsdesk.server import archive
@@ -699,9 +726,9 @@ class Names(unittest.TestCase):
         tree = ast.parse((ROOT / "wingsdesk/sharing/guest.py").read_text("utf-8"))
         found = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         found |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.safe_db", "wingsdesk.sharing.tags"})
-        for part in ("tags", "safe_db"):
-            text = (ROOT / f"wingsdesk/sharing/{part}.py").read_text("utf-8")
+        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.safe_db", "wingsdesk.sharing.tags", "wingsdesk.channel_name", "wingsdesk.message_limits"})
+        for part in ("sharing/tags", "sharing/safe_db", "channel_name"):
+            text = (ROOT / f"wingsdesk/{part}.py").read_text("utf-8")
             self.assertNotIn("import wingsdesk", text)
             self.assertNotIn("from wingsdesk", text)
 

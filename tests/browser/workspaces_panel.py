@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from live_harness import ROOT, LiveRoom
+from live_harness import OPENED, ROOT, WINDOW, LiveRoom, open_file, type_text, wait_text
 
 sys.path.insert(0, str(ROOT))
 from wingsdesk.server import workspaces  # noqa: E402
@@ -95,8 +95,13 @@ def main():
 
         # A folder without Git: one small option, and the other buttons wait for it.
         room.wait("!!document.querySelector('.workspace')", "its card")
-        assert buttons(room) == ["×", "View changes", "Start change tracking", "Explain a file", "Change folder…", "Unlink", "Rename…", "New workspace…"], buttons(room)
-        assert room.js("document.querySelector('.workspace .workspace-row button').disabled"), "grey until tracking is on"
+        assert buttons(room) == ["×", "Open files", "Start change tracking", "Change folder…", "Unlink", "Rename…", "New workspace…"], buttons(room)
+        view = "[...document.querySelectorAll('.workspace .workspace-row button')].find(b => b.textContent === 'View changes')"
+        assert room.js("document.querySelector('.workspace-title').innerText.includes('Yours')"), "whose it is"
+        assert room.js("!document.querySelector('.workspace-more').open && !document.querySelector('.workspace-folder').checkVisibility()"), "what is rarely needed is folded"
+        room.js("document.querySelector('.workspace-more summary').click()")
+        room.wait("document.querySelector('.workspace-folder').checkVisibility()", "More shows it")
+        assert room.js("!" + view + " && !document.querySelector('.workspace .workspace-row button').disabled"), "no View changes until tracking is on"
         assert not room.js("!!document.querySelector('#changes-panel .changes-error')")
         assert room.js("document.querySelector('.workspace-folder strong').textContent") == "plain", "which folder it is"
         assert str(plain) not in room.js("document.documentElement.innerHTML"), "no path without the desktop lookup"
@@ -118,6 +123,26 @@ def main():
         room.wait("!document.querySelector('.workspace-local-path')", "shared channel hides local paths")
         room.js("Shared.is = window.oldIs; delete window.pywebview.api.workspace_paths; Workspaces.show()")
 
+        # The form shows the whole path of the chosen folder, before it is created. Only the token is sent.
+        click(room, "New workspace…")
+        room.wait("!!document.querySelector('#workspace-name')", "the form")
+        fill(room, "paths")
+        long = "/home/maya/" + "long" * 30 + "/plain"
+        room.js("window.__pick = {pick: 'p-long', name: 'plain', path: %s}" % json.dumps(long))
+        room.js("[...document.querySelectorAll('.workspace-new button')].find(b => b.textContent === 'Choose folder…').click()")
+        room.wait("document.querySelector('.workspace-picked')?.textContent === %s" % json.dumps(long), "the whole path before creating")
+        for width in (375, 1280):
+            room.resize(width, 800)
+            assert room.js("(e => e.scrollWidth <= e.clientWidth)(document.querySelector('.workspace-picked'))"), width
+        room.js("""window.oldFetch = window.fetch; window.fetch = (u, o) => { if (o?.method === 'POST') window.__sent = o.body; return oldFetch(u, o); }""")
+        click(room, "Create")
+        room.wait("!!window.__sent", "sent")
+        assert "/home/maya" not in room.js("window.__sent") and "p-long" in room.js("window.__sent"), room.js("window.__sent")
+        room.js("window.fetch = window.oldFetch")
+        room.wait("!document.querySelector('.workspace-new button[type=submit]').disabled", "refused, the form stays")
+        click(room, "Cancel", "document.querySelector('.workspace-new')")
+        room.wait("!document.querySelector('#workspace-name')", "the form closes")
+
         # The same name or the same folder again is refused, and what was typed stays.
         click(room, "New workspace…")
         room.wait("!!document.querySelector('#workspace-name')", "the form")
@@ -137,9 +162,12 @@ def main():
         room.wait("document.querySelector('#workspace-list').innerText.includes('already belongs to your workspace helloworldapp')", "the folder is used")
 
         click(room, "Start change tracking")
-        room.wait("!document.querySelector('.workspace-start') && !document.querySelector('.workspace .workspace-row button').disabled", "tracking is on")
+        room.wait("!document.querySelector('.workspace-start') && !!" + view, "tracking is on")
         assert (plain / ".git").is_dir() and (plain / "notes.txt").read_text() == "keep me\n"
+        room.js("window.pywebview.api.workspace_paths = async ([token]) => ({[token]: " + json.dumps(str(plain)) + "})")
         click(room, "View changes")
+        room.wait("document.querySelector('.changes-head strong')?.textContent === " + json.dumps(str(plain)), "local path in Changes")
+        room.js("delete window.pywebview.api.workspace_paths")
         room.wait("[...document.querySelectorAll('.changes-path')].some(e => e.textContent === 'notes.txt')", "a new project's first file")
         assert "every file is new" in room.js("document.querySelector('.changes-scope').textContent")
         (plain / "notes.txt").unlink()
@@ -174,6 +202,7 @@ def main():
         room.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
         assert room.js("!document.querySelector('.workspace-sure') && document.activeElement.className === 'workspace-x' && !document.querySelector('#changes-panel').classList.contains('hidden')"), "kept, and the panel stays open"
         room.wait("!asked.isConnected && document.activeElement.className === 'workspace-x'", "drawn again afterwards, and the keyboard stays on the cross")
+        room.js("document.querySelector('[aria-label=\"Workspace shop\"] .workspace-more summary').click()")
         click(room, "Rename…", "document.querySelector('[aria-label=\"Workspace shop\"]')")
         room.js("window.typed = document.activeElement; typed.value = 'half a na'; Workspaces.refresh().then(() => 1)")
         assert room.js("typed.isConnected && document.activeElement === typed && typed.value === 'half a na'"), "the half typed name stays"
@@ -190,18 +219,13 @@ def main():
         shot(room, "changes")
         # Ready questions go into the message box with a real tag. What was typed before stays, and nothing is sent.
         box = "document.querySelector('#input')"
-        room.js(f"{box}.value = 'Good morning'; 1")
-        click(room, "Show me the changes", "document.querySelector('[aria-label=\"Workspace shop\"]')")
-        assert room.js(f"{box}.value") == "Good morning\n@claude show me the changes in #shop and explain them", room.js(f"{box}.value")
-        tags = room.js(f"Tags.refs({box}.value).map(r => [r.type, r.name])")
-        assert tags == [["workspace", "shop"]], tags
-        room.js(f"{box}.value = ''; 1")
-        click(room, "Explain a file", "document.querySelector('[aria-label=\"Workspace shop\"]')")
-        assert room.js(f"{box}.value.slice({box}.selectionStart, {box}.selectionEnd)") == "[type its name]"
-        room.js(f"{box}.value = ''; document.querySelector('.changes-file').click()")
+        room.js(f"{box}.value = 'Good morning'; document.querySelector('.changes-file').click()")
         room.wait("!!document.querySelector('.changes-ask')", "a question beside the file")
         click(room, "Explain this file")
-        assert room.js(f"{box}.value") == "@claude explain the file hello.py in #shop" and room.js(f"document.activeElement === {box}")
+        assert room.js(f"{box}.value") == "Good morning\n@claude explain the file hello.py in #shop", room.js(f"{box}.value")
+        tags = room.js(f"Tags.refs({box}.value).map(r => [r.type, r.name])")
+        assert tags == [["workspace", "shop"]], tags
+        assert room.js(f"document.activeElement === {box}")
         assert room.js(PANEL + ".classList.contains('hidden')"), "the message box is in sight"
         assert not room.js("document.querySelectorAll('#messages .chat-bubble').length"), "nothing was sent"
         shot(room, "ask")
@@ -213,6 +237,36 @@ def main():
         room.js("document.querySelector('.changes-title button').click()")
         room.wait("!document.querySelector('#changes-body').firstChild && !document.querySelector('.workspace.active')", "put away")
         assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility()).length") == 3
+        # The own files open in one window. Whatever is opened next takes its place, and never only closes it.
+        own = "[...document.querySelectorAll('#workspace-list [aria-label=\"Workspace %s\"] button')].find(b => b.textContent === 'Open files')"
+        name = f"[...document.querySelectorAll('.workspace-window')].map(w => w.querySelector('h2').textContent).join()"
+        room.js(f"(b => {{ b.click(); b.click(); }})({own % 'shop'})")
+        open_file(room, "hello.py")
+        room.wait(f"{name} === 'shop'", "a double click opens one window")
+        wait_text(room, "print('hello world')\n", "the own file")
+        click(room, "Ask an agent", OPENED)
+        room.wait(f"{box}.value.includes('in #shop, file hello.py, line 1')", "the question names workspace, file and line: " + room.js(f"{box}.value"))
+        assert room.js(f"Tags.refs({box}.value).map(r => [r.type, r.name])") == [["workspace", "shop"]] and not room.js("document.querySelectorAll('#messages .chat-bubble').length")
+        room.js(f"{box}.value = ''; {box}.dispatchEvent(new Event('input', {{bubbles: true}}))")
+        room.js(f"{own % 'helloworldapp'}.click()")
+        room.wait(f"{name} === 'helloworldapp'", "the other workspace takes its place", 200)
+        room.js(f"{own % 'shop'}.click()")
+        open_file(room, "hello.py")
+        type_text(room, "# typed just before leaving\n", whole=False)
+        room.js("window.__asked = ''; window.confirm = t => { window.__asked = t; return false; }; switchChannel('general')")
+        if room.js(f"!!{WINDOW}"):  # the last words were still on their way: it asks, and stays
+            assert "not sent" in room.js("__asked"), "it stays without saying why"
+            room.wait(f"{OPENED}.querySelector('.workspace-state').textContent === 'Saved'", "they arrive", 200)
+            room.js("switchChannel('general')")
+        room.wait(f"!{WINDOW}", "going to a channel closes the window at the first click")
+        for _ in range(100):
+            if "typed just before leaving" in (project / "hello.py").read_text():
+                break
+            room.js("new Promise(r => setTimeout(r, 100))")
+        else:
+            raise AssertionError("the last words before closing were lost: " + (project / "hello.py").read_text())
+        room.js("PageStart['changes-panel'].show()")
+        room.wait("document.querySelectorAll('#workspace-list .workspace').length === 2", "the list again")
         # Another name, then out of the list. Its folder stays.
         shop = "[...document.querySelectorAll('.workspace')].find(e => e.querySelector('h3').textContent === '%s')"
         click(room, "Rename…", shop % "shop")

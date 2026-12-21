@@ -63,6 +63,11 @@ class Killed(unittest.TestCase):
         self.fill(60_000)
         with self.page() as ws:
             ws.send(json.dumps(dict(type="channel_rename", old_name="one", new_name="new")))
+            # A real page consumes the initial frames. Otherwise the client stops
+            # reading and the server stalls before it can receive the rename.
+            deadline = time.monotonic() + 30
+            while json.loads(ws.recv(timeout=max(0, deadline - time.monotonic())))["type"] != "history_complete":
+                pass
             end = time.monotonic() + 20
             while self.rooms()[0][room] != "new" and time.monotonic() < end:
                 time.sleep(.002)
@@ -89,7 +94,7 @@ class Killed(unittest.TestCase):
         self.server.data.chmod(0o500)
         self.addCleanup(self.server.data.chmod, 0o700)
         with self.page() as ws:
-            ws.send(json.dumps(dict(type="channel_create", name="extra")))
+            ws.send(json.dumps(dict(type="channel_create", name="extra", agents=[])))
             said = []
             with contextlib.suppress(ConnectionClosed, TimeoutError):
                 while not any(e["type"] == "error" for e in said):
@@ -99,6 +104,25 @@ class Killed(unittest.TestCase):
             while (event := json.loads(ws.recv(timeout=5)))["type"] != "settings":
                 pass
         self.assertNotIn("extra", event["data"]["channels"])
+        self.assertNotIn("extra", event["data"].get("channel_agents", {}))
+
+    def test_agent_selection_in_first_broadcast_and_after_restart(self):
+        with self.page() as ws:
+            for bad in (None, "claude", [None], ["unknown"]):
+                ws.send(json.dumps(dict(type="channel_create", name="invalid", agents=bad)))
+            ws.send(json.dumps(dict(type="channel_create", name="alone", agents=[])))
+            while True:
+                event = json.loads(ws.recv(timeout=5))
+                if event["type"] == "settings" and "alone" in event["data"]["channels"]:
+                    break
+            self.assertNotIn("invalid", event["data"]["channels"])
+            self.assertEqual(event["data"]["channel_agents"]["alone"], [])
+        self.kill()
+        self.server.start()
+        with self.page() as ws:
+            while (event := json.loads(ws.recv(timeout=5)))["type"] != "settings":
+                pass
+        self.assertEqual(event["data"]["channel_agents"]["alone"], [])
 
 
 if __name__ == "__main__":

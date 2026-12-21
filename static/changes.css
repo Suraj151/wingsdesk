@@ -38,7 +38,9 @@
     min-height: 28px;
     cursor: pointer;
 }
-.changes-header .changes-refresh { padding: 3px 12px; border-color: var(--border-strong); font-size: 13px; }
+#changes-body .changes-title { flex-wrap: wrap; }
+#changes-body .changes-title h3 { flex-basis: 135px; }
+#changes-body .changes-title button { padding-inline: 8px; }
 .changes-header button:hover,
 .changes-diff-bar button:hover { border-color: var(--border); }
 #changes-body {

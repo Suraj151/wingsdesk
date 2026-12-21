@@ -32,7 +32,7 @@ async def check(root):
         server = subprocess.Popen(
             [sys.executable, '-B', 'run.py', '--port', web, '--mcp-http-port', http,
              '--mcp-sse-port', sse, '--data-dir', str(root/'data'), '--upload-dir', str(root/'uploads')],
-            cwd=ROOT, env=dict(os.environ, HOME=str(root), WINGSDESK_SKIP_TOOL_CHECK='1'),
+            cwd=ROOT, env=dict(os.environ, HOME=str(root), WINGSDESK_SKIP_TOOL_CHECK='1', WINGSDESK_NEARBY='off'),
             stdout=subprocess.DEVNULL)
         async with httpx.AsyncClient(trust_env=False) as client:
             for _ in range(180):

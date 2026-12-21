@@ -25,12 +25,14 @@ class ChannelAgents:
             # Keep a record of each registration that received grants, even
             # after the agent goes offline. Removal must invalidate all of them.
             db.execute("""CREATE TABLE IF NOT EXISTS channel_registrations(
-                room TEXT, name TEXT, agent TEXT, PRIMARY KEY(room,name,agent),
+                room TEXT, name TEXT, agent TEXT, home TEXT DEFAULT '', PRIMARY KEY(room,name,agent),
                 FOREIGN KEY(room,name) REFERENCES channel_agents ON DELETE CASCADE ON UPDATE CASCADE)""")
+            if "home" not in {c[1] for c in db.execute("PRAGMA table_info(channel_registrations)")}:
+                db.execute("ALTER TABLE channel_registrations ADD COLUMN home TEXT DEFAULT ''")
             # Map old grants before the wrappers reconnect. An offline agent can
             # already be removed by its owner during this interval.
             for key, agent in host.policy.running(existing).items():
-                db.execute("""INSERT OR IGNORE INTO channel_registrations
+                db.execute("""INSERT OR IGNORE INTO channel_registrations(room,name,agent)
                     SELECT room,name,? FROM channel_agents WHERE name=?""", (key, agent["name"]))
         self.refresh()
 
@@ -81,7 +83,7 @@ class ChannelAgents:
         host = self.host
         room = host.rooms.get(channel)
         if not room:
-            raise HTTPException(404, "Unknown shared channel")
+            raise HTTPException(404, "Unknown team channel")
         if self.includes(room, name) == add:
             return {"ok": True}
         with host.db:

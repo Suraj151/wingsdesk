@@ -12,8 +12,6 @@ For a quick question, type in chat. Use a card when someone needs to decide, rev
 | Explain changes | Change review | A walkthrough of changed lines, reasons and tests | The reviewer opens it and can share selected details |
 | Understand code | Explained file | The whole file with explanations at its lines | The reader can ask about lines or make a small edit |
 | Request a file edit | Suggested change | Before and after text | Only the folder owner decides whether to apply it |
-| Coordinate work | Work | Task, branch and files | Teammates check who is working where |
-| Resolve overlapping edits | Clash | Affected file and overlapping lines | The two people compare changes |
 | Check whether a commit fits | Commit | Commit details and a merge preview | A teammate checks compatibility without applying it |
 | Ask for permission | Approval or access request | Requested action or access | Only the authorized person can decide |
 

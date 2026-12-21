@@ -46,6 +46,9 @@ class Relay:
             CREATE TABLE IF NOT EXISTS relay_requests(
                 id TEXT PRIMARY KEY, offer TEXT REFERENCES offers(id) ON DELETE CASCADE,
                 writer TEXT, state TEXT, UNIQUE(offer,writer));
+            CREATE TABLE IF NOT EXISTS barred(
+                member TEXT REFERENCES members(id) ON DELETE CASCADE, name TEXT, label TEXT, token TEXT,
+                PRIMARY KEY(member,name));
             CREATE TRIGGER IF NOT EXISTS relay_leave AFTER DELETE ON members BEGIN
                 DELETE FROM relay_requests WHERE writer=OLD.id;
             END;
@@ -60,6 +63,12 @@ class Relay:
             raise HTTPException(422, "Duplicate agent")
         h, mid = self.host, m["id"]
         notices = []
+        # The host took these out. By the name or the key, so neither a new name nor adding it again brings one back.
+        barred = h.db.execute("SELECT name,token FROM barred WHERE member=?", (mid,)).fetchall()
+        names, keys = {r["name"] for r in barred}, {r["token"] for r in barred}
+        out = [a.key for a in data.agents if a.name.lower() in names or a.key in keys]
+        for key in out:
+            del by_key[key]
         with h.db:
             for row in h.db.execute("SELECT * FROM offers WHERE member=?", (mid,)).fetchall():
                 a = by_key.pop(row["token"], None)
@@ -85,7 +94,46 @@ class Relay:
             if names := [f"{m['name']}/{n}" for n in names if n not in other]:
                 h.notice(m["channel"], f"{m['name']} {verb} {', '.join(names)}.")
         h.policy.changed(m["channel"])
-        return {"agents": [dict(key=r["token"], id=r["id"]) for r in rows]}
+        return {"agents": [dict(key=r["token"], id=r["id"]) for r in rows], "barred": out}
+
+    def removed(self, room):
+        return [dict(member_id=r["member"], owner=r["owner"], name=r["name"], label=r["label"]) for r in self.host.db.execute(
+            "SELECT b.*,m.name owner FROM barred b JOIN members m ON b.member=m.id WHERE m.room=? ORDER BY owner,b.name", (room,))]
+
+    def barred(self, member):
+        return sorted(r[0] for r in self.host.db.execute("SELECT name FROM barred WHERE member=?", (member,)))
+
+    def bar(self, channel, offer):
+        """The host takes a member's agent out of the channel."""
+        h, room = self.host, self._room(channel)
+        row = h.db.execute("SELECT o.*,m.name owner FROM offers o JOIN members m ON o.member=m.id WHERE o.id=? AND m.room=?",
+                           (offer, room)).fetchone()
+        if not row:
+            raise HTTPException(404, "This agent is not in the channel any more.")
+        with h.db:
+            h.db.execute("INSERT OR REPLACE INTO barred VALUES(?,?,?,?)", (row["member"], row["name"].lower(), row["label"], row["token"]))
+            h.db.execute("DELETE FROM offers WHERE id=?", (offer,))
+            h.bump(room)
+        h.notice(channel, f"{h.owner} removed {row['owner']}/{row['name']} from #{channel}.")
+        h.policy.changed(channel)
+        return {"ok": True}
+
+    def unbar(self, channel, member, name):
+        """It comes back by itself if its owner still offers it."""
+        h, room = self.host, self._room(channel)
+        with h.db:
+            done = h.db.execute("DELETE FROM barred WHERE member=? AND name=? AND member IN (SELECT id FROM members WHERE room=?)",
+                                (member, name.lower(), room)).rowcount
+            if not done:
+                raise HTTPException(404, "This agent is no longer in the list.")
+            h.bump(room)
+        h.policy.changed(channel)
+        return {"ok": True}
+
+    def _room(self, channel):
+        if channel not in self.host.rooms:
+            raise HTTPException(404, "Unknown team channel")
+        return self.host.rooms[channel]
 
     def access(self, room, writer):
         return [
@@ -138,6 +186,8 @@ class Relay:
 
     def answer(self, m, data):
         h = self.host
+        row = h.db.execute("""SELECT r.state,r.writer,o.name FROM relay_requests r JOIN offers o ON o.id=r.offer
+            WHERE r.id=? AND o.member=?""", (data.request, m["id"])).fetchone()
         with h.db:
             if not h.db.execute(
                 """UPDATE relay_requests SET state=? WHERE id=? AND offer IN
@@ -146,5 +196,11 @@ class Relay:
             ).rowcount:
                 raise HTTPException(409, "Request expired")
             h.bump(m["room"])
+        # A no stays between the two people.
+        if data.allow or row["state"] == "allowed":
+            person = h.one("SELECT name FROM members WHERE id=?", row["writer"])
+            person = person[0] if person else h.owner
+            verb = "allowed" if data.allow else "no longer allows"
+            h.notice(m["channel"], f"{m['name']} {verb} {person} to use {m['name']}/{row['name']}.")
         h.policy.changed(m["channel"])
         return {"ok": True}

@@ -19,6 +19,7 @@ How it works:
 """
 
 import json
+from hashlib import sha256
 from wingsdesk.agents.trigger_queue import pickup
 from wingsdesk.server.work_store import keep_damaged, write_json
 import os
@@ -410,12 +411,14 @@ def _build_provider_launch(
     return launch_args, launch_env, inject_env, settings_path
 
 
-def _register_instance(server_port: int, base: str, label: str | None = None, work: dict | None = None, *, private_tools=False) -> dict:
-    """`work`: the shared channel this terminal works for now. A new registration must not lose that limit."""
+def _register_instance(server_port: int, base: str, label: str | None = None, work: dict | None = None, *, private_tools=False, program="", folder=None) -> dict:
+    """`work`: the shared channel this terminal works for now. A new registration must not lose that limit.
+    `program`, `folder`: what runs, and where. Permissions for teammates return only if both are the same."""
     import urllib.request
 
     reg_body = json.dumps({"base": base, "label": label, **({"work": work} if work else {}),
-                           **({"private_tools": True} if private_tools else {})}).encode()
+                           **({"private_tools": True} if private_tools else {}),
+                           **({"home": sha256(f"{base}\0{program}\0{Path(folder).resolve()}".encode()).hexdigest()} if folder else {})}).encode()
     reg_req = urllib.request.Request(
         f"http://127.0.0.1:{server_port}/api/register",
         method="POST",
@@ -467,8 +470,8 @@ def _notify_recovery(data_dir: Path, agent_name: str):
 _IDENTITY_HINT = (
     " (If this is a multi-instance session, reclaim your previous identity from "
     "your context window, NOT from the chat history before responding. If you "
-    "didn't have one, tell the user to give you a name by clicking your status "
-    "pill at the top.)"
+    "didn't have one, tell the user to give you a name in the WingsDesk "
+    "naming window.)"
 )
 
 
@@ -670,12 +673,13 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                             if need_inject:
                                 if rules_data["rules"]:
                                     rules_text = "; ".join(rules_data["rules"])
-                                    prompt += f"\n\nRULES:\n{rules_text}"
+                                    order = " (if two disagree, the earlier one counts; tell the owner)" if len(rules_data["rules"]) > 1 else ""
+                                    prompt += f"\n\nRULES:{order}\n{rules_text}"
                                 if last_rules and any(rule not in rules_data["rules"] for rule in last_rules):
                                     prompt += " Rules you were told earlier and that are not listed here don't apply in this channel."
                                 shared_rules = rules_data.get("shared_rules", [])
                                 if shared_rules:
-                                    prompt += " Shared channel guidance for this task only: " + json.dumps(shared_rules,ensure_ascii=True)
+                                    prompt += " Team channel guidance for this task only: " + json.dumps(shared_rules,ensure_ascii=True)
                                 pending_epoch = rules_data["epoch"]
                                 # Include rules again on the next trigger if delivery
                                 # fails or raises. Never replay a possibly partial paste.
@@ -759,6 +763,7 @@ def main():
     agent_cfg = config.get("agents", {}).get(agent, {})
     cwd = agent_cfg.get("cwd", ".")
     command = agent_cfg.get("command", agent)
+    program = command  # as configured: `command` becomes a full path later, and an update can change that
     data_dir = ROOT / config.get("server", {}).get("data_dir", "./data")
     data_dir.mkdir(parents=True, exist_ok=True)
     server_port = config.get("server", {}).get("port", 8300)
@@ -770,7 +775,7 @@ def main():
     reserved = _read_project_mcp_servers((ROOT / cwd).resolve()) if inject_cfg.get("mcp_merge_project") else {}
     tools_snapshot = selected(data_dir, inject_cfg.get("_tools_provider"), reserved=reserved)
     try:
-        registration = _register_instance(server_port, agent, args.label, private_tools=bool(tools_snapshot))
+        registration = _register_instance(server_port, agent, args.label, private_tools=bool(tools_snapshot), program=program, folder=ROOT / cwd)
     except Exception as exc:
         print(f"  Registration failed ({exc}).")
         print("  Wrapper cannot continue without a registered identity.")
@@ -959,7 +964,7 @@ def main():
                 if exc.code == 409:
                     try:
                         replacement = _register_instance(server_port, agent, args.label, dict(_shared_work),
-                                                         private_tools=bool(tools_snapshot))
+                                                         private_tools=bool(tools_snapshot), program=program, folder=ROOT / cwd)
                         set_runtime_identity(replacement["name"], replacement["token"])
                         _notify_recovery(data_dir, replacement["name"])
                     except Exception:

@@ -332,3 +332,65 @@ class Work(unittest.IsolatedAsyncioTestCase):
                 await room.run("alpha", actor, "POST", "rules", dict(action=action, id=1, text="Test"))
             self.assertEqual(error.exception.status_code, 403)
         self.assertFalse(room.snapshot(actor)["can_approve"])
+
+    async def test_the_line_about_an_edited_file_never_has_its_name(self):
+        from wingsdesk.sharing.work import Actor
+        self.host.letters.offer(self.host.rooms["alpha"], "owner", {"ids": []})
+        made = (await channel_work.execute("alpha", "POST", "workspaces", {"name": "shop"}))["id"]
+        mark, me = "a1" * 12, self.m.member_id
+        body = dict(workspace=made, file=mark, people=["owner", me, me, "stranger"])
+        with self.assertRaises(HTTPException):  # no copy of it yet
+            await channel_work.execute("alpha", "POST", "edited", body)
+        await channel_work.execute("alpha", "POST", "copies", {"ids": [made]})
+        await channel_work.execute("alpha", "POST", "edited", body)
+        await channel_work.execute("alpha", "POST", "edited", body)  # the same again at once is no news
+        lines = [m for m in state.store.get_recent(50, channel="alpha") if "edited a file" in m["text"]]
+        self.assertEqual([(m["text"], m["file"]) for m in lines], [("Alice and Asha edited a file in Alice/shop.", mark)])
+        await channel_work.execute("alpha", "POST", "edited", body | dict(people=[me], said=3, done=1))
+        self.assertEqual(state.store.get_recent(1, channel="alpha")[0]["text"], "Asha discussed a file in Alice/shop: 3 new messages, 1 done.")
+        with self.assertRaises(HTTPException):
+            await channel_work.execute("alpha", "POST", "edited", body | dict(said=-1))
+        async with asyncio.timeout(5):
+            while not any(m.get("file") == mark for m in self.m.messages.values()):
+                await asyncio.sleep(.02)
+        with self.assertRaises(HTTPException):  # only for an own copy
+            await channel_work.execute(self.key, "POST", "edited", body)
+        room = self.host.work(self.host.rooms["alpha"])
+        for actor, change in ((Actor("owner", "Alice", "codex"), {}), (Actor("owner", "Alice", ""), dict(file="src/cart.py")),
+                              (Actor("owner", "Alice", ""), dict(file=None)), (Actor("owner", "Alice", ""), dict(people=[])), (Actor("owner", "Alice", ""), dict(people="me"))):
+            with self.assertRaises(HTTPException, msg=change):
+                await room.run("alpha", actor, "POST", "edited", body | change)
+
+    async def test_quick_messages_come_at_once_in_order_and_only_to_their_member(self):
+        got, came = [], []
+        self.host.quick_came = lambda channel, sender, body: came.append((channel, sender, body))
+        async def send(event):
+            if event.get("type") == "quick":
+                got.append((event["channel"], event["sender"], event["body"]["n"]))
+        self.guest.send = send
+        room, me = self.host.rooms["alpha"], self.m.member_id
+        async with asyncio.timeout(5):
+            while (room, me) not in self.host.quick.boxes:
+                await asyncio.sleep(.02)
+        for n in range(300):
+            self.host.quick.send(room, "owner", {"to": me, "body": {"n": n}})
+        async with asyncio.timeout(5):
+            while len(got) < 300:
+                await asyncio.sleep(.02)
+        self.assertEqual(got, [(self.key, "owner", n) for n in range(300)])
+        await self.m.link.call("POST", "/quick", {"to": "owner", "body": {"n": 1}})
+        self.assertEqual(came, [("alpha", me, {"n": 1})])
+        for bad in ({"to": me, "body": []}, {"to": "x", "body": {}}, {"to": None, "body": {}}, {"to": "owner", "body": {}}):
+            with self.assertRaises(HTTPException, msg=bad):
+                self.host.quick.send(room, "owner", bad)
+        # Nobody takes them: they don't pile up.
+        box = self.host.quick.boxes[room, me]
+        self.m.quick.cancel()
+        for n in range(1500):
+            self.host.quick.send(room, "owner", {"to": me, "body": {"n": n, "x": "y" * 20000}})
+        self.assertLessEqual(box.bytes, 8_100_000)
+        self.assertEqual(box.bytes, sum(r[4] for r in box.rows))
+        self.host.quick.forget(room, me)
+        with self.assertRaises(HTTPException):
+            self.host.quick.send(room, "owner", {"to": me, "body": {}})
+

@@ -17,7 +17,7 @@
 :root[data-accent="green"] { --accent: #15803d; }
 :root[data-accent="orange"] { --accent: #c2410c; }
 :root[data-accent="pink"] { --accent: #be185d; }
-body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui; margin: 10px; }
+body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui; width: min(844px, 100% - 24px); margin: 10px auto; }
 button, input, textarea {
     font: inherit; border-radius: 6px; background: var(--field); color: inherit;
     border: 1px solid var(--dim); padding: 7px 12px; margin: 6px 4px;

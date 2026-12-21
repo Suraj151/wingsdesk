@@ -52,6 +52,7 @@ def main():
         assert room.js("document.querySelector('#changes-panel').classList.contains('hidden')")
         room.js("document.querySelector('#changes-toggle').click()")
         assert room.js("document.querySelector('#changes-body').childElementCount") == 0, "nothing is shown until a workspace is chosen"
+        assert not room.js("!!document.querySelector('#changes-panel .changes-refresh')"), "no Refresh without a file list"
         assert room.js("__changesCalls.length") == 0
         room.js(OPEN % ("claude", "demo"))
         room.wait("document.querySelectorAll('.changes-file').length === 3", "file list")
@@ -95,12 +96,18 @@ def main():
         assert room.js("document.querySelector('.changes-file.active .changes-path').textContent") == "src/a.py"
         assert room.js("document.querySelector('.changes-open').hidden"), "no editor bridge in a browser"
 
+        # Refresh updates both the list and the file already open.
+        room.js("window.beforeRefresh = __changesCalls.length; document.querySelector('.changes-refresh').click()")
+        room.wait("__changesCalls.length >= beforeRefresh + 2 && document.querySelectorAll('.changes-line').length > 5", "list and diff refreshed")
+        assert room.js("__changesCalls.slice(beforeRefresh).map(c => new URLSearchParams(c.q).get('path'))") == [None, 'src/a.py']
+
         # Close the diff, then a folder without Git maps 409 to plain words.
         room.js("document.querySelector('.changes-close').click()")
         room.wait("!document.querySelector('.changes-diff')", "diff closed")
         room.js(OPEN % ("other", "other"))
         room.wait("document.querySelector('.changes-error')?.textContent.includes('doesn’t use Git')", "409 message")
 
+        assert room.js("document.querySelector('.changes-title .changes-refresh').checkVisibility()"), "can retry on error"
         # Close the panel; phone layout covers the screen when open.
         room.js("document.querySelector('#changes-panel .page-back').click()")
         room.wait("document.querySelector('#changes-panel').classList.contains('hidden')", "panel hidden")
@@ -112,12 +119,36 @@ def main():
         r = room.js("(() => { const b = document.querySelector('#changes-panel').getBoundingClientRect(); return [b.left, b.width, innerWidth]; })()")
         assert r[0] == 0 and abs(r[1] - r[2]) < 1, (r, room.js("(() => { const p = document.querySelector('#changes-panel'), s = getComputedStyle(p); return [s.position, s.width, s.minWidth, s.left, s.right, s.boxSizing, p.style.cssText, matchMedia('(max-width: 600px)').matches, innerWidth, document.documentElement.clientWidth]; })()"))
         assert room.js("document.documentElement.scrollWidth <= innerWidth + 1"), "horizontal overflow on phone"
-        room.resize(1280, 800)
+        for width in (375, 1280):
+            room.resize(width, 800)
+            room.wait("""(() => {
+                const buttons = document.querySelectorAll('#changes-panel .changes-refresh');
+                const button = buttons[0], list = document.querySelector('.changes-listbox').getBoundingClientRect();
+                const b = button.getBoundingClientRect();
+                return buttons.length === 1 && !!button.closest('.changes-title') &&
+                    b.bottom <= list.top + 1 && b.left >= list.left - 1 && b.right <= list.right + 1;
+            })()""", f"one Refresh above the list at {width}")
 
+        # Joined channels use the short label even in a window with a desktop bridge.
+        room.js("""window.oldSharedIs = Shared.is; Shared.is = () => true;
+            window.pywebview = {api: {workspace_paths: () => { window.lookedUp = true; return {}; }}};
+            Changes.workspace({id:'claude', channel:'joined', name:'demo', linkId:'guest-token'})""")
+        room.wait("document.querySelector('.changes-head strong')?.textContent === 'room'", "joined channel fallback")
+        assert not room.js("!!window.lookedUp")
+        room.js("Shared.is = window.oldSharedIs")
+
+        # An old desktop answer must never label a different workspace. No link token in HTTP.
+        room.js("""window.pywebview = {api: {workspace_paths: ([t]) => new Promise(done => {
+            window.finishPath = () => done({[t]: '/private/first/room'});
+        })}}; Changes.workspace({id:'claude', channel:'general', name:'demo', linkId:'first-token'})""")
+        room.wait("!!window.finishPath", "desktop lookup started")
         # Large lists and diffs render in chunks; no idle polling.
         room.js(OPEN % ("big", "big"))
         room.wait("document.querySelectorAll('.changes-file').length === 200", "first file chunk")
         assert room.js("document.querySelector('.changes-listbox .changes-more').textContent") == "Show 200 more files"
+        room.js("window.finishPath(); delete window.pywebview")
+        assert room.js("document.querySelector('.changes-head strong').textContent") == "big"
+        assert not room.js("__changesCalls.some(c => c.q.includes('first-token') || c.q.includes('private'))")
         assert not room.js("document.querySelector('.changes-head').title"), "no commit yet"
         room.js("document.querySelector('.changes-listbox .changes-more').click()")
         room.js("document.querySelector('.changes-listbox .changes-more').click()")

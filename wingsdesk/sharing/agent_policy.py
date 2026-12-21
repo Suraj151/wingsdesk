@@ -19,8 +19,9 @@ class AgentPolicy:
         self.host = host
         self.instances = instances
         self.changed = changed
-        self.served = lambda name: None  # told when an agent works for a guest
+        self.served = lambda name, channel, member, own=False: None  # told for whom an agent is woken
         self.pending = {}
+        self.followed = None  # the agents that ran when follow() last looked
         make_tables(host.db, """CREATE TABLE IF NOT EXISTS agent_access(
             member TEXT REFERENCES members(id) ON DELETE CASCADE,
             agent TEXT, request TEXT UNIQUE, state TEXT, updated REAL,
@@ -33,15 +34,51 @@ class AgentPolicy:
         self.working = {r["agent"]: r["room"] for r in host.db.execute("SELECT room,agent FROM guest_context")}
         self.refresh_permissions()
 
-    def running(self, instances=None):
-        result = {}
+    def _live(self, instances=None):
         for name, item in (self.instances() if instances is None else instances).items():
             if item.get("private_tools") or item.get("state") != "active" or not item.get("identity_id"):
                 continue
             # Bind to the registration, not a mutable display label or reusable slot.
-            key = sha256(f'{item["identity_id"]}:{item["epoch"]}'.encode()).hexdigest()[:32]
-            result[key] = dict(id=key, name=name, label=item["label"])
-        return result
+            yield sha256(f'{item["identity_id"]}:{item["epoch"]}'.encode()).hexdigest()[:32], name, item
+
+    def running(self, instances=None):
+        return {key: dict(id=key, name=name, label=item["label"]) for key, name, item in self._live(instances)}
+
+    def follow(self):
+        """An agent that was started again is a new registration. It keeps what its owner allowed if it has the same name,
+        program and folder. If the same name now runs another program or in another folder, the permission ends."""
+        live = {key: (name, item.get("home")) for key, name, item in self._live()}
+        if live == self.followed:
+            return
+        moved, ended = [], []
+        for key, (name, home) in live.items():
+            for r in self.host.db.execute("SELECT room,agent,home FROM channel_registrations WHERE name=? AND agent<>?", (name, key)).fetchall():
+                if r["agent"] not in live:
+                    (moved if home and r["home"] == home else ended).append((key, r["agent"], r["room"]))
+        if moved or ended:
+            with self.host.db:
+                for key, old, room in moved:
+                    # What was decided for the new registration is newer and stays.
+                    self.host.db.execute("""UPDATE OR IGNORE agent_access SET agent=? WHERE agent=?
+                        AND member IN (SELECT id FROM members WHERE room=?)""", (key, old, room))
+                    self.host.db.execute("""DELETE FROM agent_access WHERE agent=?
+                        AND member IN (SELECT id FROM members WHERE room=?)""", (old, room))
+                    self.host.db.execute("UPDATE OR IGNORE guest_context SET agent=? WHERE agent=? AND room=?", (key, old, room))
+                    self.host.db.execute("DELETE FROM guest_context WHERE agent=? AND room=?", (old, room))
+                    self.host.db.execute("UPDATE OR IGNORE channel_registrations SET agent=? WHERE agent=? AND room=?", (key, old, room))
+                    self.host.db.execute("DELETE FROM channel_registrations WHERE agent=? AND room=?", (old, room))
+                    self.host.bump(room)
+                    if old in self.working:
+                        self.working[key] = self.working.pop(old)
+                for _, old, room in ended:
+                    self.host.db.execute("""DELETE FROM agent_access WHERE agent=?
+                        AND member IN (SELECT id FROM members WHERE room=?)""", (old, room))
+                    self.host.db.execute("DELETE FROM guest_context WHERE agent=? AND room=?", (old, room))
+                    self.host.db.execute("DELETE FROM channel_registrations WHERE agent=? AND room=?", (old, room))
+                    self.working.pop(old, None)
+                    self.host.bump(room)
+            self.refresh_permissions()
+        self.followed = live
 
     def added(self, room):
         return {k: a for k, a in self.running().items() if self.host.selection.includes(room, a["name"])}
@@ -51,19 +88,26 @@ class AgentPolicy:
             "SELECT * FROM agent_access WHERE member=?", (member,))}
 
     def guest(self, member):
+        self.follow()
         rows = self.rows(member["id"])
         return [dict(agent, state=rows[key]["state"] if key in rows else "none")
                 for key, agent in self.added(member["room"]).items()]
 
     def owner(self, channel):
+        self.follow()
         requests, access = [], []
-        live = self.added(self.host.rooms.get(channel))
+        room = self.host.rooms.get(channel)
+        live = self.added(room)
+        # A permission outlives a stop of the agent, so its owner can take it back meanwhile.
+        stopped = {r["agent"]: dict(label=r["name"], name=r["name"]) for r in self.host.db.execute(
+            "SELECT agent,name FROM channel_registrations WHERE room=? AND home<>''", (room,)) if r["agent"] not in live}
         for row in self.host.db.execute("""SELECT a.*,m.name FROM agent_access a
-                JOIN members m ON m.id=a.member WHERE m.room=?""", (self.host.rooms.get(channel),)):
-            if row["agent"] not in live:
+                JOIN members m ON m.id=a.member WHERE m.room=?""", (room,)):
+            agent = live.get(row["agent"]) or stopped.get(row["agent"])
+            if not agent:
                 continue
-            item = dict(member_id=row["member"], agent_id=row["agent"], agent=live[row["agent"]]["label"], agent_name=live[row["agent"]]["name"])
-            if row["state"] == "waiting":
+            item = dict(member_id=row["member"], agent_id=row["agent"], agent=agent["label"], agent_name=agent["name"])
+            if row["state"] == "waiting" and row["agent"] in live:
                 requests.append(dict(item, id=row["request"], member=row["name"]))
             elif row["state"] == "allowed":
                 access.append(item)
@@ -71,6 +115,7 @@ class AgentPolicy:
 
     def request(self, member, agent):
         self.host.rate(member, "agent_request", 20)
+        self.follow()
         live = self.added(member["room"])
         if agent not in live:
             raise HTTPException(404, "Agent unavailable")
@@ -81,8 +126,9 @@ class AgentPolicy:
             if time.time() - old["updated"] < 60:
                 raise HTTPException(429, "Wait one minute before asking again")
         with self.host.db:
-            self.host.db.execute("INSERT OR IGNORE INTO channel_registrations VALUES(?,?,?)",
-                                 (member["room"], live[agent]["name"], agent))
+            home = next(item.get("home", "") for key, _, item in self._live() if key == agent)
+            self.host.db.execute("INSERT OR IGNORE INTO channel_registrations VALUES(?,?,?,?)",
+                                 (member["room"], live[agent]["name"], agent, home))
             self.host.db.execute("INSERT OR REPLACE INTO agent_access VALUES(?,?,?,?,?)",
                                  (member["id"], agent, secrets.token_hex(16), "waiting", time.time()))
             self.host.bump(member["room"])
@@ -93,20 +139,27 @@ class AgentPolicy:
         room = self.host.rooms.get(channel)
         with self.host.db:
             if hasattr(data, "allow"):
-                row = self.host.one("""SELECT agent FROM agent_access JOIN members ON member=id
+                row = self.host.one("""SELECT agent,name FROM agent_access JOIN members ON member=id
                     WHERE room=? AND request=? AND state='waiting'""", room, data.id)
                 if not row or row[0] not in self.added(room):
                     raise HTTPException(409, "Request no longer active")
                 self.host.db.execute("UPDATE agent_access SET state=?,updated=? WHERE request=?",
                                      ("allowed" if data.allow else "declined", time.time(), data.id))
+                # A no stays between the two people.
+                note = f"{self.host.owner} allowed {row[1]} to use {self.host.owner}/{self.added(room)[row[0]]['name']}." if data.allow else None
             else:
+                agent = self.host.one("SELECT name FROM channel_registrations WHERE room=? AND agent=?", room, data.agent_id)
+                person = self.host.one("SELECT name FROM members WHERE id=? AND room=?", data.member_id, room)
                 deleted = self.host.db.execute("""DELETE FROM agent_access WHERE member=? AND agent=?
                     AND state='allowed' AND member IN (SELECT id FROM members WHERE room=?)""",
                     (data.member_id, data.agent_id, room))
                 if not deleted.rowcount:
                     raise HTTPException(404, "Access not found")
+                note = f"{self.host.owner} no longer allows {person[0]} to use {self.host.owner}/{agent[0]}." if agent else None
             self.host.bump(room)
         self.refresh_permissions()
+        if note:
+            self.host.notice(channel, note)
         self.changed(channel)
         return {"ok": True}
 
@@ -114,6 +167,7 @@ class AgentPolicy:
         # Never evaluate slash commands, agent-family aliases or owner defaults here.
         if "@" not in msg["text"]:
             return
+        self.follow()
         running = self.added(member["room"])
         own = {row[0].lower() for row in self.host.db.execute("SELECT name FROM offers WHERE member=?", (member["id"],))}
         plain = re.sub(r"(?<![\w.-])@([\w-]+)(?![\w/-])",
@@ -165,9 +219,10 @@ class AgentPolicy:
         # Only a fresh owner instruction clears it for this channel and agent.
         if member:
             self.working[key] = room
-            self.served(target)
+            self.served(target, channel, member)
         else:
             self.working.pop(key, None)
+            self.served(target, channel, "owner", True)
         with self.host.db:
             if member:
                 self.host.db.execute("INSERT OR REPLACE INTO guest_context VALUES(?,?,?)",

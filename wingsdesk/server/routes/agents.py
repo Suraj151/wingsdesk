@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 
 from fastapi import APIRouter
 from fastapi.requests import Request
@@ -29,7 +30,8 @@ async def set_agent_role(agent_name: str, request: Request):
     except Exception:
         return JSONResponse({"error": "invalid json"}, status_code=400)
     role = body.get("role", "").strip()
-    mcp_bridge.set_role(agent_name, role)
+    if not mcp_bridge.set_role(agent_name, role):
+        return JSONResponse({"error": "Roles are turned off in this release."}, status_code=409)
     await broadcast_status()
     return JSONResponse({"ok": True, "role": role})
 
@@ -53,7 +55,10 @@ async def register_agent(request: Request):
     private = body.get("private_tools", False)
     if not isinstance(private, bool) or private and work:
         return JSONResponse({"error": "Tools require a private agent"}, status_code=400)
-    result = registry.register(base, label, private_tools=True) if private else registry.register(base, label)
+    home = body.get("home", "")
+    if not isinstance(home, str) or home and not re.fullmatch(r"[a-f0-9]{64}", home):
+        return JSONResponse({"error": "invalid home"}, status_code=400)
+    result = registry.register(base, label, home=home, **({"private_tools": True} if private else {}))
     if result is None:
         return JSONResponse({"error": f"unknown base: {base}"}, status_code=400)
     from wingsdesk.server import mcp_bridge

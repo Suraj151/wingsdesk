@@ -15,7 +15,7 @@ from wingsdesk.desktop.agents import ROOT, live_instances
 from wingsdesk.desktop.terminal import targets
 
 READY = 12    # seconds after its terminal is there
-GIVE_UP = 90  # nothing at all was seen by then: the chat tells about the agent from here on
+SLOW = 60     # nothing at all was seen by then: the owner is told, and it goes on
 
 
 def waits_for_input(provider, screen):
@@ -46,6 +46,7 @@ class BackgroundStart(QtCore.QObject):
     def __init__(self, ui, provider, command):
         super().__init__()
         self.ui, self.provider, self.seen = ui, provider, None
+        self.told = False
         self.before = set(live_instances(ui.data_dir))
         self.log = Path(ui.data_dir) / f"{provider}-start.log"
         out = _log(self.log)
@@ -72,9 +73,17 @@ class BackgroundStart(QtCore.QObject):
         new = next((t for t in targets(self.ui.data_dir) if t.provider == self.provider and t.name not in self.before), None)
         now = time.monotonic()
         if new is None:
-            if now - self.began > GIVE_UP:
-                self.finish()
+            if now - self.began > SLOW and not self.told:
+                self.told = True
+                self.tell(f"{self.provider.capitalize()} is taking longer than usual to start.",
+                          "WingsDesk keeps waiting. Its terminal opens by itself if it needs you.", wait=False)
             return
+        if not self.seen:   # it has a terminal again: what an earlier one said last is of no use now
+            from wingsdesk.desktop.terminal import forget_ended
+            try:
+                forget_ended(self.ui.data_dir, self.provider)
+            except OSError:
+                pass
         self.seen = self.seen or now
         try:
             ready = waits_for_input(self.provider, screen_of(self.ui.data_dir, new))
@@ -87,6 +96,9 @@ class BackgroundStart(QtCore.QObject):
             self.ui.stop_bridge.terminal.emit(new.name)
 
     def failed(self):
+        self.tell(f"{self.provider.capitalize()} could not stay running.", "Try again, or choose Help → Repair WingsDesk.")
+
+    def tell(self, title, hint, wait=True):
         from wingsdesk.desktop.theme import MessageBox
         try:
             said = [line.strip() for line in self.log.read_text("utf-8", "replace").splitlines() if line.strip()]
@@ -94,10 +106,20 @@ class BackgroundStart(QtCore.QObject):
             said = []
         box = MessageBox(self.ui.window.native)
         box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        box.setWindowTitle("Agent unavailable")
-        box.setText(f"{self.provider.capitalize()} could not stay running.")
-        box.setInformativeText("It said:\n\n" + "\n".join(said[-8:])[-1200:] if said else "It said nothing. Try again, or choose Help → Repair WingsDesk.")
+        box.setWindowTitle("Agent unavailable" if wait else "Still starting")
+        box.setText(title)
+        box.setInformativeText(("It said:\n\n" + "\n".join(said[-8:])[-1200:] + "\n\n" if said else "It said nothing so far. ") + hint)
+        if not wait:
+            self.box = box
+            box.setModal(False)
+            box.show()
+            return
+        start = getattr(self.ui, "start_agent", None)
+        again = box.addButton("Start again…", MessageBox.ButtonRole.AcceptRole) if start else None
+        box.addButton(MessageBox.StandardButton.Close)
         box.exec()
+        if again and box.clickedButton() is again:
+            start(self.provider)
 
 
 def start_background(ui, provider, command):

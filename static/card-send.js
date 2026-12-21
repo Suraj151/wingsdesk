@@ -2,11 +2,11 @@
 // The person tags somebody and sends it, or not. Nothing leaves a channel by itself.
 (function () {
     'use strict';
-    const MOST = 12000;  // A message in a shared channel has at most 16,384 characters.
+    const MOST = 12000;  // Room for the person's own words; a message has at most 65,536 characters (wingsdesk/message_limits.py).
 
     function open(kind, title, text) {
         document.getElementById('card-send')?.close();
-        const d = document.createElement('dialog'), h = document.createElement('h2'), hint = document.createElement('p'), list = document.createElement('div'), foot = document.createElement('div'), cancel = document.createElement('button');
+        const d = document.createElement('dialog'), h = document.createElement('h2'), hint = document.createElement('p'), foot = document.createElement('div'), cancel = document.createElement('button');
         d.id = 'card-send';
         d.className = 'review-share';
         h.id = 'card-send-title';
@@ -14,16 +14,10 @@
         d.setAttribute('aria-labelledby', h.id);
         hint.className = 'review-dim';
         hint.textContent = 'It is put into the message box there. Tag a person or an agent, check it, then send it.';
-        list.className = 'card-send-list';
-        for (const name of [...(window.channelList || []), ...(window.Shared?.keys() || [])]) {
-            const b = document.createElement('button'), shared = window.Shared?.is(name) || window.Shared?.host(name);
-            b.type = 'button';
-            b.className = 'review-plain';
-            b.dataset.channel = name;
-            b.textContent = '#' + (window.Shared?.label(name) ?? name) + (shared ? ' · shared, all members can read it' : '');
-            b.onclick = () => { d.close(); write(name, kind, title, text); };
-            list.append(b);
-        }
+        const shared = c => window.Shared?.is(c) || window.Shared?.host(c);
+        const list = window.ChannelPicker.make({ all: false, channels: [], label: '', one: true, open: true, names: window.channelNames,
+            show: c => '#' + (window.Shared?.label(c) ?? c) + (shared(c) ? ' · shared, all members can read it' : '') });
+        list.addEventListener('change', () => { const [name] = list.selection().channels; d.close(); write(name, kind, title, text); });
         cancel.type = 'button';
         cancel.className = 'review-plain';
         cancel.textContent = 'Cancel';
@@ -34,6 +28,7 @@
         d.addEventListener('close', () => d.remove());
         document.body.append(d);
         d.showModal();
+        list.focusPicker();
     }
 
     function write(channel, kind, title, text) {

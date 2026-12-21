@@ -71,7 +71,7 @@ def main():
         # --- an open job closes with its channel, its draft stays with it ---
         desk.go("shop")
         job = desk.api("jobs", "POST", dict(title="Add a cart", channel="shop"))["id"]
-        wait("jobsShown().length === 1", "job")
+        wait("[...document.querySelectorAll('#side-job .side-name span')].map(e => e.textContent).join() === 'Add a cart'", "job")
         js("toggleJobsPanel()")
         js(f"openJobConversation({job})")
         wait("!document.querySelector('#jobs-conversation-view').classList.contains('hidden')", "open")
@@ -81,10 +81,14 @@ def main():
         check("its draft is kept", js(f"board.drafts[{job}]") == "half a sentence")
         # From the list of all channels, asking goes to the job's own channel.
         desk.go("general")
-        js("if (document.querySelector('#jobs-panel').classList.contains('hidden')) toggleJobsPanel(); setAllJobs(true)")
+        desk.click("#side-job .side-more")
+        desk.click(f".job-other[data-job-id='{job}']")
+        wait(f"activeChannel === 'shop' && board.openId === {job}", "a job of another channel opens in its own channel")
+        desk.click(".jobs-back-btn")
+        wait(f"!!document.querySelector('.job-card[data-id=\"{job}\"] .job-ask')", "all jobs again")
         js("document.querySelector('.job-card[data-id=\"%d\"] .job-ask').click()" % job)
         check("asking about a job goes to its channel", js("[activeChannel, document.querySelector('#input').value.includes('#Add-a-cart')]") == ["shop", True])
-        js("document.querySelector('#input').value = ''; setAllJobs(false)")
+        js("document.querySelector('#input').value = ''")
 
         # --- another name: nothing is lost ---
         made = desk.api("workspaces?channel=shop", "POST", dict(name="online-shop"))
@@ -108,7 +112,7 @@ def main():
         wait("channelList.includes('store')", "made again")
         desk.go("store")
         time.sleep(.4)
-        check("the new one is empty", js(f"[jobsShown().length, {bar}, {card}, tagWorkspaces().length, messageRows().filter(e => e.dataset.channel === 'store').length]") == [0, None, None, 0, 0])
+        check("the new one is empty", js(f"[document.querySelectorAll('#side-job .side-name').length, {bar}, {card}, tagWorkspaces().length, messageRows().filter(e => e.dataset.channel === 'store').length]") == [0, None, None, 0, 0])
         ws(type="message", text="lost", sender="user", channel="nowhere")
         desk.told("#nowhere was deleted. Your message was not sent.")
         check("no page errors", js("__errors") == [], js("__errors"))

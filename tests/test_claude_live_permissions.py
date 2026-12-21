@@ -58,6 +58,14 @@ class ApplyMode(unittest.TestCase):
             self.assertEqual(set(pane.keys), {"BTab"})
             self.assertEqual(len(pane.keys), CYCLE.index(target))
 
+    def test_claude_named_after_its_version(self):
+        for ours, expected in ((True, "sent"), (False, "unavailable")):
+            pane = FakePane(command="2.1.353")
+            with mock.patch("wingsdesk.agents.claude_command.is_claude_command", return_value=ours) as check:
+                self.assertEqual(run(pane, "plan"), expected)
+            check.assert_called_with("2.1.353", 2)
+            self.assertEqual(bool(pane.keys), ours)
+
     def test_current_mode_is_a_no_op(self):
         pane = FakePane(start="plan")
         self.assertEqual(run(pane, "plan"), "sent")

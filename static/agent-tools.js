@@ -39,7 +39,7 @@
             b.disabled = true;
             report(status, 'Checking the server…');
             try {
-                const r = await request('/test', {url});
+                const r = await Busy.wait('Testing connection…', request('/test', {url}));
                 if (url === getURL()) report(status, 'Connected · ' + r.count + (r.more ? '+' : '') + (r.count === 1 ? ' tool' : ' tools') + ' listed.');
             } catch (err) {
                 if (url === getURL()) report(status, err.message, true);
@@ -52,7 +52,7 @@
         const buttons = [...root.querySelectorAll('button,input')].filter(b => !b.disabled);
         buttons.forEach(b => b.disabled = true);
         try {
-            const next = await request('', {...values, revision: data.revision});
+            const next = await Busy.wait('Saving tools…', request('', {...values, revision: data.revision}));
             if (generation !== turn) return;
             data = next;
             list(removed ? 'Server removed.' : 'Saved. Restart the affected agents to apply this change.', removed, '', values.id && !removed ? previous : null);
@@ -75,7 +75,7 @@
         heading.append(el('h3', 'MCP servers'), add);
         const note = el('p', message);
         note.setAttribute('role', 'status');
-        root.replaceChildren(heading, el('p', 'Connect tools to Claude and Codex on this computer. After restart, agents with added tools can only work in private channels. To use them in shared channels, remove their connections and restart.'), note);
+        root.replaceChildren(heading, el('p', 'Connect tools to Claude and Codex on this computer. After restart, agents with added tools can only work in private channels. To use them in team channels, remove their connections and restart.'), note);
         if (previous) note.append(' ', button('Undo', () => save(previous, note)));
         if (removed) {
             const {id, ...values} = removed;
@@ -155,7 +155,7 @@
                 cancel.disabled = confirm.disabled = true;
                 const turn = ++generation;
                 try {
-                    const saved = await request('/recover', {confirm: true, revision});
+                    const saved = await Busy.wait('Saving tools…', request('/recover', {confirm: true, revision}));
                     if (turn !== generation) return;
                     data = saved.settings;
                     list('The original file is in the data folder as ' + saved.backup + '. Restart affected agents to apply changes.');

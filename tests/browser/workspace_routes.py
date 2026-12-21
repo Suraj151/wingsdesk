@@ -35,7 +35,7 @@ def main():
         a, b = Desk(host), Desk(guest)
         a.open()
         b.open()
-        create(a, 'privateproject', ('#empty-chat button', 'Add a project…'))
+        create(a, 'privateproject', ('#side-workspace button', 'All workspaces'))
         agent = Agent(host, 'claude')
         a.wait("!!agentConfig.claude", "agent ready")
         a.share('launch', 'claude')

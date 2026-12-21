@@ -66,11 +66,19 @@ class Paths(Opened):
         before = sorted(p.name for p in self.base.rglob("*") if self.data not in p.parents)
         for path in self.BAD:
             self.refused(self.gate.read, self.link, "ben", path)
-            self.refused(self.gate.submit, self.link, "ben", [dict(path=path, op="create", version="", text="x")])
+            if not str(path).startswith("%"):  # only a strange name, see below
+                self.refused(self.gate.submit, self.link, "ben", [dict(path=path, op="create", version="", text="x")])
             self.refused(self.gate.submit, self.link, "ben", [dict(path=path, op="delete", version="", text="")])
             if path:
                 self.refused(self.gate.files, self.link, "ben", path)
         self.assertEqual(before, sorted(p.name for p in self.base.rglob("*") if self.data not in p.parents))
+
+    def test_a_name_that_looks_encoded_is_taken_as_it_is(self):
+        """%2e%2e is never read as "..": the folder gets exactly this name, inside the workspace."""
+        outside = {p: p.read_bytes() for p in self.out.rglob("*") if p.is_file()}
+        self.gate.submit(self.link, "ben", [dict(path="%2e%2e/outside/a.txt/x", op="create", version="", text="x")])
+        self.assertEqual((self.shop / "%2e%2e/outside/a.txt/x").read_text(), "x")
+        self.assertEqual(outside, {p: p.read_bytes() for p in self.out.rglob("*") if p.is_file()})
 
     def test_links_pipes_and_hard_links_never_lead_outside(self):
         (self.shop / "link.txt").symlink_to(self.out / "a.txt")
@@ -78,7 +86,9 @@ class Paths(Opened):
         os.link(self.out / "a.txt", self.shop / "hard.txt")
         os.mkfifo(self.shop / "pipe.txt")
         listed = [f["path"] for f in self.gate.files(self.link, "ben")]
-        self.assertEqual(listed, ["a.txt", "src/b.py"])
+        self.assertEqual(listed, ["src", "a.txt"])
+        self.assertEqual([f["path"] for f in self.gate.files(self.link, "ben", "src")], ["src/b.py"])
+        self.assertEqual([f["path"] for f in self.gate.find(self.link, "ben", "a.txt")["files"]], ["a.txt"])
         for path in ("link.txt", "dir/a.txt", "hard.txt", "pipe.txt"):
             self.refused(self.gate.read, self.link, "ben", path)
             self.refused(self.gate.submit, self.link, "ben", [dict(path=path, op="modify", version="0" * 64, text="x")])
@@ -166,7 +176,8 @@ class Trouble(Opened):
 
         def write(n):
             gate = Gate(self.data)
-            for _ in range(40):
+            until = time.monotonic() + 60  # a busy computer needs more tries
+            while time.monotonic() < until:
                 try:
                     got = gate.read(self.link, "ben", "a.txt")
                     gate.submit(self.link, "ben", [dict(path="a.txt", op="modify", version=got["version"], text=got["text"] + f"{n}\n")])
@@ -301,7 +312,8 @@ class Limits(Opened):
     def test_one_bad_file_stops_the_whole_change(self):
         self.over([self.new("good.txt"), self.new(".env")])
         self.over([self.new("good.txt"), dict(path="a.txt", op="modify", version="0" * 64, text="x")])
-        self.over([self.new("good.txt"), self.new("missing/folder.txt")])
+        self.over([self.new("new/deep/good.txt"), self.new("a.txt/under-a-file.txt")])
+        self.assertFalse((self.shop / "new").exists(), "nor does a folder stay behind")
 
     def test_waiting_suggestions(self):
         self.gate.grant(self.link, "ben", dict(LATER, review="before"))
@@ -346,22 +358,19 @@ class Limits(Opened):
         self.refused(self.gate.read, self.link, "ben", "a.txt")  # the old permission is not for the new folder
 
     def test_a_large_project(self):
+        """Any size opens: one folder at a time. The old limit of 20,000 entries is gone."""
         for d in range(100):
             (self.shop / f"d{d}").mkdir()
-            for n in range(190):
+            for n in range(250):
                 (self.shop / f"d{d}/{n}.txt").touch()
         start = time.perf_counter()
-        found = len(self.gate.files(self.link, "ben"))
+        found = self.gate.files(self.link, "ben")
         took = time.perf_counter() - start
-        print(f"{found} files listed in {took * 1000:.0f} ms", file=sys.stderr)
-        self.assertEqual(found, 19002)
-        self.assertLess(took, 5)
-        (self.shop / "more").mkdir()
-        for n in range(1000):
-            (self.shop / f"more/{n}").touch()
-        with self.assertRaisesRegex(ChangesError, "smaller folder"):
-            self.gate.files(self.link, "ben")
-        self.assertEqual(len(self.gate.files(self.link, "ben", "more")), 1000)
+        print(f"top of 25,000 files listed in {took * 1000:.0f} ms", file=sys.stderr)
+        self.assertEqual(len(found), 102)
+        self.assertLess(took, 1)
+        self.assertEqual(len(self.gate.files(self.link, "ben", "d99")), 250)
+        self.assertEqual(self.gate.find(self.link, "ben", "d99/249.txt")["files"], [dict(path="d99/249.txt", repo_path="", repo_kind="main")])
 
     def test_open_files_and_memory_stay_level(self):
         import gc

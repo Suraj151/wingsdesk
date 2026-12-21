@@ -9,7 +9,7 @@ STATIC = ROOT / "static"
 # Every control the old top-bar strip offered. They must keep their ids, because
 # chat.js, channels.js and desktop.js save and sync them by id.
 STRIP_IDS = ["setting-username", "setting-subtitle", "setting-font", "setting-hops",
-             "setting-history", "setting-contrast", "setting-channel-sidebar",
+             "setting-history", "setting-contrast", "setting-channel-sidebar", "setting-fold-place",
              "setting-rules-refresh", "setting-default-recipients", "sound-settings", "import-history-btn", "import-file",
              "settings-toggle", "settings-bar"]
 APPEARANCE_IDS = ["appearance-theme", "appearance-accent", "appearance-density",
@@ -50,7 +50,7 @@ class SettingsDialogMarkupTests(unittest.TestCase):
             self.assertTrue(f'id="{cid}"' in self.html or cid in APPEARANCE_IDS, cid)
         self.assertEqual(set(APPEARANCE_IDS) - set(ids), set())
         for cid in ("setting-username", "setting-subtitle", "setting-font", "setting-hops",
-                    "setting-history", "setting-contrast", "setting-channel-sidebar",
+                    "setting-history", "setting-contrast", "setting-channel-sidebar", "setting-fold-place",
                     "setting-rules-refresh", "import-history-btn"):
             self.assertIn(cid, ids)
 

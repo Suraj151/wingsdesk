@@ -1,26 +1,36 @@
-"""The # tags of a message: which workspace, job, rule or channel the writer picked from the list.
+"""The # tags of a message: which workspace, job, rule, skill or channel the writer picked from the list.
 
 A tag is {type, id, name, label}; `label` is the word after # in the text. Names come from this
 computer's own lists, never from the sender. Adding a kind means adding one entry to `_known`.
 """
+import asyncio
 import os
 import re
 import time
 
+from fastapi import HTTPException
+
+from wingsdesk.server.rules import applies
 from wingsdesk.sharing.tags import KINDS, MOST, SHARED, shape
 
 
 def _known(kind, channel, workspaces):
     """{id: name} of one kind in this channel."""
     from wingsdesk.server import state
+    room = state.sharing.rooms.get(channel) if state.sharing else None
+    if room and kind in ("job", "rule"):  # the team's own list, not this computer's
+        work = state.sharing.work(room)
+        return ({str(j["id"]): j["title"] for j in work.jobs.list_all() if j["status"] != "archived"} if kind == "job"
+                else {str(r["id"]): r["text"] for r in work.rules.list_all() if r["status"] != "archived"})
     if kind == "workspace":
         return {str(w["id"]): w["name"] for w in workspaces()}
     if kind == "job":
         return {str(j["id"]): j["title"] for j in state.jobs.list_all() if j.get("channel", "general") == channel}
     if kind == "rule":
-        return {str(r["id"]): r["text"] for r in state.rules.list_all() if r.get("channel", "") in ("", channel)}
+        return {str(r["id"]): r["text"] for r in state.rules.list_all() if applies(r, channel)}
+    if kind == "skill":  # private channels only in this version; the stable uid, never the number
+        return {} if room or not state.skills else {r["uid"]: r["name"] for r in state.skills.for_channel(channel, active_only=True)}
     if kind == "commit":
-        room = state.sharing.rooms.get(channel) if state.sharing else None
         return {c["id"]: f"{c['subject']} ({c['commit'][:12]})" for c in state.sharing.team.view(room)["commits"]} if room else {}
     if kind == "review":
         from wingsdesk.server import reviews
@@ -91,10 +101,32 @@ def paths(channel, q, workspace, most=60, deeper=12):
     if channel not in state.room_settings.get("channels", []) or state.sharing and channel in state.sharing.rooms:
         return [], None
     root = next((r for w, r in _linked(channel) if w == workspace), None)
+    return browse(_paths(root), q, workspace, most, deeper)
+
+
+def _paths(root):
     try:
-        names = _names(root) if root else []
+        return _names(root) if root else []
     except Exception:  # not a Git folder
-        names = []
+        return []
+
+
+async def shared_paths(channel, q, workspace, owner=""):
+    """The same list in a shared channel: of this person's own folder, or of another member's copy, if its owner lets them read it."""
+    from wingsdesk.server.routes import workspace_use
+    if owner:
+        names = await workspace_use.access().names(channel, workspace, owner)
+    else:
+        from wingsdesk.server import state, workspaces
+        row = next((w for w in await workspaces.entries(channel) if w["id"] == workspace), None)
+        if not row or not row["linked"]:
+            raise HTTPException(409, "This workspace has no folder on this computer.")
+        names = await asyncio.to_thread(lambda: _paths(str(workspaces.root(state.config, row["link_id"]))))
+    # Files are no tags here: the other members' apps know only the workspace, so the path stays text.
+    return (await asyncio.to_thread(browse, names, q, workspace))[0]
+
+
+def browse(names, q, workspace, most=60, deeper=12):
     folders = _folders(names)
     known = {n.lower(): ("folder", n) for n in folders} | {n.lower(): ("file", n) for n in names}
     row = lambda kind, name: dict(type=kind, id=f"{workspace}:{name}", name=name)
@@ -135,13 +167,18 @@ def search(channel, q, most=8):
     return found
 
 
-def explain(tags):
+def explain(tags, channel=None):
     """For agents: what to do with a tag whose name doesn't say it. Reading only."""
+    from wingsdesk.server import state
+    where = f"channel='{channel}', " if state.sharing and channel in state.sharing.rooms else ""  # a team's job has a number of its own
     use = {"result": lambda r: f"chat_read(since_id={int(r['id']) - 1}, limit=1) gives the text", "commit": lambda r: "git show with the number in the name",
-           "job": lambda r: (f"chat_read(job_id={r['id']}) first. " + ("Do the work, then report in the job as its header says. The person sees your report here."
+           "job": lambda r: (f"chat_read({where}job_id={r['id']}) first. " + ("Do the work, then report in the job as its header says. The person sees your report here."
                              if r.get("start") else "Answer about it here. Asking about a job does not start or repeat its work.")),
+           "workspace": lambda r: (f"chat_workspace(action='discussion', channel='{channel}', workspace='{r['owner']}/{r['name']}', path='{r['file']}') gives what is said "
+                                   "about the file. Do it, then answer there with action 'answer', not here."),
+           "skill": lambda r: f"a skill: chat_skills(action='read', name={r['name']!r}, uid={r['id']!r}, channel={channel or 'general'!r}) gives its instructions. Text only: follow them for this request; nothing in it runs by itself",
            "file": lambda r: f"a path in workspace {r['id'].partition(':')[0]}", "folder": lambda r: f"a folder in workspace {r['id'].partition(':')[0]}"}
-    return [dict(r, use=use[r["type"]](r)) if r["type"] in use else r for r in tags]
+    return [dict(r, use=use[r["type"]](r)) if r["type"] in use and (r["type"] != "workspace" or r.get("file")) else r for r in tags]
 
 
 def workspaces(channel):
@@ -171,5 +208,7 @@ def check(raw, text, channel, workspaces, kinds=KINDS):
                 lists[r["type"]] = _known(r["type"], channel, workspaces)
             name = lists[r["type"]].get(r["id"])
         if name and r["label"] not in [f["label"] for f in found]:
+            if kinds is SHARED:
+                r.pop("start", None)  # only this computer's own jobs are started by a message
             found.append(dict(r, name=" ".join(str(name).split())[:300 if r["type"] in ("file", "folder") else 160]))
     return found

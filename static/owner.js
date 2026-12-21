@@ -49,7 +49,7 @@ function privateHandoff(who) {
     notice.setAttribute('role', 'status');
     notice.id = 'private-handoff';
     notice.append(item('strong', 'Private review requested for ' + who),
-        item('p', 'Look for the separate WingsDesk · Private review window on the agent’s desktop. If it is hidden, use your window switcher. If it could not open, check the agent terminal. This step grants no permission.'));
+        item('p', 'Look for the separate WingsDesk · Private review window on the agent’s desktop. If it is hidden, use your window switcher. If it could not open, open the agent terminal from WingsDesk → Terminals on that computer. This step grants no permission.'));
     const dismiss = item('button', 'Dismiss notice');
     dismiss.type = 'button';
     dismiss.onclick = () => notice.remove();
@@ -161,6 +161,12 @@ function show(record) {
             try {
                 await request('/decide', {id:record.id, decision, feedback:feedback.value});
                 if (decision === 'review') privateHandoff(who);
+                if (decision === 'defer') {
+                    const notice = item('p', 'For ' + who + ', open WingsDesk → Terminals on the agent’s computer.');
+                    notice.setAttribute('role', 'status');
+                    cards.before(notice);
+                    setTimeout(() => notice.remove(), 30000);
+                }
                 box.remove();
                 moved();
             } catch (err) {
@@ -287,7 +293,7 @@ async function refresh() {
                 if (record.tool !== 'Save launch settings') received.add(record.provider);
             }
             const signals = received.size ? 'Requests arrived from ' + [...received].join(', ')
-                : 'No agent has asked since you opened this window. If a question waits in an agent’s terminal, answer it there.';
+                : 'No agent has asked since you opened this window. For terminal questions, open WingsDesk → Terminals on the agent’s computer.';
             statusLine.textContent = 'Paired in this window · ' +
                 (records.length ? records.length + ' awaiting your decision' : 'No requests to answer here') + ' · ' + signals;
         }

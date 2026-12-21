@@ -37,15 +37,17 @@ def main():
             desk.go(here)
             desk.wait(f"document.querySelector('#side-workspace .side-name span')?.textContent === '{here}-ws'", "workspace")
             desk.wait(f"[...document.querySelectorAll('.suggestion-text')].some(e=>e.textContent.includes('#{here}-ws'))", "suggestions")
-            assert desk.js("jobsShown().map(j => j.title)") == [here + '-job']
-            desk.js("setAllJobs(true)")
-            assert len(desk.js("jobsShown()")) == 2
-            for kind, expected in [('job', [here + '-job']), ('rule', [here + '-rule', 'global-rule']), ('workspace', [here + '-ws'])]:
+            assert sorted(desk.js("tagRules().map(r => r.text)")) == sorted([here + '-rule', 'global-rule'])
+            desk.click("#side-job .side-more")
+            desk.wait("document.querySelectorAll('#jobs-list .job-title').length === 2", "all jobs")
+            titles = dict(zip(desk.texts("#jobs-list .job-title"), desk.texts("#jobs-list .workspace-channel")))
+            assert titles == {'general-job': '#general', 'side-job': '#side'}, titles
+            for kind, expected in [('job', [here + '-job']), ('workspace', [here + '-ws'])]:
                 names = desk.js(f"[...document.querySelectorAll('#side-{kind} .side-name span')].map(e => e.textContent)")
                 assert sorted(names) == sorted(expected), (kind, names)
             suggestions = desk.js("[...document.querySelectorAll('.suggestion-text')].map(e=>e.textContent).join(' ')")
             assert here + '-job' in suggestions and other + '-' not in suggestions, suggestions
-            desk.js("document.querySelector('#input').focus()")
+            desk.js("closePages(); document.querySelector('#input').focus()")
             desk.type('#')
             desk.wait("!!document.querySelector('#tag-menu .tag-item')", "picker")
             tags = desk.texts('#tag-menu .tag-item')
@@ -53,10 +55,25 @@ def main():
             assert all(here + '-' + k in words for k in ('ws','job','rule')) and 'global-rule' in words and other + '-' not in words, tags
             desk.key('Escape')
             desk.key('Backspace')
-            desk.js("setAllJobs(false)")
             active = desk.api('rules/active?channel=' + here)['rules']
             assert sorted(active) == sorted([here + '-rule', 'global-rule']), active
             print('passed', here)
+        # A message came while a page covered the chat. Going straight to another channel must not count it as seen.
+        news = Agent(room, 'codex')
+        left = lambda name: desk.js(f"document.querySelector('.channel-sidebar-row[data-channel={name}] .channel-sidebar-row-unread')?.textContent || ''")
+        desk.click("#side-job .side-more")
+        for n in range(2):
+            news.tool('chat_send', channel='general', message=f'News {n}', choices=[])
+        desk.wait("document.querySelector('.channel-sidebar-row[data-channel=general] .channel-sidebar-row-unread')?.textContent === '2'", "counted at the open channel")
+        desk.click(".channel-sidebar-row[data-channel=side]")
+        desk.wait("activeChannel === 'side' && !document.querySelector('#app-main > aside:not(.hidden)')", "the other channel")
+        assert left('general') == '2', left('general')
+        news.tool('chat_send', channel='general', message='News 3', choices=[])
+        desk.wait("document.querySelector('.channel-sidebar-row[data-channel=general] .channel-sidebar-row-unread')?.textContent === '3'", "and counted on")
+        desk.click(".channel-sidebar-row[data-channel=general]")
+        desk.wait("activeChannel === 'general' && !document.querySelector('.channel-sidebar-row[data-channel=general] .channel-sidebar-row-unread')", "seen now")
+        news.on = False
+        print('passed counts')
 
         # What waits in another channel marks that channel's row: a job's new message, and a session.
         dot = "[...document.querySelectorAll('#channel-sidebar-list [data-channel=side] .channel-needs')].map(e => e.title).join()"
@@ -78,12 +95,16 @@ def main():
         desk.wait(dot + " === ''", "the open channel needs no mark")
         # A rule moves between one channel and all of them. The page for a new one offers both.
         desk.js("toggleRulesPanel()")
-        move = "[...document.querySelectorAll('#rules-list .rule-controls button')].find(b => b.textContent === %r)"
-        desk.js((move % 'Only in #side') + ".click()")
-        desk.until(lambda: next(r for r in desk.api('rules') if r['text'] == 'global-rule').get('channel') == 'side', "moved")
+        desk.wait("document.querySelectorAll('.rule-card').length === 3", "one page for all rules")
+        desk.js("""const card = [...document.querySelectorAll('.rule-card')].find(c => c.querySelector('.rule-text').textContent === 'global-rule');
+            card.querySelector('.rule-tags button').click();
+            card.querySelector('#rules-list .channel-picker input[type=checkbox]').click()""")
+        desk.type("side")
+        desk.key("Enter")
+        desk.until(lambda: next(r for r in desk.api('rules/book')['rules'] if r['text'] == 'global-rule')['channels'] == ['side'], "moved")
         assert desk.api('rules/active?channel=general')['rules'] == ['general-rule']
         desk.js("showCreateRule()")
-        assert desk.js("[...document.querySelectorAll('.rule-create-where option')].map(o => o.textContent)") == ['#side', 'All channels']
+        assert desk.js("[...document.querySelectorAll('.job-create-form .channel-picker-chosen .channel-tag')].map(o => o.firstChild.textContent + ' ×')") == ['#side ×']
         shot(desk, 'rules')
         print('marks and moved rule passed')
 

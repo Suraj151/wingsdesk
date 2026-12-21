@@ -177,3 +177,68 @@ class ChangesTests(unittest.TestCase):
                 response = asyncio.run(overview.folder_changes(request, "a"))
                 self.assertEqual(response.status_code, code)
                 self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_pages_across_tracked_untracked_and_ignored(self):
+        (self.root / ".gitignore").write_text("private/\n")
+        (self.root / "private").mkdir()
+        (self.root / "private/ignored").touch()
+        for n in range(13):
+            (self.root / f"item{n:02}").write_text("line\n")
+        self.git("add", "project")
+        for n in range(13, 25):
+            (self.root / f"item{n:02}").touch()
+        with patch.object(changes, "FILE_LIMIT", 5):
+            for scope, total in (("all", 26), ("staged", 14), ("unstaged", 12)):
+                offset, names = 0, []
+                while offset is not None:
+                    page = changes.collect(self.config, self.instances, "a", scope=scope, offset=offset)
+                    self.assertLessEqual(len(page["files"]), 5)
+                    names.extend(f["path"] for f in page["files"])
+                    offset = page["next_offset"]
+                self.assertEqual(len(names), total)
+                self.assertEqual(len(set(names)), total)
+                self.assertNotIn("private/ignored", names)
+
+    def test_workspace_git_follows_registered_module_only(self):
+        from tests.browser.large_project import populate, MODULE
+        root = self.repo / "fixture"
+        populate(root, 0)
+        path = MODULE + "/src/main.c"
+        (root / path).write_text("int answer = 43;\n")
+        (root / "README.md").write_text("Parent\n")
+
+        def view(selected="", **kw):
+            with patch("wingsdesk.server.workspaces.root", return_value=root):
+                return changes.collect(self.config, self.instances, "shop", selected=selected,
+                                       link_token="local", **kw)
+
+        parent = view("README.md")
+        self.assertEqual(parent["repo_path"], "")
+        self.assertEqual([f["path"] for f in parent["files"] if f.get("repo")], [MODULE])
+        for selected in (MODULE, MODULE + "/src", path):
+            self.assertEqual([f["path"] for f in view(selected)["files"]], [path])
+            self.assertIn("43", view(selected, path=path)["diff"])
+            self.assertEqual(view(selected, history=True)["commits"][0]["subject"], "temporary module")
+            self.assertEqual(view(selected)["repo_path"], MODULE)
+        self.assertEqual(view(history=True)["commits"][0]["subject"], "temporary project")
+        self.assertEqual(view("linked")["repo_path"], "")
+        with self.assertRaises(changes.ChangesError):
+            view(path, path="README.md")
+        with self.assertRaises(changes.ChangesError):
+            view("../outside")
+        (root / ".gitmodules").unlink()
+        self.assertEqual(view(path)["repo_path"], "")
+
+    def test_cancelled_listing_and_record_across_buffer(self):
+        import threading
+        cancel = threading.Event()
+        cancel.set()
+        with self.assertRaises(changes.ChangesError) as exc:
+            changes.collect(self.config, self.instances, "a", cancel=cancel)
+        self.assertEqual(exc.exception.status, 499)
+        for n in range(1100):
+            (self.root / (str(n) + "a" * 90)).touch()
+        one = self.read()
+        two = changes.collect(self.config, self.instances, "a", offset=one["next_offset"])
+        self.assertEqual(len({f["path"] for f in one["files"] + two["files"]}), 1100)
+        self.assertIsNone(two["next_offset"])

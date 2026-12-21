@@ -57,7 +57,7 @@ with LiveRoom() as room:
     desk.wait("tagJobs().length === 1", "the job is known")
 
     # --- The panel ---
-    check("both parts have their name", [t.split("\n")[0].title() for t in desk.texts("#channel-sidebar .side-fold")] == ["Channels", "Sessions", "Jobs", "Rules", "Workspaces"], desk.texts("#channel-sidebar .side-fold"))
+    check("both parts have their name", [t.split("\n")[0].title() for t in desk.texts("#channel-sidebar .side-fold")] == ["Channels", "Sessions", "Skills", "Jobs", "Workspaces"], desk.texts("#channel-sidebar .side-fold"))
     check("and say when there is nothing", "No session is running." in desk.text("#session-dock-list"))
     for part, name in (("#channel-sidebar-list", "channel-sidebar-list"), ("#session-dock-list", "session-dock-list")):
         desk.click(f".side-fold[aria-controls='{name}']")
@@ -87,7 +87,9 @@ with LiveRoom() as room:
     desk.wait("document.querySelector('#session-workspace').options.length === 2", "the workspaces")
     desk.js("(s => { s.value = s.options[1].value; })(document.querySelector('#session-workspace'))")
     desk.click("#session-read > summary")
-    desk.click("#session-read .session-rule")
+    desk.click("#session-read input[role=combobox]")
+    desk.type("launch")
+    desk.key("Enter")
     desk.click("#session-own-channel")
     desk.js(f"document.querySelector('{MODAL}').scrollTop = 9999")
     shot(room, "session-options")
@@ -107,7 +109,9 @@ with LiveRoom() as room:
     desk.click(".session-more > summary")
     act(desk, "#session-job", str(job["id"]))
     desk.click("#session-read > summary")
-    desk.click("#session-read .session-rule")
+    desk.click("#session-read input[role=combobox]")
+    desk.type("launch")
+    desk.key("Enter")
     desk.click("#session-own-channel")
     for role, agent in (("planner", claude), ("challenger", codex), ("synthesiser", claude)):
         act(desk, f"[data-role={role}]", agent.name)
@@ -214,7 +218,7 @@ with LiveRoom() as room:
     desk.js("switchChannel('general')")
     desk.click(".session-dock-past")
     desk.click((f"{MODAL} button", "Send to…"))
-    desk.click((".card-send-list button", "#ideas"))
+    desk.click("#card-send [data-channel=ideas]")
     desk.wait("activeChannel === 'ideas' && document.querySelector('#input').value.includes('Final plan')", "prepared there", 200)
     text = desk.js("document.querySelector('#input').value")
     check("my unsent words are kept, the rest is marked as a copy", text.startswith("My own words") and "**Copy of a session result: Move the shop to SQLite** (from #general)" in text, text)

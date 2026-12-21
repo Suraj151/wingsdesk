@@ -47,7 +47,7 @@ The discussion ends when nothing is open for anybody, after two rounds at the ea
 
 - **Who does what.** Choose an agent or yourself for each role. Two different agents check each other better than one that plays every role.
 - **Workspace, job and rules.** Every agent of the session is told about them. The result is added to the job.
-- **Channels to read first.** The agents read these channels as background. In a shared channel, members can read what the agents say about them.
+- **Channels to read first.** The agents read these channels as background. Type a channel name and pick it. Repeat this for each channel. In a team channel, members can read what the agents say about them.
 - **A channel of its own.** The discussion gets a new channel. Only the result comes back to the channel you started from.
 
 ![More options with roles, a workspace and other channels](../images/session-options.png)

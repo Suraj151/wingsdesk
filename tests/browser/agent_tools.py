@@ -108,7 +108,20 @@ def exercise(page, server):
     page.wait(TEXT + ".includes('name is taken')", "duplicate name explained")
     click(page, BUTTON, "Cancel")
     check("cancel returns focus to Add server", page.js("document.activeElement.innerText === 'Add server'"))
+    page.js("""(() => {
+        const fetchNow = window.fetch;
+        window.fetch = async (...args) => {
+            if (args[0] === '/api/agent-tools/test') {
+                window.fetch = fetchNow;
+                await new Promise(resolve => window.resumeTest = resolve);
+            }
+            return fetchNow(...args);
+        };
+    })()""")
     click(page, BUTTON, "Test connection")
+    page.wait("!!window.resumeTest && [...document.querySelectorAll('.toast')].some(t=>t.textContent==='Testing connection…' && t.querySelector('.loading-spinner'))", "slow connection")
+    page.js("resumeTest()")
+    page.wait("!document.querySelector('.toast .loading-spinner')", "progress cleared")
     page.wait(TEXT + ".includes('Connected · 1 tool')", "loopback server connected")
     check("test lists tools without invoking them", "tools/list" in server.calls and "tools/call" not in server.calls, server.calls)
     click(page, BUTTON, "Edit")

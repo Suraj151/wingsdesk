@@ -36,10 +36,10 @@ async def startup():
                 await host.lan.start()
                 await host.start()
         except HTTPException:
-            logging.getLogger(__name__).warning("Shared channels offline: listener unavailable")
+            logging.getLogger(__name__).warning("Team channels offline: listener unavailable")
         except Exception:  # read-only, locked, a full disk: everything else still works
-            logging.getLogger(__name__).exception("Shared channels offline")
-            safe_db.tell("shared channels")
+            logging.getLogger(__name__).exception("Team channels offline")
+            safe_db.tell("team channels")
 
 
 async def shutdown():
@@ -60,7 +60,7 @@ def current(*, create=False):
     if state.room_settings.get("renaming"):
         raise HTTPException(503, "A channel rename is unfinished. Restart WingsDesk to finish it.")
     if state.sharing is None and not create:
-        raise HTTPException(404, "Unknown shared channel")
+        raise HTTPException(404, "Unknown team channel")
     if state.sharing is None:
         directory = Path(state.config.get("server", {}).get("data_dir", "./data"))
         host = Host(directory, state.store, state.room_settings,
@@ -85,6 +85,8 @@ def current(*, create=False):
         from wingsdesk.server.routes import workspace_use
         host.policy.served = workspace_use.served
         host.letter_came = workspace_use.letters
+        from wingsdesk.server.routes import workspace_live
+        host.quick_came = workspace_live.came
         from wingsdesk.server.routes import team_work
         host.team_changed = team_work.changed
         state.sharing = host
@@ -94,7 +96,7 @@ def current(*, create=False):
 @routes.get("")
 async def channels():
     host = state.sharing
-    return {"channels": [dict(host.info(c), agent_access=host.relay.access(host.rooms[c],"owner"), agents=host.selection.choices(host.rooms[c]), **host.policy.owner(c)) for c in host.rooms] if host else [],
+    return {"channels": [dict(host.info(c), agent_access=host.relay.access(host.rooms[c],"owner"), agents=host.selection.choices(host.rooms[c]), removed_agents=host.relay.removed(host.rooms[c]), **host.policy.owner(c)) for c in host.rooms] if host else [],
             "problem": host.lan.problem if host else None}
 
 
@@ -138,6 +140,25 @@ async def renew_identity():
 @routes.post("/{channel}/agents/{agent_id}/request", dependencies=[Depends(owner_window)])
 async def request_member_agent(channel: str, agent_id: str):
     return current().relay.ask(channel,"owner",agent_id)
+
+
+class MemberAgent(Body):
+    member_id: str
+    name: str
+
+
+class Offered(Body):
+    agent_id: str
+
+
+@routes.post("/{channel}/member-agents/drop", dependencies=[Depends(owner_window)])
+async def drop_member_agent(channel: str, data: Offered):
+    return current().relay.bar(channel, data.agent_id)
+
+
+@routes.post("/{channel}/member-agents/add", dependencies=[Depends(owner_window)])
+async def add_member_agent(channel: str, data: MemberAgent):
+    return current().relay.unbar(channel, data.member_id, data.name)
 
 
 @routes.post("/{channel}/agents/add", dependencies=[Depends(owner_window)])

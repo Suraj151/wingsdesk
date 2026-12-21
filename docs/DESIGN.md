@@ -21,10 +21,10 @@ Route               how to reach a host
 ```
 
 - All own channels share one `JobStore` and one `RuleStore`, and every job and rule in them names its channel. A rule
-  without a channel holds in all own channels. Each shared channel has its own pair, kept by the host.
+  without a channel holds in all own channels. Each team channel has its own pair, kept by the host.
 - Whether someone may do something is decided in `Channel`, on the computer that keeps the data. The page only hides
   what would be refused.
-- Agents always run on their owner's computer. A shared channel can ask for work; it can never give an agent more access.
+- Agents always run on their owner's computer. A team channel can ask for work; it can never give an agent more access.
 
 ## In the window
 
@@ -35,7 +35,7 @@ ChannelData         where a channel's data lives and how to change it   (channel
 ```
 
 There is one jobs panel and one rules panel. They show `board` and `ruleBook`, the objects of the open channel.
-`channel-work.js` loads a shared channel's data and picks those objects when another channel is opened.
+`channel-work.js` loads a team channel's data and picks those objects when another channel is opened.
 
 ## Decisions
 
@@ -43,7 +43,7 @@ What the app's owner decided. Read this list before you build something, and che
 
 | Decision | Checked by |
 |---|---|
-| Every channel has its own jobs, rules and workspaces. The left panel, the # list, the suggestions and what an agent is told show only what belongs to the open channel. A rule can be set to **All channels**. | `tests/browser/channel_scope.py`, `tests/test_rule_channels.py` |
+| Each channel has its own jobs and workspaces. The Rules page lists every rule once. Chat tags, session reminders and agent instructions use the rules that apply in the open channel. Team channels approve their copies independently. | `tests/browser/channel_scope.py`, `tests/test_rule_channels.py` |
 | Scheduled messages, reviews, summaries and an open job belong to their channel too. All of it follows a new name. With a deleted channel its jobs move to #general as they are and its scheduled messages are paused there; the rest goes. A new kind of thing with a channel gets its line in `wingsdesk/server/channels.py`. | `tests/browser/channel_things.py`, `tests/test_channel_things.py` |
 | Everything has its basic options where a person looks for them: add, open, rename, remove. What can't be undone asks once, with `askOnce` (ask-once.js). | `workspaces_panel.py`, `schedules.py`, `jobs_panel.py`, `rules_panel.py`, `session_channels.py`, `channel_manage.py` |
 | People manage, agents work. The talk is in the channel; details open in the middle or beside it. | `side_lists.py` |
@@ -59,3 +59,10 @@ What the app's owner decided. Read this list before you build something, and che
 1. Put it at the highest level where it is true for everything below.
 2. If it changes who may do what, add it to the permission check of `Channel` and test a member who may not do it.
 3. Test it in an own channel, a hosted one and a joined one. The same test should run for all three.
+
+## UI release checklist
+
+1. List the windows and states changed. Find each reference in the README and guides, including images used on several pages.
+2. Test the affected workflows and ask the owner or a team member to verify the UI.
+3. After verification, capture each affected view from the verified build using disposable profiles and sample data. Check for personal information, local paths, credentials and real invite codes.
+4. Update the instructions, screenshots, animations and alternative text together. Check image links and inspect the rendered pages before the owner pushes.

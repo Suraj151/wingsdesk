@@ -65,7 +65,7 @@
         const ch = currentChannel();
         const out = [];
         for (const [name, a] of state) {
-            if (a.channel === ch || !a.channel || isWaiting(a)) out.push([name, a]);
+            if (a.channel === ch || a.also.includes(ch) || !a.channel || isWaiting(a)) out.push([name, a]);
         }
         out.push(...(live.get(ch)?.agents || []));
         out.sort((x, y) => (isWaiting(y[1]) - isWaiting(x[1])) ||
@@ -107,7 +107,7 @@
         dot.style.background = color(name);
         const who = document.createElement('span');
         who.className = 'activity-name';
-        const shown = !a.theirs && a.channel === currentChannel() && window.Shared ? Shared.agentName(name) : name;
+        const shown = !a.theirs && (a.channel === currentChannel() || a.also.includes(currentChannel())) && window.Shared ? Shared.agentName(name) : name;
         who.textContent = shown;
         const what = document.createElement('span');
         what.className = 'activity-what';
@@ -206,6 +206,7 @@
                 if (!a || typeof a !== 'object' || typeof a.activity !== 'string' || a.activity === 'idle') { state.delete(name); continue; }
                 state.set(name, {
                     channel: typeof a.channel === 'string' ? a.channel : '',
+                    also: Array.isArray(a.also) ? a.also : [],
                     activity: a.activity,
                     since: Number.isFinite(+a.since) ? +a.since : Date.now() / 1000,
                 });
@@ -215,7 +216,13 @@
         schedule();
     }
 
-    Hub.on('channel_renamed', e => { for (const a of state.values()) if (a.channel === e.old_name) a.channel = e.new_name; schedule(); });
+    Hub.on('channel_renamed', e => {
+        for (const a of state.values()) {
+            if (a.channel === e.old_name) a.channel = e.new_name;
+            a.also = a.also.map(c => c === e.old_name ? e.new_name : c);
+        }
+        schedule();
+    });
 
     /** Other people and their agents in one shared channel. */
     function applyLive({ channel, typing: people, agents }) {

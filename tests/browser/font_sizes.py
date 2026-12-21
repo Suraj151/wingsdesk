@@ -8,7 +8,7 @@ from panel_tools import Agent, Desk, check
 
 MAIN = [".channel-sidebar-row-label", ".side-name span", ".side-hash", "#approvals-toggle", "#overview-toggle",
         "#settings-toggle", "#messages .message .msg-text", "#input"]
-DETAIL = [".side-fold", ".side-more", ".session-dock-none", ".side-name small"]
+DETAIL = [".side-fold", ".side-more", ".session-dock-none"]
 SIZE = "(s => { const e = [...document.querySelectorAll(s)].find(e => e.offsetParent); return e ? parseFloat(getComputedStyle(e).fontSize) : null; })"
 
 
@@ -28,6 +28,8 @@ def main():
             detail = {s: desk.js(f"{SIZE}({s!r})") for s in DETAIL}
             check(f"main text at {size} px", set(main_.values()) == {size}, main_)
             check(f"details at {size} px", all(v and abs(v - size * 6 / 7) < .1 for v in detail.values()), detail)
+            small = desk.js(f"{SIZE}('.side-name small')")
+            check(f"the state below a name is clearly smaller at {size} px", abs(small - size * 11 / 14) < .1, small)
             check(f"nothing is wider than the panel at {size} px", desk.js("(() => { const p = document.querySelector('.side-name').closest('aside, nav, #channel-sidebar'); return p.scrollWidth <= p.clientWidth + 1; })()"))
             if "--shot" in sys.argv:
                 import base64
@@ -45,7 +47,7 @@ def main():
                 time.sleep(.3)
                 for at in ("0", "1e6"):
                     desk.js(f"document.querySelector('#side-job .side-rows').scrollTop = {at}")
-                    got = {s: desk.js(f"{seen}({s!r})") for s in ("#side-job .side-more", "#side-rule .side-more", "#side-workspace .side-more", "#settings-toggle")}
+                    got = {s: desk.js(f"{seen}({s!r})") for s in ("#side-job .side-more", "#rules-toggle", "#side-workspace .side-more", "#settings-toggle")}
                     check(f"in sight at {size} px, height {height}, scrolled {at}", all(got.values()), got)
                 check("the last job can be reached", desk.js("(() => { const r = document.querySelector('#side-job .side-rows'), l = [...r.querySelectorAll('.side-item')].at(-1); return r.scrollHeight > r.clientHeight && l.getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1; })()"))
             if "--shot" in sys.argv:

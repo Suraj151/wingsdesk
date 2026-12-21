@@ -87,7 +87,7 @@
         if (!text.includes('@')) return null;
         const live = running();
         const others = offers(), host = window.Shared?.host()?.toLowerCase();
-        const known = [...new Set([...live.filter(n => !n.includes('/')), ...others.map(a => a.name), ...Object.keys(baseColors).map(n => n.toLowerCase())])]
+        const known = [...new Set([...live.filter(n => !n.includes('/')), ...(!window.Shared?.me() ? Object.keys(agentConfig) : []), ...others.map(a => a.name), ...Object.keys(baseColors).map(n => n.toLowerCase())])]
             .sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
         const here = window.Shared?.me()?.toLowerCase();
         // In a shared channel owner/agent. A short name is the writer's own agent, or else the host's.
@@ -176,7 +176,7 @@
         if (who.all) {
             if (guest() && !who.names.length) return { text: 'People only', more: 'You are not allowed to use an agent here yet. Ask in the members list.' };
             if (window.Shared?.me() && (guest() || offers().length)) return { text: 'Everyone', more: `All people here, and the agents you may use: ${who.names.map(label).join(', ')}.` };
-            if (!who.names.length) return { text: 'Everyone (none running)', more: 'No agent is running now.' };
+            if (!who.names.length) return { text: 'Everyone', more: 'No agents are available in this channel.' };
             return { text: 'Everyone', more: `All running agents: ${who.names.map(label).join(', ')}.` };
         }
         if (who.names.length) {
@@ -212,9 +212,10 @@
         if (!note) return;
         window.Shared?.endTyping();
         const who = current($('input').value.trim());
+        window.Shared?.addHint(who.missing);
         const { text, more } = describe(who);
         // Everyone, a command and the names typed in the message need no note.
-        const plain = who.kind === 'command' || (who.all && who.names.length > 0) || (who.kind === 'typed' && !who.missing.length);
+        const plain = who.kind === 'command' || (who.all && (!guest() || who.names.length > 0)) || (who.kind === 'typed' && !who.missing.length);
         // Runs on every key press: writing the same text again would lay out the whole input bar.
         const names = $('recipients-names'), title = `For: ${text}. ${more}`;
         if (names.textContent !== text) names.textContent = text;
@@ -241,17 +242,25 @@
         line.className = 'ask-line';
         line.setAttribute('role', 'group');
         line.setAttribute('aria-label', 'Ask an agent about this message');
+        line._channel = msg.channel || activeChannel;
         line._asked = asked;
         bubble.append(line);
         renderLine(line);
-        if (live && !asked.length) $('recipients-status').textContent = 'No agent was asked. Ask buttons are under your message.';
+        if (live && !asked.length && !line.hidden) $('recipients-status').textContent = 'No agent was asked. Ask buttons are under your message.';
     }
     function renderLine(line) {
         const left = running().filter(n => !n.includes('/') && !line._asked.includes(n));
-        const key = JSON.stringify([line._asked.map(label), left.map(n => [n, label(n)])]);
+        const hide = !line._asked.length && !left.length && !!window.Shared?.host(line._channel);
+        const key = JSON.stringify([hide, line._asked.map(label), left.map(n => [n, label(n)])]);
         if (line._key === key) return;
         line._key = key;
         const refocus = line.contains(document.activeElement);
+        line.hidden = hide;
+        if (hide) {
+            line.replaceChildren();
+            if (refocus) $('input').focus();
+            return;
+        }
         const text = document.createElement('span');
         text.className = 'ask-text';
         text.textContent = line._asked.length ? `Asked ${line._asked.map(label).join(', ')}`

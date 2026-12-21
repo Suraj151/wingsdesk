@@ -161,6 +161,19 @@ def install(ui):
         import webview.platforms.qt as platform
         platform.QMessageBox = MessageBox
         parent = ui.window.native
+
+        class Front(QtCore.QObject):
+            """Brings the window to the front as it is: maximized stays maximized. Can be called from every thread."""
+            wanted = QtCore.Signal()
+
+            @QtCore.Slot()
+            def bring(self):
+                parent.setWindowState(parent.windowState() & ~QtCore.Qt.WindowState.WindowMinimized)
+                parent.raise_()
+                parent.activateWindow()
+        front = ui._front = Front(parent)
+        front.wanted.connect(front.bring)
+        ui.bring_forward = front.wanted.emit
         app = QtWidgets.QApplication.instance()
         app.setApplicationDisplayName("WingsDesk")
         app.setDesktopFileName("wingsdesk-desktop")

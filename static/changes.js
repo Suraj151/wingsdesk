@@ -16,7 +16,7 @@
     const STATUS = { added: 'A', modified: 'M', deleted: 'D', untracked: 'U', conflicted: '!' };
     const state = { key: null, space: null, list: null, file: null, listCtl: null, diffCtl: null, loadedAt: 0, open: false };
     /** Whose changes to ask for. */
-    const from = () => state.space.job ? { job: state.space.job } : { workspace: state.space.id, channel: state.space.channel };
+    const from = () => state.space.job ? { job: state.space.job } : { workspace: state.space.id, channel: state.space.channel, ...(state.selected ? { selected: state.selected } : {}) };
     const $ = id => document.getElementById(id);
 
     function el(tag, cls, text) {
@@ -51,7 +51,11 @@
         const job = state.space.job, x = el('button', 'review-plain', job ? 'Back to the job' : 'All workspaces');
         x.type = 'button';
         x.onclick = () => job ? (workspace(null), openJobFromBreadcrumb(job)) : window.Workspaces ? Workspaces.hide() : workspace(null);
-        skeleton().querySelector('.changes-title').replaceChildren(el('h3', null, job ? `Changes in the separate copy of ${state.space.name}` : `Changes in ${state.space.name}`), x);
+        const refresh = el('button', 'review-plain changes-refresh', '↻ Refresh');
+        refresh.type = 'button';
+        refresh.onclick = show;
+        const title = job ? `Changes in the separate copy of ${state.space.name}` : `Changes in ${state.space.name}`;
+        skeleton().querySelector('.changes-title').replaceChildren(el('h3', null, title), x, refresh);
     }
 
     function gitPanel(agent, untracked) {
@@ -99,20 +103,65 @@
         return details;
     }
 
+    function historyPanel(L) {
+        const details = el('details', 'changes-git');
+        const body = el('div');
+        details.append(el('summary', null, 'Git history'), body);
+        async function page(offset) {
+            body.textContent = 'Reading commits…';
+            try {
+                const result = await api({ ...from(), history: true, offset }, state.listCtl.signal);
+                if (state.list !== L || !details.isConnected) return;
+                if (result.repo_path !== L.repo_path) throw new Error('Repository changed. Refresh Changes.');
+                body.replaceChildren();
+                if (!result.commits.length) body.textContent = 'No commits yet.';
+                for (const c of result.commits) {
+                    const line = el('p', null, c.id.slice(0, 8) + ' · ' + c.subject);
+                    line.title = c.when;
+                    body.append(line);
+                }
+                for (const [label, at] of [['Newer', offset - 25], ['Older', result.next_offset]]) {
+                    if (at == null || at < 0) continue;
+                    const b = el('button', 'review-plain', label);
+                    b.type = 'button';
+                    b.onclick = () => page(at);
+                    body.append(b);
+                }
+            } catch (error) { body.textContent = error.message; }
+        }
+        details.ontoggle = () => { if (details.open && !body.textContent) page(0); };
+        return details;
+    }
+
     function renderList() {
         if (!state.space) return;
         const box = skeleton().querySelector('.changes-listbox');
         box.replaceChildren();
         const L = state.list;
-        if (!L) { box.append(el('p', 'changes-muted', 'Loading…')); return; }
+        if (!L) { return; }
         if (L.error) {
             box.append(el('p', 'changes-error', L.error));
             return;
         }
         const head = el('div', 'changes-head');
-        head.append(el('strong', null, L.folder || ''),
+        const folder = el('strong', null, L.folder || '');
+        // Keep paths local to this heading. A later workspace gets a different element.
+        const { linkId, channel } = state.space;
+        const resolve = window.pywebview?.api?.workspace_paths;
+        if (linkId && resolve && !window.Shared?.is(channel)) {
+            Promise.resolve(resolve([linkId])).then(paths => {
+                if (folder.isConnected && paths?.[linkId]) folder.textContent = paths[linkId];
+            }).catch(() => {}); // The folder name remains if the desktop lookup is unavailable.
+        }
+        head.append(folder,
             el('span', 'changes-muted', ' · ' + (L.branch ? 'branch ' + L.branch : 'no branch')));
         if (L.head) head.title = 'Compared with commit ' + L.head;
+        if (L.repo_path) {
+            const back = el('button', 'review-plain', 'Main repository');
+            back.type = 'button';
+            back.onclick = () => scope(state.space.id, '');
+            head.append(el('div', 'changes-scope', 'Git · ' + L.repo_path + ' (submodule)'), back);
+        } else if (L.repo_kind === 'main') head.append(el('span', 'changes-muted', ' · Main repository'));
         if (!L.head && !(L.files || []).length) {  // a new, empty project
             box.append(head, el('p', 'changes-muted changes-scope', 'Change tracking is on. Add or edit a file to see changes here.'));
             return;
@@ -121,6 +170,7 @@
         if (L.shared) box.append(el('p', 'changes-note', 'Shared folder: changes may include other agents\' or your own edits.'));
         const files = L.files || [];
         if (!state.space.job) box.append(gitPanel(state.key, files.filter(f => f.status === 'untracked').length));
+        if (!state.space.job && L.repo_kind) box.append(historyPanel(L));
         if (!files.length) { box.append(el('p', 'changes-muted', 'No changes.')); return; }
         const list = el('ul', 'changes-files');
         list.setAttribute('role', 'listbox');
@@ -149,7 +199,7 @@
                 li.dataset.path = f.path;
                 li.title = f.path;
                 li.append(el('span', 'changes-status s-' + (f.status || 'modified'), STATUS[f.status] || '?'),
-                    el('span', 'changes-path', f.path),
+                    el('span', 'changes-path', f.path + (f.repo ? ' · Submodule' : '')),
                     el('span', 'changes-add', f.binary ? 'bin' : count(f.additions, '+')),
                     el('span', 'changes-del', f.binary ? '' : count(f.deletions, '−')));
                 frag.append(li);
@@ -163,7 +213,20 @@
         more.onclick = addRows;
         box.append(more);
         addRows();
-        if (L.truncated) box.append(el('p', 'changes-note', 'Too many changed files: the list is cut short.'));
+        if (L.offset || L.next_offset != null) {
+            const controls = el('div', 'changes-scope');
+            const go = (text, offset) => {
+                const b = el('button', 'changes-more', text);
+                b.type = 'button';
+                b.onclick = () => load(null, offset);
+                controls.append(b);
+            };
+            if (L.offset) go('Previous files', Math.max(0, L.offset - L.page_size));
+            controls.append(el('span', 'changes-muted', ' ' + (L.offset + 1) + '–' + (L.offset + files.length) + ' '));
+            if (L.next_offset != null) go('Next files', L.next_offset);
+            box.append(controls);
+        }
+        if (L.truncated && L.next_offset == null) box.append(el('p', 'changes-note', 'Too many changed files: the list is cut short.'));
     }
 
     function markActive() {
@@ -252,19 +315,34 @@
         if (f.truncated) wrap.append(el('p', 'changes-note', 'There are too many changes. Only the first part is shown.'));
     }
 
-    async function load(refreshFile = null) {
+    async function load(refreshFile = null, offset = state.list?.offset || 0) {
         state.listCtl?.abort();
         if (!state.space) return;
         const agent = state.key, ctl = state.listCtl = new AbortController();
         if (!state.list || state.list.agent !== agent) { state.list = null; renderList(); }
+        const pending = el('p', 'changes-muted', 'Reading changes…');
+        pending.setAttribute('role', 'status');
+        const start = performance.now();
+        const delay = setTimeout(() => {
+            if (ctl === state.listCtl && !ctl.signal.aborted) skeleton().querySelector('.changes-listbox').prepend(pending);
+        }, 200);
+        const clock = setInterval(() => {
+            pending.textContent = 'Reading changes… ' + Math.floor((performance.now() - start) / 1000) + ' s';
+        }, 1000);
         try {
-            const L = await api(from(), ctl.signal);
+            const L = await api(offset ? { ...from(), offset } : from(), ctl.signal);
             if (ctl !== state.listCtl || ctl.signal.aborted) return;
+            if (offset && !L.files?.length) return load(null, 0);
+            if (offset !== state.list?.offset) skeleton().querySelector('.changes-listbox').scrollTop = 0;
             state.list = Object.assign({}, L, { agent });
             if (state.file && !(L.files || []).some(f => f.path === state.file.path)) { state.file = null; renderDiff(); }
         } catch (e) {
             if (ctl.signal.aborted) return;
             state.list = { agent, error: e.message };
+        } finally {
+            clearTimeout(delay);
+            clearInterval(clock);
+            pending.remove();
         }
         if (ctl !== state.listCtl) return;
         state.loadedAt = Date.now();
@@ -276,6 +354,7 @@
     async function openFile(path, force = false) {
         if (!force && state.file && state.file.path === path && state.file.diff != null && !state.file.error) return;
         const f0 = ((state.list && state.list.files) || []).find(f => f.path === path) || {};
+        if (f0.repo === 'submodule') return scope(state.space.id, path);
         state.diffCtl?.abort();
         const ctl = state.diffCtl = new AbortController();
         const file = state.file = { path, binary: !!f0.binary, diff: null };
@@ -330,6 +409,7 @@
 
     /** Shows a workspace's changes; null puts them away. */
     function workspace(space) {
+        state.selected = '';
         state.space = space;
         state.key = space && (space.job ? 'job:' + space.job : 'workspace:' + space.id);
         state.file = null;
@@ -342,5 +422,16 @@
         load();
     }
 
-    window.Changes = { toggle, show, workspace, diffLines, _state: state };
+    function scope(id, path) {
+        if (!state.space || state.space.job || state.space.id !== id || state.selected === path) return;
+        state.selected = path;
+        state.diffCtl?.abort();
+        state.listCtl?.abort();
+        state.file = state.list = null;
+        renderDiff();
+        renderList();
+        if (state.open) load();
+    }
+
+    window.Changes = { scope, toggle, show, workspace, diffLines, _state: state };
 })();

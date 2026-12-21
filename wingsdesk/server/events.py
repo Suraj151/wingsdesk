@@ -1,6 +1,7 @@
 """Store changes, from any thread, passed on to the open pages."""
 
 import asyncio
+import json
 
 from wingsdesk.server import state
 from wingsdesk.server.broadcast import broadcast_agents, broadcast_job, broadcast_rule, broadcast_schedule, broadcast_session, broadcast_status
@@ -39,6 +40,21 @@ def _on_rule_change(action: str, rule: dict):
     except RuntimeError:
         pass
     asyncio.run_coroutine_threadsafe(broadcast_rule(action, rule), state._event_loop)
+
+
+def _on_skill_change(action: str, skill: dict):
+    """Called from any thread when a skill is made, changed or deleted: the open pages read the list again."""
+    if state._event_loop is None:
+        return
+    from wingsdesk.server.broadcast import _broadcast
+    raw = json.dumps({"type": "skills_changed", "data": {"action": action, "id": skill["id"]}})
+    try:
+        if asyncio.get_running_loop() is state._event_loop:
+            asyncio.ensure_future(_broadcast(raw))
+            return
+    except RuntimeError:
+        pass
+    asyncio.run_coroutine_threadsafe(_broadcast(raw), state._event_loop)
 
 
 def _on_job_change(action: str, data: dict):
@@ -92,6 +108,7 @@ def _on_session_change(action: str, session: dict):
             text=f"Session finished: {session.get('template_name', '?')}",
             msg_type="session_end",
             channel=session.get("channel", "general"),
+            **(state.sharing.mark(session.get("channel", "general"), "system") if state.sharing else {}),
             metadata={"session_id": session.get("id"), "output_message_id": output_id},
         )
         from wingsdesk.server.session_setup import give_back
@@ -107,6 +124,7 @@ def _on_session_change(action: str, session: dict):
             text=f"Session ended: {session.get('template_name', '?')} ({reason})",
             msg_type="session_end",
             channel=session.get("channel", "general"),
+            **(state.sharing.mark(session.get("channel", "general"), "system") if state.sharing else {}),
             metadata={"session_id": session.get("id"), "reason": reason},
         )
 

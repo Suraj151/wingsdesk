@@ -4,7 +4,7 @@ Open **Agents** at the bottom of the left panel. The dashboard uses local CLI re
 
 ## Desktop setup
 
-Open the WingsDesk desktop app. The default local room on port 8300 starts the private panel on 8312 for enrolled Ubuntu installations. Ordinary browser tabs cannot pair or review requests. Use **Approvals → Pair** and confirm only an Ubuntu prompt you requested. Pairing lasts up to eight hours. Restarting the panel clears it.
+Open the WingsDesk desktop app. The default local room on port 8300 starts the private panel on 8312 for enrolled Ubuntu installations. Ordinary browser tabs cannot pair or review requests. WingsDesk never asks you to pair at the start: a small dot on **Approvals** shows that you aren't paired, and the page explains what pairing does. Use **Approvals → Pair** and confirm only an Ubuntu prompt you requested. Pairing lasts up to eight hours. Restarting the panel clears it.
 
 Open **Agents** to select a model or permissions for the next launch. Review the proposed change in **Approvals**. Saving a preset does not approve commands. The current agent keeps its settings until relaunched.
 

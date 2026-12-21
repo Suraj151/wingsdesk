@@ -88,7 +88,26 @@
     "scope": "query <class 'str'> Query(all)",
     "workspace": "query <class 'str'> Query()",
     "channel": "query <class 'str'> Query()",
-    "job": "query <class 'int'> Query(0)"
+    "job": "query <class 'int'> Query(0)",
+    "offset": "query <class 'int'> Query(0)",
+    "selected": "query <class 'str'> Query()",
+    "history": "query <class 'bool'> Query(False)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/channel-agents",
+   "kind": "APIRoute",
+   "name": "change",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "data": "body <class 'wingsdesk.server.routes.channel_agents.Change'> Body(PydanticUndefined)"
    },
    "status_code": null
   },
@@ -148,6 +167,19 @@
    ],
    "guards": [],
    "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/find/{collection}",
+   "kind": "APIRoute",
+   "name": "find",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "collection": "path <class 'str'> Path(PydanticUndefined)"
+   },
    "status_code": null
   },
   {
@@ -611,6 +643,172 @@
    "status_code": null
   },
   {
+   "path": "/api/nearby",
+   "kind": "APIRoute",
+   "name": "overview",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/forget",
+   "kind": "APIRoute",
+   "name": "forget",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/incoming/{key}/block",
+   "kind": "APIRoute",
+   "name": "block",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/incoming/{key}/decline",
+   "kind": "APIRoute",
+   "name": "decline",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/incoming/{key}/join",
+   "kind": "APIRoute",
+   "name": "join",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/incoming/{key}/name",
+   "kind": "APIRoute",
+   "name": "name",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/invite",
+   "kind": "APIRoute",
+   "name": "invite",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/outgoing/{key}/cancel",
+   "kind": "APIRoute",
+   "name": "cancel",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/people",
+   "kind": "APIRoute",
+   "name": "people",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/settings",
+   "kind": "APIRoute",
+   "name": "settings",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/nearby/unblock",
+   "kind": "APIRoute",
+   "name": "unblock",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/open-path",
    "kind": "APIRoute",
    "name": "open_path",
@@ -715,7 +913,8 @@
    ],
    "guards": [],
    "params": {
-    "channel": "query <class 'str'> Query(general)"
+    "channel": "query <class 'str'> Query(general)",
+    "before": "query <class 'str'> Query()"
    },
    "status_code": null
   },
@@ -847,6 +1046,87 @@
    "status_code": null
   },
   {
+   "path": "/api/rules/book",
+   "kind": "APIRoute",
+   "name": "book",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book",
+   "kind": "APIRoute",
+   "name": "new",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "data": "body <class 'wingsdesk.server.routes.rule_book.New'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book/{number}/channels",
+   "kind": "APIRoute",
+   "name": "where",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.rule_book.Places'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book/{number}/remove",
+   "kind": "APIRoute",
+   "name": "remove",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.rule_book.Removal'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/book/{number}/text",
+   "kind": "APIRoute",
+   "name": "change",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.rule_book.Words'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/rules/delivered",
    "kind": "APIRoute",
    "name": "wake_delivered",
@@ -956,7 +1236,8 @@
     "start": "query int | None Query(None)",
     "end": "query int | None Query(None)",
     "file": "query <class 'bool'> Query(False)",
-    "code": "query <class 'bool'> Query(False)"
+    "code": "query <class 'bool'> Query(False)",
+    "before": "query <class 'str'> Query()"
    },
    "status_code": null
   },
@@ -1283,6 +1564,19 @@
    "status_code": null
   },
   {
+   "path": "/api/shared/{key}/find",
+   "kind": "APIRoute",
+   "name": "shared_find",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/shared/{key}/leave",
    "kind": "APIRoute",
    "name": "leave_shared_channel",
@@ -1320,6 +1614,20 @@
    "guards": [],
    "params": {
     "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/messages/{number}/remove",
+   "kind": "APIRoute",
+   "name": "remove_shared_message",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "number": "path <class 'int'> Path(PydanticUndefined)"
    },
    "status_code": null
   },
@@ -1556,6 +1864,40 @@
    "status_code": null
   },
   {
+   "path": "/api/sharing/{channel}/member-agents/add",
+   "kind": "APIRoute",
+   "name": "add_member_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.MemberAgent'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/sharing/{channel}/member-agents/drop",
+   "kind": "APIRoute",
+   "name": "drop_member_agent",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "path <class 'str'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.sharing.Offered'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/sharing/{channel}/revoke",
    "kind": "APIRoute",
    "name": "revoke",
@@ -1589,6 +1931,103 @@
    "status_code": null
   },
   {
+   "path": "/api/skills",
+   "kind": "APIRoute",
+   "name": "listed",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query()"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills",
+   "kind": "APIRoute",
+   "name": "new",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "data": "body <class 'wingsdesk.server.routes.skills.Skill'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills/{number}",
+   "kind": "APIRoute",
+   "name": "remove",
+   "methods": [
+    "DELETE"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills/{number}",
+   "kind": "APIRoute",
+   "name": "one",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills/{number}",
+   "kind": "APIRoute",
+   "name": "change",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.skills.Skill'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/skills/{number}/accept",
+   "kind": "APIRoute",
+   "name": "accept",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/status",
    "kind": "APIRoute",
    "name": "get_status",
@@ -1612,7 +2051,8 @@
    "params": {
     "channel": "query <class 'str'> Query(PydanticUndefined)",
     "q": "query <class 'str'> Query()",
-    "workspace": "query <class 'str'> Query()"
+    "workspace": "query <class 'str'> Query()",
+    "owner": "query <class 'str'> Query()"
    },
    "status_code": null
   },
@@ -1964,6 +2404,20 @@
    "status_code": null
   },
   {
+   "path": "/api/workspace-use/again",
+   "kind": "APIRoute",
+   "name": "again",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/workspace-use/answer",
    "kind": "APIRoute",
    "name": "answer",
@@ -2051,6 +2505,22 @@
    "status_code": null
   },
   {
+   "path": "/api/workspace-use/live/{op}",
+   "kind": "APIRoute",
+   "name": "ask",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {
+    "op": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/workspace-use/read",
    "kind": "APIRoute",
    "name": "read",
@@ -2074,6 +2544,20 @@
    "guards": [
     "guard",
     "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/seen",
+   "kind": "APIRoute",
+   "name": "seen",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
     "named"
    ],
    "params": {},
@@ -2122,6 +2606,21 @@
    "params": {
     "channel": "query <class 'str'> Query(PydanticUndefined)",
     "body": "body <class 'dict'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/elsewhere",
+   "kind": "APIRoute",
+   "name": "workspace_elsewhere",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
    },
    "status_code": null
   },
@@ -2283,11 +2782,14 @@
  "startup": [
   "startup",
   "startup",
+  "startup",
   "open_shared_channels"
  ],
  "shutdown": [
+  "end",
   "shutdown",
   "install.<locals>.shutdown",
+  "shutdown",
   "close_shared_channels"
  ],
  "shadowed": []

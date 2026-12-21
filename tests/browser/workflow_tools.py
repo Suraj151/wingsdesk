@@ -47,10 +47,21 @@ class User(Desk):
         """The rows of a list in the left panel: name, and what stands behind it."""
         return self.js(f"[...document.querySelectorAll('{SIDE.format(kind)}')].map(e => e.querySelector('.side-name').innerText.replace(/\\s+/g, ' ').trim())")
 
+    def rule_state(self, words, what, tries=100, absent=False):
+        """Rules shown to agents in the current channel, independent of the all-channel page."""
+        pending = words.endswith(" Needs you")
+        status = "r.status === 'pending'" if pending else "['active','approved','pending'].includes(r.status)"
+        expr = f"ruleBook.here().some(r => r.text === {json.dumps(words.removesuffix(' Needs you'))} && {status})"
+        self.wait(("!" if absent else "") + expr, what, tries)
+
     def shows(self, kind, words, what, tries=100):
+        if kind == "rule":
+            return self.rule_state(words, what, tries)
         self.wait(f"[...document.querySelectorAll('{SIDE.format(kind)} .side-name')].some(e => e.innerText.replace(/\\s+/g, ' ').includes({json.dumps(words)}))", f"left panel, {what}", tries)
 
     def hides(self, kind, words, what, tries=100):
+        if kind == "rule":
+            return self.rule_state(words, what, tries, absent=True)
         self.wait(f"![...document.querySelectorAll('{SIDE.format(kind)} .side-name')].some(e => e.innerText.replace(/\\s+/g, ' ').includes({json.dumps(words)}))", f"left panel, {what}", tries)
 
     def count(self, kind):
@@ -119,7 +130,10 @@ class User(Desk):
         self.wait(f"activeChannel === '{name}'", "the new channel opens")
 
     def plus(self, kind):
-        """The + beside Jobs, Rules or Workspaces in the left panel."""
+        if kind == "rule":
+            self.page(kind)
+            self.click("#rules-panel .jobs-create-btn")
+            return
         self.click(f"#side-head-{kind} .channel-sidebar-header-add")
 
     def page(self, kind):

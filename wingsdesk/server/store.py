@@ -1,5 +1,7 @@
 """JSONL message persistence for the chat room with observer callbacks."""
 
+from bisect import bisect_left, bisect_right
+from operator import itemgetter
 import contextlib
 import json
 import logging
@@ -29,15 +31,16 @@ class MessageStore(Store):
         super().__init__(path)
         self._todos_path = self._path.parent / "todos.json"
         self._messages: list[dict] = []
+        self.search_epoch = 0
         self._next_id: int = 0  # monotonically increasing, survives deletions
         self._todos: dict[int, str] = {}  # msg_id → "todo" | "done"
-        self._todo_callbacks: list = []  # called on todo changes
         self._delete_callbacks: list = []  # called on message deletion
         self.upload_dir = self._path.parent.parent / "uploads"  # Default fallback
         self._load()
         self._load_todos()
 
     def _load(self):
+        self._ordered_ids = True
         if not self._path.exists():
             return
         max_id, unread = -1, []
@@ -57,6 +60,8 @@ class MessageStore(Store):
                 except (ValueError, AttributeError, RecursionError):
                     unread.append(line)
                     continue
+                if msg["id"] <= max_id:
+                    self._ordered_ids = False
                 max_id = max(max_id, msg["id"])
                 self._messages.append(msg)
         self._next_id = max_id + 1
@@ -116,7 +121,7 @@ class MessageStore(Store):
             time_str: str | None = None,
             _bulk: bool = False, sharing: dict | None = None) -> dict:
         if reserved_channel(channel):
-            raise ValueError("Shared channel messages must go through the guest connection")
+            raise ValueError("Team channel messages must go through the guest connection")
         with self._lock:
             ts = timestamp if timestamp is not None else time.time()
             msg = {
@@ -171,6 +176,8 @@ class MessageStore(Store):
                 "type": "chat", "timestamp": time.time(), "time": time.strftime("%H:%M:%S"),
                 "attachments": [], "channel": msg.get("channel", "general"), "reply_to": msg_id,
             }
+            if msg.get("shared_channel_id"):  # the members read the question, so they read the answer too
+                reply.update(shared_channel_id=msg["shared_channel_id"], member_id="owner")
             updated = dict(msg, metadata=dict(meta, resolved=True, chosen=chosen, custom=custom))
             # A partial write must leave both the original log and in-memory card intact.
             idx = self._messages.index(msg)
@@ -179,6 +186,7 @@ class MessageStore(Store):
                     tmp.write(json.dumps(updated if row is msg else row, ensure_ascii=False) + "\n")
                 tmp.write(json.dumps(reply, ensure_ascii=False) + "\n")
             self._messages[idx] = updated
+            self.search_epoch += 1
             self._messages.append(reply)
             self._next_id += 1
         for cb in self._callbacks:
@@ -192,15 +200,6 @@ class MessageStore(Store):
         """Write all in-memory messages to disk. Call after bulk add operations."""
         with self._lock:
             self._rewrite_jsonl()
-
-    def update_reply_to(self, msg_id: int, reply_to: int):
-        """Set reply_to on an existing message (used by import to rebuild links)."""
-        with self._lock:
-            for m in self._messages:
-                if m["id"] == msg_id:
-                    m["reply_to"] = reply_to
-                    self._rewrite_jsonl()
-                    return
 
     def get_by_id(self, msg_id: int) -> dict | None:
         with self._lock:
@@ -221,13 +220,60 @@ class MessageStore(Store):
             recent.reverse()
             return recent[-count:] if count < 0 else recent
 
+    def get_recent_of(self, channels, count: int | None) -> list[dict]:
+        """get_recent for many channels at once, one channel after the other. The whole log is read once and not once for
+        each channel: with 300 channels that held up every other request."""
+        found = {channel: [] for channel in channels}
+        with self._lock:
+            for msg in reversed(self._messages):
+                channel = msg.get("channel", "general")
+                rows = found.get(channel) if isinstance(channel, str) else None
+                if rows is not None and (count is None or len(rows) < count) and msg.get("type") not in _HIDDEN_TYPES:
+                    rows.append(msg)
+        return [msg for rows in found.values() for msg in reversed(rows)]
+
+    def history_page(self, channels, limit, before=None):
+        """Keep the newest rows per channel and return cursors for older rows."""
+        batch = max(1, min(1000, 5000 // max(1, len(channels))))
+        if limit is not None:
+            batch = min(batch, limit)
+        found = {ch: [] for ch in channels}
+        more = {}
+        pending = set(found)
+        if not pending or batch <= 0:
+            return [], {}
+        with self._lock:
+            end = len(self._messages)
+            if before is not None and self._ordered_ids:
+                end = bisect_left(self._messages, before, key=itemgetter("id"))
+            for index in range(end - 1, -1, -1):
+                msg = self._messages[index]
+                ch = msg.get("channel", "general")
+                if not isinstance(ch, str) or ch not in pending:
+                    continue
+                if msg.get("type") in _HIDDEN_TYPES or (before is not None and msg["id"] >= before):
+                    continue
+                rows = found[ch]
+                if len(rows) >= batch:
+                    if limit is None or limit > batch:
+                        more[ch] = [rows[-1]["id"], None if limit is None else limit - batch]
+                    pending.remove(ch)
+                else:
+                    rows.append(msg)
+                    if len(rows) == limit:
+                        pending.remove(ch)
+                if not pending:
+                    break
+        return [m for rows in found.values() for m in reversed(rows)], more
+
     def get_since(self, since_id: int = 0, channel: str | None = None) -> list[dict]:
         with self._lock:
-            msgs = [m for m in self._messages
-                    if m["id"] > since_id and m.get("type") not in _HIDDEN_TYPES]
-            if channel:
-                msgs = [m for m in msgs if m.get("channel", "general") == channel]
-            return msgs
+            start = (bisect_right(self._messages, since_id, key=itemgetter("id"))
+                     if self._ordered_ids else 0)
+            return [m for i in range(start, len(self._messages))
+                    if (m := self._messages[i])["id"] > since_id
+                    and m.get("type") not in _HIDDEN_TYPES
+                    and (not channel or m.get("channel", "general") == channel)]
 
     def delete(self, msg_ids: list[int]) -> list[int]:
         """Delete messages by ID. Returns list of IDs actually deleted."""
@@ -279,12 +325,15 @@ class MessageStore(Store):
         with self._lock:
             for m in self._messages:
                 if m["id"] == msg_id:
+                    if "id" in updates:
+                        self._ordered_ids = False
                     m.update(updates)
                     self._rewrite_jsonl()
                     return dict(m)
             return None
 
     def _rewrite_jsonl(self):
+        self.search_epoch += 1
         try:
             with self._snapshot() as stream:
                 for row in self._messages:
@@ -388,25 +437,12 @@ class MessageStore(Store):
         with self._snapshot(self._todos_path) as stream:
             json.dump(self._todos, stream, indent=2)
 
-    def on_todo(self, callback):
-        """Register a callback(msg_id, status) called on todo changes.
-        status is 'todo', 'done', or None (removed)."""
-        self._todo_callbacks.append(callback)
-
-    def _fire_todo(self, msg_id: int, status: str | None):
-        for cb in self._todo_callbacks:
-            try:
-                cb(msg_id, status)
-            except Exception:
-                pass
-
     def add_todo(self, msg_id: int) -> bool:
         with self._lock:
             if not any(m["id"] == msg_id for m in self._messages):
                 return False
             self._todos[msg_id] = "todo"
             self._save_todos()
-        self._fire_todo(msg_id, "todo")
         return True
 
     def complete_todo(self, msg_id: int) -> bool:
@@ -415,7 +451,6 @@ class MessageStore(Store):
                 return False
             self._todos[msg_id] = "done"
             self._save_todos()
-        self._fire_todo(msg_id, "done")
         return True
 
     def reopen_todo(self, msg_id: int) -> bool:
@@ -424,7 +459,6 @@ class MessageStore(Store):
                 return False
             self._todos[msg_id] = "todo"
             self._save_todos()
-        self._fire_todo(msg_id, "todo")
         return True
 
     def remove_todo(self, msg_id: int) -> bool:
@@ -433,7 +467,6 @@ class MessageStore(Store):
                 return False
             del self._todos[msg_id]
             self._save_todos()
-        self._fire_todo(msg_id, None)
         return True
 
     def get_todo_status(self, msg_id: int) -> str | None:
@@ -442,15 +475,6 @@ class MessageStore(Store):
     def get_todos(self) -> dict[int, str]:
         """Returns {msg_id: status} for all todos."""
         return dict(self._todos)
-
-    def get_todo_messages(self, status: str | None = None) -> list[dict]:
-        """Get todo messages, optionally filtered by status."""
-        with self._lock:
-            if status:
-                ids = {k for k, v in self._todos.items() if v == status}
-            else:
-                ids = set(self._todos.keys())
-            return [m for m in self._messages if m["id"] in ids]
 
     @property
     def last_id(self) -> int:

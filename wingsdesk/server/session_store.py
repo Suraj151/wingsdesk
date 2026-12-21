@@ -260,23 +260,6 @@ class SessionStore:
         self._fire("update", result)
         return result
 
-    def advance_phase(self, session_id: int, message_id: int | None = None) -> dict | None:
-        """Advance to the next phase, resetting turn to 0."""
-        with self._lock:
-            session = self._find(session_id)
-            if not session or session["state"] not in ("active", "waiting"):
-                return None
-            session["current_phase"] += 1
-            session["current_turn"] = 0
-            session["state"] = "active"
-            session["updated_at"] = time.time()
-            if message_id is not None:
-                session["last_message_id"] = message_id
-            self._save()
-            result = dict(session)
-        self._fire("update", result)
-        return result
-
     def set_waiting(self, session_id: int, agent: str) -> dict | None:
         """Mark session as waiting on a specific agent."""
         with self._lock:

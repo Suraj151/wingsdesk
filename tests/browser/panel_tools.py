@@ -106,7 +106,7 @@ class Desk:
         self.room.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, **more)
 
     # Jobs, rules and workspaces open from the left panel and close with "Back to chat".
-    PAGES = {"#jobs-toggle": ("jobs", "job"), "#rules-toggle": ("rules", "rule"), "#changes-toggle": ("changes", "workspace")}
+    PAGES = {"#jobs-toggle": ("jobs", "job"), "#changes-toggle": ("changes", "workspace")}
 
     def click(self, target, times=1, shift=False, part=.5):
         if target in self.PAGES and self.js("document.body.classList.contains('channels-in-sidebar')"):
@@ -140,7 +140,7 @@ class Desk:
     def fill(self, target, text):
         """Click a field, replace what is in it."""
         self.click(target)
-        self.js("document.activeElement.select?.()")
+        self.js("(e => e.select ? e.select() : getSelection().selectAllChildren(e))(document.activeElement)")  # the code editor is no text box
         self.key("Backspace")
         self.type(text)
 

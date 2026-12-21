@@ -1,15 +1,25 @@
 """Job store — bounded work conversations with threaded messages."""
 
 import json
+import math
 import time
 from wingsdesk.server.work_store import Store
 import uuid
+
+
+def _report_time(job):
+    value = job.get("ready")
+    if job.get("status") == "done" and type(value) in (float, int) and 0 < value < 1e12:
+        return value
+    return 0.0
 
 
 class JobStore(Store):
     def __init__(self, path: str):
         super().__init__(path)
         self._jobs: list[dict] = []
+        self.search_epoch = 0
+        self._last_ready = 0.0
         self._load()
 
     def _load(self, *, recover=False):
@@ -23,6 +33,7 @@ class JobStore(Store):
                 self._jobs = raw
                 if self._jobs:
                     self._next_id = max(a["id"] for a in self._jobs) + 1
+                    self._last_ready = max(self._last_ready, max(map(_report_time, self._jobs)))
                     if self._ensure_sort_orders_locked() and not recover:
                         self._save()
         except FileNotFoundError:
@@ -34,6 +45,7 @@ class JobStore(Store):
             self._jobs = []
 
     def _save(self):
+        self.search_epoch += 1
         self._write(self._jobs)
 
     def _next_sort_order_locked(self, status: str) -> int:
@@ -205,15 +217,26 @@ class JobStore(Store):
                 finished.append(agent)
             ready = all(name in finished for name in job.get("asked", []))
             if ready:
-                job["ready"] = time.time()
+                # A cursor must advance even for two reports in the same clock tick.
+                job["ready"] = max(time.time(), math.nextafter(self._last_ready, math.inf))
                 if job["status"] != "done":
                     job["sort_order"] = self._next_sort_order_locked("done")
                     job["status"] = "done"
             job["updated_at"] = time.time()
             self._save()
+            if ready:
+                self._last_ready = job["ready"]
             result = dict(job)
         self._fire("update", result)
         return "ready" if ready else "waiting"
+
+    def ready_summary(self, after):
+        """Count new, still outstanding reports. First poll just establishes a baseline."""
+        with self._lock:
+            latest = self._last_ready
+            if after is None or after >= latest:
+                return latest, 0
+            return latest, sum(_report_time(job) > after for job in self._jobs)
 
     def rename_channel(self, old_name: str, new_name: str):
         with self._lock:
@@ -240,9 +263,6 @@ class JobStore(Store):
 
     def update_title(self, job_id: int, title: str) -> dict | None:
         return self.update_fields(job_id, title=title)
-
-    def update_assignee(self, job_id: int, assignee: str) -> dict | None:
-        return self.update_fields(job_id, assignee=assignee)
 
     def add_message(self, job_id: int, sender: str, text: str,
                     attachments: list | None = None,

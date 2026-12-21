@@ -21,11 +21,12 @@ from typing import Annotated
 from pydantic import Field
 import uvicorn
 
+from wingsdesk.message_limits import MESSAGE_BYTES, MESSAGE_CHARS
 from wingsdesk.server import refs
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
 from wingsdesk.sharing.lan import Lan
-from wingsdesk.sharing import letters, network, safe_db, teamwork
+from wingsdesk.sharing import letters, network, quick, safe_db, teamwork
 from wingsdesk.sharing.work import GUEST_JOB, Actor, HostedChannel
 from wingsdesk.sharing.agent_policy import AgentPolicy
 from wingsdesk.sharing.channel_agents import ChannelAgents
@@ -39,10 +40,12 @@ from wingsdesk.sharing.safe_db import make_tables, sound
 log = logging.getLogger(__name__)
 
 
+TOLD = ("chat", "decision", "system", "session_start", "session_end")  # the kinds of messages the members get; the last three as a grey line
+
 class Message(Body):
     agent_id: str | None = Field(default=None, max_length=128)
     client_id: str = Field(min_length=1, max_length=128)
-    text: str = Field(default="", max_length=16384)
+    text: str = Field(default="", max_length=MESSAGE_CHARS)
     reply_to: int | None = Field(default=None, ge=1, le=2**63-1)
     file_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(default_factory=list, max_length=20)
     refs: list[dict] = Field(default_factory=list, max_length=refs.MOST)
@@ -92,7 +95,7 @@ class Host:
         self.presence_versions = {}
         self.messages = {}
         path = Path(directory) / "channel-sharing.sqlite3"
-        self.db = sqlite3.connect(sound(path, "shared channels"))
+        self.db = sqlite3.connect(sound(path, "team channels"))
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         make_tables(self.db, """
@@ -104,6 +107,8 @@ class Host:
             CREATE TABLE IF NOT EXISTS members(
                 id TEXT PRIMARY KEY, room TEXT REFERENCES rooms ON DELETE CASCADE,
                 name TEXT, hash BLOB UNIQUE);
+            CREATE TABLE IF NOT EXISTS joined_with(
+                member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE, invite TEXT);
             CREATE TABLE IF NOT EXISTS feed(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT REFERENCES rooms ON DELETE CASCADE,
                 uid TEXT UNIQUE, member TEXT, client TEXT, removed INTEGER,
@@ -121,6 +126,8 @@ class Host:
         self.workspaces={}
         self.work_changed=lambda channel,version:None
         self.letter_came=lambda channel:None
+        self.quick_came=lambda channel,sender,body:None
+        self.quick=quick.Quick(self.letters.members,lambda room,sender,body:self.quick_came(next((c for c,r in self.rooms.items() if r==room),None),sender,body))
         self.team_changed=lambda channel:None
         self.db.execute("CREATE TABLE IF NOT EXISTS work_versions(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, version INTEGER)")
         self.lan = Lan(self, Path(directory) / "network")
@@ -141,7 +148,7 @@ class Host:
                 "SELECT uid,room,id FROM feed WHERE removed IS NULL")}
             for msg in store.get_since(-1):
                 room = self.rooms.get(msg.get("channel"))
-                if not room or msg.get("shared_channel_id") != room or msg.get("type") not in ("chat", "system"):
+                if not room or msg.get("shared_channel_id") != room or msg.get("type") not in TOLD:
                     continue
                 uid = msg["uid"]
                 existing = known.get(uid)
@@ -184,6 +191,7 @@ class Host:
         if channel in self.rooms:
             room = self.rooms.pop(channel)
             self.workspaces.pop(room,None)
+            self.quick.forget(room)
             for filename in ("jobs.json","rules.json"):
                 (self.work_root/room/filename).unlink(missing_ok=True)
             self.files.purge("room=?", (room,))
@@ -197,7 +205,7 @@ class Host:
 
     def work(self,room):
         if not room or room not in self.rooms.values():
-            raise HTTPException(404,"Unknown shared channel")
+            raise HTTPException(404,"Unknown team channel")
         if room not in self.workspaces:
             self.workspaces[room]=HostedChannel(self,room)
         return self.workspaces[room]
@@ -263,13 +271,13 @@ class Host:
         first = channel not in self.rooms
         room = self.rooms.get(channel) or secrets.token_hex(16)
         secret = secrets.token_urlsafe(32)
-        until = int(time.time()) + options.expires_in
+        until, public = int(time.time()) + options.expires_in, secrets.token_hex(12)
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO rooms(id,channel,shared_from) VALUES(?,?,?)", (room, channel, self.store.next_id()))
             if first:
                 self.selection.initial(room, options.agents or [])
             self.db.execute("DELETE FROM invites WHERE expires<=?", (time.time(),))
-            self.db.execute("INSERT INTO invites VALUES(?,?,?,?,?)", (digest(secret), secrets.token_hex(12), room, until, options.uses))
+            self.db.execute("INSERT INTO invites VALUES(?,?,?,?,?)", (digest(secret), public, room, until, options.uses))
             if lan:
                 self.db.execute("INSERT INTO lan_invites VALUES(?)", (digest(secret),))
         self.rooms[channel] = room
@@ -277,7 +285,7 @@ class Host:
             self.selection.refresh()
             for name in dict.fromkeys(options.agents or []):
                 self.notice(channel, f"{self.owner} added {self.owner}/{name} to #{channel}.")
-        return dict(invite=secret if lan else f"http://127.0.0.1:{self.port}/#{secret}", expires_at=until, channel_id=room)
+        return dict(invite=secret if lan else f"http://127.0.0.1:{self.port}/#{secret}", id=public, expires_at=until, channel_id=room)
 
     def preview(self, secret):
         row = self.one("""SELECT channel,room FROM invites JOIN rooms ON room=id
@@ -286,6 +294,14 @@ class Host:
             raise HTTPException(410, "Invite unavailable")
         return dict(channel=row["channel"], channel_id=row["room"], owner=self.owner,
                     member_count=len(self.info(row["channel"])["members"]), retry_join=True)
+
+    def joined(self, public_id):
+        """The member who joined with this one-time code, as long as they are a member."""
+        row = self.one("SELECT member FROM joined_with WHERE invite=?", public_id)
+        return row[0] if row else None
+
+    def member_names(self, channel):
+        return dict(self.db.execute("SELECT id,name FROM members WHERE room=?", (self.rooms.get(channel),)).fetchall())
 
     def guest_name_taken(self, name):
         # Owner and agent names are global, so check every hosted channel.
@@ -348,6 +364,7 @@ class Host:
                 raise HTTPException(409, "That username is taken. Choose another.")
             self.db.execute("UPDATE invites SET uses=uses-1 WHERE hash=?", (digest(data.invite),))
             self.db.execute("INSERT INTO members VALUES(?,?,?,?)", (member, room, name, digest(token)))
+            self.db.execute("INSERT INTO joined_with SELECT ?,public_id FROM invites WHERE hash=?", (member, digest(data.invite)))
             self.bump(room)
             if lan:
                 self.db.execute("INSERT INTO lan_members VALUES(?)", (member,))
@@ -379,6 +396,7 @@ class Host:
             self.bump(room)
         self.lan.gone()
         self.relay.signals.get(room, {}).pop(member, None)
+        self.quick.forget(room, member)
         self.files.purge("room=? AND author=? AND uid IS NULL", (room, member))
         for key in list(self.rates):
             if key[0] == member:
@@ -390,17 +408,22 @@ class Host:
         self.policy.changed(channel)
         return {"ok": True}
 
-    def notice(self, channel, text):
+    def mark(self, channel, member="owner"):
+        """What a message of this app needs, so that the members of a shared channel see it too. Nothing in a private one."""
+        room = self.rooms.get(channel)
+        return {"sharing": {"shared_channel_id": room, "member_id": member, **({"origin": "system"} if member == "system" else {})}} if room else {}
+
+    def notice(self, channel, text, **more):
         """What it tells has happened already, so a full disk must not turn it into an error."""
         try:
             self.record(self.store.add("system", text, msg_type="system", channel=channel,
-                        sharing=dict(origin="system", shared_channel_id=self.rooms[channel], member_id="system")))
+                        sharing=dict(more, origin="system", shared_channel_id=self.rooms[channel], member_id="system")))
         except (OSError, sqlite3.Error):
-            log.exception("A line for a shared channel could not be saved")
+            log.exception("A line for a team channel could not be saved")
 
     def record(self, msg):
         room = self.rooms.get(msg.get("channel"))
-        if not room or msg.get("shared_channel_id") != room or msg.get("type") not in ("chat", "system"):
+        if not room or msg.get("shared_channel_id") != room or msg.get("type") not in TOLD:
             return
         if msg.get("origin") == "agent":
             msg.update(kind="agent",owner_member_id=msg["member_id"],owner=msg.get("owner",self.owner))
@@ -429,6 +452,15 @@ class Host:
         self.ids[(room, msg["id"])] = row[0]
         self.messages[uid] = msg
 
+    def shared_number(self, channel, number):
+        """What the guests call this app's message: they count only what was shared. None for one they don't have."""
+        return self.ids.get((self.rooms.get(channel), number))
+
+    def own_number(self, channel, number):
+        row = self.one("SELECT uid FROM feed WHERE id=? AND room=?", number, self.rooms.get(channel))
+        msg = self.messages.get(row[0]) if row else None
+        return msg and msg["id"]
+
     def remove(self, room, uid, files=True):
         with self.db:
             self.bump(room)
@@ -452,8 +484,11 @@ class Host:
         agent = msg.get("origin") == "agent"
         result = dict(id=row["id"], channel=channel, sender=msg["sender"], time=msg["time"],
                       timestamp=msg["timestamp"], member_id=row["member"], client_id=row["client"],
-                      kind="system" if msg["type"] == "system" else "agent" if agent else "person", owner_member_id=row["member"] if agent else None, owner=msg.get("owner",self.owner) if agent else None,
+                      kind="system" if msg["type"] not in ("chat", "decision") else "agent" if agent else "person", owner_member_id=row["member"] if agent else None, owner=msg.get("owner",self.owner) if agent else None,
                       type="chat", text=msg["text"], attachments=[])
+        if msg["type"] == "decision":  # only the owner has the buttons
+            options = " / ".join((msg.get("metadata") or {}).get("choices", []))
+            result["text"] += f"\n\n{self.owner} is asked: {options}"
         if msg.get("attachments"):
             result["attachments"] = [self.files.describe(f) for f in self.db.execute(
                 "SELECT * FROM files WHERE room=? AND uid=?", (row["room"], msg["uid"]))]
@@ -464,6 +499,8 @@ class Host:
             result["reply_to"] = target
         if tags := [r for r in refs.of(msg) if r["type"] in refs.SHARED]:
             result["refs"] = tags
+        if msg.get("origin") == "system" and msg.get("file"):
+            result["file"] = msg["file"]
         return result
 
     def rate(self, member, action, limit):
@@ -500,9 +537,9 @@ class Host:
                     reply = self.messages[target[0]]["id"]
             if data.agent_id:
                 offer = self.one("SELECT * FROM offers WHERE member=? AND id=?", member["id"], data.agent_id)
-                if not offer or data.file_ids:
+                if not offer or any(f["kind"] != "image" for f in files):
                     raise HTTPException(409, "Agent unavailable")
-                self.say(key, offer["name"], data.text, channel=member["channel"], reply_to=reply,
+                self.say(key, offer["name"], data.text, attachments=files, channel=member["channel"], reply_to=reply,
                     sharing=dict(origin="agent",kind="agent",owner=member["name"],owner_member_id=member["id"],
                                  member_id=member["id"],shared_channel_id=member["room"],client_id=data.client_id))
                 return {"message":self.public(self.one(sql,*key),member["channel"])}
@@ -551,9 +588,12 @@ class Host:
         if request.url.scheme == "https" and self.lan.route:
             info["routes"] = [r.wire() for r in self.lan.routes]
         info.update(self.work(room).sync(member["id"],work_since))
+        info["agent_images"] = info["own_delete"] = True
         info["inbox"] = self.relay.inbox(member["id"])
+        info["barred"] = self.relay.barred(member["id"])
         info["letters"] = self.letters.newest(room, member["id"])
         info["team"] = self.team.version(room)
+        info["quick"] = True
         info["allow_agents"] = any(a["state"] == "allowed" for a in info["agent_access"])
         return dict(info, revision=member["revision"], removed=removed,
                     messages=[self.public(r, member["channel"]) for r in rows[:100]], more=len(rows)>100)
@@ -599,6 +639,7 @@ class Host:
                 await asyncio.sleep(.01)
 
     async def close(self):
+        self.quick.close()
         await self.lan.close()
         if self.task:
             self.server.should_exit = True
@@ -638,11 +679,12 @@ def guest_app(host, route=None):
             return JSONResponse({"detail": "Local bridge required"}, status_code=403)
         if request.method in ("POST", "PUT"):
             is_upload = request.url.path == "/upload"
-            limit = max(host.files.max_bytes.values()) + 65536 if is_upload else 128 * 1024
+            limit = (max(host.files.max_bytes.values()) + 65536 if is_upload
+                     else MESSAGE_BYTES if request.url.path == "/messages" else 128 * 1024)
             if request.method == "PUT":
                 limit = 65536
             length = request.headers.get("content-length", "")
-            if request.url.path == "/work" and length.isdecimal() and len(length) < 11 and int(length) > limit:
+            if request.url.path in ("/work", "/quick") and length.isdecimal() and len(length) < 11 and int(length) > limit:
                 # A change to another member's workspace is larger than other requests. Known members only.
                 try:
                     host.rate(host.auth(request), "letters", 60)
@@ -675,6 +717,24 @@ def guest_app(host, route=None):
         host.lan.check(data.invite, route is not None)
         return host.check_name(data)
 
+    @app.post("/messages/{number}/remove")
+    async def remove_message(request: Request, number: int):
+        from wingsdesk.server.broadcast import _broadcast
+        member = host.auth(request)
+        host.rate(member, "remove", 120)
+        if not 0 < number < 2**53:
+            raise HTTPException(422, "Invalid message number")
+        row = host.one("SELECT uid FROM feed WHERE room=? AND member=? AND id=? AND removed IS NULL",
+                       member["room"], member["id"], number)
+        msg = host.messages.get(row["uid"]) if row else None
+        if not msg or msg.get("origin") != "guest" or msg["type"] != "chat" or msg.get("member_id") != member["id"]:
+            raise HTTPException(404, "Your message is unavailable")
+        deleted = host.store.delete([msg["id"]])
+        if not deleted:
+            raise HTTPException(404, "Your message is unavailable")
+        await _broadcast(json.dumps({"type": "delete", "ids": deleted}))
+        return {"removed": number}
+
     @app.post("/upload")
     async def upload(request: Request, file: UploadFile, display_name: str | None = Form(None)):
         member = host.auth(request)
@@ -691,11 +751,84 @@ def guest_app(host, route=None):
         host.lan.check(data.invite, route is not None)
         return host.join(data, lan=route is not None)
 
+    search_slot = asyncio.Lock()
+
+    @app.post("/find")
+    async def search_feed(request: Request):
+        from wingsdesk.server import find
+        member = host.auth(request)
+        host.rate(member, "find", 90)
+        try:
+            raw = await request.body()
+            if len(raw) > 65536:
+                raise ValueError
+            body = json.loads(raw)
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            raise HTTPException(422, "Invalid search request") from None
+        if body == {"probe": True}:
+            return {"available": True, "regex": find.re2 is not None}
+        if search_slot.locked():
+            raise HTTPException(429, "Search busy")
+        room = member["room"]
+        loop = asyncio.get_running_loop()
+        stopped = False
+
+        async def batch(after):
+            # SQLite and the public feed projection belong to the host event loop.
+            current = host.auth(request)
+            if stopped or current["room"] != room or current["revision"] != member["revision"]:
+                raise HTTPException(409, "Channel changed")
+            rows = host.db.execute("""SELECT * FROM feed WHERE room=? AND removed IS NULL
+                                      AND id>? ORDER BY id LIMIT 256""", (room, after))
+            return [host.public(row, "shared") for row in rows]
+
+        def source(context):
+            after = 0
+            while not stopped:
+                rows = asyncio.run_coroutine_threadsafe(batch(after), loop).result()
+                if not rows:
+                    break
+                for row in rows:
+                    row["metadata"] = {"refs": row.get("refs", [])}
+                yield from find.records(rows, False)
+                after = rows[-1]["id"]
+
+        spec = find.Collection(source, dict(sender="keyword", tag="keyword", timestamp="date",
+                               size="number", file="bool", code="bool"),
+                               ("timestamp", "name", "size"), ("sender", "tag", "file", "code"), "timestamp")
+        async with search_slot:
+            try:
+                result = await asyncio.to_thread(find.execute, "shared:" + str(room), body, spec)
+                current = host.auth(request)
+                if current["room"] != room or current["revision"] != member["revision"]:
+                    raise HTTPException(409, "Channel changed")
+                return JSONResponse(result, headers={"Cache-Control": "no-store"})
+            except find.Invalid as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            finally:
+                stopped = True
+
     @app.get("/sync")
     async def sync(request: Request, since: int = Query(0, ge=0, le=2**63-1),
                    revision: int | None = Query(None, ge=0, le=2**63-1), wait: int = Query(0, ge=0, le=20)):
         raw=request.query_params.get("work_since","")
         return JSONResponse(await host.sync(request,since,revision,wait,int(raw) if raw.isascii() and raw.isdecimal() and len(raw)<17 else None))
+
+    @app.post("/quick")
+    async def quick_send(request: Request, body: dict):
+        m = host.auth(request)
+        host.rate(m, "quick", 1800)  # while typing about ten a second, with the pointer and what another file needs
+        if not passes_on(body):
+            raise HTTPException(422, "Invalid message")
+        return host.quick.send(m["room"], m["id"], body)
+
+    @app.get("/quick")
+    async def quick_take(request: Request, after: str = Query("", max_length=40), wait: int = Query(0, ge=0, le=20)):
+        m = host.auth(request)
+        host.rate(m, "quick_take", 3000)
+        return JSONResponse(await host.quick.take(m["room"], m["id"], after, wait, lambda: host.auth(request)))
 
     @app.post("/work")
     async def work(request: Request,body: dict):

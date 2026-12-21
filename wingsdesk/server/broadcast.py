@@ -27,13 +27,7 @@ _progress = Activity(_broadcast)
 
 async def broadcast(msg: dict):
     data = json.dumps({"type": "message", "data": msg})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(data)
 
 
 def _schedule_status():
@@ -45,24 +39,7 @@ async def broadcast_status():
     status = state.agents.get_status()
     status["paused"] = any(state.router.is_paused(ch) for ch in state.room_settings.get("channels", ["general"]))
     data = json.dumps({"type": "status", "data": status})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
-
-
-async def broadcast_typing(agent_name: str, is_typing: bool):
-    data = json.dumps({"type": "typing", "agent": agent_name, "active": is_typing})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(data)
 
 
 async def broadcast_clear(channel: str | None = None):
@@ -70,35 +47,17 @@ async def broadcast_clear(channel: str | None = None):
     if channel:
         payload["channel"] = channel
     data = json.dumps(payload)
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(data)
 
 
 async def broadcast_todo_update(msg_id: int, status: str | None):
     data = json.dumps({"type": "todo_update", "data": {"id": msg_id, "status": status}})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(data)
 
 
 async def broadcast_settings():
     data = json.dumps({"type": "settings", "data": _page_settings()})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(data)
 
 
 def _newest(store, action, item):
@@ -114,13 +73,7 @@ async def broadcast_rule(action: str, rule: dict):
     if rule is None:
         return
     data = json.dumps({"type": "rule", "action": action, "data": rule})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(data)
 
 
 async def broadcast_job(action: str, data: dict):
@@ -128,13 +81,7 @@ async def broadcast_job(action: str, data: dict):
     if data is None:
         return
     payload = json.dumps({"type": "job", "action": action, "data": data})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(payload)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(payload)
 
 
 async def broadcast_schedule(action: str, schedule: dict):
@@ -142,13 +89,7 @@ async def broadcast_schedule(action: str, schedule: dict):
     if schedule is None:
         return
     payload = json.dumps({"type": "schedule", "action": action, "data": schedule})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(payload)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(payload)
 
 
 async def broadcast_session(action: str, session: dict):
@@ -159,34 +100,16 @@ async def broadcast_session(action: str, session: dict):
         if state.session_engine:
             session = state.session_engine._enrich(session)
     payload = json.dumps({"type": "session", "action": action, "data": session})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(payload)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(payload)
 
 
 async def broadcast_hats():
     data = json.dumps({"type": "hats", "data": state.agent_hats})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(data)
 
 
 async def broadcast_agents():
     """Send updated agent config (from registry) to all WebSocket clients."""
     agent_cfg = state.registry.get_agent_config() if state.registry else {}
     data = json.dumps({"type": "agents", "data": agent_cfg})
-    dead = set()
-    for client in list(state.ws_clients):
-        try:
-            await client.send_text(data)
-        except Exception:
-            dead.add(client)
-    state.ws_clients.difference_update(dead)
+    await _broadcast(data)

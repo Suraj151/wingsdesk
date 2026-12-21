@@ -3,7 +3,7 @@ import asyncio
 import subprocess
 import sys
 
-from live_harness import LiveRoom, ROOT
+from live_harness import LiveRoom, ROOT, open_file, type_text, wait_text
 from panel_tools import Agent, Desk, check
 from change_review_live import show_changes
 
@@ -73,10 +73,12 @@ def teammate():
         answer = explain(ben, agent.token, PATH, workspace, channel)
         check("teammate's copy cannot be explained as a local file", answer.startswith("Error:") and "sum(i.price" not in answer, answer)
         peer.click(("#workspace-list button", "Open files"))
-        peer.wait("!!document.querySelector('.review-dialog .review-item')", "files", 500)
-        peer.click((".review-dialog .review-item", PATH))
-        peer.wait("!!document.querySelector('.workspace-text')", "teammate's file", 500)
-        peer.fill(".workspace-text", EDIT.replace("\r", ""))
+        open_file(ben, PATH, tries=500)
+        wait_text(ben, SOURCE.replace("\r", ""), "teammate's file")
+        peer.click((".workspace-window button", "Suggest a change"))
+        peer.wait("!!document.querySelector('.workspace-note')", "the own draft", 500)
+        wait_text(ben, SOURCE.replace("\r", ""), "the draft starts with the file's text")
+        type_text(ben, EDIT.replace("\r", ""))
         peer.click((".review-dialog button", "Suggest to maya"))
         host.wait("document.querySelector('#workspace-asks').innerText.includes('ben suggests')", "suggestion received", 600)
         check("not saved before owner acceptance", (root / PATH).read_bytes() == SOURCE.encode())

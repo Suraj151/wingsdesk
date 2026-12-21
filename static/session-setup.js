@@ -64,16 +64,50 @@
         const rows = sessions.map(s => {
             const row = button('', () => switchChannel(s.channel), 'session-dock-row');
             row.dataset.session = s.id;
+            row.dataset.initial = window.initialOf(s.template_name);
+            row.setAttribute('aria-label', `${s.template_name}, ${state(s)}`);
             row.classList.toggle('active', s.channel === activeChannel);
             row.classList.toggle('needs-you', needsYou(s));
             row.append(el('strong', '', s.template_name), el('span', '', `Step ${s.current_phase + 1} of ${s.total_phases || '?'}`), el('span', 'session-dock-state', state(s)));
             row.title = s.goal || s.template_name;
             return row;
         });
-        list.replaceChildren(...(rows.length ? rows : [el('p', 'session-dock-none', 'No session is running.')]), ...results());
+        // The search bar stays where it is (and keeps the keyboard) while the rows under it are drawn again.
+        const slot = $('session-find') || Object.assign(el('div'), {id: 'session-find', hidden: true});
+        const shown = [...(rows.length ? rows : [el('p', 'session-dock-none', 'No session is running.')]), ...results()];
+        for (const child of [...list.children]) if (child !== slot) child.remove();
+        if (slot.parentNode !== list) list.prepend(slot);
+        list.append(...shown);
+        findSessions(slot, shown.length);
         const asks = sessions.filter(needsYou).length, count = $('session-dock-count');
         window.SideLists?.counted(count, String(asks ? `${asks} need${asks === 1 ? 's' : ''} you` : rows.length || ''));
         count.classList.toggle('hot', !!asks);
+    }
+
+    /** The shared search bar (find-lists.js) over the open channel's sessions and results, once the list is long. */
+    function findSessions(slot, rows) {
+        window.FindLists?.attach(slot, {
+            collection: 'sessions', key: 'sessions-dock', label: 'Search sessions', placeholder: 'Search sessions',
+            listLabel: 'Sessions found', noun: ['session', 'sessions'],
+            small: () => rows <= 4, context: () => ({channel: activeChannel}),
+            render(hit, row, {paint}) {
+                const title = el('strong', 'fb-title');
+                paint(title, hit.excerpt ?? hit.title, hit.highlights);
+                const when = hit.timestamp ? new Date(hit.timestamp * 1000).toLocaleDateString() : '';
+                row.append(title, el('small', 'fb-meta', [hit.result ? 'Result' : hit.status === 'paused' ? 'Paused' : 'Running', hit.name !== hit.title ? hit.name : '', when].filter(Boolean).join(' · ')));
+            },
+            onOpen: hit => openFound(hit),
+        });
+    }
+    /** A session found by the search opens as its row does: a result in its window, a running one in its channel. */
+    async function openFound(hit) {
+        if (!hit.result) return switchChannel(hit.channel);
+        let row = past.find(s => s.id === hit.id);
+        if (!row) {
+            const found = await ask('past?channel=' + encodeURIComponent(activeChannel), null, 'GET').catch(() => []);
+            row = found.find(s => s.id === hit.id);
+        }
+        if (row) result(row); else switchChannel(hit.channel);
     }
 
     // Results of the channel on the screen. Asked for when the channel changes or a session ends.
@@ -90,6 +124,9 @@
         if (!past.length || pastOf !== activeChannel) return [];
         return [el('p', 'session-dock-title', `Results in #${pastOf}`), ...past.map(s => {
             const b = button('', () => result(s), 'session-dock-row session-dock-past');
+            b.dataset.initial = window.initialOf(s.title);
+            b.title = s.title;
+            b.setAttribute('aria-label', `${s.title}, result of ${s.name}`);
             b.append(el('strong', '', s.title), el('span', '', `${s.name} · ${new Date(s.at * 1000).toLocaleDateString()}`));
             return b;
         })];
@@ -122,7 +159,7 @@
         const part = el('div', 'session-manage'), wrong = el('span', 'review-warn-text');
         wrong.setAttribute('role', 'alert');
         const put = (...parts) => { wrong.textContent = ''; part.replaceChildren(...parts, wrong); };
-        const run = async (b, act) => { b.disabled = true; try { await act(); } catch (e) { wrong.textContent = e.message; b.disabled = false; } };
+        const run = async (b, act) => { b.disabled = true; try { await Busy.wait('Updating session…', act()); } catch (e) { wrong.textContent = e.message; b.disabled = false; } };
         const start = () => put(button('Rename…', rename), button('Remove…', remove));
         function rename() {
             const name = el('input'), save = button('Save', () => run(save, async () => {
@@ -234,9 +271,9 @@
             ok.disabled = true;
             wrong.textContent = '';
             try {
-                await act();
+                await Busy.wait('Updating session…', act());
                 // A later dialog or a different type can already be open.
-                if (ok.isConnected) ok.closest('dialog')?.close();
+                if (ok.isConnected) { ok.closest('dialog')?.close(); writeHere(); }  // what comes next happens in the chat
             } catch (error) { wrong.textContent = error.message; ok.disabled = false; }
         };
         return row;
@@ -275,13 +312,12 @@
             rules.append(...active.map(r => { const l = el('label', 'session-rule'), c = el('input'); c.type = 'checkbox'; c.value = r.id; l.append(c, el('span', '', r.text)); return l; }));
             work.append(more);
         }
-        const others = (window.channelList || []).filter(c => c !== here && !window.Shared?.is(c));
-        const read = el('div', 'session-rules');
-        if (others.length) {
+        const others = () => (window.channelList || []).filter(c => c !== here && !window.Shared?.is(c));
+        const read = window.ChannelPicker.make({ all: false, channels: [], label: '', names: others });
+        if (others().length) {
             const more = el('details');
             more.id = 'session-read';
             more.append(el('summary', '', 'Channels to read first'), read);
-            read.append(...others.map(c => { const l = el('label', 'session-rule'), i = el('input'); i.type = 'checkbox'; i.value = c; l.append(i, el('span', '', '#' + c)); return l; }));
             if (window.Shared?.host(here)) more.append(el('p', 'session-hint', `#${here} is shared. Its members can read what the agents say about these channels.`));
             work.append(more);
         }
@@ -319,10 +355,11 @@
 
         const row = foot(form, 'Start session', async () => {
             if (activeChannel !== here) throw new Error(`You changed the channel. This form is for #${here}.`);
+            if (read.problem()) throw new Error(read.problem());
             const begun = await ask('start', { template_id: t.id, ...(draftId && { draft_message_id: draftId }), channel: here, goal: goal.value.trim(), started_by: me(),
                 cast: Object.fromEntries(casts.map(s => [s.dataset.role, s.value])),
                 setup: { options: Object.fromEntries([...options].map(([k, c]) => [k, c.value])), workspace: space.value, job: Number(job.value) || 0,
-                    channels: [...read.querySelectorAll('input:checked')].map(c => c.value), own_channel: own.checked,
+                    channels: read.selection().channels, own_channel: own.checked,
                     rules: [...rules.querySelectorAll('input:checked')].map(c => Number(c.value)) } });
             if (begun.channel !== here && goal.isConnected) {
                 form.closest('dialog').close();  // the server accepted this draft
@@ -334,7 +371,7 @@
                 if (gone.dataset.sure) {
                     gone.disabled = true;
                     try {
-                        await ask('templates/' + encodeURIComponent(t.id), null, 'DELETE');
+                        await Busy.wait('Removing template…', ask('templates/' + encodeURIComponent(t.id), null, 'DELETE'));
                         await fetchSessionTemplates();
                         win?.querySelector(`.session-tmpl-card[data-id="${CSS.escape(t.id)}"]`)?.remove();
                         // Meanwhile another type may be open, with words in it: only this one's own form goes.
@@ -392,7 +429,7 @@
         const s = window.activeSessionNow?.();
         if (!s) return;
         if (b) b.disabled = true;
-        try { await ask(`${s.id}/${action}`, {}); } catch (e) { showToast(e.message, 'error'); } finally { if (b) b.disabled = false; }
+        try { await Busy.wait('Updating session…', ask(`${s.id}/${action}`, {})); } catch (e) { showToast(e.message, 'error'); } finally { if (b) b.disabled = false; }
     }
 
     window.SessionSetup = { show, dock, waits: name => running.some(s => s.channel === name && needsYou(s)), state, help, control, folds, loadPast };

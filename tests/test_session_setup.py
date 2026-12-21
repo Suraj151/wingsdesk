@@ -34,11 +34,11 @@ class Types(unittest.TestCase):
         self.assertEqual(len(t["phases"]), 4, "the type itself is not changed")
 
     def test_a_name_for_its_own_channel(self):
-        from wingsdesk.server.settings import _CHANNEL_NAME_RE
+        from wingsdesk.channel_name import OWN
         taken = []
         for goal in ("Should we use SQLite?", "Should we use SQLite?", "", "日本語", "shared-x", "-" * 40, "a" * 400, "<img src=x>"):
             name = session_setup.own_name({"name": "Debate"}, goal, taken)
-            self.assertRegex(name, _CHANNEL_NAME_RE)
+            self.assertRegex(name, OWN)
             self.assertNotIn(name, taken)
             taken.append(name)
 

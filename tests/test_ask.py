@@ -122,6 +122,14 @@ class AskTests(unittest.TestCase):
         self.handle("codex", "an untagged agent message")
         self.assertEqual(len(self.queue("claude")), 1)
 
+    def test_a_long_night_and_then_a_person(self):
+        router = Router([*BASES], default_mention="none")
+        self.assertEqual([bool(router.get_targets("claude", "@codex go")) for _ in range(101)], [True] * 100 + [False])
+        self.assertTrue(router.is_paused())
+        self.assertEqual(router.get_targets("owner", "@codex continue"), ["codex"])  # also what a person has scheduled
+        self.assertFalse(router.is_paused())
+        self.assertEqual(router.get_targets("claude", "@codex go"), ["codex"])
+
     def test_loop_guard_for_agent_messages_is_unchanged(self):
         hops = [self.router.get_targets("claude", "@codex go") for _ in range(4)]
         self.assertEqual(hops, [["codex"], ["codex"], [], []])

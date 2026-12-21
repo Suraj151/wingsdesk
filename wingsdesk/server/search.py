@@ -1,6 +1,8 @@
 """On-demand local search. No persistent index or background polling."""
 import asyncio
 import heapq
+import json
+import math
 import re
 import threading
 
@@ -27,7 +29,12 @@ def _entries(store, jobs, scope):
                     yield m, channel, job
 
 
-def _matches(store, jobs, scope, q, agent, channel, start, end, file, code):
+def _key(hit):
+    # IDs are unique within a job. Chat sorts first when timestamps tie.
+    return (hit["timestamp"], -(hit["job_id"] or 0), hit["id"] if hit["id"] is not None else -1)
+
+
+def _matches(store, jobs, scope, q, agent, channel, start, end, file, code, before=None):
     term = q.strip().casefold()
     sender = agent.strip().lstrip("@").casefold()
     room = channel.strip().lstrip("#").casefold()
@@ -43,7 +50,10 @@ def _matches(store, jobs, scope, q, agent, channel, start, end, file, code):
         ts = m.get("timestamp", 0)
         if start is not None and ts < start or end is not None and ts >= end:
             continue
-        if len(newest) > _LIMIT and ts <= newest[0]:
+        key = (ts, -job["id"] if job else 0, m["id"] if m["id"] is not None else -1)
+        if before is not None and key >= before:
+            continue
+        if len(newest) > _LIMIT and key <= newest[0]:
             continue
         attachments = m.get("attachments") or []
         if file and not attachments:
@@ -58,9 +68,9 @@ def _matches(store, jobs, scope, q, agent, channel, start, end, file, code):
         if pos < 0:
             continue
         if len(newest) <= _LIMIT:
-            heapq.heappush(newest, ts)
+            heapq.heappush(newest, key)
         else:
-            heapq.heapreplace(newest, ts)
+            heapq.heapreplace(newest, key)
         left = max(0, pos - 70)
         excerpt = ("…" if left else "") + text[left:left + 320].strip()
         if left + 320 < len(text):
@@ -79,8 +89,11 @@ def install(app, local, store_fn, jobs_fn):
             return JSONResponse({"error": "Search busy. Try again."}, status_code=503, headers=headers)
         try:
             hits = heapq.nlargest(_LIMIT + 1, _matches(store_fn(), jobs_fn(), *args),
-                                  key=lambda hit: hit["timestamp"])
-            return JSONResponse({"results": hits[:_LIMIT], "more": len(hits) > _LIMIT}, headers=headers)
+                                  key=_key)
+            page = {"results": hits[:_LIMIT], "more": len(hits) > _LIMIT}
+            if page["more"]:
+                page["next"] = json.dumps(_key(hits[_LIMIT - 1]))
+            return JSONResponse(page, headers=headers)
         finally:
             slot.release()
 
@@ -89,9 +102,19 @@ def install(app, local, store_fn, jobs_fn):
                      agent: str = Query("", max_length=100), channel: str = Query("", max_length=100),
                      scope: str = Query("all", pattern="^(all|jobs|chat)$"),
                      start: int | None = None, end: int | None = None,
-                     file: bool = False, code: bool = False):
+                     file: bool = False, code: bool = False, before: str = Query("", max_length=128)):
         if not local(request):
             return JSONResponse({"error": "Local desktop required"}, status_code=403, headers=headers)
         if start is not None and end is not None and end <= start:
             return JSONResponse({"error": "Check the date range."}, status_code=400, headers=headers)
-        return await asyncio.to_thread(run, scope, q, agent, channel, start, end, file, code)
+        cursor = None
+        if before:
+            try:
+                data = json.loads(before)
+                if (not isinstance(data, list) or len(data) != 3 or type(data[0]) not in (int, float)
+                        or not math.isfinite(data[0]) or any(type(n) is not int for n in data[1:])):
+                    raise ValueError
+                cursor = tuple(data)
+            except ValueError:
+                return JSONResponse({"error": "Invalid search position."}, status_code=400, headers=headers)
+        return await asyncio.to_thread(run, scope, q, agent, channel, start, end, file, code, cursor)

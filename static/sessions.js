@@ -30,9 +30,6 @@ let sessionIndicatorTargetChannel = null;
 
 if (!window._messageRenderers) window._messageRenderers = {};
 
-/** Text for a quoted attribute. escapeHtml leaves quotes alone, and templates are written by agents. */
-const attrText = text => window.escapeHtml(text).replace(/"/g, '&quot;');
-
 function _renderSessionDraftResolvedCard(label, detail = '') {
     return `
         <div class="proposal-card session-proposal-card proposal-resolved">
@@ -114,7 +111,7 @@ window._messageRenderers['session_draft'] = function (el, msg) {
                 <ul class="session-draft-errors">${errorList}</ul>
                 <div class="proposal-actions">
                     <button class="proposal-request-changes" onclick="requestDraftChanges('${window.escapeHtml(draftId)}', '${window.escapeHtml(proposedBy)}', ${msg.id})">Request Changes</button>
-                    <button class="proposal-dismiss" onclick="dismissDraft(${msg.id})">Dismiss</button>
+                    <button class="proposal-dismiss" onclick="dismissDraft(${msg.id}, this)">Dismiss</button>
                 </div>
             </div>`;
     } else {
@@ -155,7 +152,7 @@ window._messageRenderers['session_draft'] = function (el, msg) {
                     <button class="proposal-request-changes session-draft-btn-save" onclick="saveDraft(${msg.id}, this)">Save Template</button>
                     <button class="proposal-request-changes" onclick="requestDraftChanges('${window.escapeHtml(draftId)}', '${window.escapeHtml(proposedBy)}', ${msg.id})">Request Changes</button>
                     <button class="proposal-request-changes" onclick="CardSend.session(${msg.id})">Send to…</button>
-                    <button class="proposal-dismiss" onclick="dismissDraft(${msg.id})">Dismiss</button>
+                    <button class="proposal-dismiss" onclick="dismissDraft(${msg.id}, this)">Dismiss</button>
                 </div>
             </div>`;
         // Supersede older revisions of the same draft
@@ -351,7 +348,7 @@ function jumpToSessionChannel() {
 
 function _getAvailableAgents() {
     return Object.entries(window.agentConfig || {})
-        .filter(([_, cfg]) => cfg.state === 'active')
+        .filter(([name, cfg]) => cfg.state === 'active' && (!window.Shared || Shared.isIn(name)))
         .map(([name]) => name);
 }
 
@@ -403,6 +400,7 @@ function toggleEndSessionConfirm(event) {
     confirmWrap.querySelector('.session-inline-confirm-no').onclick = (e) => {
         e.stopPropagation();
         clearEndSessionConfirm();
+        btn.focus();
     };
 }
 
@@ -552,16 +550,20 @@ function submitDraftChanges(draftId, proposedBy, msgId) {
     if (inputRow) inputRow.remove();
 }
 
-function dismissDraft(msgId) {
-    fetch(`/api/messages/${msgId}/demote`, {
-        method: 'POST',
-        headers: { 'X-Session-Token': window.SESSION_TOKEN },
-    }).then((res) => {
-        if (!res.ok) alert('Failed to dismiss session proposal (HTTP ' + res.status + ')');
-    }).catch((e) => {
+/** Dismiss a session suggestion once: while the answer is awaited the button is busy, so a double click sends one request. */
+async function dismissDraft(msgId, button) {
+    try {
+        await Busy.run(button, 'Dismissing suggestion…', async () => {
+            const res = await fetch(`/api/messages/${msgId}/demote`, {
+                method: 'POST',
+                headers: { 'X-Session-Token': window.SESSION_TOKEN },
+            });
+            if (!res.ok) alert('Failed to dismiss session proposal (HTTP ' + res.status + ')');
+        });
+    } catch (e) {
         console.error('Failed to demote session draft:', e);
         alert('Failed to dismiss session proposal');
-    });
+    }
 }
 
 function dismissDraftChanges(btn) {

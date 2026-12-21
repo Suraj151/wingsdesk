@@ -14,13 +14,15 @@ import struct
 import subprocess
 import termios
 import threading
+import time
 
 from qtpy import QtCore, QtGui, QtWidgets as W
 from qtpy.QtWebChannel import QWebChannel
 from qtpy.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from qtpy.QtWebEngineWidgets import QWebEngineView
 
-from wingsdesk.desktop.terminal import attach_command, open_outside, targets
+from wingsdesk.desktop.agents import live_instances
+from wingsdesk.desktop.terminal import Ended, Target, attach_command, ended, forget_ended, open_outside, targets
 from wingsdesk.desktop.theme import KEYS, Dialog, Look, MessageBox
 
 STATIC = Path(__file__).resolve().parents[2] / "static"
@@ -201,10 +203,48 @@ class Terminal(QWebEngineView):
             threading.Thread(target=self.process.wait, daemon=True).start()
 
 
+class Note(W.QWidget):
+    """Instead of a terminal: what happened, perhaps the agent's last screen, and what helps."""
+
+    def __init__(self, text, actions, screen=None):
+        super().__init__()
+        layout = W.QVBoxLayout(self)
+        self.label = W.QLabel(text)
+        self.label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.label.setWordWrap(True)
+        self.label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        row = W.QHBoxLayout()
+        row.addStretch()
+        self.buttons = []
+        for name, act in actions:
+            button = W.QPushButton(name)
+            button.setAutoDefault(False)
+            button.clicked.connect(act)
+            row.addWidget(button)
+            self.buttons.append(button)
+        row.addStretch()
+        if screen is None:
+            layout.addStretch()
+        layout.addWidget(self.label)
+        if screen is not None:
+            said = W.QPlainTextEdit(screen or "It said nothing.")
+            said.setReadOnly(True)
+            said.setAccessibleName("What the agent said last")
+            said.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+            said.moveCursor(QtGui.QTextCursor.MoveOperation.End)
+            layout.addWidget(said, 1)
+        layout.addLayout(row)
+        if screen is None:
+            layout.addStretch()
+
+
 class Terminals(Dialog):
+    TRIES = 3  # by itself; then the button
+
     def __init__(self, ui, parent):
         super().__init__(parent)
         self.ui, self.views = ui, {}
+        self.wanted, self.tries = "", {}
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("Terminals")
         area = self.screen().availableGeometry()
@@ -232,12 +272,12 @@ class Terminals(Dialog):
             bar.addWidget(button)
             self.buttons.append(button)
         self.stack = W.QStackedWidget()
-        self.empty = W.QLabel("No Claude or Codex is running here.\nChoose WingsDesk → Start agent.")
-        self.empty.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.empty = Note("", [("Start agent…", self.start_agent)])
         self.stack.addWidget(self.empty)
         layout.addWidget(self.stack, 1)
         layout.addLayout(bar)
         self.tabs.currentChanged.connect(self.choose)
+        self.tabs.tabBarClicked.connect(self.clicked)
         self.finished.connect(self.close_views)
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -245,11 +285,18 @@ class Terminals(Dialog):
         self.refresh()
 
     def selected(self):
-        return self.tabs.tabData(self.tabs.currentIndex()) if self.tabs.count() else None
+        return self.tabs.tabData(self.tabs.currentIndex()) if self.tabs.count() and not self.wanted else None
+
+    def clicked(self, index):
+        if self.wanted and index >= 0:
+            self.wanted = ""
+            self.tabs.setCurrentIndex(index)
+            self.choose()
 
     def refresh(self):
         """Follows agents that start, stop or restart. An unchanged one keeps its terminal."""
-        now = {t.name: t for t in targets(self.ui.data_dir)}
+        now = {t.name: t for t in ended(self.ui.data_dir)}
+        now.update((t.name, t) for t in targets(self.ui.data_dir))
         for i in reversed(range(self.tabs.count())):
             old = self.tabs.tabData(i)
             if now.get(old.name) != old:
@@ -264,23 +311,61 @@ class Terminals(Dialog):
                 self.tabs.blockSignals(True)
                 self.tabs.setTabData(self.tabs.addTab("@" + name), item)
                 self.tabs.blockSignals(False)
+        if self.wanted in now:
+            self.select(self.wanted)
         item = self.selected()
         if not item:
-            self.stack.setCurrentWidget(self.empty)
+            self.explain()
         elif item not in self.views:
             self.choose()
+        elif (isinstance(self.views[item], Note) and isinstance(item, Target)
+                and self.tries.get(item, (0, 0))[0] < self.TRIES):
+            self.again(item)
         from wingsdesk.desktop.compact import idle
         compact, stop, outside = self.buttons
         bridge = getattr(self.ui, "stop_bridge", None)
-        compact.setEnabled(bool(item and bridge and idle(self.ui, item.name, item.token)))
-        stop.setEnabled(bool(item and bridge))
-        outside.setEnabled(bool(item))
+        runs = isinstance(item, Target)
+        compact.setEnabled(bool(runs and bridge and idle(self.ui, item.name, item.token)))
+        stop.setEnabled(bool(runs and bridge))
+        outside.setEnabled(runs)
+
+    def explain(self):
+        """No terminal to show: why, and what helps."""
+        name = self.wanted
+        known = name in live_instances(self.ui.data_dir)
+        self.empty.label.setText(f"@{name} is still starting. Its terminal opens here as soon as it is ready." if known else
+                                 f"@{name} is not running." if name else "No Claude or Codex is running here.")
+        self.empty.buttons[0].setVisible(not known and bool(getattr(self.ui, "stop_bridge", None)))
+        self.stack.setCurrentWidget(self.empty)
+
+    def start_agent(self):
+        self.ui.stop_bridge.start_menu.emit()
+
+    def start_again(self, item):
+        start = getattr(self.ui, "start_agent", None)
+        if start:
+            start(item.provider)
+
+    def remove(self, item):
+        try:
+            forget_ended(self.ui.data_dir, item.provider)
+        except OSError:
+            pass
+        self.refresh()
 
     def choose(self, *_):
         item = self.selected()
         if not item:
             return
-        if item not in self.views:
+        if isinstance(item, Ended):
+            if item not in self.views:
+                when = time.strftime("%H:%M", time.localtime(item.time))
+                self.views[item] = Note(f"@{item.name} closed twice right after its start, the last time at {when}. This is what it said last:",
+                                        [("Start again…", lambda: self.start_again(item)), ("Remove", lambda: self.remove(item))], item.screen)
+                self.stack.addWidget(self.views[item])
+        elif item not in self.views:
+            count = self.tries.get(item, (0, 0))[0]
+            self.tries[item] = count + 1, time.monotonic()
             try:
                 view = Terminal(attach_command(self.ui.data_dir, item), self)
                 view.ended.connect(lambda: self.lost(item))
@@ -292,14 +377,23 @@ class Terminals(Dialog):
         self.focus_terminal()
 
     def message(self, item):
-        note = W.QLabel(f"The terminal of @{item.name} was closed or can't be shown.\n"
-                        "If the agent is still running, close this window and open it again.")
-        note.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        return note
+        return Note(f"The terminal of @{item.name} can't be shown at the moment. The agent may still be working.\n"
+                    "If trying again doesn't help, stop it with Stop… and start it again.", [("Try again", lambda: self.by_hand(item))])
+
+    def by_hand(self, item):
+        self.tries.pop(item, None)
+        self.again(item)
+
+    def again(self, item):
+        if item in self.views and item == self.selected():
+            self.drop(item)
+            self.choose()
 
     def lost(self, item):
         """Its view ended, for example because tmux was told to detach."""
         shown = self.selected() == item
+        if time.monotonic() - self.tries.get(item, (0, 0))[1] > 10:  # it worked for a while: that is no series of failures
+            self.tries.pop(item, None)
         self.drop(item)
         self.views[item] = self.message(item)
         self.stack.addWidget(self.views[item])
@@ -313,14 +407,20 @@ class Terminals(Dialog):
             view.host.focus.emit()
 
     def show_agent(self, name):
+        if name:
+            self.wanted = name
         self.refresh()
-        for i in range(self.tabs.count()):
-            if self.tabs.tabData(i).name == name:
-                self.tabs.setCurrentIndex(i)
         self.show()
         self.raise_()
         self.activateWindow()
         self.focus_terminal()
+
+    def select(self, name):
+        self.wanted = ""
+        for i in range(self.tabs.count()):
+            if self.tabs.tabData(i).name == name:
+                self.tabs.setCurrentIndex(i)
+        self.choose()
 
     def drop(self, item):
         view = self.views.pop(item, None)

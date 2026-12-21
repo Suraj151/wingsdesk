@@ -6,7 +6,7 @@ from contextlib import closing
 import logging
 import sqlite3
 
-from wingsdesk.server import settings, state
+from wingsdesk.server import channel_agents, settings, state
 from wingsdesk.server.store import reserved_channel
 
 log = logging.getLogger(__name__)
@@ -80,10 +80,11 @@ def rename(old, new):
     _renamed[old] = new
     if state.sharing:
         state.sharing.rename(old, new)
-    for store in (state.store, state.jobs, state.rules, state.session_store, state.schedules, state.summaries, state.router,
+    for store in (state.store, state.jobs, state.rules, state.skills, state.session_store, state.schedules, state.summaries, state.router,
                   state.session_engine, mcp_bridge.mentions, _progress):
         if store:
             store.rename_channel(old, new)
+    channel_agents.rename_channel(old, new)
     _files("rename_channel", old, new)
     mcp_bridge.migrate_cursors_rename(old, new)
 
@@ -96,10 +97,11 @@ def delete(name):
     _renamed.pop(name, None)
     if state.sharing:
         state.sharing.delete(name)
-    for store in (state.store, state.jobs, state.rules, state.session_store, state.schedules, state.summaries, state.router,
+    for store in (state.store, state.jobs, state.rules, state.skills, state.session_store, state.schedules, state.summaries, state.router,
                   mcp_bridge.mentions, _progress):
         if store:
             store.delete_channel(name)
+    channel_agents.delete_channel(name)
     _files("delete_channel", name)
     mcp_bridge.migrate_cursors_delete(name)
 

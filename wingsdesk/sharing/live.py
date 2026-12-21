@@ -106,9 +106,9 @@ class Live:
             typing=any(k == key for k, t in self.typing.values()),
             agents=clean(
                 [
-                    dict(name=n, **row)
+                    dict(name=n, activity=row["activity"], since=row["since"])
                     for n, row in self.progress.rows.items()
-                    if n in names and row["channel"] == key
+                    if n in names and (row["channel"] == key or key in row.get("also", ()))
                 ]
             ),
         )

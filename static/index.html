@@ -4,25 +4,31 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=291">
-    <link rel="stylesheet" href="/static/sessions.css?v=235">
-    <link rel="stylesheet" href="/static/jobs.css?v=239">
+    <link rel="stylesheet" href="/static/style.css?v=302">
+    <link rel="stylesheet" href="/static/sessions.css?v=238">
+    <link rel="stylesheet" href="/static/jobs.css?v=241">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
-    <link rel="stylesheet" href="/static/overview.css?v=26">
+    <link rel="stylesheet" href="/static/overview.css?v=31">
     <link rel="stylesheet" href="/static/agent-tools.css?v=1">
     <link rel="stylesheet" href="/static/desktop.css?v=14">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=3">
     <link rel="stylesheet" href="/static/activity.css?v=4">
     <link rel="stylesheet" href="/static/help.css?v=3">
-    <link rel="stylesheet" href="/static/recipients.css?v=6">
+    <link rel="stylesheet" href="/static/recipients.css?v=7">
     <script src="/static/desktop.js?v=9"></script>
-    <link rel="stylesheet" href="/static/changes.css?v=9">
-    <link rel="stylesheet" href="/static/reviews.css?v=12">
+    <link rel="stylesheet" href="/static/changes.css?v=10">
+    <link rel="stylesheet" href="/static/reviews.css?v=15">
+    <link rel="stylesheet" href="/static/live.css?v=2">
+    <link rel="stylesheet" href="/static/workspace-tree.css?v=4">
+    <link rel="stylesheet" href="/static/workspace-window.css?v=4">
     <link rel="stylesheet" href="/static/save-decision.css?v=1">
-    <link rel="stylesheet" href="/static/shared.css?v=11">
-    <link rel="stylesheet" href="/static/search.css?v=5">
+    <link rel="stylesheet" href="/static/nearby.css?v=2">
+    <link rel="stylesheet" href="/static/shared.css?v=13">
+    <link rel="stylesheet" href="/static/find.css?v=2">
+    <link rel="stylesheet" href="/static/search.css?v=8">
     <link rel="stylesheet" href="/static/composer.css?v=9">
+    <link rel="stylesheet" href="/static/left-rail.css?v=7">
 </head>
 <body>
     <div id="app">
@@ -38,8 +44,15 @@
             </div>
             <div class="header-right">
                 <div id="app-tools">
-                <button type="button" id="approvals-toggle" aria-haspopup="dialog" aria-controls="approvals-dialog" title="Agent permission requests">Approvals</button>
-                <button type="button" id="overview-toggle" aria-haspopup="dialog" aria-controls="agent-overview">Agents</button>
+                <button type="button" aria-controls="rules-panel" id="rules-toggle" onclick="pageButton('rules-panel')" title="Rules">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.2"/>
+                        <path d="M5 8L7 10L11 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                    </svg>Rules
+                    <span class="rules-badge hidden" id="rules-badge">0</span>
+                </button>
+                <button type="button" id="approvals-toggle" aria-haspopup="dialog" aria-controls="approvals-dialog" title="Approvals: agent permission requests">Approvals</button>
+                <button type="button" id="overview-toggle" aria-haspopup="dialog" aria-controls="agent-overview" title="Agents">Agents</button>
                 <button class="settings-btn" id="settings-toggle" onclick="toggleSettings()" title="Settings">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                         <path d="M6.5 1L7.1 3.1C7.4 3.2 7.7 3.4 8 3.6L10 2.8L11.5 5.4L9.8 6.7C9.8 7 9.8 7.3 9.8 7.6L11.5 8.9L10 11.5L8 10.7C7.7 10.9 7.4 11 7.1 11.2L6.5 13.3H3.5L2.9 11.2C2.6 11 2.3 10.9 2 10.7L0 11.5L-1.5 8.9L0.2 7.6C0.2 7.3 0.2 7 0.2 6.7L-1.5 5.4L0 2.8L2 3.6C2.3 3.4 2.6 3.2 2.9 3.1L3.5 1H6.5Z" transform="translate(3 1)" stroke="currentColor" stroke-width="1.2" fill="none"/>
@@ -59,26 +72,28 @@
 
         <div id="app-body">
             <aside id="channel-sidebar" class="hidden">
+                <button type="button" id="side-rail-toggle" aria-controls="channel-sidebar" aria-expanded="true" aria-label="Fold the left panel to icons (Ctrl+B)" title="Fold the left panel to icons (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11M11 6l-2 2 2 2"/></svg><span class="tool-name">Fold panel</span></button>
                 <div class="channel-sidebar-header">
                     <button type="button" class="side-fold" aria-expanded="true" aria-controls="channel-sidebar-list">Channels</button>
-                    <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="Create or join a channel" aria-label="Create or join a channel" aria-haspopup="menu">+</button>
+                    <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="New channel, or join a team" aria-label="New channel, or join a team" aria-haspopup="menu">+</button>
                 </div>
                 <div id="channel-sidebar-list"></div>
+                <button type="button" id="side-all-channels" class="side-more" onclick="AllChannels.open()" aria-haspopup="dialog" aria-expanded="false">All channels</button>
                 <div class="channel-sidebar-header" id="session-dock">
                     <button type="button" class="side-fold" aria-expanded="true" aria-controls="session-dock-list">Sessions <span id="session-dock-count"></span></button>
                     <button type="button" class="channel-sidebar-header-add" id="session-new" onclick="showSessionLauncher()" title="New session: agents work on one goal step by step" aria-label="New session">+</button>
                 </div>
                 <div id="session-dock-list"></div>
+                <div class="channel-sidebar-header side-head" id="side-head-skill">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-skill">Skills <span class="side-count" id="side-skill-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('skill')" title="New skill" aria-label="New skill">+</button>
+                </div>
+                <div class="side-list" id="side-skill"></div>
                 <div class="channel-sidebar-header side-head" id="side-head-job">
                     <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-job">Jobs <span class="side-count" id="side-job-count"></span></button>
                     <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('job')" title="New job" aria-label="New job">+</button>
                 </div>
                 <div class="side-list" id="side-job"></div>
-                <div class="channel-sidebar-header side-head" id="side-head-rule">
-                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-rule">Rules <span class="side-count" id="side-rule-count"></span></button>
-                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('rule')" title="New rule" aria-label="New rule">+</button>
-                </div>
-                <div class="side-list" id="side-rule"></div>
                 <div class="channel-sidebar-header side-head" id="side-head-workspace">
                     <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-workspace">Workspaces <span class="side-count" id="side-workspace-count"></span></button>
                     <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('workspace')" title="New workspace" aria-label="New workspace">+</button>
@@ -134,8 +149,8 @@
             <div class="settings-field">
                 <label for="setting-hops">Agent replies in a row</label>
                 <div class="sched-num-wrap">
-                    <input type="number" id="setting-hops" class="sched-pop-num" min="1" max="50" value="4" title="Agents pause after this many replies to each other">
-                    <div class="sched-num-btns">
+                    <input type="number" id="setting-hops" class="sched-pop-num" min="1" max="1000" value="100" title="Agents pause after this many replies to each other">
+                    <div class="sched-num-btns" data-repeat>
                         <button type="button" onclick="stepNumInput('setting-hops',1)" tabindex="-1">&#9650;</button>
                         <button type="button" onclick="stepNumInput('setting-hops',-1)" tabindex="-1">&#9660;</button>
                     </div>
@@ -167,6 +182,13 @@
                 </select>
             </div>
             <div class="settings-field">
+                <label for="setting-fold-place">Fold panel button</label>
+                <select id="setting-fold-place" title="Where the button that folds the left panel is">
+                    <option value="top">Top, above Channels</option>
+                    <option value="bottom">Bottom, under Settings</option>
+                </select>
+            </div>
+            <div class="settings-field">
                 <label for="setting-rules-refresh">Remind agents of the rules</label>
                 <select id="setting-rules-refresh" title="How often agents get the rules again">
                     <option value="0">Only when a rule changes</option>
@@ -195,7 +217,7 @@
         <div id="channel-bar">
             <div class="channel-main">
                 <div id="channel-tabs"></div>
-                <button id="channel-add-btn" class="channel-add" onclick="Shared.addMenu(event)" title="Create or join a channel" aria-label="Create or join a channel" aria-haspopup="menu">+</button>
+                <button id="channel-add-btn" class="channel-add" onclick="Shared.addMenu(event)" title="New channel, or join a team" aria-label="New channel, or join a team" aria-haspopup="menu">+</button>
                 <button type="button" id="session-new-top" onclick="showSessionLauncher()">New session</button>
             </div>
         </div>
@@ -225,24 +247,17 @@
             <span id="channel-head-by"></span>
             <div id="agent-status"></div>
             <div id="channel-tools">
-                <button class="settings-btn" id="jobs-toggle" onclick="toggleJobsPanel()" title="Jobs">
+                <button class="settings-btn" id="jobs-toggle" onclick="pageButton('jobs-panel')" title="Jobs">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                         <rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
                         <path d="M6 5h4M6 8h4M6 11h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                     </svg>
                     <span class="jobs-badge hidden" id="jobs-badge">0</span>
                 </button>
-                <button class="settings-btn" id="changes-toggle" onclick="Changes.toggle()" title="Workspaces: your projects and their changes" aria-label="Workspaces" aria-controls="changes-panel">
+                <button class="settings-btn" id="changes-toggle" onclick="pageButton('changes-panel')" title="Workspaces: your projects and their changes" aria-label="Workspaces" aria-controls="changes-panel">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                         <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.5 1.8h4.7A1.5 1.5 0 0 1 14 6.3v5.2a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
                     </svg>
-                </button>
-                <button class="settings-btn" id="rules-toggle" onclick="toggleRulesPanel()" title="Rules">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                        <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.2"/>
-                        <path d="M5 8L7 10L11 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-                    </svg>
-                    <span class="rules-badge hidden" id="rules-badge">0</span>
                 </button>
                 <button class="settings-btn" id="pins-toggle" onclick="togglePinsPanel()" title="Pinned messages">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -257,7 +272,7 @@
                 </button>
             </div>
             <button type="button" id="members-btn" aria-haspopup="dialog" title="Members"><span id="members-faces" aria-hidden="true"></span><span id="members-count"></span></button>
-            <button type="button" id="invite-btn" aria-haspopup="dialog" hidden>Invite</button>
+            <button type="button" id="invite-btn" aria-haspopup="dialog" aria-label="Invite people" title="Invite people to this channel" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2.6"/><path d="M1.2 13.5c0-2.6 2.1-4.2 4.8-4.2s4.8 1.6 4.8 4.2M13 4.5v5M10.5 7h5"/></svg><span>Invite</span></button>
         </div>
 
         <div id="content-area">
@@ -294,9 +309,10 @@
             <div id="connection-notice" role="status" hidden>Connection lost. Trying to reconnect. Your text is kept.</div>
             <div id="review-card" role="region" aria-label="Change review" hidden></div>
             <div id="workspace-asks" role="region" aria-label="Requests about your workspaces" hidden></div>
-            <div id="team-asks" role="region" aria-label="Work that overlaps with yours" hidden></div>
             <div id="agent-requests" role="region" aria-label="Requests to use your agents" hidden></div>
+            <div id="nearby-inbox" role="status" hidden></div>
             <div id="shared-note" role="status" hidden><span id="shared-note-text"></span> <button type="button" id="shared-reconnect" hidden>Enter a new code</button> <button type="button" id="shared-renew" hidden>I have no copy</button> <button type="button" id="shared-forget" hidden>Remove from my list</button></div>
+            <div id="channel-agent-hint" role="status" hidden></div>
             <div id="who-answers" role="status" hidden></div>
             <div id="slash-menu" class="hidden"></div>
             <div id="mention-menu" class="hidden"></div>
@@ -365,7 +381,7 @@
                             <label class="sched-pop-label">In</label>
                             <div class="sched-num-wrap">
                                 <input type="number" id="sched-rel-h" class="sched-pop-num" value="0" min="0" max="72" onchange="updateSchedulePopoverState()">
-                                <div class="sched-num-btns">
+                                <div class="sched-num-btns" data-repeat>
                                     <button type="button" onclick="stepNumInput('sched-rel-h',1)" tabindex="-1">&#9650;</button>
                                     <button type="button" onclick="stepNumInput('sched-rel-h',-1)" tabindex="-1">&#9660;</button>
                                 </div>
@@ -373,7 +389,7 @@
                             <span class="sched-time-colon">h</span>
                             <div class="sched-num-wrap">
                                 <input type="number" id="sched-rel-m" class="sched-pop-num" value="30" min="0" max="59" onchange="updateSchedulePopoverState()">
-                                <div class="sched-num-btns">
+                                <div class="sched-num-btns" data-repeat>
                                     <button type="button" onclick="stepNumInput('sched-rel-m',1)" tabindex="-1">&#9650;</button>
                                     <button type="button" onclick="stepNumInput('sched-rel-m',-1)" tabindex="-1">&#9660;</button>
                                 </div>
@@ -390,7 +406,7 @@
                             <label class="sched-pop-label">Every</label>
                             <div class="sched-num-wrap">
                                 <input type="number" id="sched-interval-val" class="sched-pop-num" value="1" min="1" max="99">
-                                <div class="sched-num-btns">
+                                <div class="sched-num-btns" data-repeat>
                                     <button type="button" onclick="stepSchedNum(1)" tabindex="-1">&#9650;</button>
                                     <button type="button" onclick="stepSchedNum(-1)" tabindex="-1">&#9660;</button>
                                 </div>
@@ -435,7 +451,16 @@
     <dialog id="approvals-dialog" aria-labelledby="approvals-title">
         <div class="pins-header tool-head" data-close="approvals-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="approvals-title">Approvals <span id="ov-count"></span></h2></div>
         <div class="tool-body">
-        <p class="ov-help">Use the buttons here for paired requests. If a request expires or needs terminal review, answer it in the agent’s terminal. Never enter a system password in this page.</p>
+        <section id="pair-about" hidden>
+            <h3>Answer your agents here instead of in their terminals</h3>
+            <p>Sometimes an agent asks before it runs a command or changes a file. Pairing lets you allow or deny that on this page.</p>
+            <ul>
+                <li><b>It is optional.</b> Without it, you answer in the agent’s terminal: <b>WingsDesk → Terminals</b>. If your agent has full access, it rarely asks.</li>
+                <li><b>It allows nothing by itself.</b> You still decide on each request.</li>
+                <li><b>It proves that it’s you.</b> Click <b>Pair</b> and confirm in your computer’s own password window. It lasts up to 8 hours.</li>
+            </ul>
+        </section>
+        <p class="ov-help" id="paired-help" hidden>Allow or deny requests here. If a request expires or moves to the terminal, answer it in the agent’s terminal. Never enter a system password in this page.</p>
         <div id="ov-terminal-list"></div>
         <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
         </div>
@@ -457,7 +482,7 @@
                     <div class="jobs-header">
                         <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button>
                         <span id="jobs-title">Jobs</span>
-                        <label id="jobs-all"><input type="checkbox" onchange="setAllJobs(this.checked)"> All my channels</label>
+                        <label id="jobs-all"><input type="checkbox" onchange="setAllJobs(this.checked)"> All channels</label>
                         <button class="jobs-create-btn" onclick="showCreateJob()">+ New job</button>
                     </div>
                     <div id="jobs-guide">Click a job to open it. Drag it to change the order or to move it to another section.</div>
@@ -466,7 +491,7 @@
                 </div>
                 <div id="jobs-conversation-view" class="hidden">
                     <div class="jobs-conv-header">
-                        <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><button type="button" class="jobs-back-btn review-plain" onclick="jobsBack()">All jobs</button>
+                        <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><button type="button" class="jobs-back-btn review-plain" onclick="showAllJobs()">All jobs</button>
                         <span class="jobs-conv-title" id="jobs-conv-title"></span>
                         <div class="job-state-row" id="job-state-row"></div>
                         <div class="job-next" id="job-next" role="status" hidden></div>
@@ -492,7 +517,6 @@
                 <div class="changes-header">
                     <button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button>
                     <span>Workspaces</span>
-                    <button type="button" class="changes-refresh" onclick="Changes.show()">↻ Refresh</button>
                 </div>
                 <div id="workspace-list"></div>
                 <div id="changes-body"></div>
@@ -505,6 +529,12 @@
                     <span class="rules-counter" id="rules-counter"></span>
                     <button class="jobs-create-btn" onclick="showCreateRule()">+ New rule</button>
                 </div>
+                <div class="rule-filters">
+                    <div id="rule-find" hidden></div>
+                    <input type="search" id="rule-search" aria-label="Search rules" placeholder="Search rules">
+                    <input type="hidden" id="rule-filter" value="">
+                </div>
+                <div id="rule-warning" role="status" hidden></div>
                 <div id="rules-guide" role="status"></div>
                 <button class="rules-remind-btn" disabled aria-describedby="rules-guide" onclick="remindAgents()">Remind agents</button>
                 <p class="work-problem" role="status" hidden></p>
@@ -519,58 +549,59 @@
     </div>
 
     <script src="/static/vendor/marked.min.js?v=14.0.0"></script>
-    <script src="/static/core.js?v=228"></script>
+    <script src="/static/core.js?v=233"></script>
     <script src="/static/store.js?v=225"></script>
     <script src="/static/ask-once.js?v=1"></script>
-    <script src="/static/card-send.js?v=2"></script>
-    <script src="/static/session-setup.js?v=12"></script>
-    <script src="/static/sessions.js?v=237"></script>
+    <script src="/static/card-send.js?v=4"></script>
+    <script src="/static/session-setup.js?v=17"></script>
+    <script src="/static/sessions.js?v=241"></script>
     <script src="/static/attachments.js?v=11"></script>
     <script src="/static/channel-data.js?v=1"></script>
-    <script src="/static/jobs.js?v=251"></script>
-    <script src="/static/job-copy.js?v=2"></script>
-    <script src="/static/channels.js?v=253"></script>
-    <script src="/static/rules-panel.js?v=239"></script>
-    <script src="/static/activity.js?v=5"></script>
-    <script src="/static/help.js?v=7"></script>
-    <script src="/static/agent-commands.js?v=6"></script>
+    <script src="/static/jobs.js?v=260"></script>
+    <script src="/static/job-copy.js?v=3"></script>
+    <script src="/static/channels.js?v=261"></script>
+    <script src="/static/all-channels.js?v=3"></script>
+    <script src="/static/left-rail.js?v=3"></script>
+    <script src="/static/channel-picker.js?v=1"></script>
+    <script src="/static/skills-page.js?v=2"></script>
+    <script src="/static/rules-panel.js?v=251"></script>
+    <script src="/static/activity.js?v=6"></script>
+    <script src="/static/help.js?v=8"></script>
+    <script src="/static/agent-commands.js?v=8"></script>
     <script src="/static/voice.js?v=2"></script>
-    <script src="/static/changes.js?v=17"></script>
+    <script src="/static/changes.js?v=20"></script>
     <script src="/static/suggestions.js?v=3"></script>
-    <script src="/static/tags.js?v=14"></script>
-    <script src="/static/workspaces.js?v=11"></script>
-    <script src="/static/side-lists.js?v=9"></script>
+    <script src="/static/tags.js?v=17"></script>
+    <script src="/static/workspaces.js?v=19"></script>
+    <script src="/static/side-lists.js?v=16"></script>
     <script src="/static/code-colors.js?v=2"></script>
-    <script src="/static/reviews.js?v=11"></script>
-    <script src="/static/review-share.js?v=2"></script>
-    <script src="/static/workspace-use.js?v=9"></script>
-    <script src="/static/team-work.js?v=5"></script>
-    <script src="/static/people.js?v=3"></script>
-    <script src="/static/shared.js?v=18"></script>
-    <script src="/static/channel-work.js?v=3"></script>
-    <script src="/static/first-steps.js?v=4"></script>
-    <script src="/static/recipients.js?v=9"></script>
-    <script src="/static/schedule-edit.js?v=3"></script>
+    <script src="/static/reviews.js?v=13"></script>
+    <script src="/static/review-share.js?v=3"></script>
+    <script src="/static/live-people.js?v=2"></script>
+    <script src="/static/file-feedback.js?v=4"></script>
+    <script src="/static/workspace-tree.js?v=7"></script>
+    <script src="/static/workspace-window.js?v=10"></script>
+    <script src="/static/workspace-use.js?v=16"></script>
+    <script src="/static/team-work.js?v=8"></script>
+    <script src="/static/workspace-lines.js?v=2"></script>
+    <script src="/static/people.js?v=4"></script>
+    <script src="/static/nearby.js?v=4"></script>
+    <script src="/static/shared.js?v=33"></script>
+    <script src="/static/channel-work.js?v=4"></script>
+    <script src="/static/first-steps.js?v=8"></script>
+    <script src="/static/recipients.js?v=11"></script>
+    <script src="/static/schedule-edit.js?v=4"></script>
     <script src="/static/save-decision.js?v=3"></script>
-    <script src="/static/chat.js?v=345"></script>
+    <script src="/static/chat.js?v=363"></script>
+    <script src="/static/markdown-preview.js?v=2"></script>
     <script src="/static/composer.js?v=2"></script>
     <script src="/static/editor-links.js?v=2"></script>
-    <script src="/static/search.js?v=10"></script>
-    <script src="/static/settings-dialog.js?v=9"></script>
-    <dialog id="pair-welcome" aria-labelledby="pair-title" aria-describedby="pair-info pair-existing">
-        <button type="button" id="pair-close" aria-label="Close pairing reminder">×</button>
-        <strong>Approvals · Not paired</strong>
-        <h2 id="pair-title">Pair to enable in-app approvals</h2>
-        <p id="pair-info"><b>Without pairing, you can’t approve requests here.</b> You can still chat. Choose <b>Pair now</b> and confirm in Ubuntu to enable approvals for up to 8 hours.</p>
-        <p id="pair-existing">If you skip, open Approvals and pair within 5 minutes of a request. After it moves to the terminal, answer it there.</p>
-        <p id="pair-status" role="status" hidden></p>
-        <div>
-            <button type="button" id="pair-later" autofocus>Remind me later</button>
-            <button type="button" id="pair-now">Pair now</button>
-        </div>
-    </dialog>
-    <script src="/static/overview.js?v=57"></script>
-    <script src="/static/add-agent.js?v=1"></script>
-    <script src="/static/agent-tools.js?v=2"></script>
+    <script src="/static/find-bar.js?v=3"></script>
+    <script src="/static/find-lists.js?v=1"></script>
+    <script src="/static/search.js?v=15"></script>
+    <script src="/static/settings-dialog.js?v=14"></script>
+    <script src="/static/overview.js?v=65"></script>
+    <script src="/static/add-agent.js?v=4"></script>
+    <script src="/static/agent-tools.js?v=4"></script>
 </body>
 </html>

@@ -25,7 +25,7 @@ Ask for the part you want to understand, for example `@claude explain how a paym
 
 ### Make a small edit
 
-Choose **Edit**, change the text and choose **See my change**. You see only what differs. **Save** writes the file. Nothing is committed or pushed, and a grey line in the channel says what was edited. In a shared channel there is no such line, because it would show the file’s name to everyone.
+Choose **Edit**, change the text and choose **See my change**. You see only what differs. **Save** writes the file. Nothing is committed or pushed, and a grey line in the channel says what was edited. In a team channel there is no such line, because it would show the file’s name to everyone.
 
 ![Only the edited lines, before they are saved](../images/explain-edit.png)
 
@@ -48,7 +48,11 @@ Choose **Preview**. Check names, notes and code for private information. Confirm
 
 ### Reading large changes
 
-Reviews inspect up to 40 files within a time budget. A large file can fall back to a shorter diff. Supported local image previews include PNG, JPEG, GIF and WebP up to 2 MiB per side. Binary files have no text diff to share. A snapshot can contain up to 5 MB of JSON.
+Use **Older reviews** and **Newer reviews** under **Past reviews** to browse batches of 50 in this channel. Saving new reports no longer deletes older reports in other channels.
+
+![Browsing earlier reviews in the current channel](../images/review-pages.png)
+
+A review shows every changed file, also thousands of them, page by page, without a time limit. A large file can fall back to a shorter diff. Supported local image previews include PNG, JPEG, GIF and WebP up to 2 MiB per side. Binary files have no text diff to share. A snapshot can contain up to 5 MB of JSON.
 
 ## Troubleshooting
 
@@ -57,4 +61,4 @@ Reviews inspect up to 40 files within a time budget. A large file can fall back 
 - **Share fails.** For a size error, select fewer files. For an incomplete review, narrow the workspace to a relevant project folder and request a fresh review.
 - **Tests are listed.** These are agent reports. Check the result and the command, or [run the tests locally](../GUIDE.md#working-with-project-files-and-tests).
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Shared channels and members](members.md)
+[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Team channels and members](members.md)

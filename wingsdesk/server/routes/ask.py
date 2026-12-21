@@ -10,7 +10,7 @@ import json
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import broadcast, state
+from wingsdesk.server import broadcast, channel_agents, state
 from wingsdesk.server.security import _overview_local
 
 routes = APIRouter()
@@ -38,6 +38,7 @@ def mark(event, sender, text):
     targets = _running(router.human_targets(text, owner))
     if owner:
         targets = [n for n in targets if host.selection.includes(host.rooms[event["channel"]], n)]
+    targets = [n for n in targets if channel_agents.allowed(event.get("channel", "general"), n)]
     return None if targets else {"asked": []}
 
 
@@ -82,6 +83,7 @@ async def ask(msg_id: int, request: Request):
     targets = _running(router.get_targets(sender, tags, channel)) if router.parse_mentions(tags) else []
     if state.sharing and channel in state.sharing.rooms:
         targets = [n for n in targets if state.sharing.selection.includes(state.sharing.rooms[channel], n)]
+    targets = [n for n in targets if channel_agents.allowed(channel, n)]
     if not targets:
         return JSONResponse({"error": "That agent is not running."}, status_code=409)
 

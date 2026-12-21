@@ -359,7 +359,8 @@ def add_stop_menu(menu, ui, start=None):
             from wingsdesk.server.workspaces import pick
             try:
                 folder = "" if ui.quitting else FileDialog.getExistingDirectory(ui.window.native, "Choose the project folder")
-                future.set_result(pick(ui.data_dir, folder) if folder else None)
+                # The full path is only shown on this page. What is sent on is the token, never the path.
+                future.set_result(dict(pick(ui.data_dir, folder), path=str(Path(folder).resolve())) if folder else None)
             except OSError as exc:
                 future.set_exception(exc)
 
@@ -541,7 +542,7 @@ def add_agents(menu, ui):
                 a.name == provider and a.state != "offline" for a in ui.snapshot.agents)
             details = (f"Folder    {folder}\nModel    {model}\nPermissions    {preset}\n\n"
                        + (f"{provider.capitalize()} works in the background. If it needs you, its terminal opens here. "
-                          "You can open it yourself: choose the agent at the top right, then Open terminal." if hidden else
+                          "You can open it yourself: WingsDesk → Terminals." if hidden else
                           "A separate terminal opens. Check it: it may ask you to sign in or to allow something."))
             if provider == "gemini":
                 details += "\n\nGemini asks in its terminal whether it may use this folder and its tools."
@@ -604,6 +605,7 @@ def add_agents(menu, ui):
         except (ValueError, OSError, KeyError) as exc:
             MessageBox.warning(parent, "Agent unavailable", str(exc))
 
+    ui.start_agent = launch
     submenu = menu.addMenu("Start agent")
     for name in PROVIDERS:
         action = submenu.addAction(f"{name.capitalize()}…")

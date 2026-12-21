@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import channels, state
+from wingsdesk.server import channel_agents, channels, state
 from wingsdesk.server.store import reserved_channel
 
 routes = APIRouter()
@@ -51,7 +51,9 @@ async def api_send(request: Request):
         return JSONResponse({"error": "This channel was deleted."}, status_code=404)
     room = state.sharing.rooms.get(channel) if state.sharing else None
     if room and not state.sharing.selection.includes(room, sender):
-        return JSONResponse({"error": "This agent is not in the shared channel."}, status_code=403)
+        return JSONResponse({"error": "This agent is not in the team channel."}, status_code=403)
+    if not channel_agents.allowed(channel, sender):
+        return JSONResponse({"error": "This agent is not in this channel."}, status_code=403)
     sharing = dict(origin="agent", shared_channel_id=room, member_id="owner") if room else None
     msg = store.add(sender, text, channel=channel, sharing=sharing)
     return JSONResponse(msg)
@@ -90,6 +92,9 @@ async def trigger_agent_silent(request: Request):
     targets = [t for t in targets if state.agents.is_available(t)]
     if not targets:
         return JSONResponse({"error": "That agent is not running. Start it, then try again."}, status_code=409)
+    targets = [t for t in targets if channel_agents.allowed(channel, t)]
+    if not targets:
+        return JSONResponse({"error": "That agent is not in this channel. Add it in Members."}, status_code=409)
     for target in targets:
         await state.agents.trigger(target, message=message, channel=channel, prompt=custom_prompt)
     return {"ok": True, "triggered": targets}

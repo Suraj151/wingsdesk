@@ -5,8 +5,18 @@ import time
 from wingsdesk.server.work_store import Store
 import uuid
 
-MAX_TEXT_CHARS = 160
+MAX_TEXT_CHARS = 1000  # the owner chose a larger number (2026-12-21); longer text is refused with words, never cut
 MAX_REASON_CHARS = 240
+
+
+def applies(rule, channel):
+    """Whether a rule holds in this private channel. Without a list it holds in all; an empty list is nowhere."""
+    return rule.get("channels") is None or channel in rule["channels"]
+
+
+def places(rule):
+    """In how many channels a rule holds: one for a few channels counts more than one for many."""
+    return float("inf") if rule.get("channels") is None else len(rule["channels"]) + len(rule.get("teams", {}))
 
 
 class RuleStore(Store):
@@ -36,6 +46,8 @@ class RuleStore(Store):
                 self._rules = raw
                 self._migrate_legacy()
                 self._epoch = 1
+            for r in self._rules:
+                self._read_places(r)
             if self._rules:
                 self._next_id = max(d["id"] for d in self._rules) + 1
         except FileNotFoundError:
@@ -45,6 +57,20 @@ class RuleStore(Store):
                 raise
             self._preserve_damage()
             self._rules = []
+
+    @staticmethod
+    def _read_places(r):
+        """`channels`: private channels, missing is all. `teams`: team channel -> number of its copy there.
+        Until 2026-12 there was one `channel`, and "" or none meant all."""
+        old = r.pop("channel", "")
+        if "channels" not in r and old:
+            r["channels"] = [old]
+        if r.get("channels") is None:
+            r.pop("channels", None)
+        elif not isinstance(r["channels"], list) or any(not isinstance(c, str) for c in r["channels"]):
+            r["channels"] = []  # damaged: nowhere, never everywhere
+        if not isinstance(r.get("teams", {}), dict) or any(type(n) is not int for n in r.get("teams", {}).values()):
+            r.pop("teams")
 
     def _migrate_legacy(self):
         """Migrate legacy decision format to rules format."""
@@ -66,7 +92,9 @@ class RuleStore(Store):
     def _save(self):
         data = {
             "epoch": self._epoch,
-            "rules": self._rules,
+            # WingsDesk can go back to an older version, which reads only `channel` and takes none for all. It then applies a
+            # rule in the first of its channels, or nowhere, instead of everywhere. _read_places takes it out again.
+            "rules": [r if r.get("channels") is None else {**r, "channel": next(iter(r["channels"]), "(none)")} for r in self._rules],
         }
         self._write(data)
 
@@ -88,9 +116,11 @@ class RuleStore(Store):
             return None
 
     def active_list(self, channel: str | None = None) -> dict:
-        """Compact active rules for agents: those for all channels, and with `channel` also that channel's own."""
+        """Compact active rules for agents: those for all channels, and with `channel` also that channel's own.
+        The closest come first. If two disagree, the first counts."""
         with self._lock:
-            rules = [r["text"] for r in self._rules if r.get("status") == "active" and r.get("channel") in (None, "", channel)]
+            rows = [r for r in self._rules if r.get("status") == "active" and applies(r, channel)]
+            rules = [r["text"] for r in sorted(rows, key=places)]
             return {
                 "epoch": self._epoch,
                 "rules": rules,
@@ -102,7 +132,7 @@ class RuleStore(Store):
 
     # --- Writes ---
 
-    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None, change=None, active=False, channel="") -> dict | None:
+    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None, change=None, active=False, channel="", channels=None, status="pending") -> dict | None:
         with self._lock:
             r = {
                 "id": self._next_id,
@@ -110,11 +140,11 @@ class RuleStore(Store):
                 "text": text.strip()[:MAX_TEXT_CHARS],
                 "author": author.strip(),
                 "reason": reason.strip()[:MAX_REASON_CHARS],
-                "status": "pending",
+                "status": status,
                 "created_at": time.time(),
             }
-            if channel:  # without one it holds in every channel of this computer
-                r["channel"] = channel
+            if channel or channels is not None:  # without any it holds in every channel of this computer
+                r["channels"] = [channel] if channels is None else list(channels)
             if creator_id is not None:
                 r["creator_id"] = creator_id
             self._next_id += 1
@@ -233,12 +263,21 @@ class RuleStore(Store):
 
     def move(self, rule_id: int, channel: str) -> dict | None:
         """The rule holds in this channel only, or with "" in every channel."""
+        return self.place(rule_id, [channel] if channel else None)
+
+    def place(self, rule_id: int, channels, teams=None) -> dict | None:
+        """Where the rule holds: these private channels, or None for all. `teams` is kept if it isn't given."""
         with self._lock:
             r = next((r for r in self._rules if r["id"] == rule_id), None)
             if not r:
                 return None
-            if r.get("channel", "") != channel:
-                r["channel"] = channel
+            before = r.get("channels"), r.get("teams", {})
+            after = None if channels is None else list(dict.fromkeys(channels)), before[1] if teams is None else dict(teams)
+            if before != after:
+                for key, value in zip(("channels", "teams"), after):
+                    r.pop(key, None)
+                    if value is not None and (value or key == "channels"):
+                        r[key] = value
                 if r.get("status") == "active":
                     self._bump_epoch()
                 self._save()
@@ -248,22 +287,28 @@ class RuleStore(Store):
 
     def rename_channel(self, old_name: str, new_name: str):
         with self._lock:
-            moved = [r for r in self._rules if r.get("channel") == old_name]
+            moved = [r for r in self._rules if old_name in (r.get("channels") or ()) or old_name in r.get("teams", {})]
             for r in moved:
-                r["channel"] = new_name
+                if r.get("channels"):
+                    r["channels"] = [new_name if c == old_name else c for c in r["channels"]]
+                if "teams" in r:
+                    r["teams"] = {new_name if c == old_name else c: n for c, n in r["teams"].items()}
             if moved:
                 self._save()
         for r in moved:
             self._fire("edit", dict(r))
 
     def delete_channel(self, name: str):
-        """Its rules go to the archive, where they can still be read and used again."""
-        for r in [r for r in self.list_all() if r.get("channel") == name]:
-            if r["status"] == "pending":  # its card went with the channel
-                self.delete(r["id"])
-                continue
-            self.deactivate(r["id"])  # before it holds everywhere
-            self.move(r["id"], "")
+        """Rules that held only there go to the archive, where they can still be read and used again."""
+        for r in [dict(r) for r in self.list_all() if name in (r.get("channels") or ()) or name in r.get("teams", {})]:
+            channels = r.get("channels") and [c for c in r["channels"] if c != name]
+            teams = {c: n for c, n in r.get("teams", {}).items() if c != name}
+            if channels == [] and not teams:
+                if r["status"] == "pending":  # its card went with the channel
+                    self.delete(r["id"])
+                    continue
+                self.deactivate(r["id"])
+            self.place(r["id"], channels, teams)
 
     def delete(self, rule_id: int) -> dict | None:
         with self._lock:
@@ -310,17 +355,3 @@ class RuleStore(Store):
                 else:
                     result[name] = {"last_epoch": last_epoch, "status": "stale"}
             return {"epoch": current, "agents": result}
-
-    # --- Counts ---
-
-    def count_active(self) -> int:
-        with self._lock:
-            return sum(1 for r in self._rules if r.get("status") == "active")
-
-    def count_draft(self) -> int:
-        with self._lock:
-            return sum(1 for r in self._rules if r.get("status") == "draft")
-
-    # Legacy compat
-    def count_proposed(self) -> int:
-        return self.count_draft()

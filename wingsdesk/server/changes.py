@@ -7,6 +7,7 @@ import stat
 from pathlib import Path
 import subprocess
 import threading
+import time
 
 DIFF_LIMIT = 400 * 1024
 FILE_LIMIT = 1000
@@ -19,7 +20,9 @@ class ChangesError(Exception):
         self.status = status
 
 
-def _git(root, *args, allowed=(0,), limit=4 * 1024 * 1024, seconds=8, env=None):
+def _git(root, *args, allowed=(0,), limit=4 * 1024 * 1024, seconds=8, env=None, consume=None, cancel=None):
+    if cancel and cancel.is_set():
+        raise ChangesError(499, "Change request cancelled")
     from . import job_copies
     more = env if env is not None else job_copies.guard(root) if root in job_copies.bases else {}
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -27,10 +30,37 @@ def _git(root, *args, allowed=(0,), limit=4 * 1024 * 1024, seconds=8, env=None):
     cmd = ["git", "--no-pager", "-c", "core.fsmonitor=false", *args]
     with subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        timer = threading.Timer(seconds, proc.kill)
+        if consume is not None:
+            # Large Git lists can take minutes on cold storage. Only stop a stalled
+            # reader or a request whose window has left.
+            finished = threading.Event()
+            last = time.monotonic()
+
+            def watch():
+                while not finished.wait(.25):
+                    if (cancel and cancel.is_set()) or time.monotonic() - last > 120:
+                        proc.kill()
+                        return
+
+            timer = threading.Thread(target=watch, daemon=True)
+        else:
+            timer = threading.Timer(seconds, proc.kill)
         timer.start()
         try:
-            data = proc.stdout.read(limit + 1)
+            if consume is not None:
+                # A record may straddle chunks. Only the current path and page stay in memory.
+                pending = b""
+                while chunk := proc.stdout.read1(65536):
+                    last = time.monotonic()
+                    fields = (pending + chunk).split(b"\0")
+                    pending = fields.pop()
+                    for field in fields:
+                        if consume(field) is False:
+                            proc.kill()
+                            return b"", True
+                data = b""
+            else:
+                data = proc.stdout.read(limit + 1)
             if len(data) > limit:
                 proc.kill()
                 return data[:limit], True
@@ -38,7 +68,12 @@ def _git(root, *args, allowed=(0,), limit=4 * 1024 * 1024, seconds=8, env=None):
                 raise ChangesError(503, "Git could not read changes")
             return data, False
         finally:
-            timer.cancel()
+            if consume is not None:
+                finished.set()
+            else:
+                timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
 
 
 def _git_summary(root):
@@ -73,7 +108,7 @@ def _git_summary(root):
     return result
 
 
-def _snapshot(root, agent, shared, path, scope, *, full=False):
+def _snapshot(root, agent, shared, path, scope, *, full=False, offset=0, cancel=None):
     inside, _ = _git(root, "rev-parse", "--is-inside-work-tree", allowed=(0, 128))
     if inside.strip() != b"true":
         raise ChangesError(409, "No Git working tree")
@@ -92,31 +127,37 @@ def _snapshot(root, agent, shared, path, scope, *, full=False):
     if path is not None:
         return _preview(root, agent, path, opts, revisions, full=full)
     branch, _ = _git(root, "symbolic-ref", "--short", "-q", "HEAD", allowed=(0, 1))
-    raw, truncated = _git(root, "diff", *opts, "--raw", "--numstat", "-z", *revisions, "--", ".")
-    others, clipped = (b"", False) if scope == "staged" else _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")
-    conflicts, partial = _git(root, "ls-files", "-z", "--unmerged", "--", ".")
-    truncated |= clipped or partial
     rows = {}
+    skipped = 0
+    more = truncated = False
 
     def add(name, status):
-        nonlocal truncated
-        if len(rows) >= FILE_LIMIT and name not in rows:
-            truncated = True
-            return
+        nonlocal skipped, more, truncated
         try:
             label = name.decode("utf-8")
         except UnicodeError:
             truncated = True
             return
-        rows[name] = dict(path=label, status=status, additions=None, deletions=None, binary=False)
+        if skipped < offset:
+            skipped += 1
+        elif len(rows) < FILE_LIMIT:
+            rows[name] = dict(path=label, status=status, additions=None, deletions=None, binary=False)
+        else:
+            more = True
 
-    fields = iter(raw.split(b"\0")[:-1])
-    for field in fields:
-        if field.startswith(b":"):
-            name = next(fields, None)
-            if name is not None:
-                add(name, {b"A": "added", b"D": "deleted", b"U": "conflicted"}.get(
-                    field.split()[-1], "modified"))
+    status = None
+    module = False
+
+    def tracked(field):
+        nonlocal status, module
+        if status:
+            add(field, status)
+            if module and field in rows:
+                rows[field]["gitlink"] = True
+            status = None
+        elif field.startswith(b":"):
+            module = b"160000" in field[1:].split()[:2]
+            status = {b"A": "added", b"D": "deleted", b"U": "conflicted"}.get(field.split()[-1], "modified")
         else:
             plus, minus, name = field.split(b"\t", 2)
             if name in rows:
@@ -124,14 +165,25 @@ def _snapshot(root, agent, shared, path, scope, *, full=False):
                     rows[name]["binary"] = True
                 else:
                     rows[name].update(additions=int(plus), deletions=int(minus))
-    for entry in conflicts.split(b"\0")[:-1]:
-        add(entry.split(b"\t", 1)[1], "conflicted")
-    for name in others.split(b"\0")[:-1]:
-        if name not in rows and not name.endswith(b"/"):
+
+    def conflict(entry):
+        name = entry.split(b"\t", 1)[1]
+        if name in rows:
+            rows[name]["status"] = "conflicted"
+
+    def untracked(name):
+        if not name.endswith(b"/"):
             add(name, "untracked")
+        return not more
+
+    _git(root, "diff", *opts, "--raw", "--numstat", "-z", *revisions, "--", ".", consume=tracked, cancel=cancel)
+    _git(root, "ls-files", "-z", "--unmerged", "--", ".", consume=conflict, cancel=cancel)
+    if scope != "staged" and not more:
+        _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", ".", consume=untracked, cancel=cancel)
 
     return dict(agent=agent, folder=root.name, shared=shared, files=list(rows.values()),
-                head=head.decode().strip()[:10] or None, truncated=truncated,
+                offset=offset, page_size=FILE_LIMIT, next_offset=offset + len(rows) if more else None,
+                head=head.decode().strip()[:10] or None, truncated=truncated or more,
                 branch=branch.decode(errors="replace").rstrip() or None)
 
 
@@ -299,7 +351,57 @@ def _chosen(config):
         raise ChangesError(404, "No folder chosen") from exc
 
 
-def collect(config, instances, agent, path=None, *, status=False, scope="all", link_token=None):
+def repository(root, selected):
+    """Only descend into initialized, registered Git links. Never follow a folder alias."""
+    from .workspace_files import parts
+    if not selected:
+        return root
+    current = folder = root
+    for item in parts(selected):
+        folder /= item
+        if folder.is_symlink() or not folder.is_dir():
+            break
+        marker = folder / ".git"
+        if not marker.exists():
+            continue
+        config = current / ".gitmodules"
+        if (marker.is_symlink() or not marker.is_file() or config.is_symlink()
+                or not config.is_file() or marker.stat().st_size > 4096):
+            break
+        rel = folder.relative_to(current).as_posix().encode()
+        entry, clipped = _git(current, "ls-files", "--stage", "-z", "--", os.fsdecode(rel))
+        if clipped or not entry.startswith(b"160000 ") or entry.partition(b"\t")[2] != rel + b"\0":
+            break
+        paths, clipped = _git(current, "config", "-z", "--no-includes", "--file", ".gitmodules",
+                              "--get-regexp", r"^submodule\..*\.path$", allowed=(0, 1))
+        if clipped or not any(line.partition(b"\n")[2] == rel for line in paths.split(b"\0")):
+            break
+        # A checkout's .git file must point at its parent's module storage.
+        base = _git(current, "rev-parse", "--absolute-git-dir")[0].rstrip(b"\n")
+        modules = Path(os.fsdecode(base)) / "modules"
+        prefix, _, pointer = marker.read_bytes().rstrip(b"\r\n").partition(b": ")
+        if prefix != b"gitdir" or not pointer or b"\0" in pointer:
+            break
+        target = (folder / os.fsdecode(pointer)).resolve()
+        if not target.is_relative_to(modules) or not target.is_dir():
+            break
+        current = folder
+    return current
+
+
+def _history(root, offset):
+    if not _git(root, "rev-parse", "--verify", "--quiet", "HEAD", allowed=(0, 1))[0]:
+        return {"commits": []}
+    raw, cut = _git(root, "log", "-z", "--no-show-signature", "--format=%H%x00%s%x00%aI",
+                    "--skip=" + str(offset), "-n", "26", "HEAD", "--", ".")
+    if cut:
+        raise ChangesError(413, "Commit history page too large")
+    fields = iter(raw.decode(errors="replace").split("\0")[:-1])
+    rows = [dict(id=oid, subject=title, when=at) for oid, title, at in zip(fields, fields, fields)]
+    return dict(commits=rows[:25], next_offset=offset + 25 if len(rows) > 25 else None)
+
+
+def collect(config, instances, agent, path=None, *, status=False, scope="all", link_token=None, offset=0, selected="", history=False, cancel=None):
     if scope not in ("all", "staged", "unstaged"):
         raise ChangesError(400, "Invalid change scope")
     if not _slots.acquire(blocking=False):
@@ -318,9 +420,28 @@ def collect(config, instances, agent, path=None, *, status=False, scope="all", l
         root = roots[agent]
         if not root.is_dir():
             raise ChangesError(409, "Working folder unavailable")
-        if status:
-            return _git_summary(root)
-        result = _snapshot(root, agent, list(roots.values()).count(root) > 1, path, scope)
+        if selected and (not link_token or link_token.startswith("copy:")):
+            raise ChangesError(400, "Select a workspace first")
+        workspace = root
+        root = repository(workspace, selected)
+        prefix = root.relative_to(workspace).as_posix() + "/" if root != workspace else ""
+        if path is not None and not path.startswith(prefix):
+            raise ChangesError(404, "File outside selected repository")
+        if history:
+            result = _history(root, offset)
+        elif status:
+            result = _git_summary(root)
+        else:
+            result = _snapshot(root, agent, list(roots.values()).count(workspace) > 1,
+                               path[len(prefix):] if path is not None else None, scope, offset=offset, cancel=cancel)
+            if path is not None:
+                result["path"] = path
+            for row in result.get("files", []):
+                row["path"] = prefix + row["path"]
+                if row.pop("gitlink", False) and link_token and not link_token.startswith("copy:"):
+                    if repository(workspace, row["path"]) != root:
+                        row["repo"] = "submodule"
+        result.update(repo_path=prefix.rstrip("/"), repo_kind="submodule" if prefix else "main")
         result.pop("_version", None)
         return result
     except (OSError, RuntimeError) as exc:

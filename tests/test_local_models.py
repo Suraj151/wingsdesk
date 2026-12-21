@@ -206,6 +206,12 @@ class Routes(unittest.TestCase):
         from wingsdesk.server import config, state
         from wingsdesk.server.app import app, configure
         from wingsdesk.server.routes import local_models as routes
+        # Other route tests may have already served requests with this app.
+        # Build the real security stack for this fixture, then restore the previous room.
+        before = {k: v for k, v in vars(state).items() if not k.startswith("__")}
+        cls.addClassCleanup(vars(state).update, before)
+        cls.enterClassContext(patch.object(app, "middleware_stack", None))
+        cls.enterClassContext(patch.object(app, "user_middleware", []))
         cls.state, cls.routes = state, routes
         p = patch.object(config, "ROOT", cls.root)
         p.start()

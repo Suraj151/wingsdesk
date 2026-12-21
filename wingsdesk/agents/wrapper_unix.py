@@ -13,6 +13,7 @@ How it works:
 """
 
 import contextlib
+import json
 import os
 from pathlib import Path
 import re
@@ -85,6 +86,37 @@ def _owned_pane(identity):
         capture_output=True, timeout=TMUX_COMMAND_TIMEOUT,
     )
     return pane if result.returncode == 0 and result.stdout.strip() == identity else None
+
+
+def _ended(identity):
+    """Whether the program in this pane is over. tmux keeps the pane and its last screen (remain-on-exit)."""
+    result = subprocess.run(["tmux", "display-message", "-p", "-t", identity.split()[2].decode("ascii"),
+                             _OWNER_FORMAT + " #{pane_dead}"], capture_output=True, timeout=TMUX_COMMAND_TIMEOUT)
+    return result.returncode == 0 and result.stdout.strip() == identity + b" 1"
+
+
+def _last_screen(pane):
+    said = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-S", "-200", "-t", pane], capture_output=True,
+                          timeout=TMUX_COMMAND_TIMEOUT).stdout.decode("utf-8", "replace")
+    lines = [line.rstrip() for line in said.splitlines() if not line.startswith("Pane is dead")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()[-8000:]
+
+
+def _report_stop(queue_file, agent, screen):
+    """The server tells it in the chat, and the Terminals window shows what the agent said last. Only the owner can read it."""
+    told = Path(queue_file)
+    with contextlib.suppress(OSError):
+        if screen is not None:
+            part = told.with_name(f".{agent}-last-screen.part")
+            part.unlink(missing_ok=True)
+            with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
+                json.dump(dict(provider=agent, time=int(time.time()), screen=screen), out)
+            part.replace(last_screen_path(told.parent, agent))
+        told.with_name(f"{agent}_stopped").write_text(agent.capitalize(), "utf-8")
+
+
+def last_screen_path(directory, agent):
+    return Path(directory) / f"{agent}-last-screen.json"
 
 
 def inject(text: str, *, tmux_session: str, delay: float = 0.3, identity=None,
@@ -474,12 +506,13 @@ def run_agent(
     print(f"  Reattach: tmux attach -t {session_name}\n")
 
     rapid_exit = False
+    screen = None
     while True:
         try:
             started = time.monotonic()
             # Without exec some shells (sh on Ubuntu) stay in front of the agent, and the app can't recognize its terminal.
             launch = "exec " + agent_cmd
-            if rapid_exit:
+            if rapid_exit and not background:
                 # Keep the real error visible in the retry pane without logging
                 # terminal output or redirecting the CLI's interactive stderr.
                 script = ('"$@" || { rc=$?; echo "Launch failed (exit $rc). '
@@ -490,7 +523,9 @@ def run_agent(
             result = subprocess.run(
                 ["tmux", "new-session", "-d", "-P", "-F", _OWNER_FORMAT, "-s", session_name,
                  *(["-x", "160", "-y", "48"] if background else []),  # until a window shows it, which sets its own size
-                 "-c", abs_cwd, launch],
+                 "-c", abs_cwd, launch,
+                 # in one go, so that even a program that ends at once leaves its last words
+                 *([";", "set-option", "-p", "-t", _exact(session_name) + ":", "remain-on-exit", "on"] if background else [])],
                 env=env, stdout=subprocess.PIPE,
             )
             if result.returncode != 0:
@@ -503,9 +538,13 @@ def run_agent(
                     watching = True
                 attach = ["tmux", "-u", "attach-session", "-t", identity.split()[1].decode("ascii")]
                 if background:
-                    while _owned_pane(identity):
+                    while pane := _owned_pane(identity):
                         if stop_requested and stop_requested():
                             raise KeyboardInterrupt
+                        if _ended(identity):
+                            screen = _last_screen(pane)
+                            subprocess.run(["tmux", "kill-pane", "-t", pane], capture_output=True)
+                            break
                         time.sleep(.5)
                 elif not stop_requested:
                     subprocess.run(attach)
@@ -539,9 +578,8 @@ def run_agent(
             elapsed = time.monotonic() - started
             if rapid_exit and elapsed < 20:  # Includes the 10-second diagnostic hold.
                 print("  Two quick exits. Automatic restart stopped. Check the CLI error above.")
-                if queue_file:  # this window closes now: the server tells it in the chat
-                    with contextlib.suppress(OSError):
-                        Path(queue_file).with_name(f"{agent}_stopped").write_text(agent.capitalize(), "utf-8")
+                if queue_file:
+                    _report_stop(queue_file, agent, screen)
                 break
             rapid_exit = elapsed < 10
             print("  Restarting in 3s... (Ctrl+C to quit)")

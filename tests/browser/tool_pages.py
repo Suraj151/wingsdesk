@@ -70,7 +70,7 @@ with LiveRoom() as room:
     check("only the last one is open", opened(room) == ["settings"], opened(room))
     click(room, "#overview-toggle")
     soon(room, "!document.querySelector('#settings-dialog').open && document.querySelector('#agent-overview').open", "from Settings straight to Agents")
-    click(room, "#side-head-rule .channel-sidebar-header-add")
+    click(room, "#rules-toggle")
     time.sleep(.3)
     check("a rule opens instead", opened(room) == [], opened(room))
     room.js("closePages()")

@@ -31,7 +31,7 @@ class Refs(unittest.TestCase):
         for bad in ("x", [None], [dict(tag, id="nope")], [dict(tag, type="file")], [dict(tag, label="<b>")], [dict(tag, label="12")], [dict(tag, id=1)]):
             self.assertEqual(self.check(bad, "#simulator #12 <b>"), [], bad)
         self.assertEqual(len(self.check([tag, tag], "#simulator")), 1)
-        self.assertEqual(self.check([dict(type="job", id="4", label="login")], "#login", kinds=refs.SHARED), [])
+        self.assertEqual(self.check([dict(type="session", id="4", label="login")], "#login", kinds=refs.SHARED), [])
 
     def test_nothing_is_looked_up_without_tags(self):
         self.assertEqual(refs.check(None, "#simulator", "general", lambda: self.fail("looked up")), [])
@@ -41,9 +41,9 @@ class Refs(unittest.TestCase):
         self.assertIn('"refs": [{"type": "workspace", "id": "w1"', mcp_bridge._serialize_messages([message]))
         self.assertNotIn("refs", mcp_bridge._serialize_messages([dict(message, metadata=dict(asked=[]))]))
 
-    def test_a_host_can_send_only_workspaces(self):
-        raw = dict(id=1, sender="u", text="#a #b", refs=[dict(type="workspace", id="w1", label="a"), dict(type="job", id="4", label="b")])
-        self.assertEqual([r["type"] for r in guest._message(raw, "c")["refs"]], ["workspace"])
+    def test_a_host_can_send_only_what_a_shared_channel_has(self):
+        raw = dict(id=1, sender="u", text="#a #b", refs=[dict(type="workspace", id="w1", label="a"), dict(type="job", id="4", label="b"), dict(type="session", id="5", label="b")])
+        self.assertEqual([r["type"] for r in guest._message(raw, "c")["refs"]], ["workspace", "job"])
 
 
 class Files(unittest.TestCase):

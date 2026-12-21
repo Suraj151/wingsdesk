@@ -50,7 +50,6 @@ AGENTS = """
       {...common, name: 'claude', provider: 'claude', label: 'Claude', state: window.__state || 'working', updated: t(), model: 'Opus', tokens: 46000, capacity: 200000, weekly_left: 72, choices: ['default']},
       {...common, name: 'codex', provider: 'codex', label: 'Codex', state: window.__state || 'tool', updated: t(), model: 'GPT', tokens: 31000, capacity: 200000, weekly_left: 64, choices: ['default', 'workspace-write', 'read-only']}]}), {headers: {'Content-Type': 'application/json'}}));
   };
-  document.addEventListener('DOMContentLoaded', () => { const c = document.createElement('style'); c.textContent = '#ov-pair { display: none !important; }'; document.head.append(c); });
 })();
 """
 
@@ -84,7 +83,7 @@ class Shots:
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    with LiveRoom(1180, 720) as room:
+    with LiveRoom(1280, 800) as room:
         for source in (AGENTS, CHANGES):
             room.call("Page.addScriptToEvaluateOnNewDocument", source=source)
         room.open_page()
@@ -94,6 +93,11 @@ def main():
             room.post(f"/api/heartbeat/{name}", {"active": True}, token)
         time.sleep(1.5)
         s = Shots(room)
+        # Two made-up skills, so the left panel shows Skills under Sessions as it does in use.
+        room.js("""(async () => { for (const [name, description, body] of [['recipe-style', 'How recipe pages look', 'Steps as a numbered list, time under the title.'], ['test-first', 'Write the test before the fix', 'Add a failing test, then fix.']])
+          await fetch('/api/skills', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN}, body: JSON.stringify({name, description, body, all: true, channels: []})});
+          await window.Skills?.load(); })()""")
+        room.wait("/test-first/.test(document.querySelector('#side-skill')?.textContent || '')", "skills in the panel")
 
         def say(name, text, **extra):
             room.post("/api/send", {"sender": name, "text": text, "channel": "general", **extra}, agents[name])
@@ -127,12 +131,15 @@ def main():
         room.js("Changes.toggle(true)")
         room.wait("document.querySelectorAll('.workspace').length === 2", "workspaces")
         s.still("workspaces.png")
-        room.js("document.querySelector('.workspace button').click()")
-        room.wait("document.querySelectorAll('.changes-file').length === 3", "files")
-        room.js("document.querySelector('.changes-file').click()")
-        room.wait("document.querySelectorAll('.changes-line').length > 5", "diff")
-        s.still("changes.png")
-        room.js("Changes.toggle(false)")
+        try:  # older layout: the files of a workspace in the same panel
+            room.js("document.querySelector('.workspace button').click()")
+            room.wait("document.querySelectorAll('.changes-file').length === 3", "files", 40)
+            room.js("document.querySelector('.changes-file').click()")
+            room.wait("document.querySelectorAll('.changes-line').length > 5", "diff", 40)
+            s.still("changes.png")
+        except AssertionError as e:
+            print("changes.png kept as it was:", str(e)[:80])
+        room.js("Changes.toggle(false); document.querySelectorAll('dialog[open]').forEach(d => d.close())")
 
         room.js("""(async () => { for (const [title, body] of [['Recipe steps as a list', 'Show each step on its own line.'], ['Add a search box', 'Find recipes by name.'], ['Check the phone layout', 'Make sure photos fit.']])
           await fetch('/api/jobs', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN}, body: JSON.stringify({title, body, channel: 'general'})}); })()""")
@@ -143,12 +150,53 @@ def main():
 
         room.js("document.querySelector('#local-search-toggle').click()")
         time.sleep(.3)
-        room.js("(() => { const f = document.querySelector('#local-search form'); f.elements.q.value = 'time'; f.requestSubmit(); })()")
+        bar = "document.querySelector('#local-search .local-find:not([hidden]) .find-bar')"
+        if room.js(f"!!{bar}"):  # the shared search bar (find-bar.js), when the room has the search engine
+            room.js(f"(i => {{ i.value = 'time'; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})({bar}.querySelector('.fb-text'))")
+            room.wait(f"!{bar}.hasAttribute('aria-busy') && /result/.test({bar}.querySelector('.fb-count').textContent) && !!{bar}.querySelector('mark')", "search results")
+            room.js(f"{bar}.querySelector('.fb-filter-toggle').click(); {bar}.querySelector('.fb-text').focus()")
+            time.sleep(.3)
+        else:
+            room.js("(() => { const f = document.querySelector('#local-search form'); f.elements.q.value = 'time'; f.requestSubmit(); })()")
         s.still("search.png")
         room.js("document.querySelector('#local-search').close()")
 
         room.js("document.querySelector('#overview-toggle').click()")
         s.still("agents.png")
+        room.js("document.querySelector('#overview-toggle').click()")
+        time.sleep(.3)
+
+        # The shared search bar on the Rules page.
+        room.js("""(async () => { const ask = body => fetch('/api/rules', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN}, body: JSON.stringify(body)}).then(r => r.json());
+          for (const text of ['Run the tests before you say a job is done.', 'Keep recipe pages readable on a phone.', 'Ask before deleting a file.', 'Write the cooking time in minutes.']) {
+            const made = await ask({action: 'propose', text, channel: 'general'}); await ask({action: 'activate', id: made.id}); } })()""")
+        try:
+            room.js("pageButton('rules-panel')")
+            bar = "document.querySelector('#rules-panel .find-bar')"
+            room.wait(f"!!{bar} && {bar}.checkVisibility()", "rules search bar", 60)
+            room.js(f"(i => {{ i.value = 'test'; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})({bar}.querySelector('.fb-text'))")
+            room.wait(f"!{bar}.hasAttribute('aria-busy') && /\\d/.test({bar}.querySelector('.fb-count').textContent) && !!document.querySelector('#rules-panel mark')", "rules results", 60)
+            s.still("rules-search.png")
+        except AssertionError as e:
+            print("rules-search.png not made:", room.js(f"{bar}?.querySelector('.fb-count')?.textContent"), room.js("document.querySelector('#rules-panel').innerText.slice(0, 300)"))
+        room.js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.closePages?.()")
+        time.sleep(.3)
+
+        # All channels: every channel as a card with Open, Rename and Delete.
+        room.js("for (const name of ['recipe-site', 'phone-layout', 'release-notes']) ws.send(JSON.stringify({type: 'channel_create', name}))")
+        room.wait("channelList.length >= 4", "channels made")
+        room.js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.querySelector('#side-all-channels').click()")
+        room.wait("document.querySelectorAll('#all-channels-page[open] .channel-card').length >= 4", "channel cards")
+        room.js("document.activeElement?.blur()")
+        s.still("all-channels.png")
+        room.js("document.querySelector('#all-channels-page').close()")
+
+        # The left panel folded to icons, with the numbers on them.
+        room.js("document.querySelector('#side-rail-toggle').click()")
+        room.wait("document.body.classList.contains('side-folded')", "panel folded")
+        room.js("document.activeElement?.blur()")
+        s.still("panel-folded.png")
+        room.js("document.querySelector('#side-rail-toggle').click()")
     for p in sorted(OUT.iterdir()):
         print(f"{p.name}: {p.stat().st_size // 1024} KB")
 

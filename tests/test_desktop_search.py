@@ -59,3 +59,21 @@ class SearchTests(unittest.TestCase):
         self.assertTrue(hits["more"])
         self.assertEqual(len(hits["results"]), 50)
         self.assertLess(len(hits["results"][0]["excerpt"]), 330)
+
+    def test_cursor_over_ties_and_live_arrivals(self):
+        for i in range(125):
+            self.messages.add("Raj", "needle", timestamp=300, _bulk=True)
+        page = self.query(q="needle")
+        self.messages.add("Raj", "needle", timestamp=500, _bulk=True)
+        seen = []
+        while True:
+            seen.extend((hit["job_id"], hit["id"]) for hit in page["results"])
+            if not page["more"]:
+                break
+            page = self.query(q="needle", before=page["next"])
+        self.assertEqual(len(seen), 129)
+        self.assertEqual(len(set(seen)), 129)
+        self.assertIn((1, None), seen)
+        for bad in ("x", "{}", "[NaN,0,0]", "[1,true,0]"):
+            self.assertEqual(self.client.get('/api/search', params={'before': bad},
+                                             headers={'x-session-token': 'test'}).status_code, 400)

@@ -48,6 +48,11 @@ def main():
     screen = lambda name="one": tmux("capture-pane", "-p", "-t", name)
     clients = lambda: len(tmux("list-clients").splitlines())
 
+    gone, known = [], {}
+    terminal_window.ended = lambda folder: list(gone)
+    terminal_window.live_instances = lambda folder: known
+    terminal_window.forget_ended = lambda folder, provider: gone.clear()
+
     window = terminal_window.show_terminals(ui, None, "one")
     assert terminal_window.show_terminals(ui, None, "one") is window
     wait("the first terminal is attached", lambda: clients() == 1)
@@ -85,12 +90,61 @@ def main():
     wait("a restarted agent gets a new terminal", lambda: old not in window.views and agents["two"] in window.views)
     wait("it is attached", lambda: clients() == 2 and window.views[agents["two"]].process)
     tmux("detach-client", "-s", "two")
-    wait("a closed terminal says so", lambda: "was closed" in getattr(window.stack.currentWidget(), "text", str)())
+    wait("a closed terminal comes back by itself", lambda: clients() == 2 and getattr(window.stack.currentWidget(), "process", None))
+
+    # A terminal that can't be shown: three tries, then the button. Never a dead end.
+    works, tries = terminal_window.attach_command, []
+    def broken(folder, item):
+        tries.append(item.name)
+        raise ValueError
+    terminal_window.attach_command = broken
+    tmux("detach-client", "-s", "two")
+    said = lambda: window.stack.currentWidget().label.text() if isinstance(window.stack.currentWidget(), terminal_window.Note) else ""
+    wait("it says so", lambda: "can't be shown" in said() and tries, 20)
+    wait("it stops trying", lambda until=time.monotonic() + 6: time.monotonic() > until)
+    assert len(tries) <= 3, tries
+    shot("unavailable")
+    terminal_window.attach_command = works
+    window.stack.currentWidget().buttons[0].click()
+    wait("Try again helps", lambda: clients() == 2)
+
+    # An agent that isn't ready, isn't running, and one that crashed.
+    started = []
+    ui.start_agent = started.append
+    ui.stop_bridge = SimpleNamespace(start_menu=SimpleNamespace(emit=lambda: started.append("menu")))
+    terminal_window.idle = None
+    known["three"] = {}
+    terminal_window.show_terminals(ui, None, "three")
+    assert "still starting" in said() and window.selected() is None and window.empty.buttons[0].isHidden(), said()
+    known.clear()
+    window.refresh()
+    assert "@three is not running" in said() and not window.buttons[1].isEnabled(), "Stop… must not mean another agent"
+    shot("not-running")
+    window.empty.buttons[0].click()
+    assert started == ["menu"]
+    tmux("new-session", "-d", "-x", "80", "-y", "24", "-s", "three", "sh")
+    agents["three"] = terminal.Target("three", "claude", "c" * 32, b"three", b"1 $3 %3 1")
+    wait("its terminal opens as soon as it is there", lambda: window.selected() == agents["three"] and clients() == 3)
+    terminal_window.show_terminals(ui, None, "four")
+    window.tabs.tabBarClicked.emit(0)
+    assert window.selected() == agents["one"], "a click on a tab leaves the notice"
+    del agents["three"]
+    gone.append(terminal.Ended("codex", "codex", int(time.time()), "Error: the file config.toml is damaged\nline 23"))
+    terminal_window.show_terminals(ui, None, "codex")
+    assert "closed twice" in said() and not window.buttons[1].isEnabled() and not window.buttons[2].isEnabled(), said()
+    assert "config.toml" in window.stack.currentWidget().findChild(W.QPlainTextEdit).toPlainText()
+    shot("crashed")
+    window.stack.currentWidget().buttons[0].click()
+    assert started == ["menu", "codex"]
+    window.stack.currentWidget().buttons[1].click()
+    assert "codex" not in [window.tabs.tabData(i).name for i in range(window.tabs.count())]
+    ui.stop_bridge = None
+    assert len(window.views) <= window.tabs.count(), "views of agents that left are gone"
     del agents["two"]
     wait("a stopped agent loses its tab", lambda: window.tabs.count() == 1)
     window.close()
     wait("closing detaches", lambda: clients() == 0)
-    assert len(tmux("list-sessions").splitlines()) == 2, "the agents go on"
+    assert len(tmux("list-sessions").splitlines()) == 3, "the agents go on"
     assert ui._terminals is None
     app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
     print("Terminal window passed", flush=True)

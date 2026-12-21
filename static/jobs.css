@@ -1152,3 +1152,30 @@ body.archive-no-select * {
 .job-outcome-old .proposal-pill { background: var(--bg-subtle); color: var(--text-muted); }
 .msg-tag-state { color: var(--text-muted); font-size: 11px; }
 .msg-tag-state::before { content: '· '; }
+
+.job-card .workspace-channel { max-width: 40%; min-width: 0; }
+.job-card-header { flex-wrap: wrap; }
+.job-card.job-other {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-bottom: var(--sb-card-border-width) solid var(--sb-card-border-color);
+}
+.job-card.job-other:hover { background: var(--bg-msg-hover); }
+
+.jobs-pages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 0;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+.jobs-pages button:disabled { opacity: .55; cursor: default; }

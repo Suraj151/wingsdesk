@@ -2,18 +2,12 @@
 
 import contextlib
 from contextlib import closing
-import re as _re
 import sqlite3
 from pathlib import Path
 
-from wingsdesk import former_name
+from wingsdesk import channel_name, former_name
 from wingsdesk.server import state
 from wingsdesk.server.work_store import read_json, write_json
-
-
-# Channel validation
-# "shared-" names belong to channels that other people share with this person (sharing/guest.py).
-_CHANNEL_NAME_RE = _re.compile(r'^(?!shared-)[a-z0-9][a-z0-9\-]{0,19}$')
 
 
 def _settings_path() -> Path:
@@ -56,7 +50,7 @@ def _used_channels():
     if shared.exists():
         with contextlib.suppress(sqlite3.Error), closing(sqlite3.connect(shared)) as db:
             names += [name for name, in db.execute("SELECT channel FROM rooms")]
-    return [n for n in dict.fromkeys(["general", *names]) if isinstance(n, str) and _CHANNEL_NAME_RE.match(n)]
+    return [n for n in dict.fromkeys(["general", *names]) if channel_name.valid(n)]
 
 
 def _load_settings():
@@ -71,6 +65,8 @@ def _load_settings():
         state.room_settings["channels"] = ["general"]
     elif "general" not in state.room_settings["channels"]:
         state.room_settings["channels"].insert(0, "general")
+    from wingsdesk.server import channel_agents
+    channel_agents.clean()
 
 
 def _save_settings():

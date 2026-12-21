@@ -13,6 +13,7 @@ from wingsdesk.server.registry import RuntimeRegistry
 from wingsdesk.server.router import Router
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.server.schedules import ScheduleStore
+from wingsdesk.server.skills import SkillStore
 from wingsdesk.server.session_engine import SessionEngine
 from wingsdesk.server.session_store import SessionStore
 from wingsdesk.server.store import MessageStore
@@ -22,6 +23,7 @@ from wingsdesk.server.summaries import SummaryStore
 store: MessageStore | None = None
 sharing = None
 rules: RuleStore | None = None
+skills: SkillStore | None = None
 summaries: SummaryStore | None = None
 jobs: JobStore | None = None
 schedules: ScheduleStore | None = None

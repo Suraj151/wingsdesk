@@ -45,7 +45,7 @@ def main():
         # The server writes its desktop key under HOME: keep it in the temp dir, never the user's state.
         home = Path(tmp) / "home"
         home.mkdir()
-        env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", HOME=str(home))
+        env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off", HOME=str(home))
         server = subprocess.Popen([sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
                                    "--mcp-sse-port", str(sse_port), "--data-dir", str(data),
                                    "--upload-dir", str(Path(tmp) / "uploads")],

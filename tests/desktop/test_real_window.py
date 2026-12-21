@@ -5,6 +5,7 @@
 
 Not part of `discover -s tests`: it takes some minutes and needs Xvnc, metacity and ImageMagick.
 """
+import json
 from pathlib import Path
 import sys
 import time
@@ -38,7 +39,10 @@ class OnScreen(unittest.TestCase):
     def quit(self):
         d = self.desk
         d.menu("WingsDesk", "Quit WingsDesk…")
-        self.say_yes("WingsDesk")
+        # With no agent of this app working, nothing unsaved and no team hosted, Quit asks nothing (QUIT-STOPS-AGENTS).
+        time.sleep(1.5)
+        if "WingsDesk" in d.titles():
+            self.say_yes("WingsDesk")
         until(lambda: f"everything has ended, left: {d.processes()}", 20, lambda: not d.processes())
         d.app.wait(timeout=5)
 
@@ -235,6 +239,75 @@ class RealWindow(OnScreen):
         d.start()
         d.wait("['before the restart', 'it still works'].every(t => document.getElementById('messages').innerText.includes(t))", "the messages are there")
 
+    def test_the_window_keeps_its_size(self):
+        """Asking, the tray and a second start bring the window to the front. It must not shrink or move."""
+        d = self.desk
+        d.start()
+        place = lambda: (lambda w: w and (w.x, w.y, w.width, w.height))(d.main())
+
+        def same(before, what):
+            time.sleep(.7)
+            self.assertEqual(place(), before, what)
+
+        def ask(before, what):
+            d.menu("WingsDesk", "Quit WingsDesk…")
+            d.dialog("WingsDesk")
+            same(before, what + ", while asking")
+            d.key("Escape")
+            d.closed("WingsDesk")
+            same(before, what + ", after Cancel")
+        normal = place()
+        ask(normal, "a normal window")
+        w = d.main()
+        d.click(w.x + w.width - 65, w.y + 27)  # the maximize button
+        until("it fills the screen", 5, lambda: place() != normal)
+        time.sleep(.5)
+        large = place()
+        self.assertGreater(large[2], normal[2])
+        ask(large, "a maximized window")
+        self.assertEqual(d.launch().wait(timeout=20), 0)
+        same(large, "a second start")
+        w = d.main()
+        d.click(w.x + w.width - 25, w.y + 27)  # to the tray
+        until("the window hides", 5, lambda: not d.main())
+        d.click(self.size[0] - 14, self.size[1] - 14)
+        until("the tray shows it", 10, d.main)
+        same(large, "back from the tray")
+
+    def test_a_chosen_folder_shows_its_whole_path(self):
+        """A new workspace: the app's own folder window, then the form says which folder it is, before Create."""
+        d = self.desk
+        folders = [d.tmp / "projects/shop", d.tmp / "old projects/shop"]  # the same name twice: only the path tells
+        for f in folders:
+            f.mkdir(parents=True)
+        d.start()
+        d.click_page("[aria-label='New workspace']")
+        d.wait("!!document.querySelector('.workspace-new #workspace-name')", "the form")
+        picked = "document.querySelector('.workspace-picked').textContent"
+
+        def choose(path, key):
+            d.click_page(".workspace-new .workspace-row button")
+            d.dialog("Choose the project folder")
+            time.sleep(.5)
+            if path:
+                d.key("Control_L+a")
+                d.type(str(path))
+                time.sleep(.3)
+            d.key(key)
+            d.closed("Choose the project folder")
+        choose(None, "Escape")
+        self.assertEqual(d.js(picked), "No folder chosen")
+        for f in folders:
+            choose(f, "Return")
+            d.wait(f"{picked} === {str(f)!r}", "the whole path")
+            d.shot("folder-" + f.parent.name.replace(" ", "-"))
+        choose(None, "Escape")
+        self.assertEqual(d.js(picked), str(folders[1]), "Cancel keeps the folder")
+        d.click_page("#workspace-name")
+        d.type("shop")
+        d.click_page(".workspace-new button[type=submit]")
+        d.wait(f"document.querySelector('.workspace-local-path')?.textContent === {str(folders[1])!r}", "the card names it too")
+
     def test_broken_files(self):
         d = self.desk
         d.start()
@@ -318,11 +391,13 @@ class RealWindow(OnScreen):
         time.sleep(15)
         self.assertFalse((d.folder / "terminal.log").exists() or (d.agent / "terminal.log").exists(), "no window of its own")
         self.assertNotIn("Terminals", d.titles())
-        d.js(f"{pill}.click()")
-        d.wait("!!document.querySelector('.pill-open-terminal')", "the menu has the entry")
+        # The top-bar tags are gone: Open terminal is in the agent's own window (Agents).
+        d.js("AgentsPanel.focus('codex')")
+        entry = ".ov-agent[data-agent=codex] .ov-actions .review-plain"
+        d.wait(f"!!document.querySelector('{entry}')", "the agent's window has the entry")
         time.sleep(.5)
         d.shot("agent-menu")
-        d.click_page(".pill-open-terminal")
+        d.click_page(entry)
         d.dialog("Terminals")
         time.sleep(2)
         d.shot("agent-menu-terminal")
@@ -371,7 +446,7 @@ class RealWindow(OnScreen):
         d.wait(f"{box}.hidden", "a solved error goes away", 30)
         (d.agent / "codex.crash").touch()
         d.wait("document.getElementById('messages').innerText.includes('Codex closed twice right after it started')", "the crash is in the chat", 60)
-        d.wait("!document.getElementById('who-answers').hidden", "nobody answers now", 30)
+        d.wait("Recipients.running().length === 0 && document.getElementById('recipients-note').hidden", "nobody answers now, and the message still goes to everyone", 30)
 
 
 class Sizes(OnScreen):
@@ -380,11 +455,15 @@ class Sizes(OnScreen):
     def look(self, name):
         d = self.desk
         d.shot(f"{name}-chat")
-        cut = d.js("""['#input', '#send', '#channel-sidebar-add', '#settings-toggle', '#who-answers', '#messages'].filter(s => {
+        write = lambda text: d.js("(i => { i.value = %s; i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector('#input'))" % json.dumps(text))
+        write("@codex hello")  # nobody by this name is running, so the note beside Send is there too
+        d.wait("document.querySelector('#recipients-note').checkVisibility()", "the note that Codex isn't running", 10)
+        cut = d.js("""['#input', '#send', '#channel-sidebar-add', '#settings-toggle', '#recipients-note', '#messages'].filter(s => {
             const r = document.querySelector(s).getBoundingClientRect();
             return !r.width || r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1; })""")
         self.assertEqual(cut, [])
         self.assertLessEqual(d.js("document.documentElement.scrollWidth - innerWidth"), 0)
+        write("")
         main = d.main()
         self.assertEqual((main.x, main.y, main.width, main.height), (0, 0, *self.size))
         for way, title in ((("WingsDesk", "Quick actions…"), "Quick actions"), (("WingsDesk", "Accounts…"), "Accounts"),

@@ -7,6 +7,7 @@ from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
 from wingsdesk.server import channels, state
+from wingsdesk.server.rules import MAX_TEXT_CHARS
 
 routes = APIRouter()
 
@@ -40,7 +41,7 @@ async def get_active_rules(request: Request):
                 if not isinstance(room,str) or not room:
                     raise HTTPException(502,"Invalid channel identity")
                 data["rules"] = state.rules.active_list()["rules"]
-                data.update(room=room,shared_rules=[x for x in active["rules"] if isinstance(x,str) and len(x)<=160])
+                data.update(room=room,shared_rules=[x for x in active["rules"] if isinstance(x,str) and len(x)<=MAX_TEXT_CHARS])
             mcp_bridge.bind_work(inst,channel,job,data.get("room"))
             if not job and not data.get("room") and (waiting := mcp_bridge.waiting_for(inst["name"], channel)):
                 data["waiting"] = waiting

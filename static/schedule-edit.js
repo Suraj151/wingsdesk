@@ -25,7 +25,7 @@
     function foot(d, text, act) {
         const row = el('div', 'review-share-row'), wrong = el('span', 'review-warn-text'), go = button(text, async () => {
             go.disabled = true;
-            try { await act(); d.close(); } catch (e) { wrong.textContent = e.message; go.disabled = false; }
+            try { await Busy.wait('Updating schedule…', act()); d.close(); } catch (e) { wrong.textContent = e.message; go.disabled = false; }
         }, 'review-main');
         wrong.setAttribute('role', 'status');
         row.append(wrong, button('Cancel', () => d.close()), go);

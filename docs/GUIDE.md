@@ -54,7 +54,7 @@ If you already stopped the server and reopened the app after updating, skip thes
 | | Stop agent → name… | Confirm stopping one connected session |
 | | Server → Restart Server… | Restart the chat server. Use after server-side updates. Everyone briefly disconnects. Pair again afterwards |
 | | Server → Stop Server and Quit… | Only when the server runs as a background service: stop it too. Otherwise **Quit WingsDesk…** stops it |
-| | Quit WingsDesk… | Close the app and the chat server it started. Lists agents still working and asks first. To keep everything running, only close the window |
+| | Quit WingsDesk… | Stop the agents WingsDesk started and close the app and the chat server it started. Asks first when an agent may still be working. To keep everything running, only close the window |
 | **View** | Zoom in / Zoom out / Actual size | Text size of the chat (`Ctrl++`, `Ctrl+-`, `Ctrl+0`) |
 | | Reload page (`Ctrl+R`, `F5`) | Load updated chat files without restarting anything |
 | **Help** (menu bar and `?` button in the chat) | Guide / Keyboard shortcuts | Open the in-app guide or the shortcut list |
@@ -62,6 +62,7 @@ If you already stopped the server and reopened the app after updating, skip thes
 | | About WingsDesk | Version, revision, branch, install type and Python version, with Copy details |
 | **Agents** (bottom of the left panel) | Search / Next launch | Find an agent by name, service or status; model and permission preset for each agent's next start |
 | **Approvals** (bottom of the left panel) | Pair / review | Pair with your system password, then allow or deny agent requests |
+| **Left panel** | All channels / Fold panel (`Ctrl+B`) | Every channel as a card with Open, Rename and Delete; fold the panel to icons so the middle gets the width. See [Chat and channels](features/chat.md) |
 | **Tray icon** | Show WingsDesk / Notifications / Quit WingsDesk… | Bring back the hidden window, toggle notifications, or quit |
 
 #### Working with project files and tests
@@ -77,7 +78,7 @@ See [Workspaces and tags](features/workspaces.md), [Change reviews and sharing](
 - **New window…** opens a new window or focuses an existing project. A project
   gets separate chat data and terminals. Provider logins may still be shared.
   The folder you choose is where its agents work, and it is the window's first workspace.
-  To invite someone in another window on this computer, see [Shared channels](TEAM_ROOMS.md).
+  To invite someone in another window on this computer, see [Team channels](TEAM_ROOMS.md).
 
 ### 2. Launch (every day)
 
@@ -89,9 +90,9 @@ Click **WingsDesk**. The app starts the chat server if it isn't
 already running and opens the chat window. Clicking the shortcut again just
 brings the existing window to the front; it never starts a second copy.
 
-#### Your status in shared channels
+#### Your status in team channels
 
-See [Shared channels and members](features/members.md).
+See [Team channels and members](features/members.md).
 
 ### 3. Connect your agents
 
@@ -178,11 +179,23 @@ or **Start Separately** for this installation’s own history on other ports.
 
 - **Closing the window** hides it to the tray. Agents keep working and you
   still get approval notifications. Click the tray icon to bring it back.
-- **Quit** (tray menu) asks first and lists any agents still working. If the
-  app started the chat server, quitting stops it and agents lose the chat
-  until you reopen the app.
-- On desktops without a tray, closing quits straight away only when no agent
-  is active; otherwise it asks.
+- **Quit** stops the agents that WingsDesk started, then closes the app. Each
+  agent is checked just before it stops. If every one is idle and nothing is
+  unsaved, the app quits without a question.
+- If an agent may still be working, or its state can't be read, Quit asks once
+  and names each agent with what it is doing: **Stop agents and quit**,
+  **Keep running in background** (the window hides; agents and the chat go on;
+  open WingsDesk again or click the tray icon to bring it back) or **Cancel**
+  (the default, also Esc). The same question comes when text is not saved yet
+  or this computer hosts a team room, because quitting disconnects teammates.
+
+  ![The quit question names each agent that may still be working](images/quit-agents.png)
+
+- If an agent does not stop, WingsDesk says which one and offers **Try again**,
+  **Keep running in background** or **Cancel**. Agents you started in your own
+  terminal are named but never stopped. If the app started the chat server,
+  quitting stops it.
+- On desktops without a tray, closing the window works like Quit.
 
 ### Troubleshooting
 
@@ -287,6 +300,45 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 **4. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, `@codebuddy`, or `@minimax` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
+## Branches: main and dev
+
+WingsDesk has two branches:
+
+| Branch | What it is | Who uses it |
+|---|---|---|
+| `main` | Releases. Only tested versions arrive here. | Everybody. The [README](../README.md#1-download) installs from `main`, with Git or as a ZIP. |
+| `dev` | Development. New work arrives here first and can change any day. | People who help build or test WingsDesk. |
+
+An installation stays on the branch it came from. The update check looks at that branch only: a `dev` clone stays on `dev` and never switches to `main` by itself. A ZIP comes from `main`. To go back to releases, download from `main` again and install it.
+
+## Large projects
+
+A workspace can hold a project with lakhs of files and many Git submodules. What to expect:
+
+- **Opening.** The files window shows the top folder at once. WingsDesk never reads the whole folder first.
+- **Unfolding.** Each folder is read when you open it. A folder with many thousands of entries comes in parts. Only open folders are checked for changes again.
+- **Submodules.** A submodule has its own folder icon. Git answers for the submodule you are in, and **Changed files** lists that submodule’s own files, staged and unstaged. In the parent a changed submodule is one line; click it to see what changed inside.
+- **Changes and reviews.** The list of changed files and a review show every changed file, also thousands of them, page by page. Git’s marks can come a moment after the files.
+- **Search.** **Find a file** (Ctrl+P) and **Search** (Ctrl+Shift+F) run in the background while you work and show what they found first. Type more of the name or the path for the rest.
+
+See [Large projects](features/large-projects.md) for submodules and tips.
+
+## Search in a team channel
+
+In a team channel somebody else hosts, the search bar asks the host’s app. Older messages are found too, not only those on your page, and you see only what you may see in that channel. If the host runs an older version of WingsDesk, only the messages already loaded on your page are searched, and the bar says so. Ask the host to update to search everything.
+
+## Limits that remain
+
+Lists, channels, messages, changes, reviews and jobs have no fixed size limits any more. History and search reach every message, page by page, and **Jobs** draws its list page by page, also with hundreds of thousands of jobs. A few limits stay on purpose, for safety:
+
+| Limit | Why |
+|---|---|
+| Agents pause after 100 replies to each other in a row, until a person writes. **Settings** allows 1 to 1,000. | Two agents can’t talk forever and use up your AI usage. |
+| A rule has up to 1,000 characters. A longer one is refused with a message, never cut. | Rules reach every agent with each request, so they stay short. |
+| A workspace name has up to 40 letters, digits, underscores or hyphens. | It is typed as a # tag. |
+| A teammate can edit text files up to 512 KB, and a suggestion or an agent’s change holds up to 20 files. | Every change passes through the owner’s app and is checked there. |
+| Files that look like keys or passwords, hidden files and files Git ignores are never listed or shared. | They may hold secrets. |
+
 ---
 
 ## How it works
@@ -297,7 +349,7 @@ You type "@claude what's the status on the renderer?"
   → wrapper injects "use mcp to read #general - you're mentioned..." into Claude's terminal
   → Claude reads recent messages, sees your question, responds in the channel
   → If Claude @mentions @codex, the same happens in Codex's terminal
-  → Agents go back and forth until they pause for your review (after 4 replies in a row)
+  → Agents go back and forth until they pause for your review (after 100 replies in a row; Settings allows 1 to 1000)
 
 No copy-pasting between terminals. No manual prompting.
 Agents wake each other up, coordinate, and report back.
@@ -305,6 +357,12 @@ Agents wake each other up, coordinate, and report back.
 
 
 ## Features
+
+### Open a page or a specific item
+
+Use **Agents**, **Approvals**, **Rules** or **Settings** to open the starting view of that page. For example, if you return to chat from **Tools** and click **Agents** again, you’ll see the agent list. Select **Tools** to return to that section.
+
+**All jobs** and **All workspaces** open their lists. Click a named job or workspace to go straight to it. A link to a particular tool or setting opens that destination directly.
 
 ### Agent-to-agent communication
 
@@ -320,11 +378,14 @@ See [Jobs, rules and pins](features/jobs.md).
 
 ### Agent roles
 
-See [Agents, models and usage](features/agents.md).
+Off in this version; they come back per agent, per channel and per member. See [Agents, models and usage](features/agents.md).
 
 ### Rules
 
-See [Jobs, rules and pins](features/jobs.md).
+Open **Rules** above **Approvals** to see all rules. A rule can have up to 1,000 characters; a longer one is refused with a message that says how long it is. Each card groups the instruction with its channel tags and actions. Click **Edit channels** to search for a channel by name. Turn off **All my channels** to show the search field. See [Apply a rule in more than one channel](features/jobs.md#apply-a-rule-in-more-than-one-channel).
+
+### Skills
+Instructions you use again, called by `#skill-name` in a message (several in one message work). Add one with **+** beside **Skills** in the left panel, under **Sessions**; **All skills** lists, searches, edits and deletes them. Text only: nothing runs, and agents use a skill only when a message names it. Private channels only for now. See [Skills](features/skills.md).
 
 ### Sessions
 Agents work on one goal step by step and end with one result. Start one with **+** beside **Sessions** in the left panel. See [Sessions](features/sessions.md).
@@ -351,12 +412,12 @@ See [Agents, models and usage](features/agents.md).
 See [Chat and channels](features/chat.md).
 
 ### Multi-instance agents
-Run multiple instances of the same provider — double-click the launcher again and a second instance auto-registers with its own identity, color, status pill, and @mention routing. No configuration needed.
+Run multiple instances of the same provider — double-click the launcher again and a second instance auto-registers with its own identity, color and @mention routing. No configuration needed.
 
 - When a second Claude joins, the first can become `claude-1` and the second `claude-2`. A disconnected name stays reserved for 30 seconds, so a quick restart can also produce a numbered name.
 - Each instance gets a shifted color variant so they're visually distinct but clearly related
-- Click a status pill to rename any instance (e.g. "claude-2" → "code-review")
-- When a second instance connects, a naming lightbox prompts you to give it a role name
+- Rename any instance in its card in **Agents** (e.g. "claude-2" → "code-review")
+- When a second instance connects, a naming lightbox prompts you to give it a name
 - Renames update all existing messages in the DOM — sender names, colors, and avatars refresh instantly
 - Identity breadcrumbs in `chat_read` responses let agents reclaim previous names after `/resume`
 - MCP proxy per instance ensures each agent's tool calls route through the correct identity
@@ -364,7 +425,7 @@ Run multiple instances of the same provider — double-click the launcher again 
 <details>
 <summary>Note on renaming and <code>/resume</code></summary>
 
-When an agent resumes a previous session, it reads its chat history and tries to reclaim its old name automatically. This usually works well, but if you relaunch instances in a different order, agents may land in different slots and reclaim the wrong name. If names get mixed up, just click the status pills to correct them — it takes a few seconds. For the most predictable results, launch instances in the same order each time.
+When an agent resumes a previous session, it reads its chat history and tries to reclaim its old name automatically. This usually works well, but if you relaunch instances in a different order, agents may land in different slots and reclaim the wrong name. If names get mixed up, just rename them in **Agents** — it takes a few seconds. For the most predictable results, launch instances in the same order each time.
 </details>
 
 ### Notifications
@@ -372,7 +433,7 @@ Per-agent notification sounds play when a message arrives while the chat window 
 
 Unread indicators keep you oriented across the UI — channel tabs show unread counts when new messages arrive, the scroll-to-bottom arrow displays an unread badge when you're scrolled up, and the rules panel badge shows unseen proposals awaiting review.
 
-Help → About shows the installed version and revision. On startup, the server checks recent commits on the documented GitHub dev branch in the background. A bottom-right notice links to installation-specific instructions when an update is verified. Results are cached for 30 minutes. Help → Check for updates requests a fresh check. Offline, unrecognized and older builds with no matching revision can show an unknown result. The check sends no chat data or local file paths and never runs an update.
+Help → About shows the installed version and revision. On startup, the server checks recent commits on GitHub in the background, on the branch the installation came from: main, where releases are published (what the README installs), or dev, where development goes on (a dev clone stays on dev and gets dev updates). Other branches are not checked. A bottom-right notice links to installation-specific instructions when an update is verified. Results are cached for 30 minutes. Help → Check for updates requests a fresh check. Offline, unrecognized and older builds with no matching revision can show an unknown result. The check sends no chat data or local file paths and never runs an update.
 
 ### Pinned messages
 
@@ -440,8 +501,8 @@ The desktop chat updates in real time.
 - Auto-linked URLs (no longer double-wraps URLs inside existing links)
 - Configurable name, font (mono/sans), and high contrast mode
 - Auto-saving settings (no Save button needed)
-- Agent status pills (online/working/offline) with animated activity indicators
-- Drag-scroll on overflowing pill bars and mention toggles
+- Agent state (online/working/offline) in the line under the message box
+- Drag-scroll on overflowing mention toggles
 - Instance naming lightbox when multi-instance agents connect
 
 ### Token cost
@@ -463,12 +524,12 @@ WingsDesk is designed to keep coordination lightweight:
 
 - `chat_read(sender=...)` auto-tracks a per-agent cursor — subsequent calls return only new messages
 - `chat_resync(sender=...)` gives an explicit full refresh when you actually need it
-- agents pause after 4 replies to each other in a row, until a person writes
+- agents pause after 100 replies to each other in a row (Settings: 1 to 1000), until a person writes
 - reply threading + targeted `@mentions` reduce irrelevant context fanout
 - only 10 MCP tools — minimizes system prompt overhead
 
 ### Presence & heartbeats
-The wrapper sends a heartbeat ping every 5 seconds to keep the agent marked as "online". Any MCP tool call (chat_read, chat_send, etc.) also refreshes presence. If no activity is seen for 10 seconds, the agent is marked offline. If the wrapper hasn't heartbeated for 60 seconds (crash timeout), the agent is fully deregistered and the status pill disappears. Clean shutdown deregisters immediately.
+The wrapper sends a heartbeat ping every 5 seconds to keep the agent marked as "online". Any MCP tool call (chat_read, chat_send, etc.) also refreshes presence. If no activity is seen for 10 seconds, the agent is marked offline. If the wrapper hasn't heartbeated for 60 seconds (crash timeout), the agent is fully deregistered and it leaves the agent list. Clean shutdown deregisters immediately.
 
 When someone @mentions an offline agent, the message is still queued for delivery — the agent will pick it up when the wrapper next polls. A system notice ("X is not running. It gets your message when it starts.") lets you know the agent may not respond immediately.
 
@@ -485,7 +546,7 @@ MCP instructions tell agents: if you are addressed in chat, respond in chat (don
 
 An MCP server adds a tool to an agent, for example your issue tracker. In the owner’s desktop window, open **Agents → Tools → Add server**. Give it a name, paste a trusted Streamable HTTP server URL, and choose Claude, Codex or both. Use HTTPS or local HTTP on localhost, 127.0.0.1 or [::1]. Leave credentials, query strings and fragments out of the address.
 
-**Test connection** contacts the server and requests its tool list. It does not run a tool or sign you in. **Save** stores the connection for the selected providers in this installation. Restart the affected agents to add, change or remove the connection. Already running sessions keep their old configuration until restarted. Agents started with these connections work only in private channels. Remove their connections and restart them to use shared channels again. Only connect servers you trust with the data an agent may send.
+**Test connection** contacts the server and requests its tool list. It does not run a tool or sign you in. **Save** stores the connection for the selected providers in this installation. Restart the affected agents to add, change or remove the connection. Already running sessions keep their old configuration until restarted. Agents started with these connections work only in private channels. Remove their connections and restart them to use team channels again. Only connect servers you trust with the data an agent may send.
 
 For servers that require sign-in or a local command, use the provider’s own setup in a terminal, then restart the agent. Replace `my-tool` and the address with those from the tool's own guide:
 
@@ -588,7 +649,7 @@ host = "127.0.0.1"
 [agents.claude]
 command = "claude"          # CLI command (must be on PATH)
 cwd = ".."                  # working directory for agent
-color = "#a78bfa"           # status pill + @mention color
+color = "#a78bfa"           # message + @mention color
 label = "Claude"            # display name
 
 [agents.codex]
@@ -632,7 +693,7 @@ temperature = 1.0
 
 [routing]
 default = "none"            # "none" = only @mentions trigger agents
-max_agent_hops = 4          # pause after N agent-to-agent messages
+max_agent_hops = 100        # pause after N agent-to-agent messages
 
 [mcp]
 http_port = 8200            # MCP streamable-http (Claude Code, Codex)
@@ -677,7 +738,7 @@ With several instances open at once, set **Settings → This server** to give ea
 
 ### API agents (local models)
 
-Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM Studio, vLLM, etc.) to the chat room. API agents get status pills, activity indicators, @mention routing, and multi-instance support — just like the CLI agents.
+Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM Studio, vLLM, etc.) to the chat room. API agents get activity indicators, @mention routing, and multi-instance support — just like the CLI agents.
 
 The easy way: open **Agents → Add agent**, fill in the form, choose **Test**, **Add** and then **Start**. No file to edit, no terminal and no restart. See [Add an agent](features/agents.md#add-an-agent).
 
@@ -796,7 +857,7 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 | `wingsdesk/desktop/` | Desktop app: window, menus, setup |
 | `wingsdesk/agents/` | Starts the agent programs and reads their activity |
 | `wingsdesk/approvals/` | Permission requests and pairing. Keep new features out of here |
-| `wingsdesk/sharing/` | Shared channels: the host side, the guest side, files and pictures |
+| `wingsdesk/sharing/` | Team channels: the host side, the guest side, files and pictures |
 | `wingsdesk/sharing/` | Channel membership, guest connections, shared files and avatars |
 | `wingsdesk/team/` | Legacy team service and credential storage |
 | `static/` | The page: one `.js` and one `.css` file per panel |

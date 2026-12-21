@@ -206,6 +206,11 @@ class Team:
         await self.execute(channel, "POST", "team", dict(workspace=workspace, work=work), expected=room)
         self.sent[channel, workspace] = raw, time.monotonic()
 
+    def retire(self):
+        """Showing one's work by hand is gone: the open files show who works where. What was still shown is taken back."""
+        for row in self.rows():
+            self.set(row["channel"], row["workspace"], paused=STOPPED)
+
     def start(self):
         if (not self.loop or self.loop.done()) and self.rows():
             self.loop = asyncio.create_task(self.follow())

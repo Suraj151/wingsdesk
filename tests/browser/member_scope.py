@@ -37,9 +37,27 @@ def main():
                 desk.go(here)
                 for kind, suffix in [('job','job'),('rule','rule'),('workspace','ws')]:
                     expr = f"[...document.querySelectorAll('#side-{kind} .side-name span')].map(e=>e.textContent)"
+                    if kind == "rule":
+                        expr = "ruleBook.here().filter(r => r.status === 'active').map(r => r.text)"
                     desk.wait(expr + ".length > 0 && " + expr + ".includes(" + json.dumps(prefix+'-'+suffix) + ")", kind, 300)
                     assert desk.js(expr) == [prefix+'-'+suffix], (name, kind, desk.js(expr))
                 print('passed',name,prefix)
+        # Each computer has its private job and the team's job. Neither can see the other private job.
+        for desk, name in ((maya, "maya"), (ben, "ben")):
+            desk.go("general")
+            desk.click("#side-job .side-more")
+            desk.until(lambda: sorted(desk.texts("#jobs-list .job-title")) == sorted([name + "-job", "team-job"]), "only accessible jobs")
+            desk.click((".job-title", "team-job"))
+            desk.wait("board.channel === activeChannel && document.querySelector('#jobs-conv-title').textContent === 'team-job'", "right team board")
+        ben.go("general")
+        ben.click("#side-job .side-more")
+        ben.wait("!!document.querySelector('#jobs-list .job-other')", "guest sees the team from general")
+        maya.js("closePages()")
+        maya.click("#members-btn")
+        maya.click('#members-dialog [aria-label="Remove ben"]')
+        maya.click('#members-dialog .danger')
+        ben.wait("!document.querySelector('#jobs-list .job-other')", "removed guest loses the card in general", 500)
+        assert ben.texts("#jobs-list .job-title") == ["ben-job"]
         agent.on = False
 
 

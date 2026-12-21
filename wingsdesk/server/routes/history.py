@@ -45,10 +45,8 @@ async def import_history(file: UploadFile = File(...)):
             status_code=400,
         )
     channel_list = list(state.room_settings.get("channels", ["general"]))
-    max_ch = state.room_settings.get("max_channels", 8)
     report = _archive.import_archive(
-        content, state.store, state.jobs, state.rules, state.summaries,
-        channel_list, max_channels=max_ch,
+        content, state.store, state.jobs, state.rules, state.summaries, channel_list,
     )
     if not report.get("ok"):
         error = report.get("error", "import failed")

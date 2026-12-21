@@ -1,0 +1,148 @@
+/* The left panel folded to a rail of icons (left-rail.js), and the All channels page (all-channels.js). */
+
+/* --- Fold button: above Channels, or at the bottom (Settings, Appearance) --- */
+#side-rail-toggle {
+    flex: none; display: flex; align-items: center; gap: 10px; margin: 6px 6px 0; min-height: 30px; padding: 4px 10px;
+    border: 1px solid transparent; border-radius: var(--radius-md); background: none; color: var(--text-dim);
+    font: inherit; font-size: var(--fs-detail); cursor: pointer; white-space: nowrap;
+}
+#side-rail-toggle:not(.at-bottom) { position: sticky; top: 0; z-index: 1; background: var(--bg-header); }
+#side-rail-toggle.at-bottom { position: sticky; bottom: 0; z-index: 1; margin: 0 6px; padding-bottom: 8px; background: var(--bg-header); }
+#channel-sidebar > #side-foot:has(+ .at-bottom) { bottom: 34px; }
+#side-rail-toggle:hover, #side-rail-toggle:not(.at-bottom):hover { background: var(--accent-hover); color: var(--text-strong); }
+#side-rail-toggle:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+#side-all-channels { border-top: 1px solid var(--border-subtle, var(--border)); }
+
+/* --- Folded --- */
+body.side-folded #channel-sidebar { width: 52px !important; min-width: 0; scrollbar-width: none; }  /* every group keeps one row; when that is too much, the rail scrolls */
+body.side-folded #side-rail-toggle { justify-content: center; margin-inline: 4px; padding: 4px 0; }
+body.side-folded #side-rail-toggle svg { transform: scaleX(-1); }
+body.side-folded #channel-sidebar :is(.tool-name, .channel-sidebar-header-add, .side-words, #side-all-channels, .channel-inline-create, .channel-sidebar-row-actions, .channel-sidebar-row-label, .side-hash, .side-more, .side-name > :not(.job-unread-dot), .session-dock-none) { display: none !important; }
+body.side-folded #session-dock-list:not(.rail-flyout) > :not(.session-dock-row), body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row > * { display: none !important; }
+
+/* Headings become icons, with their number as a badge. */
+body.side-folded .channel-sidebar-header { justify-content: center; padding: 4px; }
+body.side-folded .channel-sidebar-header .side-fold {
+    position: relative; flex: none; display: grid; place-items: center; width: 40px; height: 34px; padding: 0;
+    border-radius: var(--radius-md); font-size: 0; color: var(--text-dim);
+}
+body.side-folded .channel-sidebar-header .side-fold:hover { background: var(--accent-hover); color: var(--text-strong); }
+body.side-folded .channel-sidebar-header .side-fold::before {
+    content: ""; width: 18px; height: 18px; margin: 0; border: 0; transform: none; transition: none;
+    background: currentColor; mask: var(--rail-icon) center / contain no-repeat;
+}
+body.side-folded .channel-sidebar-header .side-fold::after { display: none; }
+body.side-folded .channel-sidebar-header .side-fold :is(.side-count, #session-dock-count):not(:empty) {
+    position: absolute; top: 1px; right: 1px; min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box;
+    border-radius: var(--radius-full, 999px); background: var(--bg-elevated, var(--bg)); color: var(--text); border: 1px solid var(--border-strong);
+    font-size: 10px; line-height: 13px; font-weight: 700; letter-spacing: 0; text-align: center;
+}
+body.side-folded .channel-sidebar-header .side-fold .side-count.hot { background: var(--pending); color: var(--on-pending); border-color: transparent; }
+[aria-controls="channel-sidebar-list"].side-fold { --rail-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M6 2L4.5 14M11.5 2L10 14M2.5 5.5h11.5M2 10.5h11.5'/%3E%3C/svg%3E"); }
+[aria-controls="session-dock-list"].side-fold { --rail-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.2'/%3E%3Cpath d='M6.5 5.3v5.4L10.8 8z'/%3E%3C/svg%3E"); }
+[aria-controls="side-skill"].side-fold { --rail-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M8 4.2C6.6 3 4.4 2.6 2 3v9.6c2.4-.4 4.6 0 6 1.2 1.4-1.2 3.6-1.6 6-1.2V3c-2.4-.4-4.6 0-6 1.2zM8 4.2v9.6'/%3E%3C/svg%3E"); }
+[aria-controls="side-job"].side-fold { --rail-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4l1.3 1.3L5.5 3M2 10l1.3 1.3L5.5 9M8 4.3h6M8 10.3h6'/%3E%3C/svg%3E"); }
+[aria-controls="side-workspace"].side-fold { --rail-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.5 1.6H13c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z'/%3E%3C/svg%3E"); }
+
+/* Every channel, session, skill, job and workspace is a round button with # and its first letter. Its tip has the whole name.
+   A long list scrolls in itself; all of them are one click on the icon above away. */
+body.side-folded #channel-sidebar :is(#channel-sidebar-list, .side-rows, #session-dock-list:not(.rail-flyout)) {
+    flex: 0 1 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; max-height: none; padding: 5px 0;
+    overflow: hidden auto; scrollbar-width: none;
+}
+body.side-folded #channel-sidebar .side-list:not(:has(.side-item)), body.side-folded #session-dock-list:not(.rail-flyout, :has(.session-dock-row)) { display: none !important; }
+body.side-folded #channel-sidebar .side-list { min-height: 0; padding: 0; }
+body.side-folded #channel-sidebar .side-list:has(.side-item), body.side-folded #session-dock-list:has(.session-dock-row), body.side-folded #channel-sidebar-list { min-height: 44px; }
+body.side-folded #channel-sidebar .side-item { flex: none; background: none; }
+body.side-folded #channel-sidebar :is(.channel-sidebar-row, .side-name), body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row {
+    position: relative; flex: none; display: grid; place-content: center; width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+    background: var(--bg-input); color: var(--text); overflow: visible;
+}
+body.side-folded #channel-sidebar :is(.channel-sidebar-row, .side-name):hover, body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row:hover { background: var(--accent-hover); color: var(--text-strong); }
+body.side-folded #channel-sidebar :is(.channel-sidebar-row.active, .side-item.active .side-name, .side-name:focus-visible, .channel-sidebar-row:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+body.side-folded #channel-sidebar :is(.channel-sidebar-row, .side-name)::before, body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row::before {
+    content: "#" attr(data-initial); font-size: 12px; font-weight: 700; line-height: 1; letter-spacing: 0;
+}
+body.side-folded #channel-sidebar :is(.channel-sidebar-row-unread, .channel-needs, .job-unread-dot) { position: absolute; top: -4px; right: -6px; margin: 0; }
+body.side-folded .channel-sidebar-row .channel-needs + .channel-sidebar-row-unread,
+body.side-folded .channel-sidebar-row .channel-sidebar-row-unread ~ .channel-needs { top: auto; bottom: -4px; }
+/* It waits for you: a job to check, a workspace or a session that needs you. */
+body.side-folded #channel-sidebar .side-item.hot .side-name:not(:has(.job-unread-dot))::after, body.side-folded #session-dock-list:not(.rail-flyout) .session-dock-row.needs-you::after {
+    content: ""; position: absolute; top: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--pending);
+}
+body.side-folded #channel-sidebar :is(.shared-mark, .channel-shared-mark) { display: none; }
+
+/* Sessions: their list opens beside the rail. */
+#session-dock-list.rail-flyout {
+    position: fixed; left: 52px; top: 90px; z-index: 60; width: 260px;  /* fixed: the rail scrolls and would cut it */ max-height: 60vh; overflow: auto; padding: 6px;
+    background: var(--bg-elevated, var(--bg)); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
+}
+
+/* Approvals, Agents, Rules, Settings: icons only. */
+body.side-folded #side-foot { padding: 6px 4px; }
+body.side-folded #side-foot #app-tools button { position: relative; justify-content: center; padding: 6px 0; font-size: 0; gap: 0; }
+/* The dot of Approvals lies on the corner of its icon, like the numbers: it must not push the icon out of the middle. */
+body.side-folded #side-foot #approvals-toggle::after { position: absolute; top: 4px; right: 6px; margin: 0; }
+body.side-folded #side-foot #rules-badge { position: absolute; top: 0; right: 2px; font-size: 10px; margin: 0; }
+
+/* --- All channels page --- */
+#app-main > dialog.all-channels { display: none; flex-direction: column; gap: 10px; padding: 14px 18px; background: var(--bg); color: var(--text); }
+#app-main > dialog.all-channels[open] { display: flex; }
+.all-channels-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.all-channels-head h2 { flex: 1; margin: 0; font-size: var(--fs-md, 16px); color: var(--text-strong); }
+.all-channels-head .side-count { color: var(--text-dim); font-weight: 500; }
+:is(.all-channels-back, .all-channels-add, .channel-card-action) {
+    min-height: 30px; padding: 4px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+    background: var(--bg-input); color: var(--text); font: inherit; cursor: pointer;
+}
+:is(.all-channels-back, .all-channels-add, .channel-card-action):hover { border-color: var(--accent-text); background: var(--accent-hover); }
+:is(.all-channels-back, .all-channels-add, .channel-card-action, .all-channels-tools > *):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.channel-card-action.danger { color: var(--danger); }
+.all-channels-tools { display: flex; gap: 8px; }
+.all-channels-tools input { flex: 1; min-width: 0; }
+.all-channels-tools :is(input, select) {
+    min-height: 32px; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+    background: var(--bg-input); color: var(--text); font: inherit;
+}
+.channel-cards {
+    flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); padding: 2px 2px 12px;
+}
+.channel-card {
+    display: flex; flex-direction: column; gap: 6px; padding: 12px; min-width: 0;
+    border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-msg, var(--bg-subtle));
+}
+.channel-card.active { border-color: var(--accent-text); }
+.channel-card-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.channel-card-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); }
+.channel-card-unread { flex: none; min-width: 18px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--pending); color: var(--on-pending); font-size: 11px; font-weight: 700; text-align: center; }
+.channel-card-facts { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--text-dim); font-size: var(--fs-detail); }
+.channel-card-kind { padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.channel-card-kind.team { border-color: var(--accent-text); color: var(--accent-text); }
+.channel-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.channel-card-rename { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.channel-card-rename input { flex: 1; min-width: 0; min-height: 28px; padding: 2px 8px; border: 1px solid var(--accent-text); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text); font: inherit; }
+.channel-cards-none, .channel-cards-more { grid-column: 1 / -1; margin: 6px 0; color: var(--text-dim); }
+.channel-all { font-size: var(--fs-detail); font-weight: 600; white-space: nowrap; }
+
+/* --- Skills page (skills-page.js): the same cards and head as All channels --- */
+.skill-description { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.skill-card .skill-description { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.skills-heading { overflow-wrap: anywhere; min-width: 0; }
+.skill-where { overflow-wrap: anywhere; }
+.skill-view, .skill-form { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; max-width: 900px; padding: 2px 2px 16px; }
+.skill-use, .skill-hint, .skill-gone { margin: 0; color: var(--text-dim); font-size: var(--fs-detail); }
+.skill-body { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-msg, var(--bg-subtle)); overflow-wrap: anywhere; }
+.skill-body pre { overflow-x: auto; }
+.skill-field { display: flex; flex-direction: column; gap: 4px; }
+.skill-field > span, .skill-channels legend { font-weight: 600; color: var(--text-strong); }
+.skill-field :is(input, textarea) {
+    min-height: 32px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+    background: var(--bg-input); color: var(--text); font: inherit;
+}
+.skill-field textarea { min-height: 220px; resize: vertical; font-family: var(--font-mono, monospace); }
+.skill-field :is(input, textarea):focus-visible, .skill-channels input:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.skill-channels { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.skill-channels .channel-picker { margin: 0; color: var(--text); }
+.skill-proposal-card .proposal-author { color: var(--text-strong); }
+.skill-view .skill-actions, .skill-form .skill-actions { margin-top: 0; }

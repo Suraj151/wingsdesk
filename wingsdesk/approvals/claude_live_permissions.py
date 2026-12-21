@@ -77,6 +77,7 @@ def apply_mode(identity, mode, confirmed=False):
     """Returns sent | busy | unavailable | unconfirmed | confirm."""
     if mode not in MODE_IDS:
         return "unavailable"
+    from wingsdesk.agents.claude_command import is_claude_command
     from wingsdesk.agents.wrapper_unix import _owned_pane
     pane = _owned_pane(identity)
     if not pane:
@@ -87,7 +88,7 @@ def apply_mode(identity, mode, confirmed=False):
             return None
         info = _tmux("display-message", "-p", "-t", pane,
                      "#{pane_in_mode} #{pane_dead} #{pane_current_command}").split()
-        if len(info) != 3 or info[:2] != ["0", "0"] or info[2] != "claude":
+        if len(info) != 3 or info[:2] != ["0", "0"] or not is_claude_command(info[2], int(identity.split()[3])):
             return None
         return _tmux("capture-pane", "-p", "-t", pane)
 

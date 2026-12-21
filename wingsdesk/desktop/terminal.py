@@ -3,6 +3,7 @@
 Only the owner's keyboard reaches a terminal: no call here or there takes text from the chat page, an agent or a member.
 """
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ import subprocess
 from wingsdesk.server.config import desktop_tools
 from wingsdesk.desktop.agents import control_path, in_window, live_instances
 
-_ID = "#{pid} #{session_id} #{pane_id} #{pane_pid} #{pane_current_command} #{pane_dead} #{pane_in_mode}"
+_ID = "#{pid} #{session_id} #{pane_id} #{pane_pid} #{pane_dead}"
 
 
 @dataclass(frozen=True, repr=False)
@@ -22,6 +23,35 @@ class Target:
     token: str
     nonce: bytes
     identity: bytes
+
+
+@dataclass(frozen=True)
+class Ended:
+    """An agent that closed twice right after its start and is not started again: what it said last."""
+    name: str
+    provider: str
+    time: int
+    screen: str
+
+
+def ended(directory):
+    from wingsdesk.agents.wrapper_unix import last_screen_path
+    found = []
+    for provider in ("claude", "codex"):
+        path = last_screen_path(directory, provider)
+        try:
+            if path.is_symlink() or path.stat().st_size > 65536:
+                continue
+            raw = json.loads(path.read_text("utf-8"))
+            found.append(Ended(provider, provider, int(raw["time"]), str(raw["screen"])))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def forget_ended(directory, provider):
+    from wingsdesk.agents.wrapper_unix import last_screen_path
+    last_screen_path(directory, provider).unlink(missing_ok=True)
 
 
 def target(directory, name, rows=None):
@@ -47,8 +77,12 @@ def attach_command(directory, selected):
     if not tmux or selected != target(directory, selected.name):
         raise ValueError
     session, pane = (part.decode("ascii") for part in selected.identity.split()[1:3])
-    # The last figure: somebody reads back in the terminal.
-    expected = [selected.identity + b" " + selected.provider.encode() + b" 0 " + mode for mode in (b"0", b"1")]
+
+    def matches(info):
+        # The wrapper wrote down which tmux server, session, pane and process are its agent's. The name of the program says
+        # nothing more and changes with updates. Whoever types for the owner (messages, permissions, compact) also checks that.
+        return info == selected.identity + b" 0"
+
     env = os.environ.copy()
 
     def ask(what):
@@ -56,18 +90,18 @@ def attach_command(directory, selected):
                               stderr=subprocess.DEVNULL, env=env, timeout=1, check=True).stdout.strip()
 
     try:
-        found = ask(_ID) in expected
+        found = matches(ask(_ID))
     except (OSError, subprocess.SubprocessError):
         found = False
     if not found:
         env.pop("TMUX", None)
         env.pop("TMUX_PANE", None)
         env["TMUX_TMPDIR"] = str(Path(directory).resolve() / ("tmux-" + selected.provider))
-        if ask(_ID) not in expected:
+        if not matches(ask(_ID)):
             raise ValueError
     # Named here: a terminal program may not pass our environment on.
     socket = ask("#{socket_path}").decode()
-    if not Path(socket).is_absolute() or ask(_ID) not in expected or selected != target(directory, selected.name):
+    if not Path(socket).is_absolute() or not matches(ask(_ID)) or selected != target(directory, selected.name):
         raise ValueError
     return [str(tmux), "-u", "-S", socket, "attach-session", "-t", session]
 

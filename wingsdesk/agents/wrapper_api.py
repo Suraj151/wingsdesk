@@ -145,7 +145,7 @@ def main():
 
     # Register with server
     try:
-        registration = _register_instance(server_port, agent, args.label)
+        registration = _register_instance(server_port, agent, args.label, program=f"{base_url} {model}", folder=ROOT)
     except Exception as exc:
         print(f"  Registration failed ({exc}).")
         print("  Is the server running? Start it with: python run.py")
@@ -221,7 +221,7 @@ def main():
             except urllib.error.HTTPError as exc:
                 if exc.code == 409 and not leaving.is_set():
                     try:
-                        replacement = _register_instance(server_port, agent, args.label)
+                        replacement = _register_instance(server_port, agent, args.label, program=f"{base_url} {model}", folder=ROOT)
                         set_identity(replacement["name"], replacement["token"])
                         print(f"  Re-registered as: {replacement['name']}")
                     except Exception:

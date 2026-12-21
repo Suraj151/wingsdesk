@@ -88,12 +88,19 @@
         const missing = c.names.filter(n => n !== 'all' && !agents.some(a => a.name === n));
         // Avoid rebuilding and re-announcing an unchanged live region on each poll.
         const cells = rows.map(a => values(c.kind, a));
-        const display = JSON.stringify([!agents.length, cells, missing]);
+        const waiting = c.kind === 'status' && window.AgentsPanel ? rows.filter(a => a.approval || a.model_choice ||
+            ['question', 'approval', 'failed', 'signin'].includes(a.state)) : [];
+        const display = JSON.stringify([!agents.length, cells, missing, waiting.map(a => window.AgentsPanel.terminalRoute(a))]);
         if (display === c.display) return;
         c.display = display;
         const kids = [];
         if (!agents.length) kids.push(el('p', 'local-muted', 'Waiting for agent activity…'));
         else if (rows.length) kids.push(table(c.kind, cells));
+        for (const agent of waiting) {
+            const line = el('p', 'local-muted', '@' + agent.name + ' · ');
+            line.append(window.AgentsPanel.terminalControl(agent));
+            kids.push(line);
+        }
         if (missing.length) kids.push(el('p', 'local-muted', 'Not registered: @' + missing.join(', @')));
         kids.push(el('p', 'local-muted', 'Live · updates with the agent overview'));
         c.body.replaceChildren(...kids);
@@ -114,12 +121,14 @@
     async function act(kind, name) {
         const c = card({ compact: 'Compact', stop: 'Stop agent', switch: 'Switch session' }[kind] + ' · @' + name, kind);
         c.body.replaceChildren(el('p', 'local-muted', 'Waiting for confirmation in the desktop app…'));
-        let text;
+        let text, terminal;
         if (kind === 'compact') {
-            const r = await native('request_compact', name);
+            const r = await Busy.wait('Contacting agent…', native('request_compact', name));
+            if (['sent', 'unconfirmed'].includes(r) && window.AgentsPanel)
+                terminal = window.AgentsPanel.terminalControl(agents.find(a => a.name === name) || {name});
             text = (COMPACT[r] || COMPACT.unavailable)(name);
         } else {
-            const ok = await native(kind === 'stop' ? 'request_stop' : 'request_switch', name);
+            const ok = await Busy.wait('Contacting agent…', native(kind === 'stop' ? 'request_stop' : 'request_switch', name));
             text = ok === true
                 ? (kind === 'stop' ? 'Stop review opened for @' + name + '. Confirm there to stop it.'
                                    : 'Switch requested for @' + name + '. Follow the instructions in the desktop window.')
@@ -127,6 +136,7 @@
                                    : 'Session switching is unavailable for @' + name + '.');
         }
         c.body.replaceChildren(el('p', null, text));
+        if (terminal) c.body.append(terminal);
     }
 
     function hint(text) {

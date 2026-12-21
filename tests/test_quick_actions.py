@@ -55,7 +55,7 @@ class QuickActions(unittest.TestCase):
         page = (ROOT / "static/index.html").read_text(encoding="utf-8")
         for action in ACTIONS:
             self.assertIn('id="' + action.control + '"', page)
-            self.assertNotIn(action.control, ("send", "ov-pair"))
+            self.assertNotEqual(action.control, "send")
         with self.assertRaises(ValueError):
             script(Action("Unexpected", "send"), URL)
 

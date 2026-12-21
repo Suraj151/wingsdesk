@@ -35,6 +35,20 @@ class HistoryDeliveryTests(unittest.TestCase):
                             'ws_clients': set()}.items():
             self.stack.enter_context(patch.object(state, name, value))
 
+    def test_one_look_for_all_channels_gives_what_one_look_for_each_gave(self):
+        import random
+        pick = random.Random(3)
+        for i in range(600):
+            self.messages.add("ana", f"m{i}", msg_type=pick.choice(["chat", "chat", "leave", "system"]), channel=pick.choice(["general", "work", "gone", "a", "b"]), _bulk=True)
+        self.messages._messages[5].pop("channel")          # written by an old version
+        self.messages._messages[9]["channel"] = ["work"]   # damaged by hand
+        self.messages._messages[12]["channel"] = None
+        for channels in (["general", "work"], ["b", "empty", "a", "general"], ["empty"], []):
+            for count in (1, 7, 100, 10000):
+                with self.subTest(channels=channels, count=count):
+                    self.assertEqual(self.messages.get_recent_of(channels, count),
+                                     [m for c in channels for m in self.messages.get_recent(count, channel=c)])
+
     def test_malformed_frames_do_not_disconnect_or_store_garbage(self):
         frames = ["{", "null", "false", "[]", "42", '"bad"']
         for key in ("text", "channel", "attachments", "reply_to", "sender"):
@@ -195,6 +209,27 @@ class HistoryDeliveryTests(unittest.TestCase):
         saved = [m for f in frames if f['type'] == 'history' for m in f['messages']]
         self.assertEqual([m['id'] for m in saved], list(range(6, 12)))
         self.assertEqual(len(self.messages.get_recent(1000)), 12)
+
+    def test_older_pages_keep_limits_and_channel_boundaries(self):
+        for i in range(4200):
+            self.messages.add('Ben', str(i), channel='general' if i % 2 else 'work', _bulk=True)
+        for limit in (None, 1201, 1000, 1):
+            rows, more = self.messages.history_page(['work', 'general'], limit)
+            ids = [m['id'] for m in rows if m['channel'] == 'work']
+            self.assertLessEqual(len(ids), 1000)
+            while 'work' in more:
+                before, left = more['work']
+                page, more = self.messages.history_page(['work'], left, before)
+                self.assertTrue(all(m['channel'] == 'work' for m in page))
+                ids = [m['id'] for m in page] + ids
+            self.assertEqual(ids, list(range(0, 4200, 2))[-(limit or 2100):])
+
+    def test_large_board_drains_before_the_next_startup_event(self):
+        jobs = [dict(id=i, title='item' * 500) for i in range(12)]
+        with patch.object(ws, '_PAGE_QUEUE_BYTES', 4096), patch.object(state, 'jobs', Mock(list_all=lambda: jobs, backup=None)):
+            frames = self.read_connection()
+        self.assertEqual([f['data'] for f in frames if f['type']=='jobs'], [jobs])
+        self.assertEqual(sum(f['type']=='history_complete' for f in frames), 1)
 
 
 if __name__ == '__main__':

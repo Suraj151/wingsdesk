@@ -16,7 +16,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 REAL_HOME = os.environ["HOME"]  # the tools in .tools look there
-os.environ.update(HOME=tempfile.mkdtemp(), WINGSDESK_SKIP_TOOL_CHECK="1", QT_QPA_PLATFORM="xcb")
+os.environ.update(HOME=tempfile.mkdtemp(), WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off", QT_QPA_PLATFORM="xcb")
 from wingsdesk.desktop import main as desktop, ui as desktop_ui  # noqa: E402
 
 OUT = Path(sys.argv[1])

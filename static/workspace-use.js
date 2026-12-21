@@ -12,12 +12,47 @@
     const CHOICES = {
         read: ['Read only', 'Look at the files. Nothing can be changed.', { read: true, review: 'before' }],
         suggest: ['Suggest edits', 'You see each change first. Nothing is written until you accept it.', { read: true, create: true, modify: true, review: 'before' }],
-        later: ['Edit and review later', 'Changes are written straight away. You check them all at the end and can undo them. Deleting files is off.', { read: true, create: true, modify: true, review: 'end' }],
-        full: ['Full access', 'Like “Edit and review later”, and files can be deleted too.', { read: true, create: true, modify: true, delete: true, review: 'full' }],
+        later: ['Edit', 'Writes together with you in the same files. Deleting files is off.', { read: true, create: true, modify: true, review: 'end' }],
+        full: ['Full access', 'Like “Edit”, and files can be deleted too.', { read: true, create: true, modify: true, delete: true, review: 'full' }],
     };
     const TICKS = { read: 'Read files', create: 'Create files', modify: 'Change files', delete: 'Delete files' };
     let data = { workspaces: [] }, channel = '', asked = '';  // asked: the channel, and whether it was known as shared then
 
+    /** The box a file is written in: the code editor, used like a text box. If it can't be loaded, a plain text box. */
+    let editors = null;
+    const loadEditor = () => editors ||= import('/static/code-editor.js?v=6').catch(() => { editors = null; return null; });
+    function textBox(Editor, path, text, locked) {
+        if (!Editor) {
+            const box = el('textarea', 'workspace-text');
+            Object.assign(box, { value: text, spellcheck: false, readOnly: locked, done() {} });
+            box.setAttribute('aria-label', path);
+            return box;
+        }
+        const box = el('div', 'workspace-text code'), editor = Editor.mount(box, { path, text, readOnly: locked, onChange: () => box.dispatchEvent(new Event('input')) });
+        Object.defineProperties(box, {
+            value: { get: editor.getText, set: editor.setText },
+            readOnly: { get: editor.isReadOnly, set: editor.setReadOnly },
+        });
+        box.focus = editor.focus;
+        box.done = editor.destroy;
+        return box;
+    }
+    const STATES = { added: 'new', modified: 'changed', deleted: 'deleted', conflicted: 'conflict' };
+    const HIDDEN = /(^\.|credential|password|secret|token(?!i[sz])|id_(rsa|dsa|ed25519|ecdsa)|(^|[._-])keys?([._-]|$)|\.(env|key|pem|p12|pfx|jks|kdbx|keystore)$)/i;  // the same as SECRET in workspace_files.py
+    /** What is wrong with the name of a new file, said before its text is written. The owner's app checks it again. */
+    function badName(path, all, exceptions = []) {
+        const names = path.split('/'), folders = names.slice(0, -1).map((_, i) => names.slice(0, i + 1).join('/'));
+        all = all.filter(f => f.status !== 'deleted');  // gone since the last commit: the name is free again
+        if (!path) return 'Write a name.';
+        if (/[\\:]/.test(path)) return 'A name can’t contain \\ or :. Folders are separated with /, for example src/cart.py.';
+        if (names.some(n => ['', '.', '..'].includes(n.trim()))) return 'Write it like src/cart.py, without / at the start or end.';
+        if (all.some(f => !f.folder && f.path === path)) return 'This file exists already.';
+        if (all.some(f => f.folder && f.path === path || f.path.startsWith(path + '/'))) return `“${path}” is a folder. Add a file name behind it, for example ${path}/notes.txt.`;
+        const file = all.find(f => !f.folder && folders.includes(f.path));
+        if (file) return `“${file.path}” is a file, not a folder. Choose another name.`;
+        if (!exceptions.includes(path) && names.some(n => HIDDEN.test(n))) return 'Names that start with a dot, or look like a password or key, are never shared. Choose another name.';
+        return '';
+    }
     async function ask(path, body) {
         const r = await fetch('/api/workspace-use' + path, { method: body ? 'POST' : 'GET', cache: 'no-store', body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } }).catch(() => { throw new Error('WingsDesk can’t be reached. Check that it is running, then try again.'); });
@@ -28,6 +63,7 @@
     const shared = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
 
     let soon = 0, again = 0, turns = 0;
+    const grants = () => channel + JSON.stringify(data.workspaces.map(w => [w.id, w.copies.map(c => [c.member, c.state, c.rights])]));
     /** What waits for this person, and everyone's copies. Asked for when something changed, never on a timer. */
     async function load() {
         const mine = activeChannel, turn = ++turns;  // an older answer must not replace a newer one
@@ -36,9 +72,11 @@
         try {
             const got = await ask('?channel=' + encodeURIComponent(mine));
             if (mine !== activeChannel || turn !== turns) return;
+            const before = grants();
             data = got;
             channel = mine;
-            checkReader?.();
+            if (grants() !== before) window.Tags?.forget();
+            WorkspaceWindow.current()?.refresh();
         } catch (e) {
             if (mine !== activeChannel || turn !== turns) return;
             if (channel !== mine) data = { workspaces: [] };
@@ -50,7 +88,7 @@
     const closed = () => document.getElementById('changes-panel').classList.contains('hidden');
     /** Several changes at once are one look. */
     function came(which, wait = 250) {
-        if (which !== activeChannel) return;
+        if (which !== activeChannel) { if (!closed()) window.Workspaces?.far(); return; }     // its card may be in the list
         clearTimeout(soon);
         soon = setTimeout(() => { if (which === activeChannel) { if (closed()) Tags.load(which); changed(which); } }, wait);
     }
@@ -69,7 +107,7 @@
         if (!can.length) return `${who} can’t do anything in ${what}. Select at least one.`;
         const list = can.length > 1 ? can.slice(0, -1).join(', ') + ' and ' + can.at(-1) : can[0];
         const writes = r.create || r.modify || r.delete;
-        return `${who} can ${list} files in ${what}.` + (!writes ? ' Nothing can be changed.' : r.review === 'before' ? ' You accept each change before it is written.' : ' Changes are written straight away, and you can review and undo them afterwards.')
+        return `${who} can ${list} files in ${what}.` + (!writes ? ' Nothing can be changed.' : r.review === 'before' ? ' You accept each change before it is written.' : ' Changes are saved straight away.')
             + (writes && !r.delete ? ' Files can’t be deleted.' : '');
     }
 
@@ -79,7 +117,7 @@
     function bar() {
         const box = document.getElementById('workspace-asks'), lines = [];
         // The same questions stay as they are: a click on a button that is just being replaced would be lost.
-        const now = JSON.stringify([channel, data.workspaces.filter(w => w.asks.length || w.requests.length)]);
+        const now = JSON.stringify([channel, data.workspaces.filter(w => w.asks.length || w.requests.length || w.answers.length)]);
         if (now === shown) return window.SideLists?.draw();
         shown = now;
         for (const w of data.workspaces) {
@@ -94,16 +132,23 @@
                 lines.push([words, button('Look at it', () => suggestion(w, r), 'review-main')]);
             }
         }
+        for (const w of data.workspaces) for (const a of w.answers) {
+            const what = `${a.owner}/${w.name}`, some = a.applied.length && a.applied.length < a.paths.length, words = el('div', 'agent-request-words'), few = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
+            words.append(el('strong', '', a.undone ? `${a.owner} undid your change in ${what}` : some ? `${a.owner} accepted ${a.applied.length} of ${a.paths.length} files you sent to ${what}` : a.applied.length ? `${a.owner} accepted your change to ${what}` : `${a.owner} did not accept your change to ${what}`));
+            if (a.reason) words.append(el('span', 'workspace-answer', `“${a.reason}”`));
+            words.append(note(some ? `Not accepted: ${few(a.paths.filter(p => !a.applied.includes(p)))}. Accepted: ${few(a.applied)}.` : few(a.paths)));
+            const seen = button('OK', e => act(e, () => ask('/seen', { channel, ref: a.ref })), a.again ? 'review-plain' : 'review-main');
+            lines.push([words, ...(a.again ? [button('Edit again', e => act(e, () => editAgain(w, a)), 'review-main')] : []), seen]);
+        }
         box.replaceChildren(...lines.map(parts => { const line = el('div', 'agent-request'); line.append(...parts); return line; }));
+        box.dataset.answers = data.workspaces.some(w => w.asks.length || w.requests.length) ? '' : 'only';
         box.hidden = !lines.length;
         window.SideLists?.draw();
     }
     const note = text => { const e = el('span', '', text); e.title = text; return e; };
     const count = files => files.length === 1 ? '1 file' : `${files.length} files`;
     async function act(e, work, done) {
-        const b = e?.currentTarget;
-        if (b) b.disabled = true;
-        try { await work(); done?.(); await changed(activeChannel); } catch (error) { showToast(error.message, 'error'); } finally { if (b) b.disabled = false; }
+        try { await Busy.run(e?.currentTarget, 'Working…', async () => { await work(); done?.(); await changed(activeChannel); }); } catch (error) { showToast(error.message, 'error'); }
     }
 
     // --- In the Workspaces panel ---
@@ -113,24 +158,22 @@
         const w = channel === activeChannel && data.workspaces.find(w => w.id === id), out = [];
         if (!w) return out;
         for (const g of w.grants) {
-            const open = w.history.some(h => h.member === g.member && !h.undone && h.open?.length), row = line(`${g.name} may use your copy`, nameOf(g));
-            if (open) row.append(button('Review changes', () => later(w, g.member, g.name), 'review-main'));
+            const open = g.open > 0, row = line(g.name, nameOf(g));
+            if (open) row.append(button('See what changed', () => later(w, g.member, g.name)));
             row.append(button('Change…', () => allow(w, g.member, g.name, g)), button('Remove access', e => act(e, () => ask('/answer', { channel, workspace: w.id, member: g.member, rights: null }), () => showToast(`${g.name} can’t use ${w.name} any more.`, 'success'))));
             out.push(row);
         }
         for (const c of w.copies) {
-            const row = line(`${c.name}/${w.name}`, { waiting: `Waiting for ${c.name}`, declined: `${c.name} said no`, allowed: c.rights && nameOf(c.rights) }[c.state] || `${c.name}’s copy`);
+            const row = line(`${c.name}/${w.name}`, { waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} said no.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
             if (c.state === 'allowed' && c.rights?.read) row.append(button('Open files', () => files(w, c), 'review-main'));
-            if (c.state === 'none' || c.state === 'declined') row.append(button('Ask to use', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success'))));
+            if (c.state === 'none' || c.state === 'declined') row.append(button('Ask to use', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
             out.push(row);
         }
-        for (const s of w.sent.slice(0, 3)) out.push(line(`Your change to ${s.owner}/${w.name}: ${s.paths.join(', ')}`,
-            { waiting: 'Waiting for an answer', applied: 'Written', declined: 'Not accepted' }[s.state] + (s.reason ? `: ${s.reason}` : '')));
         return out;
     }
     function line(title, text) {
         const row = el('div', 'workspace-use'), words = el('div', 'review-words');
-        words.append(el('strong', '', title), el('span', 'review-dim', text));
+        words.append(el('strong', '', title), ...(text ? [el('span', 'review-dim', text)] : []));
         row.append(words);
         return row;
     }
@@ -192,7 +235,7 @@
         const ok = button(now ? 'Save' : 'Allow', async () => {
             ok.disabled = true;
             try {
-                await ask('/answer', { channel, workspace: w.id, member, rights: rights(), ack_full: sure.checked });
+                await Busy.wait('Saving permissions…', ask('/answer', { channel, workspace: w.id, member, rights: rights(), ack_full: sure.checked }));
                 d.close();
                 showToast(`${name} can use ${w.name}: ${nameOf(rights())}.`, 'success');
                 changed(activeChannel);
@@ -218,8 +261,8 @@
             files: files.map(f => ({ ...f, edits: (f.edits || []).map(e => ({ ...e, explained: true })) })) },
         { file: async path => ({ ...files.find(f => f.path === path), steps: steps.filter(s => s.path === path) }), main: true, shared: true, action, note: `From ${name}${files.find(f => f.agent) ? `’s agent @${files.find(f => f.agent).agent}` : ''}, for your copy of ${w.name}.` });
     }
-    function choose(files, title, words, yes, no, send, reason) {
-        const d = dialog(title, document.querySelector('.review-dialog')), list = el('div', 'review-share-files'), wrong = el('p', 'review-warn-text'), why = el('input');
+    function choose(files, title, words, yes, no, send, reason, trust) {
+        const d = dialog(title, document.querySelector('.review-dialog')), list = el('div', 'review-share-files'), wrong = el('p', 'review-warn-text'), why = el('input'), always = el('input');
         wrong.setAttribute('role', 'status');
         const boxes = files.map(f => {
             const row = el('label', 'review-share-file'), box = el('input');
@@ -232,25 +275,42 @@
             return box;
         });
         const ok = button('', async () => {
-            ok.disabled = true;
+            const locked = [...boxes, why, none, always];  // what is being sent must not change meanwhile
+            wrong.textContent = '';
             try {
-                await send(boxes.filter(b => b.checked).map(b => b.value), boxes.filter(b => !b.checked).map(b => b.value), why.value);
+                await Busy.run(ok, 'Sending your answer…', async () => {
+                    locked.forEach(b => { b.disabled = true; });
+                    await send(boxes.filter(b => b.checked).map(b => b.value), boxes.filter(b => !b.checked).map(b => b.value), why.value, always.checked);
+                });
+                d.close();
                 document.querySelector('.review-dialog')?.close();
                 changed(activeChannel);
-            } catch (e) { wrong.textContent = e.message; update(); }
+            } catch (e) { wrong.textContent = e.message; } finally { locked.forEach(b => { b.disabled = false; }); update(); }
         }, 'review-main');
         function update() {
             const on = boxes.filter(b => b.checked).length;
-            ok.disabled = false;
+            if (reason) none.hidden = !on;
+            always.disabled = !on;
+            if (!on) always.checked = false;
             ok.textContent = on === boxes.length ? yes : on ? `${yes.split(' ')[0]} ${on}, ${no.toLowerCase()} ${boxes.length - on}` : `${no} all`;
         }
         const foot = el('div', 'review-share-row');
-        foot.append(el('span', 'review-words'), button('Cancel', () => d.close()), ok);
+        // Declining needs no unticking first.
+        const none = button(`${no} all`, () => { boxes.forEach(b => { b.checked = false; }); update(); ok.click(); });
+        foot.append(el('span', 'review-words'), button('Cancel', () => d.close()), ...(reason ? [none] : []), ok);
         d.append(el('p', '', words), list);
         if (reason) {
-            const label = el('label', 'workspace-extra', 'Answer (optional)');
+            const label = el('label', 'workspace-extra', typeof reason === 'string' ? reason : 'Your answer, for example what is missing (optional)');
             why.maxLength = 1000;
             label.append(why);
+            d.append(label);
+        }
+        if (trust) {
+            const label = el('label', 'review-share-file workspace-always'), texts = el('span');
+            always.type = 'checkbox';
+            texts.append(el('span', 'review-item-title', `Don’t ask me again for ${trust.name} in ${trust.w.name}`),
+                el('span', 'review-dim workspace-why', `${trust.name} and the agents that work for ${trust.name} can then create and change files in this workspace straight away, also by hand. You can look at it later, and bring back an earlier text in the file’s Versions. Deleting a file still asks you. To stop it, open Workspaces and click Change… beside ${trust.name}.`));
+            label.append(always, texts);
             d.append(label);
         }
         d.append(wrong, foot);
@@ -261,178 +321,78 @@
     function suggestion(w, r) {
         look(w, r.name, r.files, r.note || `A change to ${w.name}`, `${r.name} suggests this. Nothing is written yet.`, ['Accept or decline…', () =>
             choose(r.files, 'Accept this change?', 'The selected files are written to your folder. The others stay as they are.', 'Accept all', 'Decline',
-                (on, off, reason) => ask('/decide', { channel, workspace: w.id, request: r.id, paths: on, reason }), true)], r.note);
+                (on, off, reason, always) => ask('/decide', { channel, workspace: w.id, request: r.id, paths: on, reason, always }), true, r.files.every(f => f.status !== 'deleted') && { w, name: r.name })], r.note);
     }
     async function later(w, member, name) {
         let r;
-        try { r = await ask('/review', { channel, workspace: w.id, member }); } catch (e) { showToast(e.message, 'error'); return; }
+        try { r = await Busy.wait('Loading review…', ask('/review', { channel, workspace: w.id, member })); } catch (e) { showToast(e.message, 'error'); return; }
         if (!r.files.length) { showToast('Nothing is left to review.'); changed(activeChannel); return; }
-        look(w, name, r.files, `What ${name} changed in ${w.name}`, 'These changes are already in your folder.', ['Keep or undo…', () =>
-            choose(r.files, 'Keep these changes?', 'The selected files stay as they are now. The others go back to how they were before.', 'Keep all', 'Undo',
-                (on, off) => ask('/close', { channel, workspace: w.id, member, keep: on, undo: off, revision: r.revision }))]);
+        // Looked at is enough: who may write, writes. An earlier text is in the file's Versions.
+        look(w, name, r.files, `What ${name} changed in ${w.name}`, 'These changes are in your folder. An earlier text is in the file’s Versions.', ['Seen', async () => {
+            try {
+                await ask('/close', { channel, workspace: w.id, member, keep: r.files.map(f => f.path), undo: [], revision: r.revision, reason: '' });
+                document.querySelector('.review-dialog')?.close();
+                changed(activeChannel);
+            } catch (e) { showToast(e.message, 'error'); }
+        }]);
     }
 
-    // --- Reading another member's files, and changing one by hand ---
-
-    let opening = false, checkReader = null;
-    // An open editor describes a particular grant. A changed review mode can even
-    // turn a suggestion into a direct write, so the old controls must retire.
-    function sameGrant(origin, w, c) {
-        const copy = data.workspaces.find(item => item.id === w.id)?.copies.find(item => item.member === c.member);
-        return origin === channel && origin === activeChannel && copy?.state === 'allowed'
-            && JSON.stringify(copy.rights) === JSON.stringify(c.rights);
+    /** From a grey line in the chat to the suggestion or the changes it tells about. */
+    function fromLine(name, who, written) {
+        const w = channel === activeChannel && data.workspaces.find(x => x.name === name);
+        const request = w && w.requests.find(r => r.name === who), grant = w && w.grants.find(g => g.name === who && g.open);
+        if (!written && request) return suggestion(w, request);
+        if (written && grant) return later(w, grant.member, who);
+        showToast(written ? 'Nothing is left to review.' : 'This is answered already.');
     }
-    async function files(w, c) {
-        if (opening) return;
-        opening = true;
-        const origin = activeChannel;
-        let all;
-        const list_ = () => ask('/files', { channel: origin, workspace: w.id, owner: c.member, folder: '' });
-        try { ({ files: all } = await list_()); } catch (e) { showToast(e.message, 'error'); return; } finally { opening = false; }
-        if (!sameGrant(origin, w, c)) return;
-        const d = el('dialog', 'review-dialog'), head = el('div', 'review-head'), body = el('div', 'review-body'), side = el('nav', 'review-side'), main = el('section', 'workspace-file');
-        const title = el('h2', '', `${c.name}/${w.name}`), words = el('div', 'review-words'), find = el('input', 'workspace-find'), list = el('div');
-        const writes = c.rights.create || c.rights.modify || c.rights.delete;
-        title.id = 'workspace-files-title';
-        d.setAttribute('aria-labelledby', title.id);
-        words.append(title, el('p', 'review-sentence', sentence('You', `${c.name}’s copy`, c.rights).replace(/ You accept.*?written\./, ` ${c.name} accepts each change before it is written.`).replace(/ Changes are written.*?afterwards\./, ' Your changes are written straight away.')));
-        const leave = words => !opened?.changed() || confirm(words);
-        const x = button('×', () => { if (leave('Close without sending your change?')) d.close(); }, 'review-x');
-        x.setAttribute('aria-label', 'Close');
-        head.append(words, x);
-        find.placeholder = 'Find a file';
-        find.setAttribute('aria-label', 'Find a file');
-        find.oninput = draw;
-        side.setAttribute('aria-label', 'Files');
-        side.append(find, ...(c.rights.create ? [button('New file…', () => fresh())] : []), list, el('p', 'review-dim workspace-hidden', 'Files that Git ignores, and names like passwords or keys, are not shown.'));
-        body.append(side, main);
-        d.append(head, body);
-        let shown = null, opened = null, retired = false;
-        function recheck() {
-            if (retired || !d.open || sameGrant(origin, w, c)) return;
-            retired = true;
-            shown = null;
-            const message = 'Workspace access changed. Check your access before reopening files.';
-            const note = main.querySelector('.workspace-note')?.value;
-            if (!opened?.changed() && !note) {
-                d.close();
-                showToast(message, 'info');
-                return;
-            }
-            // Keep an unsent draft available to copy, without any further file actions.
-            d.querySelectorAll('dialog[open]').forEach(child => child.close());
-            side.remove();
-            main.style.gridArea = '1 / 1 / -1 / -1';
-            words.lastElementChild.textContent = message;
-            const box = main.querySelector('.workspace-text');
-            box.readOnly = true;
-            main.replaceChildren(el('p', 'review-sentence', 'Copy your unsent draft before closing.'), box);
-            if (note) main.append(el('p', 'review-sentence', note));
-            opened = { changed: () => true };
-            box.focus();
-        }
-        function draw() {
-            const q = find.value.toLowerCase(), hits = all.filter(f => f.path.toLowerCase().includes(q));
-            list.replaceChildren(...hits.slice(0, 300).map(f => { const b = button(f.path, () => open(f.path), 'review-item' + (f.path === shown ? ' active' : '')); return b; }));
-            if (hits.length > 300) list.append(el('p', 'review-dim', `${hits.length - 300} more. Type to find them.`));
-            if (!hits.length) list.append(el('p', 'review-dim', all.length ? 'No file with this name.' : 'No files to show.'));
-        }
-        async function open(path) {
-            if (!leave('Leave this file without sending your change?')) return;
-            shown = path;
-            opened = null;
-            draw();
-            main.replaceChildren(el('p', 'review-empty', 'Loading…'));
-            let f;
-            try { f = await ask('/read', { channel: origin, workspace: w.id, owner: c.member, path }); } catch (e) { if (shown === path) main.replaceChildren(el('p', 'review-empty', e.message)); return; }
-            if (retired || shown !== path) return;
-            edit(path, f.text, f.version);
-        }
-        /** A text box knows only one kind of line end, so the file's own kind is put back when it is sent. */
-        function edit(path, text, version) {
-            const made = !version, box = el('textarea', 'workspace-text'), foot = el('div', 'review-share-row'), note = el('input', 'workspace-note'), wrong = el('span', 'review-warn-text');
-            const windows = /\r\n/.test(text), plain = text.replace(/\r\n/g, '\n'), mixed = plain.includes('\r') || windows && /[^\r]\n|^\n/.test(text);
-            const may = made || c.rights.modify && !mixed;
-            box.value = plain;
-            box.spellcheck = false;
-            box.readOnly = !may;
-            box.setAttribute('aria-label', path);
-            main.replaceChildren(el('strong', 'workspace-path', path), box);
-            if (c.rights.modify && mixed && !made) main.append(el('p', 'review-dim', 'This file mixes two kinds of line ends. Ask your agent to change it, so that no other line is touched.'));
-            if (!may && !(c.rights.delete && version)) return;
-            opened = { changed: () => box.value !== plain };
-            note.placeholder = 'What did you change, and why?';
-            note.setAttribute('aria-label', note.placeholder);
-            note.maxLength = 1000;
-            wrong.setAttribute('role', 'status');
-            const before = c.rights.review === 'before';
-            async function put(op, b) {
-                b.disabled = true;
-                try {
-                    const r = await ask('/change', { channel: origin, workspace: w.id, owner: c.member, note: note.value, files: [{ path, op, version, expected_review: c.rights.review, text: op === 'delete' ? '' : windows ? box.value.replace(/\n/g, '\r\n') : box.value }] });
-                    showToast(r.said || r.status === 'applied' ? r.said || (op === 'delete' ? `Deleted in ${c.name}’s copy.` : `Written to ${c.name}’s copy.`) : `${c.name} gets your suggestion.`, 'success');
-                    if (op !== 'modify' && r.status === 'applied') try { ({ files: all } = await list_()); } catch { /* the old list stays */ }
-                    if (shown !== path || !box.isConnected) return draw();  // another file was opened meanwhile
-                    opened = null;
-                    if (r.status !== 'applied') return d.close();
-                    if (op !== 'delete') return open(path);
-                    shown = null;
-                    draw();
-                    main.replaceChildren(el('p', 'review-empty', 'Select a file.'));
-                } catch (e) { wrong.textContent = e.message; b.disabled = false; }
-            }
-            const send = button(before ? `Suggest to ${c.name}` : 'Save', () => put(made ? 'create' : 'modify', send), 'review-main');
-            send.disabled = !made;
-            box.oninput = () => { send.disabled = !made && box.value === plain; };
-            foot.append(note, wrong);
-            if (version && c.rights.delete) {
-                const gone = button(before ? 'Suggest deleting' : 'Delete', () => { if (confirm(`${before ? 'Suggest deleting' : 'Delete'} ${path}?`)) put('delete', gone); });
-                foot.append(gone);
-            }
-            if (may) foot.append(send);
-            main.append(foot);
-            if (made) box.focus();
-        }
-        function fresh() {
-            if (!leave('Leave this file without sending your change?')) return;
-            const ask_ = dialog('New file', d), name = el('input'), label = el('label', 'workspace-extra', 'Name with its folder, for example src/cart.py'), wrong = el('p', 'review-warn-text'), foot = el('div', 'review-share-row'), form = el('form');
-            name.maxLength = 1024;
-            label.append(name);
-            wrong.setAttribute('role', 'status');
-            const ok = button('Next', null, 'review-main');
-            ok.type = 'submit';
-            foot.append(el('span', 'review-words'), button('Cancel', () => ask_.close()), ok);
-            form.append(label, wrong, foot);
-            form.onsubmit = e => {
-                e.preventDefault();
-                const path = name.value.trim();
-                if (!path || all.some(f => f.path === path)) { wrong.textContent = path ? 'This file exists already.' : 'Write a name.'; return; }
-                ask_.close();
-                opened = null;
-                shown = path;
-                draw();
-                edit(path, '', '');
-            };
-            ask_.append(form);
-            ask_.showModal();
-            name.focus();
-        }
-        d.addEventListener('cancel', e => { if (e.target === d && !leave('Close without sending your change?')) e.preventDefault(); });
-        d.addEventListener('close', () => d.remove());
-        draw();
-        main.append(el('p', 'review-empty', writes ? 'Select a file to read or change it.' : 'Select a file to read it.'));
-        if (openReader(d)) {
-            checkReader = recheck;
-            d.addEventListener('close', () => { if (checkReader === recheck) checkReader = null; });
-            find.focus();
-        }
+
+    // --- The files of a workspace (workspace-window.js) ---
+
+    const kit = { ask, loadEditor, textBox, badName, nameOf, dialog, sentence: (who, what, r, c) => c.own ? 'This folder is on your computer.' : sentence(who, what, r).replace(/ You accept.*?written\./, ` ${c.name} accepts each change before it is written.`) };
+    const files = (w, c, how) => WorkspaceWindow.open(w, c, kit, how);
+    /** The own copy, in every channel. Others who may edit write in the same text. */
+    const own = (w, how) => files(w, { member: 'me', name: username, own: true }, how);
+    /** From the left panel: opens the files of one's own ('me') or of a member's copy. False if its card is needed first: there is
+     * no folder or no permission yet, or somebody waits for an answer, which is given on the card. */
+    function enter(id, member) {
+        const w = window.tagWorkspaces().find(w => String(w.id) === id);  // as it is now: the row may be older than its folder
+        if (!w) return false;
+        const c = member !== 'me' && holders(w.id).find(c => c.member === member);
+        if (member === 'me' ? !w.linked || waiting(w.id) : c?.state !== 'allowed' || !c.rights?.read) return false;
+        if (member === 'me') own(w); else files(w, c);
+        return true;
+    }
+    /** The file a grey line is about: {path, open()}, or null for who may not see it. Asked once for each. */
+    const marked = new Map();
+    async function fileOf(owner, name, mark, where, view = 'Versions') {
+        if (where !== activeChannel) return null;
+        if (channel !== where) await load();
+        if (where !== activeChannel) return null;
+        const mine = owner === (window.Shared?.me(where) || username);
+        const w = shared() ? data.workspaces.find(x => x.name === name)
+            : window.tagWorkspaces?.().find(x => x.linked && x.name === name);
+        const c = mine ? { member: 'me', name: username, own: true } : w?.copies?.find(x => x.name === owner);
+        if (!w || !mine && (c?.state !== 'allowed' || !c.rights?.read)) return null;
+        const key = `${where}|${w.id}|${c.member}|${mark}`;
+        if (!marked.has(key)) marked.set(key, ask('/live/files', { channel: where, workspace: w.id, owner: c.member, mark })
+            .then(r => r.files[0]?.path || null, () => { marked.delete(key); return null; }));
+        const path = await marked.get(key);
+        return where === activeChannel && path && { path, open: () => files(w, c, { path, view }) };
+    }
+    /** A change that was not accepted, opened with the text that was sent. */
+    async function editAgain(w, a) {
+        const c = data.workspaces.find(x => x.id === w.id)?.copies.find(x => x.member === a.member);
+        if (c?.state !== 'allowed') throw new Error(`You need ${a.owner}’s permission first.`);
+        const { files: sent } = await ask('/again', { channel, ref: a.ref });
+        await files(w, c, { draft: { files: sent, ref: a.ref, reason: a.reason } });
     }
 
     /** How many requests and suggestions for this workspace wait for this person. */
     const waiting = id => { const w = channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id)); return w ? w.asks.length + w.requests.length : 0; };
-    /** The other members' copies, for the left panel: whose it is, and what this person can do with it now. */
+    /** The other members' copies, for the left panel: whose it is, and in small letters how far this person is with it. */
+    const holders = id => channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || [];
     const copies = id => (channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || []).map(c => ({
-        owner: c.name, note: { waiting: `Waiting for ${c.name}`, declined: `${c.name} said no`, allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask to use' }));
+        owner: c.name, member: c.member, note: { waiting: `Waiting for ${c.name}`, declined: `${c.name} said no`, allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask to use' }));
     /** After a start the page learns a little later which channels are shared. */
     function follow() { if (asked !== `${activeChannel}|${!!shared()}`) changed(activeChannel); }
     /** Connected again: what the others did meanwhile. */
@@ -443,7 +403,7 @@
         asked = '';
         came(activeChannel, 0);
     }
-    window.WorkspaceUse = { load, rows, changed, waiting, copies, follow, refresh };
+    window.WorkspaceUse = { own, enter, fileOf, fromLine, load, rows, changed, waiting, holders, copies, follow, refresh };
     Hub.on('workspace_access', e => came(e.channel));
     Hub.on('workspaces', e => came(e.channel));  // changed in this or another window of this person
     Hub.on('channel_work', e => { if (shared()) came(e.channel, closed() ? 1000 : 250); });  // also with the page closed: the left list shows them

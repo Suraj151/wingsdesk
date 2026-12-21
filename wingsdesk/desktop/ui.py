@@ -106,6 +106,7 @@ class Agent:
 class Snapshot:
     agents: list[Agent] = field(default_factory=list)
     ok: bool = False
+    report_summary: tuple[float, int] | None = None
     ready_jobs: frozenset = frozenset()  # (job number, time of the report)
 
     @property
@@ -152,6 +153,10 @@ def parse_overview(payload) -> Snapshot:
     ready = payload.get("ready_jobs") if isinstance(payload, dict) else None
     jobs = frozenset(tuple(r) for r in ready if isinstance(r, list) and len(r) == 2
                      and all(type(v) in (int, float) for v in r)) if isinstance(ready, list) else frozenset()
+    summary = payload.get("report_summary") if isinstance(payload, dict) else None
+    if (isinstance(summary, list) and len(summary) == 2 and type(summary[0]) in (int, float)
+            and 0 <= summary[0] < 1e12 and type(summary[1]) is int and summary[1] >= 0):
+        return Snapshot(agents, ok=True, report_summary=tuple(summary))
     return Snapshot(agents, ok=True, ready_jobs=jobs)
 
 
@@ -176,6 +181,7 @@ class OverviewClient:
         self.base = f"{s}://{'[' + h + ']' if ':' in h else h}:{p}" if p else f"{s}://{h}"
         self._open = opener or _SAFE_OPENER.open
         self._token: str | None = None
+        self.report_cursor = None
 
     def _get(self, path: str, headers=None) -> bytes:
         if path == "/" and self.base.startswith("http://127.0.0.1:"):
@@ -195,7 +201,11 @@ class OverviewClient:
                     self._refresh_token()
                 if not self._token:
                     return Snapshot()
-                body = self._get("/api/overview", {"X-Session-Token": self._token})
+                cursor = self.report_cursor
+                body = self._get("/api/overview", {
+                    "X-Session-Token": self._token,
+                    "X-WingsDesk-Reports": "baseline" if cursor is None else str(cursor),
+                })
                 return parse_overview(json.loads(body))
             except urllib.error.HTTPError as e:
                 if e.code == 403 and attempt == 0:  # server restarted: new token
@@ -216,6 +226,7 @@ class Notifier:
         self.target = None
         self.terminal_target = None
         self._seen: set[tuple[str, str]] = set()
+        self.report_cursor = None
         self._jobs = None  # unknown until the first answer: what was ready before is in the list, not announced again
 
     def changes(self, snap: Snapshot) -> list[str]:
@@ -225,8 +236,14 @@ class Notifier:
                if a.state == "approval" or a.state in _ALERTS}
         fresh = now - self._seen
         self._seen = now
-        jobs = len(snap.ready_jobs - self._jobs) if self._jobs is not None else 0
-        self._jobs = (self._jobs or frozenset()) | snap.ready_jobs
+        if snap.report_summary is not None:
+            latest, count = snap.report_summary
+            jobs = count if self.report_cursor is not None and latest > self.report_cursor else 0
+            self.report_cursor = latest
+        else:
+            # Compatibility with a previous server until the next restart.
+            jobs = len(snap.ready_jobs - self._jobs) if self._jobs is not None else 0
+            self._jobs = (self._jobs or frozenset()) | snap.ready_jobs
         if not self.enabled or self.quiet:
             return []
         by = {a.name: a for a in snap.agents}
@@ -311,9 +328,14 @@ def window_title(snap: Snapshot) -> str:
     return f"{title} ({n} waiting)" if n else title
 
 
-def quit_message(snap: Snapshot, owns_server: bool = False) -> str:
+UNSAVED = "Text in the open workspace is not saved yet and would be lost."
+
+
+def quit_message(snap: Snapshot, owns_server: bool = False, unsaved: bool = False) -> str:
     active = snap.active if snap.ok else []
     parts = ["Quit WingsDesk?"]
+    if unsaved:
+        parts.append(UNSAVED)
     if active:
         parts.append("Still active: " + ", ".join(a.line() for a in active) + ".")
     if owns_server:
@@ -378,7 +400,7 @@ class DesktopApi:
             return dict(db.execute(f"SELECT token, folder FROM links WHERE folder IS NOT NULL AND token IN ({marks})", tokens))
 
     def choose_workspace_folder(self):
-        """Asks the owner for a project folder. Returns its name and a token; the page cannot supply a path."""
+        """Asks the owner for a project folder. Returns its name, its full path to show, and a token; the page cannot supply a path."""
         from concurrent.futures import Future, TimeoutError
         bridge = getattr(self._ui, "stop_bridge", None)
         if (not self._trusted() or bridge is None
@@ -650,13 +672,14 @@ class DesktopUi:
         self._last_title = None
         self._tray_snapshot = None
         self.quitting = False
-        self._in_tray = False
         self.owns_server = False  # desktop.py sets True when it started the server
         self.tray = None
         self._tray_factory = tray_factory or _Tray
         self._icon = icon_path or Path(__file__).resolve().parents[2] / "static" / "wingsdesk.png"
         self._stop = threading.Event()
         self._asking = threading.Event()
+        self._quit_flow = None   # tests put a quit_flow.QuitFlow here
+        self._gui_bridge = None
         self._thread: threading.Thread | None = None
         self.api = DesktopApi(self)
         self.window = window_factory(window_title(self.snapshot), server_url, js_api=self.api,
@@ -686,18 +709,9 @@ class DesktopUi:
     def show(self):
         try:
             self.window.show()
-            self.window.restore()
-            if self._in_tray and not self._asking.is_set():
-                self._in_tray = False
-                # Tray actions can run on the GUI thread. Never block it on JavaScript.
-                threading.Thread(target=self._notify_reopened, daemon=True).start()
-        except Exception:
-            pass
-
-    def _notify_reopened(self):
-        try:
-            if not self.quitting and origin(self.window.get_current_url()) == origin(self.server_url):
-                self.window.run_js("window.dispatchEvent(new Event('desktop-reopened'))")
+            # The window library's restore() also ends "maximized" and full screen, so the window would shrink.
+            forward = getattr(self, "bring_forward", None)
+            forward() if forward else self.window.restore()
         except Exception:
             pass
 
@@ -725,19 +739,30 @@ class DesktopUi:
             return True
         if not self.tray_available():
             snap = self.snapshot
-            if snap.ok and not snap.active and not self.owns_server:
-                self.quitting = True
-                self.stop()
-                return True
-            self.confirm_quit()
+            self.confirm_quit(only_if_needed=snap.ok and not snap.active and not self.owns_server)
             return False
-        self._in_tray = True
         self.window.hide()
         return False
 
+    def unsaved(self) -> bool:
+        """Whether the page has text that closing would lose. Not on the GUI thread: the answer comes there.
+        A page that hangs never answers, so the question has its own thread and Quit waits for it only a second."""
+        answer, came = [], threading.Event()
+
+        def ask():
+            try:
+                answer.append(self.window.evaluate_js("window.WorkspaceWindow?.current()?.hasUnsaved?.() === true"))
+            except Exception:
+                pass
+            came.set()
+        threading.Thread(target=ask, name="desktop-unsaved", daemon=True).start()
+        came.wait(1)
+        return answer == [True]
+
     def _confirm(self) -> bool:
         try:
-            return bool(self.window.create_confirmation_dialog(TITLE, quit_message(self.snapshot, self.owns_server)))
+            return bool(self.window.create_confirmation_dialog(
+                TITLE, quit_message(self.snapshot, self.owns_server, self.unsaved())))
         except Exception:
             return False  # Never quit on a dialog failure.
 
@@ -751,25 +776,85 @@ class DesktopUi:
         except Exception:
             pass
 
-    def confirm_quit(self):
+    def confirm_quit(self, *, only_if_needed=False):
+        """Ask, then quit. `only_if_needed`: without the question when no text would be lost."""
         if getattr(self, "server_busy", False) or self._asking.is_set():   # one dialog at a time
             return
         self._asking.set()
 
         def ask():
             try:
-                self.show()
-                if self._confirm():
+                from wingsdesk.desktop import quit_flow
+                flow = self._quit_flow or quit_flow.QuitFlow(self.data_dir, self.client)
+                answer = quit_flow.decide(flow, self._ask_quit, unsaved=self.unsaved(), owns_server=self.owns_server,
+                                          others=self._other_agents)
+                if answer == quit_flow.QUIT:
                     self.quit()
+                elif answer == quit_flow.KEEP:
+                    self.keep_running()
+            except Exception:
+                pass  # Never quit on an error: the window stays as it is.
             finally:
                 self._asking.clear()
         threading.Thread(target=ask, name="desktop-quit", daemon=True).start()
+
+    def _other_agents(self, own):
+        """Active agents this app did not start: Quit never stops them, but names them. Unknown status asks too."""
+        snap = self.client.snapshot()
+        if not snap.ok:
+            return ["Agent status could not be read."]
+        after = ", without the chat until you reopen the app" if self.owns_server else ""
+        return [f"{a.line()} (not started by this app: it keeps running{after})" for a in snap.active
+                if a.name not in own]
+
+    def keep_running(self):
+        """Hide the window; the process, the chat server and the agents go on. The tray, or opening the app again
+        (main.Instance wakes this process), brings the window back without starting anything twice."""
+        try:
+            self.window.hide()
+        except Exception:
+            pass
+
+    def _ask_quit(self, dialog):
+        """Show a quit_flow.Dialog on the Qt main thread and wait for the answer (from the desktop-quit thread)."""
+        self.show()
+        from wingsdesk.desktop import quit_flow
+        from qtpy import QtCore, QtWidgets
+        app = QtWidgets.QApplication.instance()
+        if app is None:
+            return quit_flow.CANCEL
+        if self._gui_bridge is None:
+            class Bridge(QtCore.QObject):
+                call = QtCore.Signal(object)
+
+                @QtCore.Slot(object)
+                def run(self, fn):
+                    fn()
+            bridge = Bridge()
+            bridge.moveToThread(app.thread())
+            bridge.call.connect(bridge.run)
+            self._gui_bridge = bridge
+        answer, done = [], threading.Event()
+
+        def run():
+            try:
+                answer.append(quit_flow.show_dialog(getattr(self.window, "native", None), dialog, TITLE))
+            finally:
+                done.set()
+        self._gui_bridge.call.emit(run)
+        while not done.wait(0.5):
+            if self._stop.is_set():
+                return quit_flow.CANCEL
+        return answer[0] if answer else quit_flow.CANCEL
 
     # -- polling -----------------------------------------------------------------
     def tick(self) -> Snapshot:
         snap = self.client.snapshot()
         self.snapshot = snap
         messages = self.notifier.changes(snap)
+        # Quit also reads snapshots. Only a delivered poll advances notifications.
+        if isinstance(self.client, OverviewClient):
+            self.client.report_cursor = self.notifier.report_cursor
         # Keep polling for every transition, but only queue changed work on Qt.
         title = window_title(snap)
         if title != self._last_title:

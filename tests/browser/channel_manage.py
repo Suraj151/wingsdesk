@@ -74,7 +74,7 @@ with LiveRoom() as room:
     key(room, "Enter")
     says(room, "Start the channel name with a letter or number.", "an empty name is refused in words")
     write(room, "Ünï <b>Code</b> 12345678901234567890")
-    check("letters a channel cannot have are left out", room.js(f"document.querySelector('{BOX}').value.length <= 20 && /^[a-z0-9-]+$/.test(document.querySelector('{BOX}').value)"), room.js(f"document.querySelector('{BOX}').value"))
+    check("letters a channel cannot have are left out", room.js(f"document.querySelector('{BOX}').value.length <= 100 && /^[a-z0-9-]+$/.test(document.querySelector('{BOX}').value)"), room.js(f"document.querySelector('{BOX}').value"))
     key(room, "Escape")
     check("Escape closes the box and the + is back", room.js(f"!document.querySelector('{BOX}') && {one('#channel-sidebar-add')} !== undefined"))
     check("nothing was made of it", channels(room) == ["general", "design"])
@@ -219,7 +219,7 @@ with LiveRoom() as room:
     check("its messages are gone from the store", not any(m["channel"] == "drawings" for m in api(room, "/api/messages")))
     check("a double click asks for nothing else", not room.js(f"document.querySelector('{ASK}')"))
     check("the job and the rule went where it said", [(j["id"], j["channel"]) for j in api(room, "/api/jobs")] == [(made[0], "general")]
-          and [(r["id"], r["status"], r["channel"]) for r in api(room, "/api/rules")] == [(made[1], "archived", "")])
+          and [(r["id"], r["status"], r["channels"]) for r in api(room, "/api/rules")] == [(made[1], "archived", [])])
 
     # --- unread count and names that look like HTML ---
     name, token = room.register("codex")

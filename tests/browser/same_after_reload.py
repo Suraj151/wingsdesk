@@ -36,7 +36,7 @@ SEEN = """(() => {
     return {
         channel: activeChannel,
         channels: [...channelList].sort(),
-        jobs: all('#side-job .side-name').sort(), rules: all('#side-rule .side-name').sort(), workspaces: all('#side-workspace .side-name').sort(),
+        jobs: all('#side-job .side-name').sort(), rules: ruleBook.here().map(r => [r.text, r.status]).sort(), workspaces: all('#side-workspace .side-name').sort(),
         tags: window.tagWorkspaces().map(w => w.name + (w.linked ? ' (folder)' : '')).sort(),
         session: document.querySelector('#session-bar').checkVisibility() ? text(document.querySelector('#session-bar .session-template')) : '',
         pins: document.querySelector('#pins-toggle')?.textContent.trim() || '',
@@ -182,7 +182,7 @@ def act(p, rng, n):
         else:
             r = p.say(type="channel_create", name=f"c{n}")
     elif roll == "page":
-        which = rng.choice(["#side-job .side-more", "#side-rule .side-more", "#side-workspace .side-more", "#pins-toggle"])
+        which = rng.choice(["#side-job .side-more", "#rules-toggle", "#side-workspace .side-more", "#pins-toggle"])
         r = p.room.js(f"document.querySelector({json.dumps(which)})?.click()")
         roll += " " + which
     elif roll == "close":
@@ -238,7 +238,7 @@ def main():
                     found.append(wrong)
                     print(f"DIFFERENT for {q.name} after step {n}: {json.dumps(wrong, ensure_ascii=False)[:1500]}\n  " + "\n  ".join(log[-8:]), flush=True)
                     if "rules" in wrong:
-                        print("  rules held:", q.room.js("JSON.stringify([ruleBook.channel, ruleBook.here(), document.querySelector('#side-rule').innerText, document.querySelector('.work-problem')?.textContent])"), flush=True)
+                        print("  rules held:", q.room.js("JSON.stringify([ruleBook.channel, ruleBook.here(), document.querySelector('#rules-list').innerText, document.querySelector('.work-problem')?.textContent])"), flush=True)
                     if "--keep-going" not in sys.argv:
                         raise SystemExit(1)
                     q.open(q.room)

@@ -8,7 +8,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-damaged = []     # What people read: "shared channels"
+damaged = []     # What people read: "team channels"
 _checked = set()
 _lock = threading.Lock()
 

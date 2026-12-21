@@ -43,7 +43,7 @@
             wrong.textContent = '';
             try {
                 const paths = boxes.filter(b => b.checked).map(b => b.value);
-                const r = await fetch(`/api/reviews/${encodeURIComponent(data.id)}/export?` + new URLSearchParams(paths.map(p => ['path', p])), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
+                const r = await Busy.wait('Preparing review…', fetch(`/api/reviews/${encodeURIComponent(data.id)}/export?` + new URLSearchParams(paths.map(p => ['path', p])), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' }));
                 const text = await r.text();
                 let why = '';
                 try { why = JSON.parse(text).detail; } catch { /* no reason given */ }
@@ -73,8 +73,8 @@
             try {
                 if (activeChannel !== channel) throw new Error('The channel changed. Open the review again.');
                 const name = (review.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 60) || 'Change review') + '.wdreview.json';
-                const file = await uploadAttachment(new File([text], name, { type: 'application/json' }), channel);
-                await post(channel, `Shared a change review: ${review.title}\n${review.fix}`, [file]);
+                const file = await Busy.wait('Uploading review…', uploadAttachment(new File([text], name, { type: 'application/json' }), channel));
+                await Busy.wait('Sending review…', post(channel, `Shared a change review: ${review.title}\n${review.fix}`, [file]));
                 if (b.isConnected) b.closest('dialog').close();  // the card is in the chat now
                 showToast(`Shared in ${place()}.`, 'success');
             } catch (error) { showToast(error.message, 'error'); b.disabled = false; }
@@ -137,7 +137,7 @@
         const from = row?.querySelector('.msg-sender')?.textContent.trim() || '', when = row?.querySelector('.msg-time')?.textContent.trim() || '';
         card.disabled = true;
         try {
-            const r = await fetch(card.dataset.url, { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
+            const r = await Busy.wait('Opening review…', fetch(card.dataset.url, { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' }));
             if (!r.ok) throw new Error('This review can’t be loaded right now. Try again.');
             if (Number(r.headers.get('content-length')) > MAX) throw new Error('This file is too large for a review.');
             const review = clean(await r.text());

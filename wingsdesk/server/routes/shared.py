@@ -24,6 +24,9 @@ async def _send(event):
     if event.get("type") == "letters":  # for this app, not for its pages
         from wingsdesk.server.routes import workspace_use
         return workspace_use.letters(event["channel"])
+    if event.get("type") == "quick":
+        from wingsdesk.server.routes import workspace_live
+        return workspace_live.came(event["channel"], event["sender"], event["body"])
     if event.get("type") == "team_work":
         from wingsdesk.server.routes import team_work
         return team_work.changed(event["channel"])
@@ -160,6 +163,37 @@ async def manage_agents(request: Request,key: str):
     return await _answer(request,change,"agent","id","allow","member_id","agent_id")
 
 
+@routes.post("/api/shared/{key}/find")
+async def shared_find(request: Request, key: str):
+    async def query(guest):
+        member = guest.current(key)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or len(json.dumps(body, allow_nan=False)) > 65536:
+                raise ValueError
+        except (ValueError, RecursionError):
+            raise SharedError(400, "Invalid search request.") from None
+        try:
+            result = await member.link.call("POST", "/find", body, total=30)
+        except Refused as exc:
+            if exc.status in (400, 403, 404, 409, 429, 503):
+                raise SharedError(exc.status, {400: "Check your search pattern or filters.",
+                    403: "Channel access ended.", 404: "Host search unavailable.",
+                    409: "Channel changed. Retry search."}.get(exc.status, "Search busy.")) from None
+            raise
+        if guest.current(key) is not member:
+            raise SharedError(403, "Channel access ended.")
+        if body == {"probe": True}:
+            return {"available": result.get("available") is True, "regex": result.get("regex") is True}
+        items = result.get("items")
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise SharedError(502, "Invalid search response.")
+        for item in items:
+            item.update(channel=key, job_id=None)
+        return result
+    return await _answer(request, query)
+
+
 @routes.get("/api/shared/{key}/messages")
 async def shared_history(request: Request, key: str, before: int | None = Query(None, ge=0, le=2**53 - 1),
                          limit: int = Query(100, ge=1, le=200)):
@@ -170,6 +204,11 @@ async def shared_history(request: Request, key: str, before: int | None = Query(
 async def send_shared_message(request: Request, key: str):
     return await _answer(request, lambda g, *values: g.post(key, *values[:4], tags=values[4]),
                          "text", "client_id", "file_ids", "reply_to", "refs")
+
+
+@routes.post("/api/shared/{key}/messages/{number}/remove")
+async def remove_shared_message(request: Request, key: str, number: int):
+    return await _answer(request, lambda g: g.remove_message(key, number))
 
 
 @routes.post("/api/shared/{key}/upload")

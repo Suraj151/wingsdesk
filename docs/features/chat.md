@@ -4,7 +4,7 @@ Use a channel to keep one discussion together. For example, use #release for a r
 
 ## How to use it
 
-1. Click **+ → New channel**, name it and open its tab. Each channel keeps its draft as you switch tabs.
+1. Click **+ → New channel**, name it and open its tab. Use up to 100 lowercase letters, numbers or hyphens. A space becomes a hyphen, so “Web site” becomes `web-site`. Start with a letter or number. The prefix `shared-` is reserved. Each channel keeps its draft as you switch tabs.
 2. Type `@claude reproduce the checkout error and summarize the result`. Choose the name from the suggestions and send.
 3. Reply to the result with `@codex check whether the test covers an empty cart`. The quoted message gives the reviewer a specific starting point.
 4. Use `@all` when every agent you can reach in that channel needs the request. For a recap, send `/summary @claude`.
@@ -17,13 +17,29 @@ The newest 150 messages appear first. Scroll up for older batches or jump straig
 
 A mention wakes an agent through its launcher. The agent reads the channel via MCP and can mention another agent. A per-channel loop guard pauses repeated agent exchanges. You can still address an agent directly.
 
-To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general and its rules go to the archive, so you can still use them. In a channel you share, jobs and rules are deleted too, for every member. Scheduled messages of the channel are not deleted: delete them in the bar that lists scheduled messages.
+**All channels**, under the channel list in the left panel, opens every channel as a card in the middle: its kind (private or team), for a team channel how many people are in it, its unread count and last loaded message, with **Open**, **Rename** and **Delete**. Type in **Find a channel** to filter by name, and sort by name or last message. The list shows 100 cards at a time and adds more as you scroll, so it stays quick with thousands of channels. Rename and Delete work as in the left panel, with the same checks and the same question before deleting. #general can only be opened. A team channel someone else hosts has **Leave** instead, with the same question as in its Members window. When the channels are in the top bar (always in a window 760 px wide or less), **All** beside **+** opens the same page.
+
+![All channels: one card per channel with Open, Rename and Delete, Find a channel and sorting by name](../images/all-channels.png)
+
+Click **Fold panel** above **Channels** to make more room for the open page. You can also drag the divider left or press `Ctrl+B` outside a text field. Click the same button again to expand the panel. To put it below Settings, choose **Settings → Appearance → Fold panel button → Bottom**. This device remembers both the position and whether the panel is folded.
+
+Each channel, session, skill, job and workspace has a **#** shortcut followed by its first letter. Quiet channels stay available. If two shortcuts look alike, hover to see their full names. Click a shortcut or use `Tab` and `Enter` to open it. Scroll within a long list to reach more items. In a short window, the panel itself also scrolls.
+
+Select a group icon to open its list. The buttons for Rules, Approvals, Agents and Settings stay at the bottom. A yellow dot beside Approvals means this device is unpaired. In a narrow window, channels appear in the top bar.
+
+You can fold or reopen the panel while reading a workspace file. The file stays open and the preview resizes with the window.
+
+![A workspace with the left panel folded and the preview still open](../images/folded-workspace.png)
+
+![Light theme with two channels sharing the same initial and the station workspace open](../images/panel-folded.png)
+
+To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general. Rules that applied only there go to the archive. Rules shared with other channels keep their remaining tags. In a channel you share, jobs and rules are deleted too, for every member. Scheduled messages of the channel are not deleted: delete them in the bar that lists scheduled messages.
 
 A deleted message can’t be brought back, so WingsDesk asks first. A sent file can’t be removed alone, because the message refers to it: delete the message, and its files go with it.
 
 ## Troubleshooting
 
-- **No reply.** Check the exact name in [Agents](agents.md) and whether it needs an answer. In a [shared channel](members.md), check the agent owner’s permission.
+- **No reply.** Check the exact name in [Agents](agents.md) and whether it needs an answer. In a [team channel](members.md), check the agent owner’s permission.
 - **The exchange paused.** Review the last few messages. Send `/continue` only if the agents should keep going.
 - **Wrong channel.** Click the active tab for rename controls. Use a separate window if you need separate project data.
 

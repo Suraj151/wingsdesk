@@ -67,6 +67,19 @@ def main():
         check("unread counts change without building the lists again", room.js("built") == 0, room.js("built"))
         room.js("switchChannel('side')")
         check("opening the channel clears its count", not room.js("document.querySelectorAll('.channel-unread-dot, .channel-sidebar-row-unread').length"))
+
+        # A switch draws the rows of two channels, and they look as if the whole lists had been drawn.
+        room.js("""channelList = ['general', ...Array.from({length: 120}, (_, i) => 'room-' + i), 'side', 'rare']; channelUnread['room-7'] = 3; renderChannelTabs();
+            window.lists = () => ['channel-tabs', 'channel-sidebar-list'].map(id => document.getElementById(id).innerHTML);
+            window.sameAsWhole = () => { const now = lists(); renderChannelTabs(); return JSON.stringify(now) === JSON.stringify(lists()); };
+            window.kept = [...document.querySelectorAll('[data-channel=room-50]')];""")
+        for step in ("switchChannel('room-7')", "document.querySelector('#input').value = 'a draft'; switchChannel('room-8')", "switchChannel('room-7')",
+                     "document.querySelector('#input').value = ''; switchChannel('side')", "_showSidebarRenameDialog('room-9'); switchChannel('room-9')", "switchChannel('general')"):
+            same, kept = room.js(f"(() => {{ {step}; const stayed = kept.every(e => e.isConnected); const same = sameAsWhole(); kept = [...document.querySelectorAll('[data-channel=room-50]')]; return [same, stayed]; }})()")
+            check("lists are right after: " + step, same)
+            check("the other rows were left alone", kept and room.js("kept.length") == 2, step)
+        room.js("channelList = channelList.filter(c => c !== 'room-3'); switchChannel('rare')")
+        check("lists that were out of date are drawn as a whole", room.js("!document.querySelector('[data-channel=room-3]') && sameAsWhole()"))
         check("no page errors", not room.js("errors"), room.js("errors"))
 
 

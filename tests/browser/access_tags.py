@@ -16,7 +16,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from layout_matrix import AUDIT, THEMES
-from live_harness import ROOT, LiveRoom
+from live_harness import OPENED, ROOT, WINDOW, LiveRoom, file_locked, file_text, files_ready, open_file, type_text, wait_text
 
 sys.path.insert(0, str(ROOT))
 from wingsdesk.server import workspaces  # noqa: E402
@@ -171,9 +171,9 @@ with LiveRoom() as maya, LiveRoom() as ben:
     tag("waiting")
     allow(maya,"ben","Read only")
     click(maya,"Allow","document.querySelector('.review-share')")
-    for choice in ["Read only","Suggest edits","Edit and review later","Custom access","Full access"]:
+    for choice in ["Read only","Suggest edits","Edit","Custom access","Full access"]:
         if choice != "Read only":
-            says(maya,"#workspace-list","ben may use your copy","grant exists")
+            maya.wait("[...document.querySelectorAll('#workspace-list .workspace-use strong')].some(e => e.textContent === 'ben')","grant exists",400)
             click(maya,"Change…","document.querySelector('#workspace-list')")
             if choice == "Custom access":
                 maya.js("document.querySelector('.workspace-more input[type=checkbox]').click()")
@@ -183,11 +183,14 @@ with LiveRoom() as maya, LiveRoom() as ben:
                 maya.js("document.querySelector('.workspace-danger input').click()")
             click(maya,"Save","document.querySelector('.review-share')")
         says(ben,side,choice,choice)
-        if choice == "Edit and review later":
-            ben.wait("document.querySelector('.workspace-text')?.readOnly", "old suggestion is frozen")
-            check("unsent draft retained without write controls", ben.js(
-                "document.querySelector('.workspace-text').value === 'unfinished' && !document.querySelector('.workspace-file button')"))
-            ben.js("document.querySelector('.review-dialog').close()")
+        if choice == "Edit":
+            ben.wait(f"{WINDOW}.querySelector('.workspace-may').textContent === 'Edit'", "the open window knows the new permission", 600)
+            check("unsent draft retained", file_text(ben) == "unfinished" and ben.js(f"!!{OPENED}.querySelector('.workspace-note')"))
+            # It was written as a suggestion that maya looks at first. The new permission must not turn it into a change without a word.
+            ben.js(f"[...{OPENED}.querySelectorAll('button')].find(b => b.textContent === 'Suggest to maya' && !b.disabled)?.click()")
+            time.sleep(1.5)
+            check("the old suggestion is not written by its own button", (shop / "README.md").read_text() == "Shop\n", (shop / "README.md").read_text())
+            ben.js(f"window.confirm = () => true; {WINDOW}?.querySelector('.workspace-corner .review-x').click()")
             version = api(ben, "workspace-use/read", {**base, "path": "README.md"})["body"]["version"]
             delayed = dict(path="README.md", op="modify", version=version, text="unfinished", expected_review="before")
             result = api(ben, "workspace-use/change", {**base, "files": [delayed]})
@@ -199,18 +202,19 @@ with LiveRoom() as maya, LiveRoom() as ben:
             ben.js("Workspaces.show()")
             says(ben, "#workspace-list", "Suggest edits", "can suggest")
             click(ben, "Open files", "document.querySelector('#workspace-list')")
-            says(ben, ".review-dialog", "README.md", "file list")
-            click(ben, "README.md", "document.querySelector('.review-dialog')")
-            ben.wait("document.querySelector('.workspace-text')?.readOnly === false", "editable suggestion")
-            put(ben, ".workspace-text", "unfinished")
+            open_file(ben, "README.md")
+            click(ben, "Suggest a change", OPENED)
+            ben.wait(f"!!{OPENED}.querySelector('.workspace-note')", "the own draft", 400)
+            check("editable suggestion", not file_locked(ben))
+            type_text(ben, "unfinished")
     ben.js("Workspaces.show()")
     says(ben, "#workspace-list", "Full access", "granted")
     click(ben, "Open files", "document.querySelector('#workspace-list')")
-    says(ben, ".review-dialog", "README.md", "file list")
-    click(ben, "README.md", "document.querySelector('.review-dialog')")
-    ben.wait("document.querySelector('.workspace-text')?.readOnly === false", "editable")
+    open_file(ben, "README.md")
+    wait_text(ben, "Shop\n", "the file")
+    check("editable", not file_locked(ben))
     click(maya,"Remove access","document.querySelector('#workspace-list')")
     says(ben,side,"maya said no","revoked")
-    check("stale editor closed after revocation", not ben.js("!!document.querySelector('.workspace-text')"))
+    ben.wait(f"!{WINDOW}", "stale editor closed after revocation", 600)
     tag("revoked")
     check("revoked read denied",api(ben,"workspace-use/read",{**base,"path":"README.md"})["status"]>=400)

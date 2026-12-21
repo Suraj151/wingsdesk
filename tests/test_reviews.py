@@ -84,8 +84,39 @@ class Reviews(unittest.TestCase):
         for bad in [dict(start=-1), dict(end=False), dict(side="both"), dict(note="x"*1001)]:
             with self.assertRaises(changes.ChangesError):
                 self.create(steps=[dict(self.step, **bad)])
-        with patch.object(reviews, "MAX_FILES", 0):
+        (self.f.root / "extra").touch()
+        with patch.object(changes, "FILE_LIMIT", 1):
             self.assertTrue(reviews.get(*self.args, self.create())["truncated"])
+
+    def test_many_reviews_survive_activity_in_other_channels(self):
+        from contextlib import closing
+        first = self.create()
+        with closing(reviews._database(self.f.config)) as db, db:
+            for n in range(210):
+                reviews.keep(db, dict(id=str(n), channel="general" if n % 2 else "elsewhere",
+                                      title=f"Review {n}", created=100, agent="codex"))
+        page = reviews.card_page(self.f.config, "general")
+        ids = []
+        while True:
+            ids.extend(r["id"] for r in page["reviews"])
+            if not page["next"]:
+                break
+            page = reviews.card_page(self.f.config, "general", page["next"])
+        self.assertEqual(ids, [str(i) for i in range(209, 0, -2)] + [first])
+        self.assertEqual(reviews.get(*self.args, first)["id"], first)
+        self.assertFalse(reviews.card_page(self.f.config, "general", "200")["reviews"])
+
+    def test_review_beyond_forty(self):
+        for n in range(45):
+            (self.f.root / f"file-{n}").write_text("example\n")
+        key = self.create()
+        result = reviews.get(*self.args, key)
+        self.assertFalse(result["truncated"])
+        self.assertEqual(len(result["files"]), 46)
+        from wingsdesk.server import review_share
+        raw = review_share.export(*self.args, key, [])
+        self.assertEqual(len(review_share.validate(raw).files), 46)
+        self.assertTrue(all(f.get("review_key") for f in result["files"]))
 
     def test_routes(self):
         key = self.create()

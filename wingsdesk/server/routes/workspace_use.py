@@ -2,6 +2,8 @@
 import asyncio
 import json
 import logging
+import re
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -12,6 +14,7 @@ from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.routes import channel_work, shared, sharing
 from wingsdesk.server.store import reserved_channel
 from wingsdesk.sharing.guest import SharedError
+from wingsdesk.sharing.relay import targeted
 
 log = logging.getLogger(__name__)
 routes = APIRouter(prefix="/api/workspace-use", dependencies=[Depends(sharing.guard)])
@@ -24,12 +27,32 @@ def who(channel):
         try:
             member = shared.guest.current(channel)
         except (SharedError, AttributeError):  # left, or not opened yet
-            raise HTTPException(404, "Unknown shared channel") from None
+            raise HTTPException(404, "Unknown team channel") from None
         return member.channel_id, member.member_id, {m["member_id"]: m["name"] for m in member.members}
     host = state.sharing
     if not host or channel not in host.rooms:
-        raise HTTPException(404, "Unknown shared channel")
+        raise HTTPException(404, "Unknown team channel")
     return host.rooms[channel], "owner", {m["member_id"]: m["name"] for m in host.info(channel)["members"]}
+
+
+def whose(channel):
+    """The same for every channel: a private one has only this person."""
+    host = state.sharing
+    if not reserved_channel(channel) and not (host and channel in host.rooms):
+        if channel not in state.room_settings["channels"]:
+            raise HTTPException(404, "Unknown channel")
+        return "local:" + channel, "owner", {"owner": state.room_settings.get("username") or "user"}
+    return who(channel)
+
+
+def latest(channel):
+    """The number of the newest message this app knows of."""
+    if reserved_channel(channel):
+        try:
+            return max(shared.guest.current(channel).messages, default=0)
+        except (SharedError, AttributeError):
+            return 0
+    return state.store.next_id() - 1
 
 
 def access():
@@ -41,7 +64,7 @@ def access():
 
         async def announce(event):
             await _broadcast(json.dumps(event))
-        _access = Access(folder, Gate(folder), workspaces.entries, channel_work.execute, who, announce)
+        _access = Access(folder, Gate(folder), workspaces.entries, channel_work.execute, who, announce, latest, whose, asked)
     return _access
 
 
@@ -70,17 +93,19 @@ def registration(inst):
     return f"{inst['identity_id']}:{inst['epoch']}"
 
 
-def served(name):
-    """Remembers that this agent worked for another member. It lasts until the agent is started again."""
+def served(name, channel="", member="", own=False):
+    """Remembers for whom this agent is woken. That it worked for another member lasts until the agent is started again."""
     inst = state.registry.get_all().get(name) if state.registry else None
     if inst and inst.get("identity_id"):
-        access().served(registration(inst))
+        access().asked_by(registration(inst), channel, member)
+        if not own:
+            access().served(registration(inst))
 
 
 def only_own(inst, channel):
     """Whether nobody else can ask this agent, or has asked it since it was started. Only then is every request it
-    works on one of its own user. A shared agent could be used to reach what only its user may open, and which
-    message an action belongs to cannot be proven, so a shared agent gets nothing."""
+    works on one of its own user. A shared agent could be used to reach what only its user may open, so it has to
+    name the message that asks for it: see request()."""
     key = registration(inst)
     if access().has_served(key):
         return False
@@ -90,6 +115,116 @@ def only_own(inst, channel):
     if host and any(agent == host.policy.key_for(inst["name"]) for _, _, agent in host.policy.permissions):
         return False
     return in_channel(inst, channel)
+
+
+REQUEST = 24 * 3600  # how long a member's message counts as their request
+
+
+def on_request(inst, channel, number):
+    """For an agent that several people may ask: {agent, message} for the app of the copy's owner, which looks at it again."""
+    if not in_channel(inst, channel) or type(number) is not int or number <= 0:
+        raise ChangesError(422, "Others can ask you too, so say in for_message which message of this channel asks for it: one in "
+                           "which a person wrote to you.")
+    me = who(channel)[1]
+    by = request(channel, number, me, inst["name"])
+    if access().asker(registration(inst)) != (channel, by):  # somebody asked in a job or in another channel meanwhile
+        raise ChangesError(403, "You are not working on that message now. The person has to ask again.")
+    if by != me and not may_ask(inst, channel, by):
+        raise ChangesError(403, "This person may not ask you here.")
+    host = state.sharing
+    return {"agent": inst["name"], "message": host.shared_number(channel, number) if host and channel in host.rooms else number}
+
+
+def asked(channel, number, owner, agent):
+    """request() for the number that came from another app. LookupError: this app doesn't have the message, or not yet."""
+    host = state.sharing
+    if host and channel in host.rooms:
+        number = host.own_number(channel, number)
+    elif number > latest(channel):
+        number = None
+    if number is None:
+        raise LookupError
+    return request(channel, number, owner, agent)
+
+
+def recent(msg):
+    return isinstance(at := msg.get("timestamp"), (int, float)) and abs(time.time() - at) < REQUEST
+
+
+def unquoted(text):
+    """Quoted words and code are somebody else's."""
+    return re.sub(r"(?ms)^\s*>.*?$|```.*?(```|\Z)|`[^`\n]*`", " ", text or "")
+
+
+def request(channel, number, owner, agent):
+    """The member who asks `owner`'s agent for something with this message. Both apps look at it: the agent's, and the one of
+    the copy. It counts from the message on until somebody else asks the agent, at most a day: from then on it works for them."""
+    room, _, people = who(channel)
+    host = state.sharing
+    if host and channel in host.rooms:
+        rows = [m for m in state.store.get_since(number - 1, channel) if m.get("shared_channel_id") == room]
+        person = lambda m: m.get("member_id") if m.get("kind") != "agent" and (m.get("origin") == "guest" or not m.get("origin") and m.get("type") == "chat") else None
+    else:
+        try:
+            rows = [m for i, m in sorted(shared.guest.current(channel).messages.items()) if i >= number]
+        except (SharedError, AttributeError):
+            rows = []
+        person = lambda m: m.get("member_id") if m.get("kind") == "person" else None
+    if owner not in people or not rows or rows[0]["id"] != number or not recent(rows[0]):
+        raise ChangesError(403, "for_message must be a message from the last day in this channel.")
+    by = person(rows[0])
+    if by not in people or not targeted(unquoted(rows[0].get("text")), people[owner], agent, by == owner):
+        raise ChangesError(403, "That message doesn’t ask this agent. Give the one in which a person writes to you.")
+    if any(person(m) not in (None, by) and targeted(m.get("text") or "", people[owner], agent, person(m) == owner) for m in rows[1:]):
+        raise ChangesError(403, "Somebody else asked you after this message, so it no longer counts. They have to ask again.")
+    return by
+
+
+def writer(channel, number):
+    """The member who wrote this message themselves in the last day, or None. Not for what an agent wrote."""
+    host = state.sharing
+    if host and channel in host.rooms:
+        msg = state.store.get_by_id(number) or {}
+        return msg.get("member_id") if msg.get("origin") == "guest" and msg.get("shared_channel_id") == host.rooms[channel] and msg.get("kind") != "agent" and recent(msg) else None
+    try:
+        msg = shared.guest.current(channel).messages.get(number) or {}
+    except (SharedError, AttributeError):
+        return None
+    return msg.get("member_id") if msg.get("kind") == "person" and recent(msg) else None
+
+
+def own_words(inst, channel, number):
+    """What this app's own user wrote to this agent: (True, the members it is about), or (False, []). Only a message they
+    wrote themselves in the last day, which names the agent or answers it. Never a message of an agent or a member."""
+    room, me, people = who(channel)
+    if reserved_channel(channel):
+        find = shared.guest.current(channel).messages.get
+        own = lambda m: m.get("kind") == "person" and m.get("member_id") == me
+        mine = lambda m: m.get("kind") == "agent" and m.get("owner_member_id") == me
+    else:
+        find = state.store.get_by_id
+        own = lambda m: m.get("shared_channel_id") == room and m.get("member_id") == me and not m.get("origin") and m.get("type") == "chat"
+        mine = lambda m: m.get("shared_channel_id") == room and m.get("origin") == "agent" and m.get("owner_member_id") == me
+    msg = find(number) or {}
+    if not own(msg) or not recent(msg):
+        return False, []
+    text = unquoted(msg.get("text"))
+    to = find(msg.get("reply_to")) or {} if msg.get("reply_to") is not None else {}
+    if not targeted(text, people[me], inst["name"], True) and not (mine(to) and to["sender"].rpartition("/")[2] == inst["name"]):
+        return False, []
+    named = [i for i, n in people.items() if i != me and re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", text, re.I)]
+    if not named and to.get("member_id") in people and to.get("member_id") != me and not mine(to):
+        named = [to["member_id"]]
+    return True, named
+
+
+def may_ask(inst, channel, member):
+    """Whether this member may ask this agent in this channel. Only then can it work for them."""
+    local, host = shared.guest.local if shared.guest else None, state.sharing
+    if host and channel in host.rooms:
+        return (host.rooms[channel], member, host.policy.key_for(inst["name"])) in host.policy.permissions
+    return bool(local and local.db.execute("SELECT 1 FROM approved JOIN chosen USING(token) WHERE registration=? AND channel=? AND writer=?",
+                                           (registration(inst), channel, member)).fetchone())
 
 
 def in_channel(inst, channel):
@@ -141,7 +276,7 @@ async def files(body: Sent):
 
 @routes.post("/read")
 async def read(body: Sent):
-    return await run(access().read(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("path")))
+    return await run(access().read(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("path"), body.get("want", "")))
 
 
 @routes.post("/change")
@@ -149,17 +284,42 @@ async def change(body: Sent):
     return await run(access().change(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("files"), body.get("note", "")))
 
 
+@routes.post("/seen")
+async def seen(body: Sent):
+    return await run(access().seen(body.get("channel"), body.get("ref")))
+
+
+@routes.post("/again")
+async def again(body: Sent):
+    return access().again(body.get("channel"), body.get("ref"))
+
+
 own = [Depends(sharing.owner_window)]
 
 
 @routes.post("/answer", dependencies=own)
 async def answer(body: Sent):
-    return await run(access().answer(body.get("channel"), body.get("workspace"), body.get("member"), body.get("rights"), body.get("ack_full") is True))
+    done = await run(access().answer(body.get("channel"), body.get("workspace"), body.get("member"), body.get("rights"), body.get("ack_full") is True))
+    from wingsdesk.server.routes import workspace_live
+    await workspace_live.live().recheck()  # whoever has a file open learns it now
+    return done
 
 
 @routes.post("/decide", dependencies=own)
 async def decide(body: Sent):
-    return await run(access().decide(body.get("channel"), body.get("workspace"), body.get("request"), body.get("paths"), body.get("reason", "")))
+    channel, workspace, reason = body.get("channel"), body.get("workspace"), body.get("reason", "")
+    result = await run(access().decide(channel, workspace, body.get("request"), body.get("paths"), reason, body.get("always") is True))
+    if result["declined"] and reason.strip():
+        from wingsdesk.server.routes import workspace_live
+        _, me, people = whose(channel)
+        link = await access().linked(channel, workspace)
+        words = f"I did not take over the suggestion of {people.get(result['member'], 'a member')}: {reason.strip()}"
+        for path in result["declined"]:
+            try:
+                await workspace_live.live().remark(link, path, people[me], me, words)
+            except Exception as error:  # the answer itself has arrived
+                log.warning("The reason was not added to the discussion: %s", type(error).__name__)
+    return result
 
 
 async def gate(body, work):
@@ -175,7 +335,7 @@ async def review(body: Sent):
 
 @routes.post("/close", dependencies=own)
 async def close(body: Sent):
-    return await gate(body, lambda g, link: g.close_review(link, body.get("member"), body.get("keep"), body.get("undo"), body.get("revision")))
+    return await run(access().close(body.get("channel"), body.get("workspace"), body.get("member"), body.get("keep"), body.get("undo"), body.get("revision"), body.get("reason", "")))
 
 
 @routes.post("/undo", dependencies=own)

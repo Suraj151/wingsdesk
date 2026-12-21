@@ -26,4 +26,14 @@ if __name__ == "__main__":
             got = tell({**ROW, "state": "question", "error": None})
             assert got["text"].startswith("Codex needs your answer in the terminal."), got
             assert not tell({**ROW, "state": "working", "error": None})["shown"]
+            room.js("delete window.pywebview")
+            assert 'WingsDesk → Terminals' in tell(ROW)['text']
+            assert not room.js(f"!!{box}.querySelector('button')")
+            room.js("window.pywebview = {api: {open_terminal: async name => false}}")
+            assert 'Open terminal' in tell(ROW)['text']
+            room.js(f"{box}.querySelector('button').click()")
+            room.wait("[...document.querySelectorAll('.toast')].some(t=>t.innerText.includes('WingsDesk → Terminals'))", "fallback")
+            assert 'Switch to the window' in tell({**ROW, 'provider':'gemini', 'name':'gemini'})['text']
+            assert not room.js(f"!!{box}.querySelector('button')")
+            room.js("window.pywebview.api.open_terminal = async name => {opened.push(name); return true}")
         print("terminal_error: all passed")

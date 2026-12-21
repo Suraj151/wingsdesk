@@ -71,6 +71,9 @@
         { cat: 'appearance', id: 'setting-channel-sidebar', label: 'Channels',
           note: 'Show channels in the left panel or in a top bar.',
           help: 'The left panel suits many channels; the top bar saves width. Saved on this device.' },
+        { cat: 'appearance', id: 'setting-fold-place', label: 'Fold panel button',
+          note: 'Where the button that folds the left panel is.',
+          help: 'Top puts it above Channels, Bottom under Settings. Ctrl+B folds and opens the panel in both cases. Saved on this device.' },
         { cat: 'appearance', id: 'appearance-reset', label: 'Reset appearance',
           note: 'Restore theme, accent, text size, spacing and animations.',
           help: 'Puts this device’s appearance settings back to their defaults. Room settings such as Font and Contrast are not changed.' },
@@ -298,7 +301,7 @@
         box.addEventListener('change', function () {
             var api = window.pywebview && window.pywebview.api;
             if (!api || !api.notifications) return;
-            Promise.resolve(api.notifications(box.checked)).then(function (on) {
+            Busy.run(box, 'Saving notifications…', () => api.notifications(box.checked)).then(function (on) {
                 if (typeof on === 'boolean') box.checked = on;
             }).catch(function () {});
         });
@@ -442,6 +445,13 @@
         dialog.append(page);
 
         SETTINGS.forEach(addMoved);
+        if (window.Shared?.nearby) {
+            var nearby = row({label: 'Team invitations', note: 'On by default after you set your name. Anyone on this network can see your name and device nickname while this is on.',
+                help: 'Allow direct invites from people on this network or this computer. Turn it off to stop being listed. Forget a device if it no longer belongs to that person.',
+                extra: 'find me nearby visibility blocked unblock discover nickname'});
+            panels.general.body.firstElementChild.after(nearby.wrap);
+            window.Shared.nearby.setup(nearby);
+        }
         var sounds = byId('sound-settings');
         if (sounds) {
             panels.sounds.body.appendChild(sounds);
@@ -485,7 +495,8 @@
     function open(cat) {
         build();
         if (!dialog) return false;
-        if (cat && panels[cat] && !panels[cat].unavailable) { search.value = ''; current = cat; }
+        search.value = '';
+        current = cat && panels[cat] && !panels[cat].unavailable ? cat : CATEGORIES[0][0];
         if (!dialog.open) show();
         select(current);
         var t = byId('settings-toggle');
@@ -503,9 +514,13 @@
         }
     }
     function toggle() {
-        if (dialog && dialog.open) { close(); return true; }
-        return open();
+        pageButton('settings-page');
+        return true;
     }
+    (window.PageStart = window.PageStart || {})['settings-page'] = {
+        at: function () { return current === CATEGORIES[0][0] && !search.value; },
+        show: function () { open(); }
+    };
 
     // Keep custom room values when a select lacks that option (e.g. font "serif",
     // history_limit 300 or a hand-edited rules_refresh_interval). Without the option the select reads as

@@ -24,7 +24,8 @@
     flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; cursor: pointer;
     background: none; color: var(--text); border: 1px solid transparent; border-radius: var(--radius-md); font: inherit; font-weight: 600;
 }
-#invite-btn { border-color: var(--border-strong); }
+#invite-btn { border-color: var(--accent); color: var(--accent-text); }
+@media (max-width: 620px) { #invite-btn span { display: none; } }
 :is(#members-btn, #invite-btn)[hidden] { display: none; }
 :is(#members-btn, #invite-btn):hover { border-color: var(--accent); background: var(--accent-hover); color: var(--text-strong); }
 #members-faces { display: flex; }
@@ -188,3 +189,6 @@ body.membership-unsure :is(#messages, #jobs-panel, #rules-panel, #pins-panel, #c
 /* An agent of yours that is saved in the channel but stopped. Grey, still readable. */
 .member-gone .member-name { color: var(--text-muted); font-weight: 400; }
 .member-gone > :first-child { filter: grayscale(1); opacity: .6; }
+
+#channel-agent-hint:not([hidden]) { padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; max-height: 22vh; overflow: auto; }
+#channel-agent-hint .shared-error:empty { display: none; }

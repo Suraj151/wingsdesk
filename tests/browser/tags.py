@@ -10,6 +10,7 @@ SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv e
 MOCK = """(() => { const real = window.fetch; window.__asked = [];
   window.__spaces = [{id: 'w1', name: 'Simulator', linked: true, git: true, link_id: 'l1'}, {id: 'w2', name: 'general', linked: false, link_id: 'l2'}];
   window.fetch = (url, o) => { const u = new URL(String(url), location.origin), json = b => Promise.resolve(new Response(JSON.stringify(b), {headers: {'Content-Type': 'application/json'}}));
+    if (u.pathname === '/api/workspaces/elsewhere') return Response.json({workspaces: []});
     if (u.pathname.startsWith('/api/workspaces')) { window.__asked.push((o?.method || 'GET') + ' ' + u.pathname + u.search);
       if (o?.method === 'POST') window.__spaces.push({id: 'w3', name: JSON.parse(o.body).name, linked: false, link_id: 'l3'});
       if (o?.method === 'PUT') { window.__native = u.pathname; window.__spaces[1].linked = window.__spaces[1].git = JSON.parse(o.body).folder === 'p1'; }
@@ -90,9 +91,9 @@ def main():
         js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.pywebview = {api: {choose_workspace_folder: () => Promise.resolve({pick: 'p1', name: 'demo'})}}; document.querySelector('#changes-toggle').click()")
         room.wait("document.querySelectorAll('.workspace').length === 2", "the panel")
         js("[...document.querySelectorAll('.workspace button')].find(b => b.textContent === 'Choose folder…').click()")
-        room.wait("window.__native === '/api/workspaces/w2/link' && document.querySelector('#workspace-list').innerText.split('View changes').length === 3", "the app's folder dialog, by link id")
-        js("document.querySelector('.workspace .workspace-row button').click()")
-        room.wait("document.querySelector('.changes-listbox').innerText.includes('a.py')", "its changes")
+        room.wait("window.__native === '/api/workspaces/w2/link' && document.querySelector('#workspace-list').textContent.split('View changes').length === 3", "the app's folder dialog, by link id")
+        js("[...document.querySelectorAll('.workspace .workspace-row button')].find(b => b.textContent === 'View changes').click()")
+        room.wait("document.querySelector('.changes-listbox')?.innerText.includes('a.py')", "its changes")
         js("[...document.querySelectorAll('#workspace-list button')].find(b => b.textContent === 'New workspace…').click()")
         room.wait("!!document.querySelector('#workspace-name')", "the form")
         js("(() => { const i = document.querySelector('#workspace-name'); i.value = 'website'; i.dispatchEvent(new Event('input')); [...i.form.querySelectorAll('button')].find(b => b.textContent === 'Choose folder…').click(); })()")

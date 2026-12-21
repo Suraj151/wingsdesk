@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 from fastapi import HTTPException
 from tests.sharing_room import Room
+from wingsdesk.message_limits import MESSAGE_CHARS
 from wingsdesk.server.jobs import JobStore
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.sharing.host import Host
@@ -35,8 +36,8 @@ class Limits(Room):
             ("jobs", {"title": "job"}, "body", 1000),
             ("jobs", {"title": "job"}, "type", 30),
             ("jobs", {"title": "job"}, "assignee", 128),
-            ("jobs/1/messages", {}, "text", 16384),
-            ("rules", {"action":"add"}, "text", 160),
+            ("jobs/1/messages", {}, "text", MESSAGE_CHARS),
+            ("rules", {"action":"add"}, "text", 1000),
             ("rules", {"action":"add", "text":"rule"}, "reason", 240),
         ):
             with self.subTest(path=path, key=key):

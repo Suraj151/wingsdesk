@@ -11,22 +11,25 @@ import sqlite3
 from fastapi import FastAPI, HTTPException
 
 from wingsdesk import former_name
-from wingsdesk.server import background, channels, job_copies, search, state, workspaces
+from wingsdesk.server import background, channel_agents, channels, find, find_lists, job_copies, search, state, workspaces
 from wingsdesk.server.agents import AgentTrigger
 from wingsdesk.server.broadcast import _progress, _schedule_status
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.events import (
-    _on_job_change, _on_registry_change, _on_rule_change, _on_schedule_change, _on_session_change, _on_store_message)
+    _on_job_change, _on_registry_change, _on_rule_change, _on_schedule_change, _on_session_change, _on_skill_change, _on_store_message)
 from wingsdesk.server.hats import _load_hats
 from wingsdesk.server.jobs import JobStore
 from wingsdesk.server.registry import RuntimeRegistry
 from wingsdesk.server.router import Router
 from wingsdesk.server.routes import (
     agent_tools, channel_work,
-    agents, ask, cards, desktop, history, job_copy, jobs, local_models, messages, overview, profile, room, rules, schedules, sessions, shared,
-    sharing, uploads, team_work, workspace_use, ws)
+    agents, ask, cards, desktop, history, job_copy, jobs, local_models, messages, nearby, overview, profile, room, rules, schedules, sessions, shared,
+    sharing, skills, uploads, team_work, workspace_live, workspace_use, ws)
+from wingsdesk.server.routes.channel_agents import routes as channel_agents_routes
+from wingsdesk.server.routes.rule_book import routes as rule_book_routes
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.server.schedules import ScheduleStore
+from wingsdesk.server.skills import SkillStore
 from wingsdesk.server.security import _install_security_middleware, _overview_local
 from wingsdesk.server.session_engine import SessionEngine
 from wingsdesk.server.session_setup import mark_deleted
@@ -44,6 +47,7 @@ app.include_router(sharing.routes)
 app.include_router(channel_work.routes)
 app.router.on_startup.append(sharing.startup)
 app.router.on_startup.append(team_work.startup)
+app.router.on_shutdown.append(workspace_live.end)  # what was typed is saved before the channels close
 app.router.on_shutdown.append(sharing.shutdown)
 app.include_router(uploads.routes)
 app.include_router(history.routes)
@@ -52,17 +56,24 @@ app.include_router(ask.routes)
 app.include_router(profile.routes)
 app.include_router(cards.routes)
 search.install(app, _overview_local, lambda: state.store, lambda: state.jobs)
+find.install(app, _overview_local, lambda: state.store, lambda: state.jobs)
+find_lists.install()  # rules, sessions and workspaces for the shared search bar
 team_bridge.install(app, _overview_local, lambda: (state.registry.get_all(), state.agents.get_status()),
                     lambda: state.config.get("server", {}).get("data_dir", "./data"))
 app.include_router(overview.routes)
 app.include_router(agent_tools.routes)
+app.include_router(workspace_live.routes)
 app.include_router(workspace_use.routes)
 app.include_router(team_work.routes)
+app.include_router(nearby.routes)
+app.include_router(channel_agents_routes)
+app.include_router(rule_book_routes)
 app.include_router(room.routes)
 app.include_router(schedules.routes)
 app.include_router(jobs.routes)
 app.include_router(job_copy.routes)
 app.include_router(rules.routes)
+app.include_router(skills.routes)
 app.include_router(agents.routes)
 app.include_router(local_models.routes)
 app.include_router(sessions.routes)
@@ -97,6 +108,9 @@ def configure(cfg: dict, session_token: str = ""):
     state.rules = RuleStore(str(rules_path))
     state.rules.on_change(_on_rule_change)
 
+    state.skills = SkillStore(str(Path(data_dir) / "skills.json"))
+    state.skills.on_change(_on_skill_change)
+
     state.summaries = SummaryStore(str(Path(data_dir) / "summaries.json"))
 
     # Migrate legacy activities.json → jobs.json
@@ -122,7 +136,7 @@ def configure(cfg: dict, session_token: str = ""):
         except (OSError, ValueError, HTTPException, sqlite3.Error):
             logging.getLogger(__name__).exception("The window's folder could not be added to its workspaces")
 
-    max_hops = cfg.get("routing", {}).get("max_agent_hops", 4)
+    max_hops = cfg.get("routing", {}).get("max_agent_hops", 100)
 
     # Registry: single source of truth for all live agent state
     state.registry = RuntimeRegistry(data_dir=data_dir)
@@ -149,7 +163,9 @@ def configure(cfg: dict, session_token: str = ""):
     def selection_version(name, channel):
         host = state.sharing
         room = host.rooms.get(channel) if host else None
-        return host.selection.versions.get((room, name), False) if room else None
+        if room:
+            return host.selection.versions.get((room, name), False)
+        return None if channel_agents.allowed(channel, name) else False
 
     state.agents.selection_version = selection_version
     def normal_work(name):
@@ -181,8 +197,7 @@ def configure(cfg: dict, session_token: str = ""):
     channels.tidy()
     mark_deleted()  # results of versions that did not say that their channel is gone
 
-    # Apply saved loop guard setting
-    if "max_agent_hops" in state.room_settings:
-        state.router.max_hops = state.room_settings["max_agent_hops"]
+    # The saved loop guard, or what the configuration says: Settings shows the number that counts.
+    state.router.max_hops = state.room_settings.setdefault("max_agent_hops", max_hops)
 
     background.start(data_dir)

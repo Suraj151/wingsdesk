@@ -16,6 +16,7 @@ from urllib.error import HTTPError
 
 from tests.sharing_room import DESKTOP, SEED, Room, agent
 from tests.sharing_server import Client, Door, Server
+from wingsdesk.message_limits import MESSAGE_BYTES
 from wingsdesk.server import dispatch, mcp_bridge, state
 from wingsdesk.server.router import Router
 from wingsdesk.server.routes import shared, sharing
@@ -28,7 +29,7 @@ KEY = "a" * 32
 JSON = {"content-type": "application/json"}
 # A valid body for each route, so that only the missing rights can be the reason for a refusal.
 BODIES = {"/messages": dict(text="x", client_id="x"), "/live": dict(typing=True, agents=[]), "/offers": dict(agents=[]),
-          "/answers": dict(request="x", allow=True), "/work": dict(method="GET", path="/jobs")}
+          "/answers": dict(request="x", allow=True), "/work": dict(method="GET", path="/jobs"), "/quick": dict(to=["owner"])}
 OPEN = {"/preview", "/name", "/join"}  # These need an invite instead of a membership.
 
 
@@ -146,7 +147,7 @@ class Members(Room):
             guest.headers["Authorization"] = token
         count = 0
         for method, path in private_routes(state.sharing):
-            path = path.format(file_id="x", agent_id="x", member_id="owner")
+            path = path.format(number=1, file_id="x", agent_id="x", member_id="owner")
             body = {"files": {"file": ("a.txt", b"a")}} if path == "/upload" else {"json": BODIES[path]} if path in BODIES else {}
             res = await guest.request(method, path, **body)
             self.assertEqual(res.status_code, status, (method, path, token, res.text))
@@ -293,6 +294,18 @@ class Members(Room):
         self.assertNotEqual(res.json()["agents"][0]["id"], offer)
         (await self.ben.post("offers", json={"agents": []})).raise_for_status()
         self.assertTrue(state.sharing.one("SELECT 1 FROM offers WHERE id=?", offer))
+
+    async def test_remove_own_message_only(self):
+        file = (await self.sam.post("upload", files={"file": ("note.png", b"sample")})).json()["file"]["file_id"]
+        sent = (await self.say(self.sam, "mine", file_ids=[file])).json()["message"]
+        path = f"messages/{sent['id']}/remove"
+        for guest in (self.ben, self.two):
+            self.assertEqual((await guest.post(path, json={})).status_code, 404)
+        self.assertEqual((await self.ben.get("files/" + file)).content, b"sample")
+        responses = await asyncio.gather(*(self.sam.post(path, json={}) for _ in range(4)))
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 404, 404, 404])
+        self.assertEqual((await self.ben.get("files/" + file)).status_code, 404)
+        self.assertIn(sent["id"], (await self.ben.get("sync")).json()["removed"])
 
     async def test_leave_releases_only_unsent_files(self):
         def upload():
@@ -528,7 +541,7 @@ class Transport(Room):
         self.assertGreater(len(paths), 25)
         for path in sorted(paths):
             for method in ("GET", "POST", "DELETE"):
-                answer = await self.sam.request(method, path.format(channel="one", key="one", agent_id="x", file_id="x", member_id="owner", invite_id="x"),
+                answer = await self.sam.request(method, path.format(number=1, channel="one", key="one", agent_id="x", file_id="x", member_id="owner", invite_id="x"),
                                                 headers={"x-session-token": "private", **DESKTOP}, **({"json": {}} if method == "POST" else {}))
                 self.assertIn(answer.status_code, (404, 405), (method, path))
 
@@ -576,7 +589,9 @@ class Transport(Room):
                 self.assertIn(status, (400, 409, 410, 413, 422, 429), (route, body[:60], answer))
                 self.assertEqual(set(answer), {"detail"})
                 self.assertLess(len(answer["detail"]), 100)
-        status, _ = await client.call("POST", "/messages", b"a" * 140_000)
+        status, _ = await client.call("POST", "/messages", b"a" * (MESSAGE_BYTES + 1))
+        self.assertEqual(status, 413)
+        status, _ = await client.call("POST", "/live", b"a" * 140_000)
         self.assertEqual(status, 413)
         for query in ("since=-1", "since=x", "since=" + "9" * 400, "wait=21", "wait=-1", "wait=1e1", "revision=x", "since=1&since=x"):
             self.assertEqual((await client.call("GET", "/sync?" + query))[0], 422, query)
@@ -698,7 +713,7 @@ class LocalApi(unittest.TestCase):
         for router in (sharing.routes, shared.routes):
             for route in router.routes:
                 for method in route.methods - {"HEAD"}:
-                    yield method, route.path.format(channel="one", key="shared-" + "0" * 16, agent_id="x", file_id="x", member_id="owner", invite_id="x")
+                    yield method, route.path.format(number=1, channel="one", key="shared-" + "0" * 16, agent_id="x", file_id="x", member_id="owner", invite_id="x")
 
     def test_strangers_agents_and_web_pages_get_nothing(self):
         code = self.server.api("POST", "/api/sharing/one/invites", {"uses": 2})["invite"]

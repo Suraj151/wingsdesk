@@ -18,7 +18,7 @@ class MemberAgents:
     def __init__(self, guest, instances, trigger):
         self.guest, self.instances, self.trigger = guest, instances, trigger
         guest.data.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(sound(guest.data / "member-agents.sqlite3", "agents you added to shared channels"))
+        self.db = sqlite3.connect(sound(guest.data / "member-agents.sqlite3", "agents you added to team channels"))
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         make_tables(self.db, """
@@ -33,10 +33,13 @@ class MemberAgents:
                 writer TEXT, expires REAL);
             DELETE FROM delivery;
         """)
-        self.served = lambda name: None  # told when one of this computer's agents works for another member
+        if "home" not in {c[1] for c in self.db.execute("PRAGMA table_info(chosen)")}:
+            self.db.execute("ALTER TABLE chosen ADD COLUMN home TEXT DEFAULT ''")
+        self.served = lambda name, channel, member, own=False: None  # told for whom one of this computer's agents is woken
         self.inbox = {}
         self.locks = {}
         self.synced = {}
+        self.barred = {}  # channel -> names of this person's agents that the host took out
 
     def running(self):
         return {
@@ -44,6 +47,10 @@ class MemberAgents:
             for n, a in self.instances().items()
             if a["state"] == "active" and a.get("identity_id") and not a.get("private_tools")
         }
+
+    def home(self, registration):
+        return next((a.get("home", "") for a in self.instances().values()
+                     if f"{a.get('identity_id')}:{a.get('epoch')}" == registration), "")
 
     def rows(self, key):
         return self.db.execute("SELECT * FROM chosen WHERE channel=?", (key,)).fetchall()
@@ -60,18 +67,24 @@ class MemberAgents:
         with self.db:
             for i, a in agents.items():
                 self.db.execute(
-                    "INSERT OR IGNORE INTO chosen VALUES(?,?,?,?,?,NULL)",
-                    (secrets.token_hex(16), key, i, a["name"], a["label"]),
+                    "INSERT OR IGNORE INTO chosen(token,channel,registration,name,label,home) VALUES(?,?,?,?,?,?)",
+                    (secrets.token_hex(16), key, i, a["name"], a["label"], self.home(i)),
                 )
 
     def follow(self, key):
         """An agent that was started again has a new registration. It stays in the channel under its
-        name, but nobody keeps a permission: the same name can now be another project."""
+        name. People keep their permission only if program and folder are the same too: the name alone can now
+        be another project."""
         live = self.running()
         by_name = {a["name"]: i for i, a in live.items()}
         for r in self.rows(key):
             if r["registration"] not in live and r["name"] in by_name:
                 i = by_name[r["name"]]
+                if r["home"] and r["home"] == self.home(i):
+                    with self.db:
+                        self.db.execute("DELETE FROM chosen WHERE channel=? AND registration=?", (key, i))
+                        self.db.execute("UPDATE chosen SET registration=? WHERE token=?", (i, r["token"]))
+                    continue
                 with self.db:
                     self.db.execute("DELETE FROM chosen WHERE token=?", (r["token"],))
                 self.add(key, {i: live[i]})
@@ -86,7 +99,9 @@ class MemberAgents:
         added = {live.get(r["registration"], r)["name"]: r["label"] for r in rows}
         labels = {a["name"]: a["label"] for a in live.values()}
         result = dict(
-            agents=[dict(name=n, label=l, added=n in added, running=n in labels) for n, l in sorted((added | labels).items())],
+            agents=[dict(name=n, label=l, added=n in added and n.lower() not in self.barred.get(m.key, ()), running=n in labels,
+                         **({"removed_by_host": True} if n.lower() in self.barred.get(m.key, ()) else {}))
+                    for n, l in sorted((added | labels).items())],
             requests=[],
             access=[],
         )
@@ -144,7 +159,8 @@ class MemberAgents:
             for a in reply.get("agents", [])
             if isinstance(a, dict) and isinstance(a.get("key"), str) and isinstance(a.get("id"), str)
         }
-        if set(ids) != {a["key"] for a in offers} or len(set(ids.values())) != len(ids):
+        out = {k for k in reply.get("barred", []) if isinstance(k, str)}  # the host took these out
+        if set(ids) != {a["key"] for a in offers} - out or len(set(ids.values())) != len(ids):
             raise Offline
         with self.db:
             # A fresh advertisement must never inherit grants from the old one.
@@ -156,7 +172,7 @@ class MemberAgents:
             for a in offers:
                 self.db.execute(
                     "UPDATE chosen SET name=?,label=?,offer=? WHERE token=? AND channel=?",
-                    (a["name"], a["label"], ids[a["key"]], a["key"], m.key),
+                    (a["name"], a["label"], ids.get(a["key"]), a["key"], m.key),
                 )
         self.synced[m.key] = offers
 
@@ -201,6 +217,7 @@ class MemberAgents:
 
     def reset(self, key, forget=False):
         self.synced.pop(key, None)
+        self.barred.pop(key, None)
         self.inbox.pop(key, None)
         with self.db:
             self.db.execute(
@@ -212,6 +229,11 @@ class MemberAgents:
 
     async def receive(self, m, reply, rows):
         self.inbox[m.key] = reply.get("inbox", [])
+        barred = set(reply.get("barred", []))
+        if barred != self.barred.get(m.key, set()):     # taken out or added back: ask for the offers again
+            self.barred[m.key] = barred
+            self.synced.pop(m.key, None)
+            await self.guest.announce()
         if not self.rows(m.key) and not self.synced.get(m.key):
             return
         people = {p["member_id"] for p in m.members}
@@ -237,8 +259,7 @@ class MemberAgents:
                     writer=w.get("writer")
                     if not isinstance(writer,str) or writer not in people or writer!=m.member_id and not self.allowed(r,writer):
                         continue
-                    if writer!=m.member_id:
-                        self.served(r["name"])
+                    self.served(r["name"], m.key, writer, writer == m.member_id)
                     ticket=secrets.token_hex(16)
                     self.db.execute("INSERT INTO delivery VALUES(?,?,?,?)",(ticket,r["token"],writer,time.time()+60))
                     jid=w["job_id"]
@@ -258,8 +279,7 @@ class MemberAgents:
                         and not self.allowed(r, writer)
                     ):
                         continue
-                    if writer != m.member_id:
-                        self.served(r["name"])
+                    self.served(r["name"], m.key, writer, writer == m.member_id)
                     ticket = secrets.token_hex(16)
                     self.db.execute(
                         "INSERT INTO delivery VALUES(?,?,?,?)", (ticket, r["token"], writer, time.time() + 60)
@@ -295,15 +315,37 @@ class MemberAgents:
                 except Refused:
                     pass  # Settled meanwhile.
 
-    async def tool(self, inst, key, since, limit, text=None, reply_to=None):
+    async def tool(self, inst, key, since, limit, text=None, reply_to=None, image_path=None):
         m = self.guest.current(key)
         reg = f"{inst['identity_id']}:{inst['epoch']}"
         r = next((r for r in self.rows(key) if r["registration"] == reg and r["offer"]), None)
-        if not r or m.status != "live" or reg not in self.running():
+        if not r or m.status != "live" or reg not in self.running() or r["name"].lower() in self.barred.get(key, ()):
             raise SharedError(403, "Agent unavailable in this channel")
         if text is not None:
+            files = []
+            if image_path:
+                from pathlib import Path
+                from wingsdesk.sharing.files import IMAGES
+                from wingsdesk.sharing.guest import FILE_BYTES, FILE_TIME, _file
+                if not m.agent_images:
+                    raise SharedError(409, "Update the host to send pictures from a member’s agent.")
+                path = Path(image_path)
+                mime = IMAGES.get(path.suffix.lower())
+                if not mime or not path.is_file() or not 0 < path.stat().st_size < FILE_BYTES:
+                    raise SharedError(422, "Choose a supported image within the channel size limit.")
+                async with m.transfers:
+                    with path.open("rb") as stream:
+                        raw = await m.link.call("POST", "/upload", total=FILE_TIME,
+                                                files={"file": (path.name, stream, mime)})
+                image = _file(raw.get("file"))
+                still_offered = any(a["registration"] == reg and a["offer"] == r["offer"] for a in self.rows(key))
+                if (not image or image["kind"] != "image" or self.guest.current(key) is not m
+                        or m.status != "live" or reg not in self.running() or not still_offered
+                        or r["name"].lower() in self.barred.get(key, ())):
+                    raise SharedError(409, "The image could not be sent.")
+                files.append(image["file_id"])
             return await self.guest.post(
-                key, text, secrets.token_hex(16), reply_to=reply_to, agent_id=r["offer"]
+                key, text, secrets.token_hex(16), files=files, reply_to=reply_to, agent_id=r["offer"]
             )
         return [
             dict(

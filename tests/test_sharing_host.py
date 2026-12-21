@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi import FastAPI
 import httpx
 
+from wingsdesk.message_limits import MESSAGE_BYTES, MESSAGE_CHARS
 from wingsdesk.server import dispatch, mcp_bridge, state
 from wingsdesk.server.routes import sharing
 from wingsdesk.server.store import MessageStore
@@ -59,6 +60,30 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.guest.headers["Authorization"] = "Bearer " + res.json()["token"]
         return res.json()["member_id"]
 
+    async def test_shared_find(self):
+        self.store.add("Maya", "PRIVATE", channel="one")
+        self.store.add("Maya", "PRIVATE", channel="two")
+        who = await self.join(await self.invite())
+        for i in range(3):
+            (await self.guest.post("messages", json=dict(client_id=str(i), text=f"Board {i}"))).raise_for_status()
+        async def search(**options):
+            return await self.guest.post("find", json=options)
+        self.assertTrue((await search(probe=True)).json()["available"])
+        host = state.sharing
+        for i in range(270):
+            host.record(self.store.add("Maya", f"archive-{i}", channel="one", _bulk=True, **host.mark("one")))
+        self.assertEqual((await search(text="archive-269")).json()["total"]["value"], 1)
+        self.assertEqual((await search(text="PRIVATE")).json()["items"], [])
+        self.assertEqual((await search(filters={"channel":["two"]})).status_code, 400)
+        self.assertEqual((await search(text="[", regex=True)).status_code, 400)
+        page = (await search(text="board", limit=1)).json()
+        self.assertEqual(page["total"]["value"], 3)
+        self.assertEqual(page["items"][0]["excerpt"], "Board 2")
+        query = dict(text="board", limit=1, cursor=page["next_cursor"])
+        self.assertEqual((await search(**query)).json()["items"][0]["excerpt"], "Board 1")
+        await self.owner.post("one/revoke", json={"member_id":who})
+        self.assertEqual((await search(**query)).status_code, 403)
+
     async def test_member_owned_agent(self):
         from wingsdesk.sharing.guest import Guest, SharedError
         from wingsdesk.sharing.member_agents import MemberAgents
@@ -85,6 +110,13 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         room = host.rooms["one"]
         offer = host.relay.access(room,"owner")[0]
         self.assertEqual(offer["tag"],"Asha/bot")
+        # Fail before uploading anything to an older host or a disconnected one.
+        await until(lambda: m.agent_images)
+        for status, supported in (("live", False), ("offline", True)):
+            with patch.object(m, "status", status), patch.object(m, "agent_images", supported), patch.object(m.link, "call") as request:
+                with self.assertRaises(SharedError):
+                    await local.local.tool(inst, key, 0, 20, "picture", image_path=str(self.home / "picture.png"))
+                request.assert_not_called()
         self.assertFalse(host.relay.access(room,m.member_id))
         await self.join(secret,"Bob")
         self.assertEqual((await self.guest.post("/messages",json=dict(agent_id=offer["id"],client_id="x",text="fake"))).status_code,409)
@@ -166,6 +198,108 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         person = dict(member_id="x",name="Asha",agents=["bot"])
         self.assertEqual(data["agents"],[dict(name="bot",activity="waiting",since=2)])
         self.assertFalse(snapshot([person],{"x":(time.monotonic()-8,data)},None)["typing"])
+
+    async def test_the_host_takes_out_a_members_agent(self):
+        from wingsdesk.sharing.guest import Guest, SharedError
+        from wingsdesk.sharing.member_agents import MemberAgents
+        secret = await self.invite(uses=1)
+        invite = str(self.guest.base_url) + "#" + secret
+        bots = {n: dict(name=n, identity_id=n, epoch=1, label=n.title(), state="active") for n in ("bot", "other")}
+        local = Guest(self.home/"guest", AsyncMock(), vault=Mock())
+        self.addAsyncCleanup(local.close)
+        local.local = MemberAgents(local, lambda: bots, AsyncMock())
+        await local.open()
+        key = (await local.join(invite, "Asha", ["bot", "other"]))["channel"]["key"]
+        m, host = local.get(key), state.sharing
+        room = host.rooms["one"]
+        async def until(check):
+            async with asyncio.timeout(6):
+                while not check():
+                    await asyncio.sleep(.02)
+        offered = lambda: {a["name"]: a for a in host.relay.access(room, "owner")}
+        mine = lambda: {a["name"]: (a["added"], a.get("removed_by_host", False)) for a in m.public()["agents"]}
+        await until(lambda: len(offered()) == 2)
+        offer = offered()["bot"]["id"]
+        host.relay.ask("one", "owner", offer)
+        await until(lambda: m.public()["requests"])
+        await local.local.change(m, "decide", id=m.public()["requests"][0]["id"], allow=True)
+        window = {"x-wingsdesk-desktop": state.desktop_key}
+        self.assertEqual((await self.owner.post("one/member-agents/drop", json=dict(agent_id=offer))).status_code, 403, "only the owner's window")
+        (await self.owner.post("one/member-agents/drop", json=dict(agent_id=offer), headers=window)).raise_for_status()
+        self.assertEqual((await self.owner.post("one/member-agents/drop", json=dict(agent_id=offer), headers=window)).status_code, 404)
+        self.assertEqual(list(offered()), ["other"])
+        await until(lambda: mine() == dict(bot=(False, True), other=(True, False)))
+        with self.assertRaises(SharedError):
+            await local.local.tool(bots["bot"], key, 0, 20)
+        # Its owner can't bring it back: not by adding it again, under another name, or with a restart.
+        await local.local.change(m, "drop", agent="bot")
+        await local.local.change(m, "add", agent="bot")
+        self.assertEqual(list(offered()), ["other"])
+        bots["bot"]["epoch"] = 2
+        await local.local.publish(m, True)
+        self.assertEqual(list(offered()), ["other"])
+        listed = (await self.owner.get("http://localhost/api/sharing")).json()["channels"]
+        gone = next(c for c in listed if c["channel"] == "one")["removed_agents"]
+        self.assertEqual([(g["owner"], g["name"], g["member_id"]) for g in gone], [("Asha", "bot", m.member_id)])
+        back = dict(member_id=m.member_id, name="bot")
+        self.assertEqual((await self.owner.post("two/member-agents/add", json=back, headers=window)).status_code, 404)
+        (await self.owner.post("one/member-agents/add", json=back, headers=window)).raise_for_status()
+        await until(lambda: len(offered()) == 2)
+        await until(lambda: mine()["bot"] == (True, False))
+        self.assertEqual(offered()["bot"]["state"], "none", "back in the channel, but its owner has to allow each person again")
+        # Not offered any more: the host can let it in, and nothing comes.
+        (await self.owner.post("one/member-agents/drop", json=dict(agent_id=offered()["bot"]["id"]), headers=window)).raise_for_status()
+        await local.local.change(m, "drop", agent="bot")
+        (await self.owner.post("one/member-agents/add", json=back, headers=window)).raise_for_status()
+        await local.local.publish(m, True)
+        self.assertEqual(list(offered()), ["other"])
+        (await self.owner.post("one/revoke", json=dict(member_id=m.member_id))).raise_for_status()
+        self.assertFalse(host.relay.removed(room))
+
+    async def test_a_members_restarted_agent_keeps_permissions_only_in_the_same_project(self):
+        from wingsdesk.sharing.guest import Guest
+        from wingsdesk.sharing.member_agents import MemberAgents
+        secret = await self.invite(uses=1)
+        bots = {"bot": dict(name="bot", identity_id="1", epoch=1, label="Bot", state="active", home="a" * 64)}
+        local = Guest(self.home/"guest", AsyncMock(), vault=Mock())
+        self.addAsyncCleanup(local.close)
+        local.local = MemberAgents(local, lambda: dict(bots), AsyncMock())
+        await local.open()
+        key = (await local.join(str(self.guest.base_url) + "#" + secret, "Asha", ["bot"]))["channel"]["key"]
+        m, host = local.get(key), state.sharing
+        room = host.rooms["one"]
+        async def until(check):
+            async with asyncio.timeout(6):
+                while not check():
+                    await asyncio.sleep(.02)
+        async def allow():
+            host.relay.ask("one", "owner", host.relay.access(room, "owner")[0]["id"])
+            await until(lambda: m.public()["requests"])
+            await local.local.change(m, "decide", id=m.public()["requests"][0]["id"], allow=True)
+            await until(lambda: m.public()["access"])
+        async def again(number, home):
+            gone = bots.pop("bot")
+            await local.local.publish(m, True)
+            bots["bot"] = dict(gone, identity_id=str(number), home=home)
+            await local.local.publish(m, True)
+            return host.relay.access(room, "owner")[0]["state"], len(local.local.db.execute("SELECT * FROM approved").fetchall())
+        await until(lambda: host.relay.access(room, "owner"))
+        host.relay.ask("one", "owner", host.relay.access(room, "owner")[0]["id"])
+        await until(lambda: m.public()["requests"])
+        await local.local.change(m, "decide", id=m.public()["requests"][0]["id"], allow=False)
+        await until(lambda: not m.public()["requests"])
+        await allow()
+        one = m.public()["access"][0]
+        await local.local.change(m, "remove", member_id=one["member_id"], agent_id=one["agent_id"])
+        await until(lambda: not m.public()["access"])
+        lines = [x["text"] for x in self.store.get_recent(50, channel="one") if "use" in x["text"]]
+        self.assertEqual(lines, [f"Asha allowed {host.owner} to use Asha/bot.", f"Asha no longer allows {host.owner} to use Asha/bot."])
+        await allow()
+        self.assertEqual(await again(2, "a" * 64), ("allowed", 1))
+        self.assertEqual(await again(3, "a" * 64), ("allowed", 1))
+        self.assertEqual(await again(4, "b" * 64), ("none", 0))
+        await allow()
+        self.assertEqual(await again(5, ""), ("none", 0))
 
     async def test_guests_see_running_agents_but_get_no_access(self):
         self.agents = {"claude": {"label": "Claude", "state": "active"}, "bot": {"label": "Bot", "state": "pending"}}
@@ -431,6 +565,84 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.agents = registry.get_all()
         self.assertEqual((await self.guest.get("sync")).json()["agent_access"][0]["state"], "allowed")
 
+    async def test_a_restarted_agent_keeps_permissions_only_in_the_same_project(self):
+        from wingsdesk.server.registry import RuntimeRegistry
+        state.registry = registry = RuntimeRegistry(str(self.home))
+        registry.seed({"claude": {}})
+        one, two = "1" * 64, "2" * 64
+        def start(home):
+            inst = registry.register("claude", home=home)
+            self.agents = registry.get_all()
+            return inst["name"]
+        def stop(name):
+            registry.deregister(name)
+            registry._reserved.clear()
+            self.agents = registry.get_all()
+        self.enterContext(patch.object(state, "desktop_key", "key"))
+        self.owner.headers["x-wingsdesk-desktop"] = "key"
+        name = start(one)
+        await self.join(await self.invite())
+        seen = lambda: self.guest.get("sync")
+        async def mine():
+            return [(a["name"], a["state"]) for a in (await seen()).json()["agent_access"]]
+        async def allow():
+            key = (await seen()).json()["agent_access"][0]["id"]
+            (await self.guest.post("agents/" + key + "/request")).raise_for_status()
+            row = (await self.owner.get("one")).json()["requests"][0]
+            (await self.owner.post("one/agents/decide", json=dict(id=row["id"], allow=True))).raise_for_status()
+        await allow()
+        policy, room = state.sharing.policy, state.sharing.rooms["one"]
+        self.assertNotIn(one, (await seen()).text, "a teammate never sees where the agent works")
+        # Twice: what was carried over once is carried over again.
+        for _ in range(2):
+            stop(name)
+            self.assertEqual(await mine(), [])
+            name = start(one)
+            self.assertEqual(await mine(), [(name, "allowed")])
+            self.assertEqual({a for _, _, a in policy.permissions}, {policy.key_for(name)})
+        # A message that wakes it is the first thing after the restart: nobody has read the channel yet.
+        stop(name)
+        name = start(one)
+        member = dict(state.sharing.one("SELECT m.*,r.channel FROM members m JOIN rooms r ON r.id=m.room WHERE room=?", room))
+        policy.capture(member, dict(uid="w", text="@claude hello"))
+        self.assertTrue(policy.pending["w"])
+        # The same name in another folder, and an older start program that tells no folder.
+        for home in (two, ""):
+            stop(name)
+            name = start(home)
+            self.assertEqual(await mine(), [(name, "none")])
+            self.assertFalse(policy.permits_handoff("one", member["id"], name, name))
+            self.assertEqual((await self.owner.get("one")).json()["access"], [], "its owner sees no permission that is over")
+        # Back in the first folder: the permission has ended, one row per person after asking again. It holds after a restart of WingsDesk.
+        stop(name)
+        name = start(one)
+        self.assertEqual(await mine(), [(name, "none")])
+        await allow()
+        self.assertEqual(len((await self.owner.get("one")).json()["access"]), 1)
+        stop(name)
+        await sharing.shutdown()
+        await sharing.startup()
+        policy = state.sharing.policy
+        name = start(one)
+        self.assertEqual(await mine(), [(name, "allowed")])
+        # Taken back while it is stopped.
+        stop(name)
+        row = (await self.owner.get("one")).json()["access"][0]
+        self.assertEqual(row["agent_name"], "claude")
+        (await self.owner.post("one/agents/remove", json=dict(member_id=row["member_id"], agent_id=row["agent_id"]))).raise_for_status()
+        lines = [x["text"] for x in self.store.get_recent(50, channel="one") if "use" in x["text"]]
+        self.assertEqual(lines, [f"{state.sharing.owner} allowed {member['name']} to use {state.sharing.owner}/claude."] * 2 + [
+                                 f"{state.sharing.owner} no longer allows {member['name']} to use {state.sharing.owner}/claude."])
+        name = start(one)
+        self.assertEqual(await mine(), [(name, "none")])
+        # The agent taken out of the channel while it is stopped, then added again.
+        await allow()
+        stop(name)
+        (await self.owner.post("one/agents/drop", json={"agent": "claude"})).raise_for_status()
+        name = start(one)
+        (await self.owner.post("one/agents/add", json={"agent": name})).raise_for_status()
+        self.assertEqual(await mine(), [(name, "none")])
+
     async def test_member_decision_boundaries(self):
         await self.access_setup()
         owner_path = "one/agents/decide"
@@ -441,11 +653,16 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         for field in ("member_id", "sender", "origin", "shared_channel_id", "agent_access", "prompt"):
             response = await self.guest.post("messages", json={"client_id": "1", "text": "@all", field: "owner"})
             self.assertEqual(response.status_code, 422)
-        for text in (" ", "x" * 16385, "🙂" * 16385):
+        for text in (" ", "x" * (MESSAGE_CHARS + 1), "🙂" * (MESSAGE_CHARS + 1)):
             response = await self.guest.post("messages", json={"client_id": "1", "text": text})
             self.assertEqual(response.status_code, 422)
         self.assertTrue(all(m["type"] == "system" for m in self.store.get_recent()))
         self.assertEqual((await self.guest.get("sync")).json()["agent_access"][0]["state"], "waiting")
+        # The longest message, as a private channel takes it, also in the widest characters
+        for n, text in enumerate(("x" * MESSAGE_CHARS, "🙂" * MESSAGE_CHARS)):
+            response = await self.guest.post("messages", json={"client_id": f"long-{n}", "text": text})
+            self.assertEqual(response.status_code, 200, response.text[:80])
+            self.assertEqual(self.store.get_recent()[-1]["text"], text)
 
     async def test_accept_deny_once_and_leave_during_decision(self):
         await self.access_setup()
@@ -726,7 +943,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await a.get("files/"+key)).status_code,404)
         state.sharing.files.quota = 1
         self.assertEqual((await a.post("upload",files={"file":("log.txt",b"abc")})).status_code,507)
-        self.assertEqual((await a.post("messages",content=b"a"*140000)).status_code,413)
+        self.assertEqual((await a.post("messages",content=b"a"*(MESSAGE_BYTES+1))).status_code,413)
 
     async def test_restart_rename_delete(self):
         await self.join(await self.invite())

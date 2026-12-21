@@ -3,11 +3,12 @@
 import hashlib
 import io
 import json
-import re
 import threading
 import time
 import uuid
 import zipfile
+
+from wingsdesk import channel_name
 
 SCHEMA_VERSION = 1
 MAX_IMPORT_SIZE = 50 * 1024 * 1024  # 50MB uncompressed
@@ -134,7 +135,7 @@ def build_export(store, jobs_store, rules_store, summary_store,
 
 def import_archive(zip_bytes: bytes, store, jobs_store, rules_store,
                    summary_store, channel_list: list[str],
-                   max_channels: int = 8) -> dict:
+                   max_channels: int | None = None) -> dict:
     """Import a zip archive, merging into current stores.
 
     Returns a report dict with counts and warnings.
@@ -213,14 +214,13 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
             return "general"
         if ch in channel_list:
             return ch
-        # Try to auto-create
-        if len(channel_list) < max_channels:
-            if re.match(r'^(?!shared-)[a-z0-9][a-z0-9-]{0,29}$', ch):
-                channel_list.append(ch)
-                report["channels"]["created"].append(ch)
-                return ch
-        # Remap to general
-        report["channels"]["remapped"].append({"from": ch, "to": "general", "reason": "invalid_or_full"})
+        # A channel of the archive that is not here yet is made, as many as there are (channels have no number limit).
+        if channel_name.valid(ch):
+            channel_list.append(ch)
+            report["channels"]["created"].append(ch)
+            return ch
+        # Only a name that can't be a channel goes to general, and the report says so.
+        report["channels"]["remapped"].append({"from": ch, "to": "general", "reason": "invalid"})
         return "general"
 
     # --- Import messages (preserve archive uid, timestamp, time, reply links) ---

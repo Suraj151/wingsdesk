@@ -8,6 +8,7 @@ from pathlib import Path
 import os
 
 from wingsdesk import paths
+from wingsdesk.agents.claude_command import is_claude_command
 
 NOTICE = "Claude needs an account choice. Review the session before continuing."
 TITLE = "This session belongs to another account"
@@ -68,7 +69,7 @@ class Target:
                 or not re.fullmatch(rb"\d+ \$\d+ %\d+ \d+", owner)):
             raise ValueError
         self.pane = owner.split()[2].decode("ascii")
-        self.identity = owner.decode("ascii") + " claude 0 0"
+        self.identity = owner.decode("ascii")
         self.binary = shutil.which("tmux") or str(paths.ROOT / ".tools/bin/tmux")
         self.env = os.environ.copy()
         try:
@@ -89,9 +90,10 @@ class Target:
     def identify(self):
         identity = self.run("display-message", "-p", "-t", self.pane,
                             "#{pid} #{session_id} #{pane_id} #{pane_pid} #{pane_current_command} #{pane_dead} #{pane_in_mode}")
-        if not re.fullmatch(r"\d+ \$\d+ %\d+ \d+ claude 0 0", identity):
+        match = re.fullmatch(r"(\d+ \$\d+ %\d+ (\d+)) (\S+) 0 0", identity)
+        if not match or not is_claude_command(match[3], int(match[2])):
             raise ValueError
-        return identity
+        return match[1]
 
     def read(self):
         from wingsdesk.desktop.agents import live_instances

@@ -212,7 +212,7 @@ class WayBack(test_channel_lan.Channels):
         key, bob = await self.removed_away()
         with self.assertRaises(test_channel_lan.SharedError) as told:
             await self.guest.reconnect(key, await self.invite())
-        self.assertIn("Join channel", str(told.exception))
+        self.assertIn("Join a team channel", str(told.exception))
         self.assertEqual(bob.status, "removed")
 
     async def test_a_member_in_doubt_can_enter_a_new_code(self):

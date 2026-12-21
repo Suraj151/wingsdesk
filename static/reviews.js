@@ -42,25 +42,40 @@
     const closed = () => { try { return JSON.parse(localStorage.getItem(SEEN)) || []; } catch { return []; } };
     async function refresh() {
         const channel = activeChannel, mine = ++ticket;
-        let found = [];
-        try { found = (await read('?channel=' + encodeURIComponent(channel))).reviews || []; } catch { /* none to show */ }
+        let data = {};
+        try { data = await read('?channel=' + encodeURIComponent(channel)); } catch { /* none to show */ }
         if (mine !== ticket || channel !== activeChannel) return;
-        list = found;
+        list = data.reviews || [];
         const wait = waits.get(channel);
         if (wait && list.some(r => r.created >= wait.since)) waits.delete(channel);
         card();
-        panel();
+        panel(list, data.next);
     }
     /** In the Changes panel: every review of this channel, also the hidden ones. */
-    function panel() {
+    function panel(rows = list, next, previous = []) {
         const box = $('review-list');
         box.hidden = !list.length;
         box.replaceChildren(el('h3', '', 'Past reviews'));
-        for (const r of list) {
+        for (const r of rows) {
             const b = button('', () => show(r.id), 'review-item');
             b.append(el('span', 'review-item-title', r.title), el('span', 'review-dim', [r.workspace?.name, `@${r.agent}`, ago(r.created)].filter(Boolean).join(' · ')));
             box.append(b);
         }
+        const mine = ticket, channel = activeChannel;
+        async function go(before, stack) {
+            const params = new URLSearchParams({channel, before});
+            try {
+                const data = await read('?' + params);
+                if (mine !== ticket || activeChannel !== channel || !controls.isConnected) return;
+                panel(data.reviews, data.next, stack);
+                box.scrollTop = 0;
+            } catch (error) { if (controls.isConnected) showToast(error.message, 'error'); }
+        }
+        const controls = el('div');
+        if (previous.length) controls.append(button('Newer reviews',
+            () => go(previous.at(-2) || '', previous.slice(0, -1)), 'review-plain'));
+        if (next) controls.append(button('Older reviews', () => go(next, [...previous, next]), 'review-plain'));
+        if (controls.childElementCount) box.querySelector('h3').after(controls);
     }
     function card() {
         const box = $('review-card'), first = list[0], wait = waits.get(activeChannel);
@@ -176,7 +191,7 @@
     async function show(id) {
         const channel = activeChannel;
         try {
-            const data = await read('/' + encodeURIComponent(id)), from = { file: (path, signal) => read(`/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}&full=1`, signal) };
+            const data = await Busy.wait('Opening review…', read('/' + encodeURIComponent(id))), from = { file: (path, signal) => read(`/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}&full=1`, signal) };
             if (channel !== activeChannel) return;
             if (data.kind === 'file') from.save = (path, version, text) => save(id, path, version, text);
             else from.action = ['Share…', () => ReviewShare.choose(open.data, open.dialog)];
@@ -379,7 +394,7 @@
         const wait = el('p', 'review-empty', 'Opening the file…');
         parts.main.replaceChildren(bar, wait);
         let got;
-        try { got = await now.from.file(path, load.signal); }
+        try { got = await Busy.wait('Loading file…', now.from.file(path, load.signal)); }
         catch (e) { if (!load.signal.aborted) wait.textContent = e.message; return; }
         if (load.signal.aborted || open !== now) return;
         if (got.outdated) parts.warn.hidden = false;
@@ -520,7 +535,7 @@
             thread.append(el('strong', '', words), el('p', 'review-dim', `Waiting for @${agent}. The answer also comes in the channel.`));
             question.thread = thread;
             send.disabled = true;
-            try { question.id = await ReviewShare.post(channel, full) ?? question.id; drafts.delete(key); field.value = ''; if (form.isConnected) form.before(thread); }
+            try { question.id = await Busy.wait('Sending question…', ReviewShare.post(channel, full)) ?? question.id; drafts.delete(key); field.value = ''; if (form.isConnected) form.before(thread); }
             catch (error) { problem.textContent = error.message; asked.splice(asked.indexOf(question), 1); }
             finally { send.disabled = false; }
         };
@@ -607,7 +622,7 @@
             send.disabled = look.disabled = true;
             problem.textContent = '';
             try {
-                const done = await now.from.save(path, got.version, field.value);
+                const done = await Busy.wait('Saving file…', now.from.save(path, got.version, field.value));
                 if (open !== now) return;
                 now.unsaved = null;
                 const fresh = await read('/' + encodeURIComponent(now.data.id));

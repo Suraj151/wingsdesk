@@ -41,7 +41,7 @@ class Files:
 
     async def upload(self, room, author, file, label, authorize, channel=None):
         if not room:
-            raise HTTPException(404, "Unknown shared channel")
+            raise HTTPException(404, "Unknown team channel")
         name = (label or file.filename or "file").replace("\\", "/").split("/")[-1].strip()
         if not name.isprintable() or name in ("", ".", "..") or len(name.encode()) > 255:
             raise HTTPException(422, "Choose a shorter, printable filename")

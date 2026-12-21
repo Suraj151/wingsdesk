@@ -70,7 +70,7 @@ class Snapshot(Record):
     branch: FileName | None
     head: Annotated[str, Field(pattern="^[0-9a-f]{10}$")] | None
     steps: list[Step] = Field(max_length=100)
-    files: list[File] = Field(min_length=1, max_length=reviews.MAX_FILES)
+    files: list[File] = Field(min_length=1)
 
 
 def validate(raw):

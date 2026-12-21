@@ -40,6 +40,21 @@ class RuleProposalTests(unittest.TestCase):
         self.stack.enter_context(patch.object(state, 'ws_clients', set()))
         self.stores = rules, messages
 
+    def test_a_long_rule_is_kept_whole_and_a_longer_one_refused_with_words(self):
+        from wingsdesk.server import mcp_bridge
+        from wingsdesk.server.rules import MAX_TEXT_CHARS
+        self.assertEqual(MAX_TEXT_CHARS, 1000)
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = RuleStore(str(Path(tmp) / 'rules.json'))
+            text = 'Keep every test that a person can run by hand. ' * 20
+            self.assertEqual(rules.propose(text[:1000], 'Ben')['text'], text[:1000].strip())
+        with patch.object(mcp_bridge, '_channel', return_value=('general', None)), \
+             patch.object(mcp_bridge, '_work_context', {}), patch.object(mcp_bridge, '_authenticated_instance', return_value={}), \
+             patch.object(mcp_bridge, '_key', return_value=None), patch.object(mcp_bridge, 'shared_destination', return_value=True), \
+             patch.object(mcp_bridge, '_resolve_tool_identity', return_value=('claude', None)):
+            said = mcp_bridge.chat_rules(sender='claude', action='propose', rule='x' * 1001, reason='', channel='team', ctx=Mock())
+        self.assertIn('at most 1000 characters; this one has 1001', said)
+
     def test_more_than_fifty_rules_activate_and_survive_reload(self):
         rules, messages = self.stores
         for i in range(55):

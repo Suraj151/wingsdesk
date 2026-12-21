@@ -87,6 +87,17 @@ class AccountTests(unittest.TestCase):
                 switch.close()
                 self.assertFalse(target.marker.exists())
 
+    def test_claude_named_after_its_version(self):
+        target = object.__new__(account.Target)
+        target.pane = "%3"
+        with patch.object(account.Target, "run", return_value="123 $2 %3 4 2.1.353 0 0"), \
+                patch.object(account, "is_claude_command", return_value=True) as check:
+            self.assertEqual(target.identify(), "123 $2 %3 4")
+            check.assert_called_once_with("2.1.353", 4)
+            check.return_value = False
+            with self.assertRaises(ValueError):
+                target.identify()
+
     def test_login_change_notification(self):
         ui = Mock()
         ui._stop.wait.side_effect = [False, True]

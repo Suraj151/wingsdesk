@@ -128,40 +128,48 @@ def exercise(ws, url):
         wait("document.querySelector('#settings-dialog').open")
         js("SettingsDialog.close()")
         # Rule activation must work without dragging, including on a narrow screen.
-        js("deliver({type:'rules',data:[{id:42,text:'Review changes',status:'draft'}]})")
+        status = lambda name, kind='rule', action='edit': js("bookStatus = '%s'; deliver({type:'%s'%s,data:%s})" % (
+            name, kind, "" if kind == 'rules' else ",action:'%s'" % action,
+            ("[%s]" if kind == 'rules' else "%s") % ("{id:42,text:'Review changes',status:'%s'}" % name)))
+        requested = lambda **want: wait("JSON.stringify(ruleRequests.at(-1)) === " + json.dumps(json.dumps(want, separators=(',', ':'))))
+        first = lambda text: wait("document.querySelector('.rule-controls button')?.textContent === '%s'" % text)
+        js("window.bookStatus = 'draft'")
         js("""window.ruleRequests = [];
             const pageFetch = window.fetch;
             window.fetch = async (url, opts) => {
-                if (url !== '/api/rules' || opts?.method !== 'POST') return pageFetch(url, opts);
-                ruleRequests.push(JSON.parse(opts.body));
+                if (url === '/api/rules/book') return Response.json({rules:[{id:42,text:'Review changes',status:bookStatus,all:true,channels:[],teams:[]}],team_rules:[],offline:[]});
+                if (!String(url).startsWith('/api/rules') || opts?.method !== 'POST') return pageFetch(url, opts);
+                ruleRequests.push(url === '/api/rules' ? JSON.parse(opts.body) : {path: url, ...JSON.parse(opts.body)});
                 return Response.json({});
             }""")
+        status('draft', 'rules')
         js("document.querySelector('#rules-toggle').click()")
         wait("document.querySelector('.rule-controls button')?.getClientRects().length > 0")
         assert js("document.querySelector('.rules-remind-btn').disabled")
-        assert js("document.querySelector('.rule-controls button').textContent") == 'Activate'
+        first('Activate')
         js("document.querySelector('.rule-controls button').click()")
-        assert js("ruleRequests.at(-1)") == dict(action='activate', id=42)
+        requested(action='activate', id=42)
         assert not js("!!document.querySelector('.rule-edit-area')")
         js("document.querySelector('.rule-controls button:nth-child(2)').click()")
-        assert js("ruleRequests.at(-1)") == dict(action='deactivate', id=42)
-        js("deliver({type:'rule',action:'activate',data:{id:42,text:'Review changes',status:'active'}})")
+        requested(path='/api/rules/book/42/remove', forever=False)
+        status('active', action='activate')
+        first('Move to drafts')
         assert not js("document.querySelector('.rules-remind-btn').disabled")
         assert js("document.querySelector('#rules-counter').textContent") == '1 active'
         js("document.querySelector('.rule-controls button').click()")
-        assert js("ruleRequests.at(-1)") == dict(action='draft', id=42)
+        requested(action='draft', id=42)
         js("document.querySelector('.rule-controls button:nth-child(2)').click()")
-        assert js("ruleRequests.at(-1)") == dict(action='deactivate', id=42)
-        js("deliver({type:'rule',action:'deactivate',data:{id:42,text:'Review changes',status:'archived'}})")
+        requested(path='/api/rules/book/42/remove', forever=False)
+        status('archived', action='deactivate')
+        first('Reactivate')
         js("document.querySelector('.rules-group-header.archived').click()")
         wait("document.querySelector('.rule-controls button').getBoundingClientRect().height > 0")
-        assert js("document.querySelector('.rule-controls button').textContent") == 'Reactivate'
         js("document.querySelector('.rule-controls button').click()")
-        assert js("ruleRequests.at(-1)") == dict(action='activate', id=42)
+        requested(action='activate', id=42)
         js("document.querySelector('.rule-controls button:nth-child(2)').click()")
-        assert js("ruleRequests.at(-1)") == dict(action='draft', id=42)
-        js("deliver({type:'rule',action:'edit',data:{id:42,text:'Review changes',status:'draft'}})")
-        assert js("document.querySelector('.rule-controls button').textContent") == 'Activate'
+        requested(action='draft', id=42)
+        status('draft')
+        first('Activate')
         assert js("Array.from(document.querySelectorAll('.rule-controls')).every(r=>r.scrollWidth<=r.clientWidth)")
         # Job status buttons should persist all six moves without opening the thread.
         js("document.querySelector('#rules-toggle').click()")
@@ -194,7 +202,6 @@ def exercise(ws, url):
     call('Emulation.setDeviceMetricsOverride', width=1280, height=800, deviceScaleFactor=1, mobile=False)
     call('Page.navigate', url=url + '/?desktop=1')
     wait("!!window.SettingsDialog && !!document.querySelector('#settings-dialog')")
-    js("document.querySelector('#pair-welcome')?.open && document.querySelector('#pair-later').click()")
     js("SettingsDialog.open('desktop')")
     assert js(visible + "('#sd-panel-desktop')")
     assert js("!document.querySelector('#sd-tab-desktop').hidden")

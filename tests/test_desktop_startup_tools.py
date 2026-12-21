@@ -80,6 +80,25 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class EarlyEnvironmentTests(unittest.TestCase):
+    def test_before_desktop_tools(self):
+        with patch.dict(os.environ), patch.object(sys, "platform", "linux"):
+            os.environ.pop("LIBVA_MESSAGING_LEVEL", None)
+            with patch("wingsdesk.server.config.desktop_tools", side_effect=SystemExit):
+                with self.assertRaises(SystemExit):
+                    desktop.main()
+            self.assertEqual(os.environ.get("LIBVA_MESSAGING_LEVEL"), "1")
+
+    def test_preserve_user_setting_and_other_platforms(self):
+        env = {"LIBVA_MESSAGING_LEVEL": "0"}
+        desktop.prepare_video_environment(env, "linux")
+        self.assertEqual(env["LIBVA_MESSAGING_LEVEL"], "0")
+        for platform in ("darwin", "win32"):
+            env = {}
+            desktop.prepare_video_environment(env, platform)
+            self.assertEqual(env, {})
+
+
 class PageGcFlagTests(unittest.TestCase):
     def test_adds_expose_gc_and_keeps_existing_flags(self):
         env = {"QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu"}

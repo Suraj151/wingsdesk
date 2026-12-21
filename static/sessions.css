@@ -23,6 +23,7 @@
 }
 
 .session-end-controls {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: var(--space-xs);
@@ -98,12 +99,24 @@
     border-color: var(--error-color);
 }
 
+/* It opens under End Session: beside it, it pushed every button of the bar sideways, under the mouse. */
 .session-inline-confirm {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 20;
     display: inline-flex;
     align-items: center;
-    gap: 2px;
-    margin-left: var(--space-xs);
+    gap: 4px;
+    padding: 3px;
+    background: var(--bg-header);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
 }
+.session-inline-confirm button { min-width: 28px; min-height: 28px; }
+/* As wide as its question "End Session?", so asking it moves nothing. */
+#session-end-btn { display: inline-grid; }
+#session-end-btn::after { content: "End Session?"; grid-area: 1 / 1; height: 0; visibility: hidden; overflow: hidden; }
 
 .session-inline-confirm button,
 .session-tmpl-delete-confirm button {
@@ -459,8 +472,6 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 .session-more > summary { width: max-content; max-width: 100%; padding: 6px 0; font-size: 14px; color: var(--text-strong); cursor: pointer; }
 .session-more[open] > summary { margin-bottom: 10px; }
 
-.card-send-list { display: grid; gap: 6px; max-height: 50vh; margin: 12px 0; overflow: auto; }
-.card-send-list button { text-align: left; }
 .proposal-pill { justify-self: start; }
 
 /* The window for a new session. */
@@ -528,7 +539,12 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 .side-list { flex: 0 1 auto; min-height: 30px; display: flex; flex-direction: column; padding: 0 4px 4px; }
 .side-rows { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 /* Every open list keeps one full row. When even that is too much, the panel scrolls above its fixed last buttons. */
-.side-list:has(.side-item) { min-height: calc(var(--fs-main) * 5); }
+/* An open list keeps up to three full rows (fewer when it has fewer), so no list is cut to a row and a half; when the
+   lists together need more than the window has, the whole panel scrolls instead (Settings stays below, sticky). */
+.side-list { --side-row: max(32px, calc(var(--fs-main) * 2.9)); --side-under: calc(var(--fs-main) * 2); }
+.side-list:has(.side-item) { min-height: calc(var(--side-row) + var(--side-under)); }
+.side-list:has(.side-item + .side-item) { min-height: calc(var(--side-row) * 2 + var(--side-under)); }
+.side-list:has(.side-item + .side-item + .side-item) { min-height: calc(var(--side-row) * 3 + var(--side-under)); }
 #channel-sidebar-list { min-height: calc(var(--fs-main) * 2.7); }
 #channel-sidebar { overflow: hidden auto; }
 #channel-sidebar > #side-foot { position: sticky; bottom: 0; z-index: 1; background: var(--bg-header); }

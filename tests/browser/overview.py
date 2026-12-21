@@ -123,7 +123,7 @@ class Fixture(SimpleHTTPRequestHandler):
             now = int(time.time())
             agent = dict(name="codex", provider="codex", label="Codex", state=Fixture.activity, updated=now,
                          model="gpt-6", tokens=100, capacity=1000, weekly_left=60,
-                         permissions="read-only", permission_turn=getattr(Fixture, "turn", "first"), preset="default",
+                         permissions=getattr(Fixture, "permissions", "read-only"), permission_turn=getattr(Fixture, "turn", "first"), preset="default",
                          choices=["default", "workspace-write", "auto-review", "read-only"],
                          children=[dict(name="Probe", state="tool", updated=now)])
             if self.pending.is_set():
@@ -206,18 +206,12 @@ def exercise(ws, url):
         call("Emulation.setDeviceMetricsOverride", width=width, height=height,
              deviceScaleFactor=1, mobile=width < 500)
         call("Page.navigate", url=f"{url}/?desktop=1&width={width}")
-        wait_for("document.querySelector('#pair-welcome')?.open")
-        assert evaluate("!sessionStorage.getItem('owner') && document.querySelector('#pair-welcome').scrollWidth <= document.querySelector('#pair-welcome').clientWidth")
-        assert evaluate("document.querySelector('#pair-info').innerText.includes('Without pairing')")
-        click('#pair-close')
-        assert evaluate("!document.querySelector('#pair-welcome').open")
-        evaluate("window.dispatchEvent(new Event('desktop-reopened'))")
-        wait_for("document.querySelector('#pair-welcome').open")
-        click('#pair-later')
-        wait_for("!document.querySelector('#pair-welcome').open && !!document.querySelector('#ov-pair.needs-pair')")
+        wait_for("!!document.querySelector('#approvals-toggle.ov-unpaired')")
+        # A clean start: no window and no bar asks for pairing, also after coming back to the window.
         evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         time.sleep(.2)
-        assert evaluate("!document.querySelector('#pair-welcome').open && !sessionStorage.getItem('owner')")
+        assert evaluate("!document.querySelector('dialog[open], #ov-pair, #pair-welcome') && !sessionStorage.getItem('owner')")
+        assert evaluate("getComputedStyle(document.querySelector('#approvals-toggle'), '::after').width === '8px'")
         Fixture.masked.set()
         wait_for("document.querySelector('#approvals-toggle.ov-pending')?.textContent === 'Approvals (1)'")
         assert evaluate("!document.querySelector('dialog[open]')")
@@ -225,9 +219,11 @@ def exercise(ws, url):
         wait_for("document.querySelector('#approvals-dialog').open")
         frameDoc = "document.querySelector('#ov-panel').contentDocument"
         wait_for(frameDoc + ".querySelector('#result').innerText.includes('1 waiting')")
+        assert evaluate("(() => {const a = document.querySelector('#pair-about'); return a.offsetHeight > 0 && a.innerText.includes('It is optional') && a.scrollWidth <= a.clientWidth && !document.querySelector('#paired-help').offsetHeight})()")
         assert evaluate("!" + frameDoc + ".querySelector('main button')")
         evaluate(frameDoc + ".querySelector('form button').click()")
         wait_for(frameDoc + ".querySelector('main').innerText.includes('Review privately')")
+        wait_for("document.querySelector('#pair-about').hidden && !document.querySelector('#paired-help').hidden && !document.querySelector('#approvals-toggle.ov-unpaired')")
         assert evaluate("!" + frameDoc + ".querySelector('main').innerText.includes('Run once')")
         # Render synthetic cards without submitting decisions or changing the queue.
         assert evaluate("""(() => {
@@ -259,18 +255,20 @@ def exercise(ws, url):
         evaluate("document.querySelector('#approvals-close').click(); sessionStorage.clear()")
         print("Held request appears only after pairing", width, flush=True)
         call("Page.navigate", url=f"{url}/?desktop=1&again={width}")
-        wait_for("document.querySelector('#pair-welcome')?.open")
-        click('#pair-now')
-        wait_for("document.querySelector('#ov-pair').hidden && !document.querySelector('#pair-welcome').open && sessionStorage.getItem('owner') === 'synthetic'")
+        wait_for("!!document.querySelector('#approvals-toggle.ov-unpaired')")
+        click('#approvals-toggle')
+        wait_for("document.querySelector('#pair-about').offsetHeight > 0")
+        evaluate(frameDoc + ".querySelector('form button').click()")
+        wait_for("document.querySelector('#pair-about').hidden && sessionStorage.getItem('owner') === 'synthetic'")
         call("Page.navigate", url=f"{url}/?desktop=1&paired={width}")
-        wait_for(f"location.search.endsWith('paired={width}') && document.querySelector('#ov-pair')?.hidden")
-        assert evaluate("!document.querySelector('#pair-welcome').open")
+        wait_for(f"location.search.endsWith('paired={width}') && document.querySelector('#paired-help')?.hidden === false")
+        assert evaluate("!document.querySelector('#approvals-toggle.ov-unpaired')")
         Fixture.expired.set()
-        wait_for("!!document.querySelector('#ov-pair.needs-pair')")
-        assert evaluate("!document.querySelector('#pair-welcome').open")
+        wait_for("!!document.querySelector('#approvals-toggle.ov-unpaired')")
+        assert evaluate("!document.querySelector('dialog[open]')")
         Fixture.expired.clear()
         evaluate("sessionStorage.clear()")
-        print("Startup pairing, dismissal, reload and expiry passed", width, flush=True)
+        print("Clean start, pairing, reload and expiry passed", width, flush=True)
         call("Page.navigate", url=f"{url}/?width={width}")
         for _ in range(100):
             if evaluate(f"location.search === '?width={width}' && document.readyState === 'complete'"):
@@ -312,15 +310,13 @@ def exercise(ws, url):
             return r.left >= 0 && r.right <= innerWidth && r.width > 0 &&
                 b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
         })()"""), f"Overview button inaccessible at {width}px"
-        wait_for("document.querySelector('#ov-pair')?.textContent.startsWith('Pair to enable')")
-        x, y = evaluate("(() => {const r=document.querySelector('#ov-pair').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
-        for kind in ("mousePressed", "mouseReleased"):
-            call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
-        wait_for("document.querySelector('#ov-pair').hidden")
+        wait_for("!!document.querySelector('#approvals-toggle.ov-unpaired')")
+        evaluate("document.querySelector('#ov-panel').contentDocument.querySelector('form button').click()")
+        wait_for("!document.querySelector('#paired-help').hidden")
         Fixture.expired.set()
-        wait_for("!document.querySelector('#ov-pair').hidden && document.querySelector('#ov-pair').textContent.startsWith('Pair to enable')")
+        wait_for("!!document.querySelector('#approvals-toggle.ov-unpaired')")
         Fixture.expired.clear()
-        print("Top-bar pairing and expiry passed", width)
+        print("Pairing and expiry passed", width)
         evaluate("window.pywebview={api:{request_permissions:async name=>{window.permTarget=name;return {status:'sent',mode:'ask'}},request_switch:async name=>{window.switchTarget=name;return true}}}")
         # Hold an earlier poll. Opening must request a new snapshot, even before the first one completes.
         evaluate("""window.normalFetch = fetch;
@@ -350,10 +346,36 @@ def exercise(ws, url):
             call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
         wait_for("window.permTarget === 'codex'")
         assert evaluate("document.querySelector('.ov-permissions').textContent") == "Change permissions…"
-        wait_for("document.querySelector('.ov-permission-value').textContent === 'Ask for approval · Pending next turn'")
+        wait_for("document.querySelector('.ov-permission-value').textContent === 'Ask for approval · Checking on next message'")
         evaluate("window.AgentsPanel.refresh()")
-        wait_for("document.querySelector('.ov-permission-value').textContent.includes('Pending')")
+        wait_for("document.querySelector('.ov-permission-value').textContent.includes('Checking on next message')")
         Fixture.turn = str(width)
+        wait_for("document.querySelector('.ov-permission-value').textContent === 'read-only'")
+        def choose(status, mode, expected):
+            evaluate(f"window.permTarget=null; window.pywebview.api.request_permissions=async name=>{{window.permTarget=name;return {{status:'{status}',mode:'{mode}'}}}}")
+            x, y = evaluate("(() => {const b=document.querySelector('.ov-permissions'); b.scrollIntoView({block:'center'}); const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
+            for kind in ("mousePressed", "mouseReleased"):
+                call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
+            wait_for(f"window.permTarget === 'codex' && document.querySelector('.ov-permission-value').textContent === '{expected}'")
+        choose("unconfirmed", "full", "Full Access · Checking on next message")
+        hint = "document.querySelector('.ov-live-result:not([hidden])')?.textContent || ''"
+        assert evaluate(hint) == "Check the terminal before retrying."
+        evaluate("document.querySelector('#ov-picklist button').click()")
+        wait_for("document.querySelector('.ov-permission-value').textContent.includes('Checking on next message')")
+        assert evaluate(hint) == "Check the terminal before retrying."
+        Fixture.permissions = "danger-full-access · never"
+        Fixture.turn = f"full-{width}"
+        evaluate("window.AgentsPanel.refresh(true)")
+        wait_for("document.querySelector('.ov-permission-value').textContent === 'Full Access'")
+        assert not evaluate(hint)
+        choose("confirm", "full", "Full Access · Check terminal confirmation")
+        choose("unconfirmed", "full", "Full Access")
+        assert not evaluate(hint)
+        choose("sent", "ask", "Ask for approval · Checking on next message")
+        assert not evaluate(hint)
+        Fixture.permissions = "read-only"
+        Fixture.turn = f"read-{width}"
+        evaluate("window.AgentsPanel.refresh(true)")
         wait_for("document.querySelector('.ov-permission-value').textContent === 'read-only'")
         wait_for("!!document.querySelector('.ov-switch')")
         evaluate("document.querySelector('.ov-switch').click()")
@@ -394,7 +416,7 @@ def exercise(ws, url):
         assert evaluate("document.querySelector('select[name=preset]').value === 'read-only'")
         evaluate("document.querySelector('.ov-save').click()")
         wait_for("document.querySelector('.ov-settings').textContent.includes('No confirmation received')")
-        assert evaluate("document.querySelector('#ov-pair').hidden")
+        assert evaluate("!document.querySelector('#paired-help').hidden")
         evaluate("document.querySelector('#approvals-dialog').close(); document.querySelector('#overview-close').click()")
         print("Live model, retained selection and deferral without re-pairing passed", width)
         title = evaluate("document.title")
@@ -491,13 +513,11 @@ def exercise(ws, url):
         click('#terminal-questions button')
         wait_for("window.answerTarget === 'codex'")
         evaluate("window.answerTarget = null")
-        if width < 500:
-            evaluate("window.AgentsPanel.focus('codex')")
-            wait_for("!!document.querySelector('#overview-list .ov-agent[data-agent=codex] button[aria-label^=Open]')")
-            evaluate("document.querySelector('#overview-list .ov-agent[data-agent=codex] button[aria-label^=Open]').click()")
-            evaluate("document.querySelector('#agent-overview').close()")
-        else:
-            click('#status-codex .ov-answer')
+        # The top-bar tags are gone at every width: the agent's own window has Open terminal.
+        evaluate("window.AgentsPanel.focus('codex')")
+        wait_for("!!document.querySelector('#overview-list .ov-agent[data-agent=codex] button[aria-label^=Open]')")
+        evaluate("document.querySelector('#overview-list .ov-agent[data-agent=codex] button[aria-label^=Open]').click()")
+        evaluate("document.querySelector('#agent-overview').close()")
         wait_for("window.answerTarget === 'codex'")
         evaluate("delete window.pywebview")
         check_activity('idle', 'Ready')
@@ -530,6 +550,11 @@ def exercise(ws, url):
             return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
                 d.scrollWidth <= d.clientWidth;
         })()"""), f"Prompt overflows at {width}px"
+        assert evaluate("document.querySelector('#ov-terminal-list').textContent.includes('WingsDesk → Terminals')")
+        evaluate("window.answerTarget=null;window.pywebview={api:{open_terminal:async name=>{window.answerTarget=name;return true}}};AgentsPanel.refresh(true)")
+        wait_for("!!document.querySelector('#ov-terminal-list button')")
+        evaluate("document.querySelector('#ov-terminal-list button').click()")
+        wait_for("window.answerTarget==='codex'")
         Fixture.rotated.set()
         evaluate("window.pywebview={api:{review_account:async name=>{window.reviewTarget=name;return 'cancelled'}}}")
         Fixture.claude.set()
@@ -564,8 +589,8 @@ def exercise(ws, url):
         evaluate("sessionStorage.clear()")
         # Unsent text survives a reload, and the welcome never opens over it.
         call("Page.navigate", url=f"{url}/?desktop=1&draft={width}")
-        wait_for(f"location.search.endsWith('draft={width}') && !!document.querySelector('#ov-pair.needs-pair')")
-        assert evaluate("document.querySelector('#input').value === 'still typing' && !document.querySelector('#pair-welcome').open")
+        wait_for(f"location.search.endsWith('draft={width}') && !!document.querySelector('#approvals-toggle.ov-unpaired')")
+        assert evaluate("document.querySelector('#input').value === 'still typing' && !document.querySelector('dialog[open]')")
         evaluate("document.querySelector('#input').value = ''; sessionStorage.clear()")
         print(f"Overview passed at {width}x{height}, dialog width {client}px")
 

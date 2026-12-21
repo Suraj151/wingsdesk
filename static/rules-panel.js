@@ -1,5 +1,4 @@
-// rules-panel.js -- Rules sidebar panel: render, CRUD, drag/drop, badges
-// Extracted from chat.js PR 5.  Reads shared state via window.* bridges.
+// Rules across channels, with a separate view of what applies in the open chat.
 
 'use strict';
 
@@ -7,8 +6,7 @@
 // Constants
 // ---------------------------------------------------------------------------
 
-const RULE_MAX_CHARS = 160;
-const RULE_REASON_MAX_CHARS = 240;
+const RULE_MAX_CHARS = 1000;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -19,34 +17,7 @@ function autoGrowTextarea(el) {
     el.style.height = el.scrollHeight + 'px';
 }
 
-function setupCharCounter(textareaId, counterId) {
-    const ta = document.getElementById(textareaId);
-    const counter = document.getElementById(counterId);
-    if (!ta || !counter) return;
-
-    function update() {
-        autoGrowTextarea(ta);
-        const len = ta.value.length;
-        counter.textContent = `${len}/${RULE_MAX_CHARS}`;
-        counter.classList.toggle('over', len >= RULE_MAX_CHARS);
-    }
-    ta.addEventListener('input', update);
-    update();
-}
-
-// ---------------------------------------------------------------------------
-// Setup
-// ---------------------------------------------------------------------------
-
-function setupRuleForm() {
-    // Form is now inline via showCreateRule(), no persistent elements to set up
-}
-
-// ---------------------------------------------------------------------------
-// State (local to rules-panel)
-// ---------------------------------------------------------------------------
-
-/** The rules of one place: this workspace, or one shared channel. The panel always works on `ruleBook`. */
+/** Live rules for the current chat. The combined page reads all channels through /book. */
 class RuleBook extends ChannelData {
     constructor(channel = null) {
         super('rules', channel);
@@ -57,9 +28,9 @@ class RuleBook extends ChannelData {
     get rules() { return this.own ?? window.rules; }
     set rules(list) { if (this.own) this.own = list; else window.rules = list; }
     /** Those of the open channel: its own, and the ones for all channels. A shared channel has only its own. */
-    here() { return this.own ?? this.rules.filter(r => !r.channel || r.channel === window.activeChannel); }
+    here() { return this.own ?? this.rules.filter(r => appliesEverywhere(r) || privatePlaces(r).includes(window.activeChannel)); }
     async send(action, fields = {}) {
-        const response = await this.request('', 'POST', { action, ...fields }).catch(() => null);
+        const response = await Busy.wait('Updating rules…', this.request('', 'POST', { action, ...fields }).catch(() => null));
         if (response?.ok) return true;
         const data = await response?.json().catch(() => null);
         showToast(data?.error || (typeof data?.detail === 'string' && data.detail) || 'Could not change the rule. Please try again.', 'error');
@@ -69,32 +40,186 @@ class RuleBook extends ChannelData {
 const localRules = new RuleBook();
 let ruleBook = localRules;
 window.tagRules = () => localRules.here().filter(r => ['active', 'approved'].includes(r.status));
+window.channelRules = () => !ruleBook.own ? window.tagRules() : ruleBook.channel === window.activeChannel ? ruleBook.own.filter(r => ['active', 'approved'].includes(r.status)) : [];
+
+// Local IDs and team IDs can overlap. Keep the owning channel with every team action.
+const ruleName = c => '#' + (window.Shared?.label(c) || c);
+const ruleChannels = () => [...new Set([...window.channelList, ...(window.Shared?.keys() || [])])];
+const ruleKey = r => r.team ? encodeURIComponent(r.team) + ':' + r.id : String(r.id);
+const appliesEverywhere = r => r.all ?? (r.channels === null || (r.channels === undefined && !r.channel));
+const privatePlaces = r => r.channels ?? (r.channel ? [r.channel] : []);
+const rulePlaces = r => r.team ? [r.team] : [...privatePlaces(r), ...(r.teams || []).map(t => t.channel)];
+const matchesPlace = (r, c) => !c || (!r.team && appliesEverywhere(r)) || rulePlaces(r).includes(c);
+const pageOpen = () => !document.getElementById('rules-panel').classList.contains('hidden');
+let ruleRows = [], readingBook = false, readAgain = false;
+const editingScopes = new Map(), ruleEdits = new Map();
+let drawnBook = '', rulePlace = null;  // rulePlace: the channel field of the filter
+
+async function refreshBook() {
+    if (!pageOpen()) return;
+    if (readingBook) { readAgain = true; return; }
+    readingBook = true;
+    const warning = document.getElementById('rule-warning');
+    try {
+        const response = await localRules.request('/book');
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (readAgain || !pageOpen()) return;
+        ruleRows = [...data.rules, ...data.team_rules.map(r => ({ ...r, team: r.channel }))];
+        // Drop forms when the rule is gone or access has been revoked, but keep them across filters.
+        const keys = new Set(ruleRows.filter(r => !r.team || r.may_approve).map(ruleKey));
+        for (const id of ruleEdits.keys()) if (!keys.has(id)) ruleEdits.delete(id);
+        for (const id of editingScopes.keys()) if (!keys.has(String(id))) editingScopes.delete(id);
+        warning.textContent = data.offline?.length ? 'Could not load team rules for ' + data.offline.map(ruleName).join(', ') + '.' : '';
+        warning.hidden = !warning.textContent;
+        // An unchanged book often arrives twice, by action response and by broadcast.
+        // Do not replace a focused control or rebuild hundreds of rows for the same data.
+        const signature = JSON.stringify([window.activeChannel, ruleRows, ruleChannels().map(c => [c, ruleName(c)])]);
+        if (signature !== drawnBook || document.getElementById('rule-filter').value || document.getElementById('rule-search').value) {
+            drawRuleRows();
+        } else {
+            updateRuleControls(ruleBook.here().filter(r => ['active', 'approved'].includes(r.status)).length);
+        }
+        drawnBook = signature;
+        updateRulesBadge();
+    } catch (error) {
+        warning.hidden = false;
+        warning.textContent = 'Could not refresh rules. Reopen Rules to try again.';
+        console.warn('Loading rules', error);
+    } finally {
+        readingBook = false;
+        if (readAgain) { readAgain = false; refreshBook(); }
+    }
+}
+
+async function writeRule(path, fields) {
+    const res = await Busy.wait('Updating rules…', localRules.request('/book' + path, 'POST', fields).catch(() => null));
+    const data = await res?.json().catch(() => null);
+    if (!res?.ok || !data) {
+        showToast(data?.error || (typeof data?.detail === 'string' && data.detail) || 'Could not change the rule. Please try again.', 'error');
+        return false;
+    }
+    for (const p of data.problems || []) showToast(ruleName(p.channel) + ' · ' + p.error, 'error');
+    refreshBook();
+    if (fields.forever && !data.deleted) {
+        showToast('The rule is archived. Retry Delete when every team is reachable.', 'error');
+        return false;
+    }
+    return true;
+}
+
+function affectedTeams(r) {
+    const names = r.teams?.filter(t => t.rule && !['archived', 'missing'].includes(t.status)).map(t => ruleName(t.channel));
+    return names?.length ? 'This also removes the rule from ' + names.join(', ') + ' for everyone there.' : '';
+}
+
+async function archiveRule(r) {
+    if (await writeRule('/' + r.id + '/remove', {forever: false})) cancelRuleEdit(r.id);
+}
+
+function moveRule(r, action) {
+    if (r.team) return changeRule(r.team, action, r.id);
+    if (action === 'deactivate') {
+        const impact = affectedTeams(r);
+        if (!impact) return archiveRule(r);
+        return askOnce('Archive this rule?', [r.text, impact], 'Archive', () => archiveRule(r));
+    }
+    if (action === 'activate' && r.status === 'archived' && r.teams.length) {
+        return changeRule(null, action, r.id).then(ok => ok && writeRule('/' + r.id + '/channels', {
+            all: r.all, channels: rulePlaces(r),
+        }));
+    }
+    return changeRule(null, action, r.id);
+}
+
+async function changeRule(team, action, id, fields = {}) {
+    const owner = team ? RuleBook.of(team) : localRules;
+    const ok = await owner.send(action, { id, ...fields });
+    if (ok) refreshBook();
+    return ok;
+}
+
+const ruleButton = ChannelPicker.button, ruleTag = ChannelPicker.tag;
+/** The channel field of a rule: the own channels and the teams. `before`: see channel-picker.js. */
+const rulePicker = (all, channels, save, close, linkedTeams = [], before = []) => ChannelPicker.make({
+    all, channels, save, close, before,
+    label: 'All my channels', names: ruleChannels, show: ruleName,
+    team: c => linkedTeams.includes(c) || !!window.Shared?.host(c),
+    everywhere: 'Your agents follow active rules in every channel.',
+    teamNote: 'Selected teams receive a suggestion for approval.',
+});
+
+function ruleTags(card, r) {
+    const tags = document.createElement('div');
+    tags.className = 'rule-tags';
+    card.append(tags);
+    const selected = rulePlaces(r);
+    const all = !r.team && appliesEverywhere(r);
+    const save = (places) => writeRule('/' + r.id + '/channels', places);
+    if (all) tags.append('All my channels');
+    if (!all && !selected.length) tags.append('No channels');
+    for (const c of selected) {
+        const team = r.teams?.find(t => t.channel === c);
+        const label = ruleName(c) + (team ? ' · ' + ({changing: 'Change pending', missing: 'Not sent'}[team.status] || team.status) : '');
+        let tag;
+        if (r.team || ['pending', 'archived'].includes(r.status)) {
+            tag = ruleTag(tags, label);
+        } else {
+            tag = ruleTag(tags, label, () => save({all, channels: selected.filter(n => n !== c)}), 'Remove from ' + ruleName(c));
+        }
+        if (c === window.activeChannel) tag.classList.add('current');
+        if (team?.status === 'changing') tags.append('In use: ' + team.text + ' → ' + (team.waiting_text || r.text));
+        if (team?.waits && team.may_approve) {
+            for (const [label, action] of [['Approve', 'activate'], ['Decline', 'delete']]) {
+                ruleButton(tags, label, () => changeRule(c, action, team.waits), label + ' in ' + ruleName(c));
+            }
+        }
+    }
+    if (r.team || ['pending', 'archived'].includes(r.status)) return;
+    const open = (before = []) => {
+        const close = () => {
+            const back = box.contains(document.activeElement);
+            box.remove();
+            editingScopes.delete(r.id);
+            if (back) edit.focus();
+        };
+        const box = rulePicker(all, selected, save, close, r.teams.map(t => t.channel), before);
+        box.before = before;
+        box.dismiss = close;
+        box.scope = JSON.stringify([all, selected]);
+        editingScopes.set(r.id, box);
+        tags.after(box);
+        ruleButton(box, 'Done', close);
+        return box;
+    };
+    const edit = ruleButton(tags, 'Edit channels', () => editingScopes.has(r.id) ? editingScopes.get(r.id).dismiss() : open().focusPicker(), 'Edit channels');
+    const picker = editingScopes.get(r.id);
+    if (picker?.scope === JSON.stringify([all, selected])) tags.after(picker);
+    else if (picker) {  // drawn again with what was just saved
+        open(picker.before).again = picker.used;
+    }
+}
 
 /** The whole list of a shared channel, read again after every change. */
 function syncRules(channel, list, me, mayApprove) {
     const book = RuleBook.of(channel);
+    book.loaded = true;
     book.me = me;
     book.mayApprove = mayApprove;
     book.rules = list.filter(r => Number.isSafeInteger(r?.id)).map(r => ({ ...r, text: String(r.text || ''), author: String(r.author || r.created_by || '') }));
-    if (book !== ruleBook) return;
-    // A form opened before this answer came did not know yet what this person may do.
-    const open = document.querySelector('#rules-list .job-create-form .create-btn');
-    if (open) open.textContent = createLabel();
     renderRulesPanel();
     updateRulesBadge();
 }
 function showRules(channel, shared) {
     const next = shared ? RuleBook.of(channel) : localRules;
-    document.getElementById('rules-title').textContent = `Rules in #${shared ? window.Shared.label(channel) : channel}`;
-    if (next !== ruleBook) document.querySelectorAll('#rules-list :is(.job-create-form, .rule-edit-area)').forEach(e => e.remove());
     ruleBook = next;
     renderRulesPanel();
     updateRulesBadge();
 }
 
 let _rulesArchivedExpanded = false;
-let _draggedRuleId = null;
-const seenRules = () => ruleBook.seen ??= new Set();
+
+
 
 // ---------------------------------------------------------------------------
 // Core
@@ -111,7 +236,7 @@ function handleRuleEvent(action, rule) {
         window.rules = rules.filter(r => r.id !== rule.id);
         localRules.seen?.delete(rule.id);
     }
-    if (ruleBook !== localRules) return;
+
     renderRulesPanel();
     updateRulesBadge();
 }
@@ -122,20 +247,26 @@ function toggleRulesPanel() {
         showPage(panel);
         document.getElementById('rules-toggle').classList.toggle('active', !panel.classList.contains('hidden'));
         if (!panel.classList.contains('hidden')) {
-            // Mark all current drafts as seen
-            for (const r of ruleBook.here()) {
-                if (['proposed', 'draft', 'pending'].includes(r.status)) seenRules().add(r.id);
-            }
-            updateRulesBadge();
+            allRules();
             renderRulesPanel();
         }
     });
+}
+
+/** Without the filter and the search of the last visit. */
+function allRules() {
+    const filter = document.getElementById('rule-filter'), search = document.getElementById('rule-search');
+    if (filter.value || search.value) drawnBook = '';
+    filter.value = search.value = '';
+    document.getElementById('rule-find').__findList?.reset();
+    for (const box of [...editingScopes.values()]) box.dismiss();  // what it changed is saved already
 }
 
 function updateRuleControls(activeCount) {
     const btn = document.querySelector('.rules-remind-btn');
     const guide = document.getElementById('rules-guide');
     if (!btn || !guide) return;
+    guide.hidden = false;
     btn.disabled = !activeCount || !!btn.dataset.busy;
     btn.hidden = !ruleBook.mayApprove;
     if (ruleBook.channel) {
@@ -146,7 +277,7 @@ function updateRuleControls(activeCount) {
     const drafts = ruleBook.here().some(r => ['draft', 'proposed'].includes(r.status));
     btn.hidden ||= !activeCount;
     guide.textContent = [
-        activeCount ? 'Agents follow these rules when they work in this channel. Remind agents sends the rules to them again.'
+        activeCount ? 'Remind agents sends the active rules for #' + window.activeChannel + ' again.'
             : drafts ? 'Agents don’t follow a draft yet. Click Activate to use it.' : '',
         waiting ? `${waiting === 1 ? 'One suggested rule waits' : `${waiting} suggested rules wait`} for your answer in the chat.` : '',
     ].filter(Boolean).join(' ');
@@ -172,44 +303,84 @@ async function remindAgents() {
 // ---------------------------------------------------------------------------
 
 function renderRulesPanel() {
-    const rules = ruleBook.here();
+    refreshBook();
+}
+
+/** The shared search bar over the list (find-lists.js). Rules of team channels are kept by their hosts, not here:
+ *  while the list has any, or a team channel is chosen in the filter, its own search box stays. */
+function findRules(channel) {
+    const search = document.getElementById('rule-search');
+    window.FindLists?.attach(document.getElementById('rule-find'), {
+        collection: 'rules', key: 'rules-page', label: 'Search rules', placeholder: 'Search rules',
+        listLabel: 'Rules found', noun: ['rule', 'rules'], hide: [search],
+        small: () => ruleRows.some(r => r.team) || !!search.value || !!channel && !!(window.Shared?.is(channel) || window.Shared?.host(channel)),
+        context: () => channel ? {channel} : {},
+        render(hit, row, {paint}) {
+            const text = document.createElement('span');
+            text.className = 'fb-excerpt';
+            paint(text, hit.excerpt ?? hit.text ?? '', hit.highlights);
+            const where = (hit.channels || []).map(c => c === '*' ? 'All channels' : ruleName(c)).join(', ');
+            const meta = document.createElement('small');
+            meta.className = 'fb-meta';
+            meta.textContent = [hit.status === 'approved' ? 'active' : hit.status, where, hit.author].filter(Boolean).join(' · ');
+            row.append(text, meta);
+        },
+        onOpen: hit => showRuleCard(String(hit.id)),
+    });
+}
+
+/** A rule found by the search: its card in the list, opened if it is in the folded archive. */
+function showRuleCard(key) {
+    const card = document.querySelector(`#rules-list .rule-card[data-key="${CSS.escape(key)}"]`);
+    if (!card) return;
+    const items = card.closest('.rules-group-items');
+    if (items?.classList.contains('collapsed')) items.previousElementSibling?.click();
+    card.scrollIntoView({block: 'center'});
+    card.classList.add('fl-flash');
+    setTimeout(() => card.classList.remove('fl-flash'), 1500);
+    const button = card.querySelector('.rule-controls button');
+    (button || card).focus({preventScroll: true});
+}
+
+function drawRuleRows() {
+    const filter = document.getElementById('rule-filter');
+    if (filter.value && !ruleChannels().includes(filter.value)) filter.value = '';  // that channel is gone
+    const only = filter.value ? [filter.value] : [], shown = JSON.stringify(only.map(c => [c, ruleName(c)]));
+    if (shown !== filter.dataset.shown) { filter.dataset.shown = shown; rulePlace.set(only); }
+    findRules(filter.value);
+    const search = document.getElementById('rule-search').value.trim().toLowerCase();
+    const panelRules = ruleRows.filter(r => matchesPlace(r, filter.value) && r.text.toLowerCase().includes(search));
     const list = document.getElementById('rules-list');
     if (!list) return;
 
     // Preserve in-progress create form across re-renders
     const activeForm = list.querySelector('.job-create-form');
-    let savedForm = null, savedFocusSelector = null, savedSelStart = 0, savedSelEnd = 0;
-    if (activeForm) {
-        const focused = document.activeElement;
-        if (focused && activeForm.contains(focused)) {
-            savedFocusSelector = focused.tagName.toLowerCase() + (focused.className ? '.' + focused.className.split(' ')[0] : '');
-            savedSelStart = focused.selectionStart || 0;
-            savedSelEnd = focused.selectionEnd || 0;
-        }
-        savedForm = activeForm.parentNode.removeChild(activeForm);
-    }
-    // The same for rules being edited, until they are saved or somebody deletes them
     const focused = document.activeElement;
-    const edits = [...list.querySelectorAll('.rule-edit-area')].map(area => [area.closest('.rule-card').dataset.id, area]);
+    const restoreForm = () => {
+        if (activeForm) list.prepend(activeForm);
+        if (focused !== document.activeElement && list.contains(focused)) focused.focus({preventScroll: true});
+    };
     const keepEdits = () => {
-        for (const [id, area] of edits) {
-            const card = list.querySelector(`.rule-card[data-id="${id}"]`);
+        for (const [id, area] of ruleEdits) {
+            const card = list.querySelector(`.rule-card[data-key="${id}"]`);
             if (!card) continue;
             card.classList.add('editing');
             card.appendChild(area);
-            if (area.contains(focused)) focused.focus();
         }
     };
+    const place = keepPlace(list, 'data-key', '.rule-controls button');
     list.innerHTML = '';
 
     const normalize = (s) => s === 'proposed' ? 'draft' : (s === 'approved' ? 'active' : (s || 'draft'));
-    // In a shared channel suggestions wait here. The workspace's own ones are cards in the timeline.
-    const mayApprove = ruleBook.mayApprove;
-    const panelRules = rules.filter(r => ruleBook.channel || r.status !== 'pending');
-    const activeCount = panelRules.filter(r => normalize(r.status) === 'active').length;
-
-    updateRuleControls(activeCount);
-    window.SideLists?.draw();
+    // A rule only offered to teams has no private activation step.
+    const statusOf = r => {
+        if (r.team || !r.teams?.length || r.all || r.channels.length || r.status === 'archived') return normalize(r.status);
+        if (r.teams.some(t => ['active', 'changing'].includes(t.status))) return 'active';
+        if (r.teams.some(t => t.waits)) return 'pending';
+        return normalize(r.status);
+    };
+    const activeCount = panelRules.filter(r => statusOf(r) === 'active').length;
+    updateRuleControls(ruleBook.here().filter(r => normalize(r.status) === 'active').length);
     // Update header counter
     const counter = document.getElementById('rules-counter');
     if (counter) counter.textContent = `${activeCount} active`;
@@ -221,33 +392,29 @@ function renderRulesPanel() {
             <div class="sb-ghost-title">Write your first rule</div>
             <div class="sb-ghost-meta">A rule is something your agents must follow in every task. For example: “Run the tests before you say it is done.”</div>
         `;
-        ghost.onclick = () => showCreateRule();
+        if (search || filter.value) ghost.textContent = 'No rules match this filter.';
+        else pressable(ghost).onclick = () => showCreateRule();
         list.appendChild(ghost);
-        if (savedForm) {
-            list.prepend(savedForm);
-            if (savedFocusSelector) {
-                const el = savedForm.querySelector(savedFocusSelector);
-                if (el) { el.focus(); try { el.setSelectionRange(savedSelStart, savedSelEnd); } catch {} }
-            }
-        }
+        restoreForm();
         return;
     }
 
     // Group order: drafts, active, archive (mirrors jobs: to-do, active, closed)
     const groups = [
-        ...(ruleBook.channel ? [{ key: 'pending', label: 'WAITING FOR APPROVAL', items: [] }] : []),
+        { key: 'pending', label: 'WAITING FOR APPROVAL', items: [] },
         { key: 'draft', label: 'DRAFTS', items: [] },
         { key: 'active', label: 'ACTIVE', items: [] },
         { key: 'archived', label: 'ARCHIVE', items: [] },
-    ].filter(g => mayApprove || g.key === 'pending' || g.key === 'active');
+    ];
     for (const r of panelRules) {
-        const status = normalize(r.status);
+        const status = statusOf(r);
         const g = groups.find(g => g.key === status);
         if (g) g.items.push(r);
-        else if (mayApprove) groups.at(-1).items.push(r);
+        else groups.at(-1).items.push(r);
     }
 
     for (const group of groups) {
+        if (!group.items.length) continue;
         group.items.sort((a, b) => b.id - a.id);
 
         const isCollapsible = group.key === 'archived';
@@ -255,44 +422,17 @@ function renderRulesPanel() {
 
         const header = document.createElement('div');
         header.className = 'rules-group-header ' + group.key + (isCollapsed ? ' collapsed' : '');
-        const isEmpty = group.items.length === 0;
-        header.textContent = isEmpty ? group.label : `${group.label} (${group.items.length})`;
-        if (isEmpty) header.classList.add('empty-group');
+        header.textContent = `${group.label} (${group.items.length})`;
         if (isCollapsible) {
+            pressable(header).ariaExpanded = !isCollapsed;
             header.onclick = () => {
                 _rulesArchivedExpanded = !_rulesArchivedExpanded;
+                header.ariaExpanded = _rulesArchivedExpanded;
                 header.classList.toggle('collapsed');
                 const container = header.nextElementSibling;
                 if (container) container.classList.toggle('collapsed');
             };
         }
-
-        // Drop target: drag a rule card onto this header to change its status
-        header.addEventListener('dragover', (e) => {
-            if (!_draggedRuleId) return;
-            e.preventDefault();
-            header.classList.add('drop-target');
-        });
-        header.addEventListener('dragleave', () => {
-            header.classList.remove('drop-target');
-        });
-        header.addEventListener('drop', (e) => {
-            e.preventDefault();
-            header.classList.remove('drop-target');
-            if (!_draggedRuleId) return;
-            const id = _draggedRuleId;
-            const d = rules.find(r => r.id === id);
-            if (!d) return;
-            const currentStatus = normalize(d.status);
-            if (currentStatus === group.key) return;
-            if (group.key === 'active') {
-                ruleBook.send('activate', { id });
-            } else if (group.key === 'draft') {
-                ruleBook.send('draft', { id });
-            } else {
-                ruleBook.send('deactivate', { id });
-            }
-        });
 
         list.appendChild(header);
 
@@ -305,83 +445,50 @@ function renderRulesPanel() {
             const card = document.createElement('div');
             card.className = 'rule-card';
             card.dataset.id = d.id;
-            card.draggable = mayApprove && !(ruleBook.channel && (d.change || d.status === 'archived'));
-            if (card.draggable) card.onclick = () => editRule(d.id);
-
-            card.addEventListener('dragstart', (e) => {
-                _draggedRuleId = d.id;
-                card.classList.add('dragging');
-                e.dataTransfer.effectAllowed = 'move';
-            });
-            card.addEventListener('dragend', () => {
-                _draggedRuleId = null;
-                card.classList.remove('dragging');
-            });
-
-            const displayStatus = normalize(d.status);
+            card.dataset.key = ruleKey(d);
+            const mayApprove = !d.team || d.may_approve;
+            const teamOnly = !d.team && !d.all && !d.channels.length && d.teams.length > 0;
+            const displayStatus = statusOf(d);
 
             card.innerHTML = `
                 <div class="rule-card-header">
-                    <span class="rule-grip" title="Drag to a section heading" aria-hidden="true">⠿</span>
                     <span class="rule-status-dot ${displayStatus}"></span>
-                    <div class="rule-text">${ruleBook.channel && d.change ? window.escapeHtml(String(d.reason)) + ' → ' : ''}${window.escapeHtml(d.text || d.decision || '')}${!ruleBook.channel && !d.channel ? '<small class="rule-all">All channels</small>' : ''}${ruleBook.channel && d.author ? `<small class="rule-by">by ${window.escapeHtml(d.author)}</small>` : ''}</div>
+                    <div class="rule-text">${d.team && d.change ? window.escapeHtml(String(d.reason)) + ' → ' : ''}${window.escapeHtml(d.text || d.decision || '')}${d.team && d.author ? `<small class="rule-by">by ${window.escapeHtml(d.author)}</small>` : ''}</div>
                 </div>
             `;
+            ruleTags(card, d);
             const actions = document.createElement('div');
             actions.className = 'rule-controls';
-            function action(label, handler) {
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.textContent = label;
-                button.onclick = e => {
-                    e.stopPropagation();
-                    handler();
-                };
-                actions.appendChild(button);
-            }
-            function move(label, type) {
-                action(label, () => ruleBook.send(type, { id: d.id }));
-            }
-            if (mayApprove && ruleBook.channel && displayStatus === 'archived') {
+            const action = (label, run) => ruleButton(actions, label, run);
+            const move = (label, type) => action(label, () => moveRule(d, type));
+            if (teamOnly && d.status !== 'archived') {
+                move('Archive', 'deactivate');
+                action('Edit', () => editRule(ruleKey(d)));
+            } else if (!d.team && displayStatus === 'pending') {
+                action('View in chat', () => {
+                    closePages();
+                    const channel = privatePlaces(d)[0];
+                    if (channel && channel !== activeChannel) switchChannel(channel);
+                    const msg = messageParts('.message[data-rule="' + d.id + '"]').at(-1)?.dataset
+                        || [...undrawnMessages.values()].flat().findLast(m => m.type === 'rule_proposal' && m.metadata?.rule_id === d.id);
+                    if (msg) scrollToMessage(msg.id);
+                });
+            } else if (mayApprove && d.team && displayStatus === 'archived') {
                 if (!d.applied) move('Undo', 'restore');
-            } else if (mayApprove && ruleBook.channel && d.change) {
+            } else if (mayApprove && displayStatus === 'pending') {
                 move('Approve', 'activate');
                 move('Decline', 'delete');
             } else if (mayApprove) {
-                if (displayStatus !== 'active') move({ archived: 'Reactivate', pending: 'Approve' }[displayStatus] || 'Activate', 'activate');
-                if (displayStatus === 'pending') action('Decline', () => ruleBook.send('delete', { id: d.id }));
-                else if (displayStatus !== 'draft') move('Move to drafts', 'draft');
-                if (!['archived', 'pending'].includes(displayStatus)) move(ruleBook.channel ? 'Remove' : 'Archive', 'deactivate');
-                if (!ruleBook.channel && displayStatus !== 'archived') {
-                    const all = !d.channel, here = window.activeChannel;
-                    action(all ? `Only in #${here}` : 'Use in all channels', () => ruleBook.send('move', { id: d.id, channel: all ? here : '' }));
-                }
-                action('Edit', () => editRule(d.id));
-                if (!ruleBook.channel && displayStatus === 'archived') action('Delete…', () => askDeleteRule(d.id));
-            } else if (displayStatus === 'pending' && d.creator_id === ruleBook.me) {
-                action('Take back', () => ruleBook.send('delete', { id: d.id }));
+                if (displayStatus !== 'active') move(displayStatus === 'archived' ? 'Reactivate' : 'Activate', 'activate');
+                if (displayStatus !== 'draft' && !teamOnly) move(d.teams?.length ? 'Move my rule to drafts' : 'Move to drafts', 'draft');
+                if (displayStatus !== 'archived') move(d.team ? 'Remove' : 'Archive', 'deactivate');
+                action('Edit', () => editRule(ruleKey(d)));
+                if (!d.team && displayStatus === 'archived') action('Delete…', () => askDeleteRule(d.id));
+            } else if (displayStatus === 'pending' && d.me && d.creator_id === d.me) {
+                move('Take back', 'delete');
             }
             card.appendChild(actions);
             itemsInner.appendChild(card);
-        }
-
-        // Trash zone for archived rules — same style as Jobs
-        if (!ruleBook.channel && group.key === 'archived' && group.items.length > 0) {
-            const trashZone = document.createElement('div');
-            trashZone.className = 'archive-trash-zone visible';
-            trashZone.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="archive-trash-hint">Drag here to delete</span>`;
-
-            trashZone.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; trashZone.classList.add('hover'); });
-            trashZone.addEventListener('dragleave', () => { trashZone.classList.remove('hover'); });
-            trashZone.addEventListener('drop', async (e) => {
-                e.preventDefault();
-                trashZone.classList.remove('hover');
-                if (!_draggedRuleId) return;
-                const id = _draggedRuleId;
-                askDeleteRule(id);
-            });
-
-            itemsInner.appendChild(trashZone);
         }
 
         itemsContainer.appendChild(itemsInner);
@@ -390,14 +497,14 @@ function renderRulesPanel() {
 
     keepEdits();
 
-    // Re-insert preserved create form at top
-    if (savedForm) {
-        list.prepend(savedForm);
-        if (savedFocusSelector) {
-            const el = savedForm.querySelector(savedFocusSelector);
-            if (el) { el.focus(); try { el.setSelectionRange(savedSelStart, savedSelEnd); } catch {} }
-        }
+    restoreForm();
+    // What was used is drawn anew after saving: the keyboard goes on there, unless it went somewhere else meanwhile.
+    for (const box of editingScopes.values()) if (box.again) {
+        box.again = false;
+        if (box.isConnected && document.activeElement === document.body) box.quiet();
     }
+    place();
+    goToNewRule();
 }
 
 // ---------------------------------------------------------------------------
@@ -405,19 +512,26 @@ function renderRulesPanel() {
 // ---------------------------------------------------------------------------
 
 function updateRulesBadge() {
-    const rules = ruleBook.here();
     const badge = document.getElementById('rules-badge');
     if (!badge) return;
-    // Only count unseen proposals — not all drafts
-    const panel = document.getElementById('rules-panel');
-    const panelOpen = panel && !panel.classList.contains('hidden');
-    if (panelOpen) {
-        // Panel is open — everything is seen
-        for (const r of rules) {
-            if (['proposed', 'draft', 'pending'].includes(r.status)) seenRules().add(r.id);
-        }
+    const drafts = localRules.rules.filter(r => ['draft', 'proposed'].includes(r.status));
+    const seen = localRules.seen ??= new Set();
+    const draftIds = new Set(drafts.map(r => r.id));
+    for (const id of seen) if (!draftIds.has(id)) seen.delete(id);
+    if (pageOpen()) for (const id of draftIds) seen.add(id);
+    const waiting = new Set();
+    // Prefer a channel's live copy to a snapshot from the last time the page was open.
+    const live = c => RuleBook.all?.get(c)?.loaded;
+    const valid = new Set(ruleChannels());
+    for (const r of localRules.rules) if (r.status === 'pending') waiting.add(String(r.id));
+    for (const r of ruleRows) {
+        if (r.team && valid.has(r.team) && !live(r.team) && r.may_approve && r.status === 'pending') waiting.add(ruleKey(r));
+        for (const t of r.teams || []) if (valid.has(t.channel) && !live(t.channel) && t.waits && t.may_approve) waiting.add(ruleKey({team: t.channel, id: t.waits}));
     }
-    const count = rules.filter(r => (r.status === 'proposed' || r.status === 'draft' || (ruleBook.mayApprove && r.status === 'pending' && ruleBook.channel)) && !seenRules().has(r.id)).length;
+    for (const [team, book] of RuleBook.all || []) {
+        if (valid.has(team) && book.mayApprove) for (const r of book.rules) if (r.status === 'pending') waiting.add(ruleKey({team, id: r.id}));
+    }
+    const count = waiting.size + drafts.filter(r => !seen.has(r.id)).length;
     badge.textContent = count;
     badge.classList.toggle('hidden', count === 0);
     window.SideLists?.draw();
@@ -427,26 +541,47 @@ function updateRulesBadge() {
 // CRUD
 // ---------------------------------------------------------------------------
 
-const createLabel = () => ruleBook.mayApprove ? (ruleBook.channel ? 'Add rule' : 'Save draft') : 'Suggest rule';
+/** After saving the keyboard goes on at the new rule, where the next step is. */
+let newRule = null;
+function goToNewRule() {
+    const row = newRule && ruleRows.filter(r => r.text === newRule).sort((a, b) => b.id - a.id)[0];
+    const button = row && document.querySelector(`.rule-card[data-key="${ruleKey(row)}"] .rule-controls button`);
+    if (!button) return;
+    newRule = null;
+    if (document.activeElement === document.body) button.focus({ preventScroll: true });
+}
 
+let unsentRule = '';  // typed, then the form was closed with + New rule (Cancel and Escape throw it away)
 function showCreateRule() {
     const list = document.getElementById('rules-list');
     if (!list) return;
     const existing = list.querySelector('.job-create-form');
-    if (existing) { existing.remove(); return; }
+    if (existing) { existing.leave(); return; }
 
     const form = document.createElement('div');
     form.className = 'job-create-form';
     form.innerHTML = `
-        <input type="text" placeholder="Write a short rule agents should follow" class="rule-create-text" maxlength="160" autofocus>
-        ${ruleBook.channel ? '' : `<label class="rule-where">Applies in <select class="rule-create-where"><option value="${window.escapeHtml(window.activeChannel)}">#${window.escapeHtml(window.activeChannel)}</option><option value="">All channels</option></select></label>`}
+        <input type="text" placeholder="Write a short rule agents should follow" class="rule-create-text" maxlength="1000" autofocus>
         <div class="job-create-actions">
             <button class="cancel-btn" onclick="this.closest('.job-create-form').remove()">Cancel</button>
-            <button class="create-btn" onclick="submitCreateRule(this)">${createLabel()}</button>
+            <button class="create-btn" onclick="submitCreateRule(this)">Save draft</button>
         </div>
     `;
+    const picker = rulePicker(false, [window.activeChannel]);
+    const actions = form.querySelector('.job-create-actions');
+    actions.before(picker);
+    const update = () => {
+        const places = picker.selection();
+        const team = places.channels.some(c => window.Shared?.host(c));
+        actions.querySelector('.create-btn').textContent = !team ? 'Save draft' : places.all || places.channels.some(c => !window.Shared?.host(c)) ? 'Save and suggest' : 'Suggest rule';
+    };
+    picker.addEventListener('change', update);
+    update();
     list.prepend(form);
     const textInput = form.querySelector('.rule-create-text');
+    textInput.value = unsentRule;
+    unsentRule = '';
+    form.leave = () => { unsentRule = textInput.value; form.remove(); };
     textInput.focus();
     textInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
@@ -465,28 +600,26 @@ function submitCreateRule(btn) {
     if (!text) { textInput.focus(); return; }
     if (btn.disabled) return;  // Enter pressed again while it is being saved
     btn.disabled = true;
-    const sent = ruleBook.send(ruleBook.channel && ruleBook.mayApprove ? 'add' : 'propose', { text, ...(ruleBook.channel ? {} : { channel: form.querySelector('.rule-create-where').value }) });
-    sent.then(ok => { if (ok) form.remove(); else btn.disabled = false; });
-}
-
-function toggleRuleStatus(id) {
-    const rules = ruleBook.rules;
-    const d = rules.find(r => r.id === id);
-    if (!d) return;
-
-    if (d.status === 'active' || d.status === 'approved') {
-        ruleBook.send('deactivate', { id });
-    } else {
-        ruleBook.send('activate', { id });
+    const picker = form.querySelector('.channel-picker'), places = picker.selection();
+    const wrong = picker.problem() || (!places.all && !places.channels.length ? 'Select at least one channel.' : '');
+    if (wrong) {
+        btn.disabled = false;
+        showToast(wrong, 'error');
+        return;
     }
+    const sent = writeRule('', { text, ...places });
+    sent.then(ok => {
+        if (!ok) { btn.disabled = false; return; }
+        form.remove();
+        newRule = text;
+        goToNewRule();
+    });
 }
 
 function editRule(id) {
-    const rules = ruleBook.rules;
-    const d = rules.find(r => r.id === id);
-    if (!d) return;
-
-    const card = document.querySelector(`.rule-card[data-id="${id}"]`);
+    const d = ruleRows.find(r => ruleKey(r) === String(id));
+    if (!d || (d.team && !d.may_approve)) return;
+    const card = document.querySelector(`.rule-card[data-key="${id}"]`);
     if (!card || card.classList.contains('editing')) return;
     card.classList.add('editing');
 
@@ -497,12 +630,18 @@ function editRule(id) {
         <textarea class="rule-edit-field" maxlength="${RULE_MAX_CHARS}" rows="1" data-limit="${RULE_MAX_CHARS}">${window.escapeHtml(d.text || '')}</textarea>
         <div class="char-counter">${(d.text || '').length}/${RULE_MAX_CHARS}</div>
         <div class="rule-edit-actions">
-            <button class="save-btn" onclick="event.stopPropagation();saveRuleEdit(${id})">Save</button>
-            <button class="cancel-btn" onclick="event.stopPropagation();cancelRuleEdit(${id})">Cancel</button>
+            <button class="save-btn">Save</button>
+            <button class="cancel-btn">Cancel</button>
             <span style="flex:1"></span>
-            <button class="delete-inline-btn" onclick="event.stopPropagation();${ruleBook.channel ? 'deleteRule' : 'askDeleteRule'}(${id})">${ruleBook.channel ? "Remove" : "Delete…"}</button>
+            <button class="delete-inline-btn">${d.team ? "Remove" : "Delete…"}</button>
         </div>
     `;
+    editArea.querySelector('.save-btn').onclick = () => saveRuleEdit(id);
+    editArea.querySelector('.cancel-btn').onclick = () => cancelRuleEdit(id);
+    editArea.querySelector('.delete-inline-btn').onclick = () => d.team
+        ? changeRule(d.team, 'delete', d.id).then(ok => { if (ok) cancelRuleEdit(id); })
+        : askDeleteRule(d.id);
+    ruleEdits.set(String(id), editArea);
     card.appendChild(editArea);
 
     // Wire auto-grow + counters on edit fields
@@ -526,7 +665,7 @@ function editRule(id) {
 }
 
 function saveRuleEdit(id) {
-    const card = document.querySelector(`.rule-card[data-id="${id}"]`);
+    const card = document.querySelector(`.rule-card[data-key="${id}"]`);
     if (!card) return;
 
     const field = card.querySelector('.rule-edit-field');
@@ -534,13 +673,22 @@ function saveRuleEdit(id) {
 
     if (!newText) return;
 
-    ruleBook.send('edit', { id, text: newText }).then(ok => {
-        if (ok && field.isConnected && field.value.trim() === newText) cancelRuleEdit(id);
+    const d = ruleRows.find(r => ruleKey(r) === String(id));
+    const save = card.querySelector('.save-btn');
+    if (!d || save.disabled) return;
+    save.disabled = true;
+    const fields = {text: newText, reason: d.reason || ''};
+    const sent = d.team ? changeRule(d.team, 'edit', d.id, fields) : writeRule('/' + d.id + '/text', fields);
+    sent.then(ok => {
+        save.disabled = false;
+        // Opened again meanwhile: a late answer must not close what is being written now.
+        if (ok && field.value.trim() === newText && ruleEdits.get(String(id))?.contains(field)) cancelRuleEdit(id);
     });
 }
 
 function cancelRuleEdit(id) {
-    const card = document.querySelector(`.rule-card[data-id="${id}"]`);
+    ruleEdits.delete(String(id));
+    const card = document.querySelector(`.rule-card[data-key="${id}"]`);
     if (!card) return;
     card.classList.remove('editing');
     const editArea = card.querySelector('.rule-edit-area');
@@ -549,23 +697,24 @@ function cancelRuleEdit(id) {
 
 /** Archiving can be taken back, so it comes first. A rule in the archive, or one that waits for an answer, can only be deleted. */
 function askDeleteRule(id) {
-    const d = ruleBook.rules.find(r => r.id === id);
+    const d = ruleRows.find(r => !r.team && r.id === id);
     if (!d) return;
     const archive = !['archived', 'pending'].includes(d.status);
     askOnce('Delete this rule?', [`“${d.text || d.decision || ''}”`,
+        affectedTeams(d),
         archive ? 'In the archive, agents no longer follow it and you can use it again. A deleted rule can’t be brought back.' : 'A deleted rule can’t be brought back.'],
-        'Delete', () => deleteRule(id), archive && ['Archive instead', () => ruleBook.send('deactivate', { id }).then(ok => { if (ok) cancelRuleEdit(id); })]);
+        'Delete', () => deleteRule(id), archive && ['Archive instead', () => archiveRule(d)]);
 }
 
 async function deleteRule(id) {
-    const book = ruleBook;
-    const d = book.rules.find(r => r.id === id);
-    if (!await book.send('delete', { id })) return;
-    if (book === ruleBook) cancelRuleEdit(id);  // in a shared channel it moves to the archive
-    if (book.channel) return;
+    const d = localRules.rules.find(r => r.id === id);
+    const channel = window.activeChannel;
+    const inChat = !ruleBook.channel && localRules.here().some(r => r.id === id);
+    if (!await writeRule('/' + id + '/remove', {forever: true})) return;
+    cancelRuleEdit(id);
     // Prefill a rejection message to the proposer
     const author = d?.author || d?.owner;
-    if (d && author && author.toLowerCase() !== window.username.toLowerCase()) {
+    if (d && inChat && channel === window.activeChannel && author && author.toLowerCase() !== window.username.toLowerCase()) {
         const input = document.getElementById('input');
         if (input.value.trim()) return;  // a message is being written
         const reasonBit = d.reason ? ` (reason: ${d.reason})` : '';
@@ -580,36 +729,37 @@ async function deleteRule(id) {
 // Proposal resolve / dismiss
 // ---------------------------------------------------------------------------
 
-async function resolveRuleProposal(msgId, action) {
+/** The card's buttons act once: while one answer is awaited, every button of that card is busy. */
+async function ruleProposalRequest(msgId, button, path, body, failed) {
+    const row = button?.closest('.message');
+    if (row?.dataset.busy) return;
+    if (row) row.dataset.busy = '1';
     try {
-        const response = await fetch(`/api/messages/${msgId}/resolve_rule_proposal`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({ action }),
+        await Busy.run(button, 'Updating rules…', async () => {
+            const response = await fetch(`/api/messages/${msgId}/${path}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) {
+                const payload = await response.json().catch(() => ({}));
+                throw new Error(payload.error || 'Please try again.');
+            }
         });
-        if (!response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            throw new Error(payload.error || 'Please try again.');
-        }
     } catch (e) {
-        showToast(`Could not update rule: ${e.message}`, 'error');
+        showToast(`${failed}: ${e.message}`, 'error');
+    } finally {
+        if (row) delete row.dataset.busy;
     }
 }
 
-async function dismissRuleProposal(msgId) {
+function resolveRuleProposal(msgId, action, button) {
+    return ruleProposalRequest(msgId, button, 'resolve_rule_proposal', { action }, 'Could not update rule');
+}
+
+function dismissRuleProposal(msgId, button) {
     // Demote to regular chat message — same as job proposal dismiss
-    try {
-        const response = await fetch(`/api/messages/${msgId}/demote_rule_proposal`, {
-            method: 'POST',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
-        });
-        if (!response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            throw new Error(payload.error || 'Please try again.');
-        }
-    } catch (e) {
-        showToast(`Could not dismiss rule: ${e.message}`, 'error');
-    }
+    return ruleProposalRequest(msgId, button, 'demote_rule_proposal', {}, 'Could not dismiss rule');
 }
 
 // ---------------------------------------------------------------------------
@@ -617,7 +767,24 @@ async function dismissRuleProposal(msgId) {
 // ---------------------------------------------------------------------------
 
 function _rulesPanelInit() {
-    setupRuleForm();
+    document.getElementById('rule-search').oninput = drawRuleRows;
+    const filter = document.getElementById('rule-filter');
+    filter.onchange = drawRuleRows;
+    rulePlace = ChannelPicker.make({ all: false, channels: [], label: '', one: true, names: ruleChannels, show: ruleName,
+        find: 'Filter rules by channel', hint: 'All channels' });
+    rulePlace.addEventListener('change', () => {
+        filter.value = rulePlace.selection().channels[0] || '';
+        filter.dataset.shown = JSON.stringify(filter.value ? [[filter.value, ruleName(filter.value)]] : []);
+        drawRuleRows();
+    });
+    filter.after(rulePlace);
+    // Opened channels already refresh through syncRules. Also cover teams never visited.
+    Hub.on('channel_work', event => {
+        if (!RuleBook.all?.get(event.channel)?.loaded) refreshBook();
+    });
+    for (const name of ['channel_deleted', 'channel_renamed', 'shared_channels', 'sharing_changed']) {
+        Hub.on(name, () => queueMicrotask(refreshBook));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -628,10 +795,18 @@ window.handleRuleEvent = handleRuleEvent;
 window.renderRulesPanel = renderRulesPanel;
 window.updateRulesBadge = updateRulesBadge;
 window.toggleRulesPanel = toggleRulesPanel;
+(window.PageStart ||= {})['rules-panel'] = {
+    at: () => !document.getElementById('rule-filter').value && !document.getElementById('rule-search').value
+        && !document.querySelector('#rule-find:not([hidden]) .fb-text')?.value,
+    show() {
+        if (document.getElementById('rules-panel').classList.contains('hidden')) toggleRulesPanel();
+        else { allRules(); renderRulesPanel(); }
+        document.getElementById('rules-list').scrollTop = 0;
+    },
+};
 window.remindAgents = remindAgents;
 window.showCreateRule = showCreateRule;
 window.submitCreateRule = submitCreateRule;
-window.toggleRuleStatus = toggleRuleStatus;
 window.editRule = editRule;
 window.saveRuleEdit = saveRuleEdit;
 window.cancelRuleEdit = cancelRuleEdit;

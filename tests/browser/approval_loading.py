@@ -43,9 +43,8 @@ def exercise(ws, url):
     """)
 
     call('Page.navigate', url=url+'/?desktop=1')
-    wait("!!window.testWS?.onmessage && document.querySelector('#pair-welcome')?.open")
-    js("""document.querySelector('#pair-later').click();
-        deliver({type:'history',messages:Array.from({length:1300},(_,i)=>({
+    wait("!!window.testWS?.onmessage && !!document.querySelector('#approvals-toggle.ov-unpaired')")
+    js("""deliver({type:'history',messages:Array.from({length:1300},(_,i)=>({
             id:i+1,channel:'general',type:'chat',sender:'test',timestamp:1700000000,time:'12:00',
             text:'word '.repeat(20+i%80)}))});
         deliver({type:'history_complete'})""")

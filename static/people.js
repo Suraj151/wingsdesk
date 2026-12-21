@@ -29,6 +29,11 @@
     function decorate(box) {
         const state = box.dataset.picture === OWN ? selected() : states.get(box.dataset.picture) || 'offline';
         const title = box.dataset.person + ' · ' + labels.get(state);
+        const wrapper = box.parentElement;
+        if (wrapper?.dataset.avatarLabel) {
+            wrapper.title = wrapper.dataset.avatarLabel + ' · ' + labels.get(state);
+            wrapper.setAttribute('aria-label', wrapper.title);
+        }
         box.dataset.presence = state;
         box.title = title;
         box.setAttribute('aria-label', title);
@@ -106,14 +111,19 @@
     }
 
     /** The inside of a person's avatar, as HTML. `picture` is the address their picture would have. */
-    function avatar({ name, picture }) {
+    function avatar({ name, picture }, wrapper) {
         const box = document.createElement('span');
         box.className = 'person-avatar';
         box.dataset.letter = ([...String(name).trim()][0] || '?').toUpperCase();
         box.dataset.picture = picture || '';
         box.dataset.person = name;
+        if (wrapper) {
+            wrapper.append(box);
+            box.setAttribute('aria-hidden', 'true');
+        }
         decorate(box);
         fill(box);
+        if (wrapper) return;
         return box.outerHTML;
     }
 

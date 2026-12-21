@@ -3,7 +3,7 @@
 // Only an entry the person picks becomes a tag (type, id and name travel with the message). Typed text stays text.
 (function () {
     'use strict';
-    const KINDS = { workspace: 'Workspace', job: 'Job', rule: 'Rule', channel: 'Channel', review: 'Review', result: 'Result', commit: 'Commit', folder: 'Folder', file: 'File' };
+    const KINDS = { workspace: 'Workspace', job: 'Job', rule: 'Rule', skill: 'Skill', channel: 'Channel', review: 'Review', result: 'Result', commit: 'Commit', folder: 'Folder', file: 'File' };
     const most = kind => ['review', 'result', 'commit'].includes(kind) ? 3 : 8;  // the list shows the kinds in the order above
     let workspaces = [], loaded = null;
     let query = '', files = false;
@@ -21,18 +21,20 @@
         picked = (refs || []).map(r => ({ ...r }));
         closedAt = -1;
         field.after(menu);
-        field.addEventListener('input', update);
+        const lifetime = new AbortController(), options = { signal: lifetime.signal };
+        field.addEventListener('input', update, options);
         // Not at once: the dialog gets smaller, and the button being clicked would move away from the mouse.
-        field.addEventListener('blur', () => setTimeout(() => { if (other === field && document.activeElement !== field) hide(); }, 250));
+        field.addEventListener('blur', () => setTimeout(() => { if (other === field && document.activeElement !== field) hide(); }, 250), options);
         let closedList = 0;
         field.addEventListener('keydown', e => {
             if (!key(e)) return;
             e.stopPropagation();
             if (e.key === 'Escape') closedList = performance.now();
-        });
+        }, options);
         // The same Escape must not close the dialog as well.
-        field.closest('dialog')?.addEventListener('cancel', e => { if (performance.now() - closedList < 300) e.preventDefault(); });
+        field.closest('dialog')?.addEventListener('cancel', e => { if (performance.now() - closedList < 300) e.preventDefault(); }, options);
         return () => {
+            lifetime.abort();
             if (other !== field) return;
             home.insertBefore(menu, next);  // first: the dialog may be out of the page already, with the list in it
             hide();
@@ -81,28 +83,47 @@
     }
 
     // Commits, reviews, results and the files of one workspace are looked up on the server while the person types.
-    let more = [], exact = null, moreFor = '', timer = 0, lookup = 0;
+    let more = [], exact = null, moreFor = '', lookOwner = '', timer = 0, lookup = 0;
     let pendingPath = null, sendWhenReady = null;
-    function look(q, space = '') {
+    let problem = '', busy = false, asked = 0, told = false, done = '';  // of the list of files; done: a path that was picked, so its list stays closed
+    /** A permission was given, changed or taken back: what was listed or is still on its way belongs to the old one. */
+    function forget() {
+        if (!moreFor || moreFor.split('\n')[1] === '') return;
+        ++lookup;
+        clearTimeout(timer);
+        [more, exact, moreFor, pendingPath, sendWhenReady, busy, problem] = [[], null, '', null, null, false, ''];
+        if (document.activeElement === box()) update();
+    }
+    function look(q, space = '', owner = '') {
         const want = activeChannel + '\n' + space + '\n' + q;
-        if (want === moreFor) return;
+        if (want === moreFor && owner === lookOwner) return;
+        if (owner !== lookOwner) moreFor = '';
+        lookOwner = owner;
+        problem = '';
+        busy = !!space;
+        asked = performance.now();
         const ticket = ++lookup;
-        pendingPath = space && q && !window.Shared?.is(activeChannel) ? ticket : null;
+        pendingPath = space && q && !shared() ? ticket : null;
         sendWhenReady = null;
         if (!moreFor.startsWith(activeChannel + '\n' + space + '\n')) more = [];
         moreFor = want;
         clearTimeout(timer);
         timer = setTimeout(async () => {
             const channel = activeChannel;
-            let found = [], whole = null;
+            let found = [], whole = null, said = '';
+            const slow = setTimeout(() => { if (ticket === lookup && space) update(); }, 200);  // says that it is looking
             try {
-                if (window.Shared?.is(channel)) found = space ? [] : window.TeamWork?.commits(q) || [];
+                if (window.Shared?.is(channel) && !space) found = window.TeamWork?.commits(q) || [];
                 else {
-                    const r = await fetch(`/api/tags?channel=${encodeURIComponent(channel)}&q=${encodeURIComponent(q)}&workspace=${encodeURIComponent(space)}`, { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
-                    if (r.ok) ({ tags: found, exact: whole = null } = await r.json());
+                    const r = await fetch(`/api/tags?channel=${encodeURIComponent(channel)}&q=${encodeURIComponent(q)}&workspace=${encodeURIComponent(space)}&owner=${encodeURIComponent(owner)}`, { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
+                    const answer = await r.json();
+                    if (r.ok) ({ tags: found, exact: whole = null } = answer);
+                    else said = typeof answer.detail === 'string' ? answer.detail : 'The files can’t be listed now.';
                 }
-            } catch { /* the other kinds still work */ }
-            if (ticket !== lookup) return;
+            } catch { said = 'The files can’t be listed now.'; }  // the other kinds still work
+            clearTimeout(slow);
+            if (ticket !== lookup || channel !== activeChannel) return;
+            [problem, busy] = [said, false];
             const send = sendWhenReady;
             pendingPath = sendWhenReady = null;
             more = found;
@@ -126,9 +147,12 @@
             const others = w.linked ? [] : window.WorkspaceUse?.copies(w.id) || [];  // only another member has it: say whose it is
             return { type: 'workspace', id: String(w.id), name: w.name, ...(others.length === 1 ? { shows: `${others[0].owner}/${w.name}` } : {}) };
         }), ...more];
-        if (!shared) {  // another member's app has its own jobs, rules and channels
-            for (const j of window.tagJobs?.() || []) list.push({ type: 'job', id: String(j.id), name: j.title });
-            for (const r of window.tagRules?.() || []) list.push({ type: 'rule', id: String(r.id), name: r.text });
+        for (const j of window.channelJobs?.() || []) list.push({ type: 'job', id: String(j.id), name: j.title });
+        for (const r of window.channelRules?.() || []) list.push({ type: 'rule', id: String(r.id), name: r.text });
+        if (!shared) {  // skills are for private channels in this version
+            for (const s of window.channelSkills?.() || []) list.push({ type: 'skill', id: s.uid, name: s.name, shows: `${s.name}: ${s.description}` });
+        }
+        if (!shared) {  // the names of this person's other channels are nobody else's business
             for (const c of (window.channelList || []).filter(c => !window.Shared?.is(c))) list.push({ type: 'channel', id: c, name: c });
         }
         return list.map(t => ({ ...t, label: ['file', 'folder'].includes(t.type) ? pathLabel(t) : word( ['rule', 'commit', 'result', 'review'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) })).filter(t => t.label);
@@ -136,15 +160,81 @@
 
     function hide() {
         sendWhenReady = null;
+        told = false;
         $('tag-menu').classList.add('hidden');
         shown = [];
         at = -1;
         box().removeAttribute('aria-activedescendant');
     }
 
+    // Never send a discussion path as plain text while the owner checks access.
+    const discussion = /#([\p{L}\p{N}_-]+) ?\/([^#\n]+?) ?#discussion\b/iu;
+    const resolving = new WeakMap();
+    function ready(input) {
+        if (!discussion.test(input.value)) return true;
+        resolveDiscussion(input);
+        showToast('Check the discussion tag before sending.');
+        return false;
+    }
+    async function resolveDiscussion(input) {
+        const match = discussion.exec(input.value);
+        if (!match) return;
+        const channel = activeChannel, text = input.value;
+        const old = resolving.get(input);
+        if (old?.text === text && old.channel === channel) return;
+        const space = workspaces.find(w => word(w.name).toLowerCase() === match[1].toLowerCase());
+        if (!space || loaded !== channel) return;
+        const path = match[2], owner = copyOf(space, text) || 'me';
+        const who = owner === 'me' ? window.Shared?.me(channel) || username
+            : window.WorkspaceUse?.holders(space.id).find(c => c.member === owner)?.name;
+        if (!who) return;
+        const request = {text, channel};
+        resolving.set(input, request);
+        const current = () => resolving.get(input) === request && input.isConnected &&
+            input === box() && activeChannel === channel && input.value === text &&
+            (copyOf(space, text) || 'me') === owner;
+        const slow = setTimeout(() => { if (current()) say('Checking discussion…', match.index); }, 200);
+        try {
+            const response = await fetch('/api/workspace-use/live/files', {
+                method:'POST', cache:'no-store',
+                headers:{'X-Session-Token':SESSION_TOKEN, 'Content-Type':'application/json'},
+                body:JSON.stringify({channel, workspace:space.id, owner, path})
+            });
+            if (!response.ok) throw Error();
+            const file = (await response.json()).files.find(f => f.path === path)?.mark;
+            if (!current()) return;
+            if (typeof file !== 'string' || !file || refs(text).length >= 10) throw Error();
+            const base = word(space.name) + '-discussion';
+            let label = base, n = 2;
+            while (picked.some(p => p.label === label) || has(text, label)) label = base + '-' + n++;
+            picked.push({type:'workspace', id:String(space.id), name:space.name, label, file, owner:who});
+            const end = match.index + match[0].length;
+            input.setRangeText('#' + label + (end === text.length ? ' ' : ''), match.index, end, 'preserve');
+            hide();
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+        } catch {
+            if (current()) showToast('Could not link this discussion. Check the file and your access.');
+        } finally {
+            clearTimeout(slow);
+            if (resolving.get(input) === request) {
+                resolving.delete(input);
+                if (input === box() && input.value === text) hide();
+            }
+        }
+    }
+
     /** Opens for a # at the start of a word, alone or with letters: not for C#, #12 or "# title". */
     function update() {
         const input = box(), before = input.value.slice(0, input.selectionStart);
+        if (discussion.test(input.value)) {
+            ++lookup;
+            clearTimeout(timer);
+            moreFor = '';
+            hide();
+            resolveDiscussion(input);
+            return;
+        }
+        resolving.delete(input);
         const normalize = value => value.toLowerCase().replace(/[\s_-]+/gu, ' ');
         // A picked workspace ends with a space, so "#online-shop /" means the same as "#online-shop/".
         const inside = /(?:^|[\s(])#((\p{L}[\p{L}\p{N}_-]*) ?\/([^\n#]{0,299}))$/u.exec(before);
@@ -158,6 +248,7 @@
             pendingPath = sendWhenReady = null;
             moreFor = '';
             more = [];
+            done = problem = '';
             return hide();
         }
         if (document.activeElement !== input) return hide();
@@ -166,7 +257,17 @@
         closedAt = -1;
         if (loaded !== activeChannel) load();
         // Only send the first token to the server. Later words may be ordinary chat.
-        look(space ? inside[3] : m[1].split(' ', 1)[0], space ? String(space.id) : '');
+        if (space && done && m[0].slice(m[0].indexOf('#')).startsWith(done)) {
+            if (shared() && m[0].endsWith(done)) {
+                const name = inside[3].trimEnd();
+                [files, query, start, at] = [space, inside[1], from, -1];
+                shown = [{type:'file', name, shows:base(name), discussion:true}];
+                return draw();
+            }
+            return hide();
+        }  // picked: the sentence goes on
+        done = '';
+        look(space ? inside[3] : m[1].split(' ', 1)[0], space ? String(space.id) : '', space ? copyOf(space, input.value) : '');
         const q = normalize(m[1].trimEnd());
         const hit = t => normalize(t.label).includes(q) || normalize(t.name).includes(q);
         const first = t => normalize(t.label).startsWith(q) ? 0 : 1;
@@ -195,20 +296,48 @@
         const part = rest.slice(folder.length).toLowerCase();
         const fits = t => ['file', 'folder'].includes(t.type) && t.name.toLowerCase().startsWith(folder.toLowerCase()) && t.name.slice(folder.length).toLowerCase().includes(part);
         shown = [...(here ? [{ ...fresh, use: true }] : []), ...more.filter(fits)].map(t => ({ ...t, label: pathLabel(t), shows: t.use ? 'Use this folder: ' + t.name : t.name.slice(folder.length) + (t.type === 'folder' ? '/' : '') }));
-        if (!shown.length) return hide();
+        const match = !busy && shown.find(t => t.type === 'file' && t.name === rest);
+        if (match) shown.push({...match, discussion:true, shows:base(match.name)});
+        if (!shown.length) {
+            hide();
+            if (/\s/.test(rest)) return;  // a sentence goes on, or a name with spaces that is new
+            return say(busy ? (performance.now() - asked > 190 ? 'Looking for files…' : '') : problem
+                || (!window.Shared?.is(activeChannel) && !shared() && !space.linked ? 'This workspace has no folder on this computer.'
+                    : part ? `Nothing here matches “${rest.slice(folder.length)}”. You can type a new name.` : folder ? 'No files in this folder.' : 'No files here yet.'), from);
+        }
         [files, query, start] = [space, inside[1], from];
-        at = old ? shown.findIndex(t => t.type === old.type && t.id === old.id && t.use === old.use) : -1;
+        at = old ? shown.findIndex(t => t.type === old.type && t.id === old.id && t.use === old.use && t.discussion === old.discussion) : -1;
         draw();
+    }
+
+    const shared = () => !!(window.Shared?.is(activeChannel) || window.Shared?.host());
+    /** Whose copy a path means in a shared channel: that of the agent or person asked, else the own folder, else one this person may use. */
+    function copyOf(space, text) {
+        if (!shared()) return '';
+        const others = window.WorkspaceUse?.holders(space.id) || [];
+        const asked = others.find(c => new RegExp(`(^|\\s)@${c.name.replace(/[^\p{L}\p{N}_-]/gu, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'iu').test(text));
+        return (asked || !space.linked && (others.find(c => c.state === 'allowed') || others[0]) || {}).member || '';
+    }
+    /** One line in place of the list: why nothing stands there. It takes no key but Escape. */
+    function say(text, from) {
+        if (!text) return;
+        const menu = $('tag-menu');
+        menu.replaceChildren(el('div', 'tag-hint tag-said', text));
+        menu.firstChild.setAttribute('role', 'status');
+        menu.classList.remove('hidden');
+        start = from;
+        told = true;
     }
 
     function draw() {
         const menu = $('tag-menu');
+        told = false;
         menu.replaceChildren(...shown.map((t, i) => {
             const row = el('div', 'mention-item tag-item' + (i === at ? ' active' : ''));
             row.id = 'tag-option-' + i;
             row.setAttribute('role', 'option');
             row.setAttribute('aria-selected', String(i === at));
-            row.append(el('span', 'tag-kind', KINDS[t.type]), el('span', 'mention-name', (t.shows || t.name).length > 90 ? (t.shows || t.name).slice(0, 90) + '…' : t.shows || t.name));
+            row.append(el('span', 'tag-kind', t.discussion ? 'Discussion' : KINDS[t.type]), el('span', 'mention-name', (t.shows || t.name).length > 90 ? (t.shows || t.name).slice(0, 90) + '…' : t.shows || t.name));
             row.onmousedown = e => { e.preventDefault(); pick(i); };
             return row;
         }), el('div', 'tag-hint', files ? '↑ ↓ and Enter, or click. A folder opens its own list. Or type the whole path.'
@@ -221,6 +350,12 @@
 
     function pick(i) {
         const t = shown[i], input = box();
+        if (t.discussion) {
+            input.setRangeText('#' + word(files.name) + '/' + t.name + '#discussion', start, input.selectionStart, 'end');
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+            return;
+        }
+        if (shared() && ['file', 'folder'].includes(t.type)) return write(t, input);
         if (t.type !== 'folder' || t.use) return put(t, input.selectionStart);
         // Into the folder: the path grows in the message box and the next list opens.
         const way = `#${word(files.name)}/${t.name}/`;
@@ -228,6 +363,19 @@
         input.setSelectionRange(start + way.length, start + way.length);
         at = -1;
         shown = [];
+        input.focus();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    /** In a shared channel the workspace is the tag, and the path stands behind it as text: the others know no files of this list. */
+    function write(t, input) {
+        const label = query.slice(0, query.search(/ ?\//)), id = String(files.id), end = input.selectionStart;
+        if (!picked.some(p => p.label === label)) picked = picked.concat({ type: 'workspace', id, name: files.name, label });
+        const way = `#${label}/${t.name}${t.type === 'folder' ? '/' : ' '}`;
+        input.value = input.value.slice(0, start) + way + input.value.slice(end).replace(/^ /, '');
+        input.setSelectionRange(start + way.length, start + way.length);
+        done = t.type === 'folder' ? '' : way;
+        hide();
         input.focus();
         input.dispatchEvent(new Event('input', { bubbles: true }));
     }
@@ -305,6 +453,7 @@
             e.preventDefault();
             return true;
         }
+        if (told && e.key === 'Escape') { closedAt = start; hide(); e.preventDefault(); return true; }
         if (!shown.length) return false;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             at = e.key === 'ArrowDown' ? (at + 1) % shown.length : (at <= 0 ? shown.length : at) - 1;
@@ -319,8 +468,11 @@
     }
 
     const has = (text, label) => new RegExp(`(^|[\\s(])#${label}(?![\\p{L}\\p{N}_-])`, 'u').test(text);
+    /** A #skill-name typed by hand, not picked from the list, travels as that skill too, unless the word was picked as something else. */
+    const typedSkills = text => window.Shared?.is(activeChannel) || window.Shared?.host() ? [] : (window.channelSkills?.() || [])
+        .filter(s => has(text, s.name) && !picked.some(p => p.label === s.name)).map(s => ({ type: 'skill', id: s.uid, name: s.name, label: s.name }));
     /** The tags that are still in the text. */
-    const refs = text => picked.filter(p => has(text, p.label)).slice(0, 10)
+    const refs = text => [...picked.filter(p => has(text, p.label)), ...typedSkills(text)].slice(0, 10)
         .map(p => p.start && !new RegExp(`\\bstart #${p.label}(?![\\p{L}\\p{N}_-])`, 'u').test(text) ? { ...p, start: undefined } : p);  // reworded: then it is a question
     const restore = list => { for (const r of list || []) if (!picked.some(p => p.label === r.label)) picked.push(r); };
     const clear = () => { picked = []; hide(); };
@@ -341,7 +493,7 @@
                 const b = el('button', 'msg-tag');
                 b.type = 'button';
                 b.title = `${KINDS[r.type]}: ${r.name}`;
-                b.append(el('span', 'tag-kind', KINDS[r.type]), r.type === 'file' ? base(r.name) : r.type === 'folder' ? r.name + '/' : r.type === 'job' ? r.name : p.slice(1));
+                b.append(el('span', 'tag-kind', r.file ? 'Discussion' : KINDS[r.type]), r.file ? `${r.owner}/${r.name}` : r.type === 'file' ? base(r.name) : r.type === 'folder' ? r.name + '/' : r.type === 'job' ? r.name : p.slice(1));
                 if (r.type === 'job') { const s = el('span', 'msg-tag-state'); s.dataset.job = r.id; b.append(s); window.showJobState?.(s); }
                 b.onclick = () => open(r);
                 frag.append(b);
@@ -352,13 +504,18 @@
         }
     }
 
-    function open(r) {
+    async function open(r) {
+        if (r.file) {
+            const found = await window.WorkspaceUse?.fileOf(r.owner, r.name, r.file, activeChannel, 'Discussion');
+            return found ? found.open() : showToast(`You can’t open this file. ${r.owner} decides who may use this workspace.`, 'info');
+        }
         if (r.type === 'channel') return window.switchChannel(r.id);
         if (r.type === 'job') {
             if ($('jobs-panel').classList.contains('hidden')) toggleJobsPanel();
             return openJobConversation(Number(r.id));
         }
         if (r.type === 'rule') { if ($('rules-panel').classList.contains('hidden')) toggleRulesPanel(); return; }
+        if (r.type === 'skill') { const s = window.channelSkills?.().find(x => x.uid === r.id); return s ? window.Skills.view(s.id) : showToast('This skill was deleted, or isn’t used in this channel.', 'info'); }
         if (r.type === 'review') return window.Reviews?.show(r.id);
         if (r.type === 'result') return window.scrollToMessage(Number(r.id));
         if (r.type === 'commit') return window.TeamWork?.open(r.id);
@@ -379,5 +536,5 @@
     function add({ type, id, name, label }) { picked.push({ type, id, name, label }); }
 
     window.tagWorkspaces = () => workspaces;
-    window.Tags = { update, key, refs, clear, hide, restore, decorate, load, known, compose, insert, suggest, add, borrow };
+    window.Tags = { ready, forget, update, key, refs, clear, hide, restore, decorate, load, known, compose, insert, suggest, add, borrow, word };
 })();

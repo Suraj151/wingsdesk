@@ -29,6 +29,7 @@ class Instance:
     epoch: int = 1
     state: str = "pending"   # "pending" | "active"
     private_tools: bool = False
+    home: str = ""         # fingerprint of program and folder: tells an agent that came back from another project
     registered_at: float = field(default_factory=time.time)
 
 
@@ -191,7 +192,7 @@ class RuntimeRegistry:
 
     # --- Registration ---
 
-    def register(self, base: str, label: str | None = None, *, private_tools=False) -> dict | None:
+    def register(self, base: str, label: str | None = None, *, private_tools=False, home="") -> dict | None:
         """Register a new instance of `base`. Returns slot info or None if unknown base.
 
         When a 2nd instance registers, slot 1 is renamed from 'base' to 'base-1'
@@ -247,7 +248,7 @@ class RuntimeRegistry:
             # recovery/reclaim still uses chat_claim, but normal startup should
             # not block on a manual confirmation step.
             state = "active"
-            inst = Instance(name=name, base=base, slot=slot, label=lbl, color=color, state=state, private_tools=private_tools)
+            inst = Instance(name=name, base=base, slot=slot, label=lbl, color=color, state=state, private_tools=private_tools, home=home)
             self._instances[name] = inst
             # Fresh registration (plus any slot-1 rename above) supersedes reclaimable
             # identities sharing those names/(base, slot) coordinates — including custom
@@ -562,10 +563,6 @@ class RuntimeRegistry:
         with self._lock:
             return dict(self._bases)
 
-    def get_base_config(self, base: str) -> dict | None:
-        with self._lock:
-            return dict(self._bases[base]) if base in self._bases else None
-
     def is_agent_family(self, name: str) -> bool:
         """Check if a name belongs to any agent family (base, slot, or custom alias)."""
         with self._lock:
@@ -596,14 +593,6 @@ class RuntimeRegistry:
                             base = family
                             break
             return sum(1 for i in self._instances.values() if i.base == base)
-
-    def has_claimed_instances(self, base: str) -> bool:
-        """Check if any instance in this family has been claimed (state=active)."""
-        with self._lock:
-            return any(
-                i.state == "active" and i.base == base
-                for i in self._instances.values()
-            )
 
     def get_family_instance(self, base: str) -> dict | None:
         """Return the instance dict for a family if exactly one exists.
@@ -702,12 +691,6 @@ class RuntimeRegistry:
             self._save_instances()
         return result
 
-    def get_pending(self) -> list[dict]:
-        """All pending instances (for timeout checks)."""
-        with self._lock:
-            return [_inst_dict(i) for i in self._instances.values()
-                    if i.state == "pending"]
-
     # --- Internal ---
 
     def _conflicts_with_other_family(self, name: str, own_base: str) -> str | None:
@@ -766,6 +749,8 @@ def _inst_dict(inst: Instance, include_token: bool = False) -> dict:
     }
     if inst.private_tools:
         d["private_tools"] = True
+    if inst.home:
+        d["home"] = inst.home
     if include_token:
         d["token"] = inst.token
     return d
@@ -775,7 +760,7 @@ def _inst_full(inst: Instance) -> dict:
     """Full serialization incl. token + identity, for persistence/reclaim."""
     return {
         "name": inst.name, "base": inst.base, "slot": inst.slot, "label": inst.label,
-        "color": inst.color, "identity_id": inst.identity_id, "token": inst.token, "private_tools": inst.private_tools,
+        "color": inst.color, "identity_id": inst.identity_id, "token": inst.token, "private_tools": inst.private_tools, "home": inst.home,
         "epoch": inst.epoch, "state": inst.state, "registered_at": inst.registered_at,
     }
 
@@ -785,7 +770,7 @@ def _inst_from_dict(d: dict) -> Instance:
         name=d["name"], base=d["base"], slot=int(d["slot"]), label=d["label"],
         color=d["color"], identity_id=d.get("identity_id", uuid.uuid4().hex),
         token=d["token"], epoch=int(d.get("epoch", 1)), state=d.get("state", "active"),
-        private_tools=d.get("private_tools", False) is not False,
+        private_tools=d.get("private_tools", False) is not False, home=d["home"] if isinstance(d.get("home"), str) else "",
         registered_at=float(d.get("registered_at", time.time())),
     )
 

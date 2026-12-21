@@ -65,7 +65,7 @@
         const id = job()?.id, keyboard = box().contains(document.activeElement) || document.activeElement === document.body;
         say(words);
         let wrong = [];
-        try { await act(id); } catch (e) { wrong = [e.message, e.clashes]; }
+        try { await Busy.wait('Updating job copy…', act(id)); } catch (e) { wrong = [e.message, e.clashes]; }
         busy = false;
         if (job()?.id !== id) return wrong[0] && showToast(wrong[0], 'error');
         if (making && wrong[0]) await start(wrong[0]); else await load(wrong);
@@ -79,7 +79,7 @@
         offer();
         say('Looking at the projects of this channel…');
         let spaces = [];
-        try { spaces = (await ask(now.id, 'GET', '/choices')).workspaces; } catch (e) { problem ||= e.message; }
+        try { spaces = (await Busy.wait('Loading workspaces…', ask(now.id, 'GET', '/choices'))).workspaces; } catch (e) { problem ||= e.message; }
         if (job()?.id !== now.id || !making) return;
         const cancel = jobButton('Cancel', () => { making = false; draw([]); offer(); $('job-copy-start')?.focus(); });
         const warn = el('p', 'review-warn-text', problem);
@@ -106,7 +106,7 @@
             need.textContent = 'Reading the size…';
             make.disabled = true;
             let text, bad = false;
-            try { text = `The copy needs about ${(await ask(now.id, 'GET', '/size?workspace=' + encodeURIComponent(chosen))).size} of disk space.`; } catch (e) { text = e.message; bad = true; }
+            try { text = `The copy needs about ${(await Busy.wait('Checking size…', ask(now.id, 'GET', '/size?workspace=' + encodeURIComponent(chosen)))).size} of disk space.`; } catch (e) { text = e.message; bad = true; }
             if (list.value !== chosen) return;
             need.className = bad ? 'review-warn-text' : 'review-dim';
             need.textContent = text;

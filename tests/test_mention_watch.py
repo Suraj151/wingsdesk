@@ -88,9 +88,9 @@ class Reminders(unittest.TestCase):
     def test_shown_then_reminded_three_times(self):
         self.w.note("claude", "general", 7)
         self.now = 44
-        self.assertIsNone(self.w.unread("claude"))
+        self.assertEqual(self.w.unread("claude"), {})
         self.now = 46
-        self.assertEqual(self.w.unread("claude"), {"id": 7, "channel": "general", "seconds": 46})
+        self.assertEqual(self.w.unread("claude"), {"general": {"id": 7, "seconds": 46}})
         sent = 0
         for self.now in range(46, 4000, 3):
             sent += len(self.w.due(lambda a: False))
@@ -107,9 +107,21 @@ class Reminders(unittest.TestCase):
         self.w.note("claude", "general", 7)
         self.w.rename("claude", "claude-1")
         self.now = 60
-        self.assertIsNotNone(self.w.unread("claude-1"))
+        self.assertTrue(self.w.unread("claude-1"))
         self.w.forget("claude-1")
-        self.assertIsNone(self.w.unread("claude-1"))
+        self.assertEqual(self.w.unread("claude-1"), {})
+
+    def test_every_channel_has_its_own_wait(self):
+        """The page says it only in the channel where the message stands."""
+        self.w.note("claude", "general", 7)
+        self.now = 30
+        self.w.note("claude", "website", 9)
+        self.now = 50
+        self.assertEqual(self.w.unread("claude"), {"general": {"id": 7, "seconds": 50}})
+        self.now = 80
+        self.assertEqual(self.w.unread("claude"), {"general": {"id": 7, "seconds": 80}, "website": {"id": 9, "seconds": 50}})
+        self.w.read("claude", "general")
+        self.assertEqual(self.w.unread("claude"), {"website": {"id": 9, "seconds": 50}})
 
 
 if __name__ == "__main__":

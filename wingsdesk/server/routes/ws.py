@@ -9,13 +9,14 @@ import sys
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
+from wingsdesk import channel_name
 from wingsdesk.sharing import safe_db
-from wingsdesk.server import channels, refs, state
+from wingsdesk.server import channel_agents, channels, refs, state
 from wingsdesk.server.store import reserved_channel
 from wingsdesk.server.broadcast import _broadcast, _progress, broadcast_clear, broadcast_settings, broadcast_status, broadcast_todo_update
 from wingsdesk.server.dispatch import _handle_new_message
 from wingsdesk.server.routes import ask
-from wingsdesk.server.settings import _CHANNEL_NAME_RE, _page_settings, _save_settings, apply_room_subtitle
+from wingsdesk.server.settings import _page_settings, _save_settings, apply_room_subtitle
 
 log = logging.getLogger(__name__)
 UID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -129,7 +130,7 @@ async def websocket_endpoint(websocket: WebSocket):
 async def _serve_page(websocket: WebSocket):
 
     # Send settings
-    await websocket.send_text(json.dumps({"type": "settings", "data": _page_settings()}))
+    await websocket._send_history(json.dumps({"type": "settings", "data": _page_settings()}))
 
     # Send registered instances (used for pills/mentions)
     agent_cfg = state.registry.get_agent_config() if state.registry else {}
@@ -150,18 +151,18 @@ async def _serve_page(websocket: WebSocket):
     await websocket.send_text(json.dumps({"type": "todos", "data": state.store.get_todos()}))
 
     # Send rules
-    await websocket.send_text(json.dumps({"type": "rules", "data": state.rules.list_all()}))
+    await websocket._send_history(json.dumps({"type": "rules", "data": state.rules.list_all()}))
 
     # Send hats
     await websocket.send_text(json.dumps({"type": "hats", "data": state.agent_hats}))
 
     # Send jobs
-    await websocket.send_text(json.dumps({"type": "jobs", "data": state.jobs.list_all(),
+    await websocket._send_history(json.dumps({"type": "jobs", "data": state.jobs.list_all(),
         "damaged": [name for name, store in (("jobs", state.jobs), ("rules", state.rules))
                     if getattr(store, "backup", None)], "set_aside": safe_db.damaged}))
 
     # Send schedules
-    await websocket.send_text(json.dumps({"type": "schedules", "data": state.schedules.list_all()}))
+    await websocket._send_history(json.dumps({"type": "schedules", "data": state.schedules.list_all()}))
 
     # Send pending instances (so late-connecting browsers still see the naming lightbox)
     if state.registry:
@@ -177,11 +178,9 @@ async def _serve_page(websocket: WebSocket):
 
     # Send history (per channel based on history_limit)
     limit_val = state.room_settings.get("history_limit", "all")
-    count = 10000 if limit_val == "all" else int(limit_val)
+    count = None if limit_val == "all" else int(limit_val)
 
-    history = []
-    for ch in state.room_settings["channels"]:
-        history.extend(state.store.get_recent(count, channel=ch))
+    history, older = state.store.history_page(state.room_settings["channels"], count)
 
     # Sort history by timestamp to interleave messages from different channels correctly
     history.sort(key=lambda m: m.get("timestamp", 0))
@@ -193,7 +192,7 @@ async def _serve_page(websocket: WebSocket):
             "type": "history", "messages": history[offset:offset + 100],
         }))
         await asyncio.sleep(0)
-    await websocket.send_text(json.dumps({"type": "history_complete"}))
+    await websocket.send_text(json.dumps({"type": "history_complete", "older": older}))
 
     await websocket.send_text(_progress.snapshot())
     # Send status
@@ -220,7 +219,22 @@ async def _serve_page(websocket: WebSocket):
                     shared.live.type(websocket,event.get("channel"),event.get("active"))
                 continue
             if reserved_channel(event.get("channel")):
-                await websocket.send_json({"type": "error", "text": "Use the shared channel connection."})
+                await websocket.send_json({"type": "error", "text": "Use the team channel connection."})
+                continue
+
+            if event.get("type") == "older_history":
+                channel = event.get("channel")
+                if not isinstance(channel, str) or channel not in state.room_settings["channels"]:
+                    continue
+                cursor = event.get("cursor")
+                if not isinstance(cursor, list) or len(cursor) != 2:
+                    continue
+                before, remaining = cursor
+                if type(before) is not int or (remaining is not None and (type(remaining) is not int or remaining < 1)):
+                    continue
+                rows, cursors = state.store.history_page([channel], remaining, before)
+                await websocket._send_history(json.dumps(dict(type="older_history", channel=channel,
+                    before=before, messages=rows, cursor=cursors.get(channel))))
                 continue
 
             if event.get("type") == "message":
@@ -284,7 +298,7 @@ async def _serve_page(websocket: WebSocket):
                         continue
                 # Only the page's own tags: an agent's or guest's message never comes through here.
                 tags = refs.check(event.get("refs"), text, channel, lambda: refs.workspaces(channel), refs.SHARED if room else refs.KINDS)
-                if started := [int(t["id"]) for t in tags if t.get("start")]:  # before the agents can read the job
+                if started := [int(t["id"]) for t in tags if t.get("start") and not room]:  # before the agents can read the job
                     asked = ask._running(state.router.get_targets(sender, text, channel))
                     for job_id in started if asked else []:
                         state.jobs.ask(job_id, sorted(asked))
@@ -430,7 +444,7 @@ async def _serve_page(websocket: WebSocket):
                 if "max_agent_hops" in new:
                     try:
                         hops = int(new["max_agent_hops"])
-                        hops = max(1, min(hops, 50))
+                        hops = max(1, min(hops, 1000))
                         state.room_settings["max_agent_hops"] = hops
                         state.router.max_hops = hops
                     except (ValueError, TypeError):
@@ -450,7 +464,7 @@ async def _serve_page(websocket: WebSocket):
                     else:
                         try:
                             val_int = int(val)
-                            state.room_settings["history_limit"] = max(1, min(val_int, 10000))
+                            state.room_settings["history_limit"] = max(1, val_int)
                         except (ValueError, TypeError):
                             pass
                 if "custom_roles" in new and isinstance(new["custom_roles"], list):
@@ -541,14 +555,27 @@ async def _serve_page(websocket: WebSocket):
 
             elif event.get("type") == "channel_create":
                 name = (event.get("name") or "").strip().lower()
-                if not name or name.startswith("shared-") or not _CHANNEL_NAME_RE.match(name):
+                if not channel_name.valid(name):
                     continue
                 if name in state.room_settings["channels"]:
                     continue
+                # Missing means ordinary private channel. An explicit [] excludes even future agents.
+                before = state.room_settings.get(channel_agents.KEY)
+                if "agents" in event:
+                    agents = event["agents"]
+                    if not isinstance(agents, list) or any(
+                        not isinstance(n, str) or not state.registry.is_registered(n) for n in agents
+                    ):
+                        continue
+                    state.room_settings[channel_agents.KEY] = {**channel_agents.lists(), name: list(dict.fromkeys(agents))}
                 state.room_settings["channels"].append(name)
                 try:
                     _save_settings()
                 except OSError:
+                    if before is None:
+                        state.room_settings.pop(channel_agents.KEY, None)
+                    else:
+                        state.room_settings[channel_agents.KEY] = before
                     state.room_settings["channels"].remove(name)  # or its messages would be out of sight after a restart
                     raise
                 await broadcast_settings()
@@ -558,7 +585,7 @@ async def _serve_page(websocket: WebSocket):
                 new_name = (event.get("new_name") or "").strip().lower()
                 if old_name == "general":
                     continue
-                if not new_name or new_name.startswith("shared-") or not _CHANNEL_NAME_RE.match(new_name):
+                if not channel_name.valid(new_name):
                     continue
                 if old_name not in state.room_settings["channels"]:
                     continue

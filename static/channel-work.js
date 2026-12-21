@@ -37,6 +37,7 @@
         const again = loading.get(channel);
         loading.delete(channel);
         tell();
+        window.refreshAllJobs?.();
         if (again) load(channel);
         else if (retry) setTimeout(() => { if (channel === activeChannel && problem.has(channel)) load(channel); }, 3000);
     }
@@ -51,6 +52,7 @@
         const removed = status === 'removed', now = `${channel}|${shared}|${removed}`, back = !could && status === 'live';
         could = status === 'live';
         if (now === shown) {
+            window.followJobChannels?.();
             if (shared && back && problem.has(channel)) load(channel);  // the host is back
             return;
         }
@@ -70,5 +72,12 @@
         if (isShared(e.channel) && version.has(e.channel) && !(version.get(e.channel) >= e.version)) load(e.channel);
     });
 
-    window.ChannelWork = { follow, reload: () => { if (isShared(activeChannel)) load(activeChannel); } };
+    window.ChannelWork = {
+        follow,
+        problem: channel => problem.get(channel),
+        ensure(channel) {
+            if (!loading.has(channel) && isShared(channel) && window.Shared.status(channel) !== 'removed') load(channel);
+        },
+        reload: () => { if (isShared(activeChannel)) load(activeChannel); },
+    };
 })();

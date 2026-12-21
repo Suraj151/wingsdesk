@@ -227,6 +227,13 @@ class Server:
             child.wait(timeout=5)
 
 
+def prepare_video_environment(env, platform):
+    # Avoid a Qt WebEngine setenv while worker threads may read the process
+    # environment. Use Qt's own default before Qt starts.
+    if platform == "linux":
+        env.setdefault("LIBVA_MESSAGING_LEVEL", "1")
+
+
 def enable_page_gc(env=os.environ) -> None:
     """Let the chat page request garbage collection (see static/desktop.js).
 
@@ -341,6 +348,7 @@ def ensure_tools(desktop_tools, run=subprocess.run, required=None) -> None:
 
 
 def main():
+    prepare_video_environment(os.environ, sys.platform)
     from wingsdesk.server.config import desktop_tools
     desktop_tools()
     parser = argparse.ArgumentParser(description=__doc__)

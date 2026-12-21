@@ -29,6 +29,8 @@ def main():
         job = call(desk, "/api/jobs", {"title": "Fix cart totals", "channel": "general", "created_by": "maya"})["id"]
         desk.wait("!!document.querySelector('.suggestion')", "suggestions")
         desk.wait("[...document.querySelectorAll('.suggestion-text')].some(e => e.textContent === 'What’s left on #Fix-cart-totals?')", "the job")
+        # Focusing an arrow pauses automatic rotation while we exercise manual navigation.
+        desk.js("document.querySelector('.suggestions-arrow[aria-label=Next]').focus()")
         seen = desk.js(SEEN)
         check("one is visible", len(seen) == 1, seen)
         kinds = desk.js("[...document.querySelectorAll('.suggestion-kind')].map(e => e.textContent)")
@@ -38,24 +40,22 @@ def main():
             r('.suggestions-head').top - f.top, r('.suggestions-view').bottom <= s.bottom + 1]; })()""")
         check("the box is no wider than is comfortable and the rest is used", sizes[0] <= 1001 and 0 < sizes[1] < 40 and sizes[2] < 20 and sizes[3] and sizes[4], sizes)
         check("the list starts at the top and all of it fits", sizes[5] < 22 and sizes[6], sizes)
-        desk.js("document.querySelector('[aria-label=Next]').click()")
-        time.sleep(.5)
-        after = desk.js(SEEN)
-        check("the next one comes", len(after) == 1 and after != seen, after)
-        desk.js("document.querySelector('[aria-label=Previous]').click()")
-        time.sleep(.5)
-        check("and back", desk.js(SEEN) == seen)
-        count = desk.js("document.querySelectorAll('.suggestion:not([aria-hidden])').length")
-        for _ in range(count):
-            desk.js("document.querySelector('[aria-label=Next]').click()")
-            time.sleep(.4)
+        cycle = desk.js("[...document.querySelectorAll('.suggestion:not([aria-hidden]) .suggestion-text')].map(e => e.textContent)")
+        def step(direction, expected):
+            desk.js(f"document.querySelector('.suggestions-arrow[aria-label={direction}]').click()")
+            desk.until(lambda: desk.js(SEEN) == [expected], f"{direction} shows {expected}")
+        start = cycle.index(seen[0])
+        step("Next", cycle[(start + 1) % len(cycle)])
+        step("Previous", seen[0])
+        for n in range(1, len(cycle) + 1):
+            step("Next", cycle[(start + n) % len(cycle)])
         check("the list goes round", desk.js(SEEN) == seen, desk.js(SEEN))
 
         desk.js("document.activeElement.blur()")
         until = time.time() + 14
-        while desk.js(SEEN) == seen and time.time() < until:
+        while (not (now := desk.js(SEEN)) or now == seen) and time.time() < until:
             time.sleep(.3)
-        check("it slides by itself", desk.js(SEEN) != seen)
+        check("it slides by itself", len(now) == 1 and now != seen)
 
         pick = lambda text: desk.js(f"[...document.querySelectorAll('.suggestion:not([aria-hidden])')].find(b => b.textContent.includes({json.dumps(text)})).click()")
         pick("What’s left on")

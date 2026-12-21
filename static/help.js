@@ -40,7 +40,10 @@
         top.append(h, close);
         const body = el('div', 'help-body');
         d.append(top, body);
-        d.addEventListener('click', e => { if (e.target === d) d.close(); });
+        d.addEventListener('click', e => {  // only beside the window: a click on its own empty edge keeps it, and what was typed
+            const r = d.getBoundingClientRect();
+            if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
+        });
         document.body.append(d);
         return { d, body };
     }

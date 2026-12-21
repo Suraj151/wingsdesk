@@ -53,7 +53,7 @@
         if (changed) keep();
     }
     const back = () => { show('list'); open.focus(); };
-    tabs.list.onclick = () => show(view === 'tools' && dirty() ? 'add' : 'list');
+    tabs.list.onclick = () => show('list');
     tabs.tools.onclick = () => show('tools');
     $('agent-tabs').onkeydown = e => {
         if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
@@ -112,8 +112,8 @@
     function keep() {
         const { key_env, ...rest } = values();
         try {
-            if (view !== 'add' && !dirty()) sessionStorage.removeItem(KEEP);
-            else sessionStorage.setItem(KEEP, JSON.stringify({ ...rest, view }));
+            if (!dirty()) sessionStorage.removeItem(KEEP);
+            else sessionStorage.setItem(KEEP, JSON.stringify(rest));
         } catch { /* no room: only a new start of the page loses it */ }
     }
     function tell(text, kind = '', at) {
@@ -140,7 +140,7 @@
         if (!asked.address) return tell('Write the address.', 'bad', 'address');
         tell('Testing… This can take half a minute while the model loads.');
         test.disabled = true;
-        const answer = await ask('/test', asked);
+        const answer = await Busy.wait('Testing connection…', ask('/test', asked));
         test.disabled = false;
         if (document.activeElement === document.body && view === 'add' && dialog.open) test.focus();
         if (key !== JSON.stringify(values())) return;  // the answer is about something else now
@@ -154,7 +154,7 @@
         e.preventDefault();
         if (add.disabled) return;
         add.disabled = true;
-        const answer = await ask('', values());
+        const answer = await Busy.wait('Saving agent…', ask('', values()));
         add.disabled = false;
         if (answer.error) {
             tell(answer.error, 'bad', answer.field);
@@ -178,7 +178,7 @@
     box.append(leave, el('div', 'add-agent-columns'));
     box.lastChild.append(form, known);
     function drawAgents() {
-        const native = window.pywebview?.api?.start_agent_menu, key = JSON.stringify([data.agents, !!native]);
+        const key = JSON.stringify(data.agents);
         if (key === drawnAgents) return;
         drawnAgents = key;
         knownList.replaceChildren(...data.agents.map(a => {
@@ -186,15 +186,9 @@
             const head = el('div', 'add-agent-head');
             head.append(el('strong', '', a.label), state);
             words.append(head);
-            const how = a.how || (a.menu && !native ? 'In WingsDesk’s own window: WingsDesk → Start agent.' : '');
+            const how = a.how || (a.menu ? 'In WingsDesk’s own window: WingsDesk → Start agent.' : '');
             if (how) words.append(el('p', '', how));
             row.append(words);
-            if (a.menu && native) {
-                const start = button('Start…', 'review-plain', () => native());
-                start.setAttribute('aria-label', `Start ${a.label}…`);
-                start.title = 'Opens the menu “Start agent”';
-                row.append(start);
-            }
             return row;
         }));
     }
@@ -205,7 +199,7 @@
         busy[model.name] = kind;
         delete faults[model.name];
         drawModels();
-        const answer = await ask('/' + encodeURIComponent(model.name) + (kind === 'remove' ? '' : '/' + kind), kind === 'remove' ? undefined : {}, kind === 'remove' ? 'DELETE' : 'POST');
+        const answer = await Busy.wait('Updating agent…', ask('/' + encodeURIComponent(model.name) + (kind === 'remove' ? '' : '/' + kind), kind === 'remove' ? undefined : {}, kind === 'remove' ? 'DELETE' : 'POST'));
         delete busy[model.name];
         if (answer.error) faults[model.name] = answer.error;
         await load();
@@ -266,17 +260,17 @@
     window.addEventListener('pywebviewready', () => { if (data) drawAgents(); });
     window.addEventListener('load', () => show(view));
     window.AddAgent = {
-        /** The page opens: as it was left while something is typed or Tools was open. */
+        /** The page opens with the agents. What was typed in the form stays there for the next click on Add. */
         opened() {
-            show(view === 'add' && !dirty() ? 'list' : view);
+            show('list');
             load();
         },
+        atList: () => view === 'list',
         list: () => show('list'),
     };
     try {
         const kept = JSON.parse(sessionStorage.getItem(KEEP) || 'null');
         for (const k of ['name', 'address', 'model']) if (typeof kept?.[k] === 'string') fields[k].value = kept[k];
-        if (kept?.view === 'add') view = 'add';
     } catch { /* starts empty */ }
     changed();
     show(view);

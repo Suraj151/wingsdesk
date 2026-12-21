@@ -23,6 +23,24 @@ class PrivateLaunch(unittest.TestCase):
             wrapper._register_instance(1, "codex", private_tools=True)
             self.assertTrue(json.loads(request.call_args.args[0].data)["private_tools"])
 
+    def test_the_fingerprint_follows_program_and_folder(self):
+        with patch("urllib.request.urlopen") as request:
+            request.return_value.__enter__.return_value.read.return_value = b'{"name":"codex","token":"t"}'
+            def home(**given):
+                wrapper._register_instance(1, "codex", **given)
+                return json.loads(request.call_args.args[0].data).get("home")
+            first = home(program="codex", folder=self.home)
+            self.assertRegex(first, "^[0-9a-f]{64}$")
+            self.assertEqual(first, home(program="codex", folder=self.home / "." ))
+            self.assertNotIn(home(program="claude", folder=self.home), (first, None))
+            self.assertNotIn(home(program="codex", folder=self.home / "other"), (first, None))
+            self.assertIsNone(home())
+        # The start and the reconnect in both start programs send the value from the settings, not the path found later.
+        for file, value in (("wrapper.py", "program=program, "), ("wrapper_api.py", 'program=f"{base_url} {model}", ')):
+            source = (Path(wrapper.__file__).parent / file).read_text()
+            self.assertEqual(source.count(value), 2, file)
+        self.assertEqual((Path(wrapper.__file__).parent / "wrapper.py").read_text().count("    program = "), 1)
+
     def test_snapshot_including_empty_is_final(self):
         with patch("wingsdesk.agents.tool_servers.selected", side_effect=AssertionError("late read")):
             for servers in ({}, {"docs": {"url": "https://example.org/mcp"}}):

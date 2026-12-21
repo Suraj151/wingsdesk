@@ -127,12 +127,22 @@ def main():
         room.open_page()
         room.wait("!historyLoading", "history drawn again")
         time.sleep(1)
+        # The page that received them keeps every row, most of them parked. A fresh one draws the older rows when they are
+        # scrolled to. So all are brought up there before the two are compared.
+        room.js("(() => { while (revealOlderHistory(200)); })()")
+        shown = room.js("document.querySelectorAll('#messages > .message').length")
+        assert shown >= 900, f"only {shown} rows came back"
+        room.js("scrollToBottom(true)")
+        time.sleep(1)
         fresh = sample(room)
         extra = {k: round(b[k] / fresh[k] - 1, 3) for k in ("nodes", "listeners")}
         ok = rows <= 200 and max(extra.values()) < .02
         print(f"  {'ok  ' if ok else 'LEAK'} burst plateau: {rows} of {total} rows rendered (limit 200); "
               f"more than a fresh load of the same messages: {extra} (limit 0.02)", flush=True)
         results.append({"scenario": "burst plateau", "rendered": rows, "extra": extra, "ok": ok})
+        # The next parts start from a normal page again, not from one with the whole history brought up.
+        room.open_page()
+        room.wait("!historyLoading", "a normal page again")
 
         # 4. Loaded machine: 4x CPU throttle during a burst; long tasks and keystroke latency.
         room.call("Emulation.setCPUThrottlingRate", rate=4)

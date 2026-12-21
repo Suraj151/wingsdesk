@@ -220,7 +220,7 @@ class Lan:
                         self.report(None)
                     # Often the port is busy only for a moment, for example after a restart. Members wait, so it is tried
                     # every second at first and every 5 seconds after a minute.
-                    log.warning("Shared channel network unavailable. Retrying.")
+                    log.warning("Team channel network unavailable. Retrying.")
                     pause, tries = wait, tries + 1
                     wait = 1 if tries < 60 else 5
                 else:
@@ -254,7 +254,7 @@ class Lan:
                 raise HTTPException(503, "Run the WingsDesk update once, then try again.") from exc
             except Damaged as exc:
                 self.report(dict(kind="identity", file=str(exc)))
-                raise HTTPException(503, "The security file of your shared channels is damaged. The channel says what you can do.") from exc
+                raise HTTPException(503, "The security file of your team channels is damaged. The channel says what you can do.") from exc
             except (OSError, ValueError) as exc:
                 raise HTTPException(
                     503, "Could not start encrypted channel sharing. Check the network and saved port."

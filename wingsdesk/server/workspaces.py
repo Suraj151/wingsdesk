@@ -172,6 +172,11 @@ async def create(channel, label, token=None):
     folder, label = directory(state.config), name(label)
     path = picked(folder, token) if token is not None else None
     await unique(folder, path, label)
+    if path:
+        # A teammate has this project already: the same name is the same workspace, and this is the person's own copy of it.
+        same = next((r for r in await entries(channel) if r["name"].casefold() == label.casefold() and not r["linked"]), None)
+        if same:
+            return await relink(channel, same["id"], token)
     row = (await entries(channel, label))[0]
     if path:
         link(folder, row["link_id"], path)
@@ -227,6 +232,13 @@ def local(config, channel, new=None):
     with closing(database(folder)) as db, db:
         rows = catalog(db, channel, new)
     return decorate(folder, "local:" + channel, [rows] if new is not None else rows)
+
+
+def used(config):
+    """The private channels that have a workspace."""
+    with closing(database(directory(config))) as db, db:
+        catalog(db, "")  # makes the table in a new installation
+        return {scope for scope, in db.execute("SELECT DISTINCT scope FROM workspace_names")}
 
 
 def first(config, project):

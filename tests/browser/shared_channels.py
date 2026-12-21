@@ -59,6 +59,7 @@ FAKE = r"""
     if (path === '/api/shared/name') return body.name.toLowerCase() === 'asha' ? reply({available: false, reason: 'taken', suggestion: 'asha2'}) : reply({available: true});
     if (path === '/api/shared/join') {
       if (body.name === 'moved') return reply({error: 'The host identity does not match the invite code.', reason: 'identity'}, 409);
+      if (body.name === 'late') await new Promise(resolve => F.releaseJoin = resolve);
       if (body.name === 'late') return reply({error: 'That name is already used or reserved in this channel. Choose a different name.', reason: 'name'}, 409);
       F.joined = true; sessionStorage.fakeJoined = '1'; F.me.name = body.name;
       F.list();  // the server's news (connected) comes before its older answer to this request
@@ -226,16 +227,16 @@ with LiveRoom() as room:
     room.js("localStorage.removeItem('wingsdesk-channel-sidebar-mode'); setChannelSidebarMode('sidebar', false)")
 
     # --- The "+" menu and joining ---
-    check("no Team button or panel", room.js("!document.querySelector('[id^=team]:not(#team-asks)') && typeof Team === 'undefined'"))
+    check("no Team button or panel", room.js("!document.querySelector('[id^=team]') && typeof Team === 'undefined'"))
     room.js("document.querySelector('#channel-sidebar-add').focus()")
     press(room, "Enter", 13)
-    check("Enter on + offers all three", room.js("[...document.querySelectorAll('#channel-add-menu button span')].map(b => b.textContent).join()") == "New channel,Join channel,New shared channel")
+    check("Enter on + offers all three", room.js("[...document.querySelectorAll('#channel-add-menu button span')].map(b => b.textContent).join()") == "New channel,Join a team channel,New team channel")
     shot(room, "menu-1280")
     press(room, "Escape", 27)
     check("Escape closes the menu and returns", room.js("!document.querySelector('#channel-add-menu') && document.activeElement.id === 'channel-sidebar-add'"))
     press(room, "Enter", 13)
     press(room, "ArrowDown", 40)
-    check("arrow keys move in the menu", room.js("document.activeElement.firstChild.textContent") == "Join channel")
+    check("arrow keys move in the menu", room.js("document.activeElement.firstChild.textContent") == "Join a team channel")
     press(room, "Enter", 13)
 
     put(room, "#join-dialog input", "nonsense")
@@ -274,6 +275,8 @@ with LiveRoom() as room:
         room.wait("/Use 1 to 32 letters/.test(document.querySelector('#join-dialog').textContent)", f"rule for {bad}")
     put(room, name, "late")
     press(room, "Enter", 13)
+    room.wait("!!__fake.releaseJoin && !!document.querySelector('#join-dialog .primary:disabled[aria-busy=true]') && !!document.querySelector('.toast .loading-spinner')", "pending join")
+    room.js("__fake.releaseJoin()")
     room.wait("/already used or reserved/.test(document.querySelector('#join-dialog').textContent)", "409 while joining")
     check("the dialog stays after 409", room.js("document.querySelector('#join-dialog').open && !document.querySelector('#join-dialog .primary').disabled"))
     put(room, name, "moved")
@@ -299,17 +302,37 @@ with LiveRoom() as room:
     check("a person called Claude gets a letter, not the Claude icon", person == ["Claude", False, "C", False, True], person)
     room.wait(f"document.querySelector('#message-{KEY}-301 .person-avatar img')?.src.startsWith('blob:')", "the host's picture")
     check("day lines", room.js(f"[...document.querySelectorAll('.date-divider')].filter(e => e.dataset.channel === '{KEY}').length") == 2)
-    check("only copy, reply and save (a file on this computer) on a message", room.js(f"[...document.querySelectorAll('#message-{KEY}-301 button')].map(b => b.className).join()") == "bubble-copy,reply-btn,save-decision")
+    check("personal pin, no delete on another member's message", room.js(f"!!document.querySelector('#message-{KEY}-301 .todo-hint') && !document.querySelector('#message-{KEY}-301 .delete-btn')"))
+    # A double click on a personal pin pins once (it is kept on this device, so there is no answer to wait for).
+    room.js(f"(b => {{ b.click(); b.click(); }})(document.querySelector('#message-{KEY}-301 .todo-hint'))")
+    check("personal pin: a double click pins once, not pin and unpin", room.js(f"Shared.pinState('{KEY}-301')") == "todo", room.js(f"Shared.pinState('{KEY}-301')"))
+    time.sleep(.7)
+    room.js(f"document.querySelector('#message-{KEY}-301 .todo-hint').click()")
+    check("personal pin: a later click goes on to done", room.js(f"Shared.pinState('{KEY}-301')") == "done", room.js(f"Shared.pinState('{KEY}-301')"))
+    room.js(f"Shared.pin('{KEY}-301', 'remove')")
     room.js(f"document.querySelector('#message-{KEY}-301 .save-decision').click()")
     source = room.js("(d => { const t = d.querySelector('p').textContent; d.close(); return t; })(document.querySelector('#save-decision'))")
     check("the decision names the channel and the short number", "Message 301 ·" in source and KEY not in source, source)
     shot(room, "joined-1280")
-    for _ in range(12):
+    # Scroll again after the previous batch arrives. Keep a deadline for a stuck fetch.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if room.js(f"{ACTIVE}.filter(e => e.dataset.id).length >= 263"):
+            break
         room.js("autoScroll = false; document.querySelector('#timeline').scrollTop = 0; document.querySelector('#timeline').dispatchEvent(new Event('scroll'))")
         time.sleep(.15)
     ids = room.js(f"{ACTIVE}.filter(e => e.dataset.id).map(e => +e.dataset.id.split('-').pop())")
     check("scrolling up loads everything once, in order", ids == sorted(set(ids)) and len(ids) == 263, len(ids))
     check("still two day lines", room.js(f"[...document.querySelectorAll('.date-divider')].filter(e => e.dataset.channel === '{KEY}').length") == 2)
+
+    # Restore a pin older than the newest two pages. No message text is kept.
+    room.js(f"Shared.pin('{KEY}-1', 'cycle')")
+    ready(room)
+    room.wait(f"Shared.pinState('{KEY}-1') === 'todo' && !hasMessage('{KEY}-1')", "old pin restored before its row")
+    room.js("togglePinsPanel(); document.querySelector('#pins-list .shared-link').click()")
+    room.wait(f"document.querySelector('#message-{KEY}-1')?.classList.contains('highlight')", "pin opens older page")
+    room.js(f"Shared.pin('{KEY}-1','remove'); scrollToBottom(true)")
+    check("unpin clears local record", room.js("Object.keys(Shared.pinned()).length === 0"))
 
     # --- Untrusted text ---
     evil = ['<img src=x onerror="window.__xss=1">', '<script>window.__xss=1</script>', '[click](javascript:window.__xss=1)', '![p](https://example.com/track.png)',
@@ -442,27 +465,44 @@ with LiveRoom() as room:
     # --- Using the host's agent: ask, wait, allowed, and the same "To:" rule as at home ---
     check("no note while the host shares no agents", not room.js("document.querySelector('#recipients-note').checkVisibility()"))
     room.js("__fake.access = [{id: 'a1', name: 'codex', label: 'Codex', state: 'none'}]; __fake.list()")
+    hint = "document.querySelector('#shared-note-text')"
+    shot(room, "members-hint")
+    check("one available agent", "To use asha/codex, ask in Members." in room.js(hint + ".textContent"))
+    room.js("window.firstHint=document.querySelector('#shared-note-text button'); __fake.list()")
+    check("no repeated live update", room.js("firstHint.isConnected"))
+    room.js("__fake.access.push({id:'a2',name:'nova',state:'none'}); __fake.list()")
+    check("several agents", "other members’ agents" in room.js(hint + ".textContent"))
+    room.call("Emulation.setDeviceMetricsOverride", width=360, height=740, deviceScaleFactor=1, mobile=False)
+    check("Members fits narrow screen", room.js(hint + ".querySelector('button').getBoundingClientRect().right <= innerWidth"))
+    room.call("Emulation.clearDeviceMetricsOverride")
+    room.js("__fake.access.pop(); __fake.access[0].online=false; __fake.list()")
+    check("offline agent", not room.js(hint + ".querySelector('button') !== null"))
+    room.js("__fake.access[0].online=true; __fake.list()")
     to = lambda: room.js("document.querySelector('#recipients-names').textContent")
     check("not allowed yet: people only", room.js("document.querySelector('#recipients-note').checkVisibility()") and to() == "People only", to())
     send(room, "to people")
     room.wait(f"{ACTIVE}.at(-1).dataset.rawText === 'to people'", "sent without a tag")
-    room.js("document.querySelector('#members-btn').click()")
+    room.js("document.querySelector('#shared-note-text button').click()")
     row = "[...document.querySelectorAll('#members-dialog .member-row')].at(-1)"
     check("the host's agent with the host's name", room.js(f"{row}.innerText.replace(/\\s+/g, ' ').trim()") == "asha/codex Ask to use", room.js(f"{row}.innerText"))
     shot(room, "agent-ask-1280")
     room.js(f"{row}.querySelector('button').click()")
     room.wait(f"/Waiting for approval/.test({row}.innerText) && !{row}.querySelector('button')", "waiting")
+    check("hint matches request state", "Waiting for asha to allow asha/codex." in room.js(hint + ".textContent"))
     shot(room, "agent-waiting-1280")
     room.js("__fake.access[0].state = 'declined'; __fake.list()")
+    check("hint matches request state", "ask in Members." in room.js(hint + ".textContent"))
     check("declined: said, and can ask again", room.js(f"/Not allowed/.test({row}.innerText) && {row}.querySelector('button').textContent === 'Ask again'")
           and "did not allow asha/codex" in room.js("document.querySelector('#toasts').textContent"))
     room.js(f"{row}.querySelector('button').click()")
     room.wait(f"/Waiting for approval/.test({row}.innerText)", "waiting again")
     room.js("__fake.access = [{...__fake.access[0], state: 'allowed'}]; __fake.list()")
     check("allowed: green, and said", room.js(f"!!{row}.querySelector('.access-badge.allowed')") and "asha allowed you to use asha/codex" in room.js("document.querySelector('#toasts').textContent"))
+    check("hint matches request state", "Members" not in room.js(hint + ".textContent"))
     shot(room, "agent-allowed-1280")
     room.js("document.querySelector('#members-dialog').close()")
     room.js("document.querySelector('#toasts')?.replaceChildren(); __fake.kept = __fake.access; __fake.access = []; __fake.list()")
+    check("hint matches request state", "Members" not in room.js(hint + ".textContent"))
     check("taken out of the channel: said to who could use it", "You can no longer use asha/codex" in room.js("document.querySelector('#toasts').textContent") and to() == "People only", to())
     room.js("__fake.access = __fake.kept; __fake.list(); __fake.say(__fake.make(390, 'system', 'asha removed asha/codex from this channel', {kind: 'system', member_id: null}))")
     room.wait(f"document.querySelector('#message-{KEY}-390')?.classList.contains('system-msg')", "grey line")
@@ -553,7 +593,7 @@ with LiveRoom() as room:
     room.wait("document.querySelector('#members-dialog').innerText.includes('codex-2')", "old session listed")
     check("a stopped agent is in a grey list of its own", "ben/codex Not in this channel Add Not running ben/codex-2 Remove" in room.js(words) and room.js("document.querySelectorAll('.member-gone').length") == 1, room.js(words))
     shot(room, "stopped-agent-1280")
-    press_in("Remove")
+    room.js("document.querySelector('#members-dialog .member-gone button').click()")
     check("and can only be removed", "Remove ben/codex-2 from" in room.js(words), room.js(words))
     press_in("Cancel")
     room.js("__fake.mine.shift(); __fake.list()")
@@ -641,9 +681,19 @@ with LiveRoom() as room:
     room.wait(f"{ACTIVE}.length > 5", "messages again")
 
     # --- Search and members ---
-    room.js("LocalSearch.open(); document.querySelector('#local-search [name=q]').value = 'marker'; document.querySelector('#local-search form').requestSubmit()")
-    check("search finds messages on the page", "1 found" in room.js("document.querySelector('#local-search p').textContent") and not room.js("document.querySelector('#local-search details').checkVisibility()"))
-    room.js("document.querySelector('#local-search section button').click()")
+    # A host with the search engine is asked through the shared search bar; an older host falls back to the messages on the page.
+    room.js("LocalSearch.open()")
+    # Wait for the host's answer: results or a count in the bar, or the bar gone because the host can't search for members.
+    room.wait("!document.querySelector('#local-search .fb-text') || !!document.querySelector('#local-search .fb-row')", "the host's answer", 100)
+    if room.js("!!document.querySelector('#local-search .fb-text')"):
+        put(room, "#local-search .fb-text", "marker")
+        room.wait("[...document.querySelectorAll('#local-search .fb-row')].some(r => r.innerText.toLowerCase().includes('marker'))", "search finds messages through the host", 100)
+        check("search finds messages through the host", True)
+        room.js("document.querySelector('#local-search').close()")
+    else:
+        room.js("document.querySelector('#local-search [name=q]').value = 'marker'; document.querySelector('#local-search form').requestSubmit()")
+        check("search finds messages on the page", "of 1 in loaded messages" in room.js("document.querySelector('#local-search p').textContent") and not room.js("document.querySelector('#local-search details').checkVisibility()"))
+        room.js("document.querySelector('#local-search section button').click()")
     room.js("document.querySelector('#members-btn').click()")
     listed = room.js("document.querySelector('#members-dialog').innerText")
     check("members: people, then agents with their owner", listed.index("ben") < listed.index("asha") < listed.index("Claude") < listed.lower().index("asha/codex") and "Remove" not in listed, listed)
@@ -698,7 +748,7 @@ with LiveRoom() as room:
     room.wait("[...document.querySelectorAll('#messages .message')].some(e => e.dataset.rawText === 'Private, before sharing')", "older message")
     room.js(f"__fake.sharedFrom = Number({ACTIVE}.at(-1).dataset.id) + 1")
     words = room.js("document.querySelector('#invite-dialog').innerText")
-    check("first share says what people will see", "from the first invite code on, also if they join later" in words and "Works once, for 15 minutes." in words, words)
+    check("first share says what people will see", "from the first invitation on, also if they join later" in words and "Works once, for 15 minutes." in words, words)
     room.js("document.querySelector('#invite-dialog .primary').click()")
     check("a username is needed first", "Choose a username first" in room.js("document.querySelector('#invite-dialog').innerText") and room.js("__fake.invites.length") == 0)
     put(room, "#invite-dialog input", "User")
@@ -746,7 +796,7 @@ with LiveRoom() as room:
     check("nor offered with @", room.js("[...document.querySelectorAll('#mention-menu .mention-item')].map(i => i.dataset.name).join()") == "asha,maya/claude,all agents", room.js("document.querySelector('#mention-menu').innerText"))
     put(room, "#input", "")
     room.js("document.querySelector('#members-btn').click()")
-    check("my agents come first, the other one can be added", room.js("document.querySelector('#members-dialog .members-list').innerText.replace(/\\s+/g, ' ')").startswith("Your agents maya/claude Only you can use it Manage maya/codex Not in this channel Add People"), room.js("document.querySelector('#members-dialog').innerText"))
+    check("my agents come first, the other one can be added", room.js("document.querySelector('#members-dialog .members-list').innerText.replace(/\\s+/g, ' ')").startswith("Your agents maya/claude Only you can use it Manage Remove maya/codex Not in this channel Add People"), room.js("document.querySelector('#members-dialog').innerText"))
     room.js("document.querySelector('#members-dialog .add-agent').click()")
     room.wait("!document.querySelector('#members-dialog .add-agent')", "added")
     room.js("document.querySelector('#members-dialog').close()")
@@ -800,7 +850,7 @@ with LiveRoom() as room:
     check("the answer was sent", room.js("JSON.stringify(__fake.calls.findLast(c => /decide$/.test(c[1]))[2])") == '{"id":"r1","allow":true}')
     room.js("switchChannel('launch'); document.querySelector('#members-btn').click()")
     manage = "document.querySelector('#members-dialog [data-manage=claude]')"
-    check("the agent says how many, the person says which", room.js("document.querySelector('#members-dialog .members-list').innerText.replace(/\\s+/g, ' ')").startswith("Your agents maya/claude 1 person can use it Manage maya/codex Only you can use it Manage Can use your agents (1) A asha Can use claude Remove Everyone else"), room.js("document.querySelector('#members-dialog').innerText"))
+    check("the agent says how many, the person says which", room.js("document.querySelector('#members-dialog .members-list').innerText.replace(/\\s+/g, ' ')").startswith("Your agents maya/claude 1 person can use it Manage Remove maya/codex Only you can use it Manage Remove Can use your agents (1) A asha Can use claude Remove Everyone else"), room.js("document.querySelector('#members-dialog').innerText"))
     room.js(f"{manage}.focus(); {manage}.click()")
     stop = "[...document.querySelectorAll('#members-dialog .agent-users button')].find(b => b.textContent === 'Stop')"
     check("Manage shows who, and keeps the focus", room.js(f"{stop}?.getAttribute('aria-label')") == "Stop asha using maya/claude" and room.js(f"document.activeElement === {manage}"))
@@ -847,7 +897,7 @@ with LiveRoom() as room:
     check("after the reply: everyone again", who("hello")[0] == "@all hello")
     put(room, "#input", "")
     room.js("document.querySelector('#members-btn').click()")
-    room.js("[...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove').click()")
+    room.js("document.querySelector('#members-dialog [aria-label=\"Remove asha\"]').click()")
     check("removing asks first, with focus on the answer", room.js("document.activeElement.className === 'danger' && __fake.hosted.launch.members.length") == 2)
     room.js("document.activeElement.click()")
     room.wait("__fake.hosted.launch.members.length === 1 && !/asha/.test(document.querySelector('#members-dialog').innerText)", "removed")

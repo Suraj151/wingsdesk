@@ -165,14 +165,14 @@ def _(w):
     for agent in (w.claude, w.codex):
         agent.on = False
         w.room.post(f"/api/deregister/{agent.name}", {}, agent.token)
-    u.wait("document.querySelector('#recipients-names').textContent === 'Everyone (none running)'", "To says that nobody is there")
+    u.wait("!Recipients.current('').names.length && document.querySelector('#recipients-note').hidden", "no default recipient label after agents stop")
     u.send("who can look at this")
     u.chat("who can look at this")
     row = u.message("who can look at this")
     u.wait(f"document.querySelector(\"{row}\").innerText.includes('No agent was asked. None is running.')", "it says so")
     time.sleep(30.5)  # an agent's name is kept for it this long
     w.mend()
-    u.wait("document.querySelector('#recipients-names').textContent === 'Everyone'", "they are offered again by themselves")
+    u.wait("Recipients.current('').names.length === 2", "they are offered again by themselves")
     is_asked(w, ["codex"], lambda: u.click((row + " .ask-btn", "Ask Codex")))
     u.wait(f"document.querySelector(\"{row}\").innerText.includes('Asked Codex')", "the line changes")
     everyone(u)
@@ -524,7 +524,7 @@ def listed_rule(w, text, what="rule"):
     assert any(kind == "Rule" and text in name for kind, name in u.tags(text.split()[0])), f"# list: {what}"
 
 
-@way(RULE, "the + in the left panel, a draft, Activate")
+@way(RULE, "New rule, a draft, Activate")
 def _(w):
     u = w.user
     u.plus("rule")
@@ -532,7 +532,7 @@ def _(w):
     u.type("Plus rule first")
     u.click((".create-btn", "Save draft"))
     u.wait("[...document.querySelectorAll('#rules-list .rule-text')].some(e => e.innerText.includes('Plus rule first'))", "on the page")
-    assert not any("Plus rule" in r for r in u.side("rule")), "a draft isn't an active rule"
+    assert not u.js("tagRules().some(r => r.text === 'Plus rule first')"), "a draft isn't an active rule"
     u.click(("#rules-list .rule-controls button", "Activate"))
     u.leave()
     listed_rule(w, "Plus rule first")
@@ -552,9 +552,15 @@ def _(w):
     u.switch("general")
     listed_rule(w, "Everywhere rule", "and in the other")
     u.page("rule")
-    card = "#rules-list .rule-card:has(.rule-text:not(:empty))"
     number = next(r["id"] for r in u.api("rules") if r["text"] == "Everywhere rule")
-    u.click((f"#rules-list .rule-card[data-id='{number}'] .rule-controls button", "Only in #general"))
+    card = f"#rules-list .rule-card[data-id='{number}']"
+    u.click(card + " .rule-tags [aria-label='Edit channels']")
+    assert not u.sees(card + " .channel-picker-lookup input")
+    u.click(card + " .channel-picker input[type=checkbox]")
+    u.type("gen")
+    u.click((card + " .channel-picker-options button", "#general"))
+    u.wait(f"!!document.querySelector(\"{card} .rule-tags [aria-label='Remove from #general']\")", "channel saved")
+    u.click((card + " .channel-picker button", "Done"))
     u.leave()
     u.switch("side")
     u.hides("rule", "Everywhere rule", "only in general now")
@@ -567,12 +573,11 @@ def _(w):
     for text, button, status in (("Agent rule one", "Activate", "active"), ("Agent rule two", "Add to drafts", "draft"), ("Agent rule three", "Dismiss", None)):
         w.claude.tool("chat_rules", action="propose", rule=text, reason="because", channel="general")
         u.shows("rule", text + " Needs you", "waits for an answer")
-        assert "need" in u.count("rule"), u.count("rule")
+        u.wait("document.querySelector('#rules-badge').checkVisibility()", "a pending rule on the button")
         u.chat(text)
         u.click((u.message(text) + " button", button))
         u.wait(f"!document.querySelector(\"{u.message(text)} .proposal-accept\")", f"{button}: answered")
-        if status != "draft":  # a draft counts until the Rules page was opened
-            u.wait(f"![...document.querySelectorAll('#side-rule .side-item')].some(e => e.innerText.includes({json.dumps(text)}) && e.innerText.includes('Needs you'))", f"{button}: no longer waiting")
+        u.hides("rule", text + " Needs you", f"{button}: no longer waiting")
         now = next((r["status"] for r in u.api("rules") if r["text"] == text), None)
         same(button, now, status)
     listed_rule(w, "Agent rule one")
@@ -587,11 +592,12 @@ def _(w):
     for n in range(30):
         w.codex.tool("chat_send", channel="general", message=f"filler {n}\n\nmore")
     u.chat("filler 29")
-    u.click(("#side-rule .side-name > span", "Find me rule"))
+    u.page("rule")
+    u.click(("#rules-list .rule-controls button", "View in chat"))
     time.sleep(.5)
     can = u.js("[...document.querySelectorAll('button')].some(b => ['Approve', 'Activate'].includes(b.textContent.trim()) && b.checkVisibility() && (b.closest('.message, .rule-card')?.innerText || '').includes('Find me rule') && (r => r.top >= 0 && r.bottom <= innerHeight)(b.getBoundingClientRect()))")
     u.shot("rule-from-left")
-    assert can, "“Needs you” was clicked, but nothing on the screen answers it"
+    assert can, "“View in chat” was clicked, but nothing on the screen answers it"
     u.leave()
 
 
@@ -600,7 +606,7 @@ def _(w):
     u = w.user
     number = rule_by_other(w, "Edit me rule", "general", "activate")
     u.shows("rule", "Edit me rule", "listed")
-    u.click(("#side-rule .side-name > span", "Edit me rule"))
+    u.page("rule")
     card = f"#rules-list .rule-card[data-id='{number}']"
     u.click((card + " .rule-controls button", "Edit"))
     u.js("document.activeElement.select()")
@@ -644,7 +650,7 @@ def _(w):
     u.leave()
     u.plus("rule")
     u.type("Kept rule")
-    u.net("(m, p) => m === 'POST' && p === '/api/rules' ? 'offline' : null")
+    u.net("(m, p) => m === 'POST' && p === '/api/rules/book' ? 'offline' : null")
     u.key("Enter")
     u.told("Could not change the rule")
     same("the words stay", u.js("document.querySelector('#rules-list .rule-create-text').value"), "Kept rule")
@@ -899,7 +905,7 @@ def _(w):
     w.mend()
     u.switch("side")
     u.chat("late but sent", "sent after the start", 900)
-    same("and the bar is empty", schedule_bar(u), None)
+    u.wait("!document.querySelector('#schedules-bar').checkVisibility()", "and the bar is empty")  # the next event
     u.switch("general")
 
 
@@ -925,11 +931,29 @@ def _(w):
 
 # --- Find something ---
 
+FIND_BAR = "document.querySelector('#local-search .local-find:not([hidden]) .find-bar')"
+
+
 def search(u, words):
+    """With the search engine the shared search bar answers (find-bar.js); without it the older search."""
+    for _ in range(30):  # the first time the room is asked whether it has the engine
+        if u.js(f"!!{FIND_BAR}"):
+            break
+        time.sleep(.05)
     u.type(words)
+    if u.js(f"!!{FIND_BAR}"):
+        u.js(f"(i => {{ i.value = {json.dumps(words)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})({FIND_BAR}.querySelector('.fb-text'))")
+        u.key("Enter")
+        u.wait(f"!{FIND_BAR}.hasAttribute('aria-busy') && {FIND_BAR}.querySelector('.fb-text').value === {json.dumps(words)} && /result|No /.test({FIND_BAR}.innerText)", "an answer")
+        return u.texts("#local-search .fb-row")
     u.key("Enter")
     u.wait("/found|No match|matches/.test(document.querySelector('#local-search [role=status]').textContent)", "an answer")
     return u.texts("#local-search section button")
+
+
+def hit(u, extra=""):
+    """The first result, in whichever search is shown."""
+    return "#local-search .fb-row" if u.js(f"!!{FIND_BAR}") else "#local-search section button" + extra
 
 
 @way(FIND, "the search field: a message in another channel, and a job")
@@ -940,7 +964,7 @@ def _(w):
     u.click("#local-search-toggle")
     found = search(u, "needle")
     assert any("haystack" in f for f in found) and any("Needle job" in f for f in found), found
-    u.click("#local-search section button:has(span)")
+    u.click(hit(u, ":has(span)"))
     u.wait("!document.querySelector('#local-search').open", "it leads there")
     u.wait("activeChannel === 'side'", "in the right channel")
     u.leave()
@@ -958,7 +982,7 @@ def _(w):
     u.wait("document.querySelector('#local-search').open", "the search opens")
     found = search(u, "treasure")
     same("one hit", len(found), 1)
-    u.click("#local-search section button")
+    u.click(hit(u))
     u.wait("(r => r.top >= 0 && r.bottom <= innerHeight)([...document.querySelectorAll('#messages > .message')].find(e => e.textContent.includes('The treasure is here')).getBoundingClientRect())", "the message is on the screen")
     u.chord("F", 70, shift=True)
     same("nothing found is said", search(u, "zzzz-nothing"), [])
@@ -1120,6 +1144,25 @@ def _(w):
     same("the server has it", message_to(w, "signed by asha")["sender"], "asha")
     u.start()
     same("after loading again", u.js("document.querySelector('#sender-label').textContent"), "asha")
+
+
+@way(SETTINGS, "agent replies in a row: 100 at first, at most 1000")
+def _(w):
+    u = w.user
+    def number():
+        u.click("#settings-toggle")
+        settings(u)
+        u.click(("dialog[open] .sd-nav button", "General"))
+        return u.js("document.querySelector('#setting-hops').value")
+    same("without a choice", number(), "100")
+    for typed, kept in (("250", "250"), ("5000", "1000"), ("0", "1"), ("", "100")):
+        u.fill("#setting-hops", typed)
+        u.key("Tab")
+        u.wait(f"document.querySelector('#setting-hops').value === '{kept}'", f"{typed!r} becomes {kept}")
+        u.key("Escape")
+        u.start()
+        same(f"{typed!r} after loading again", number(), kept)
+    u.key("Escape")
 
 
 @way(SETTINGS, "the sound of one agent, kept after loading the page again")

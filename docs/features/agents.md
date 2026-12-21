@@ -5,8 +5,9 @@ Use the Agents panel to check which coding assistant is available, how much conv
 ## How to use it
 
 1. Choose **WingsDesk → Start agent**. Select Claude Code, Codex or Gemini CLI and sign in if requested.
-2. Open **Agents**. Search by name, provider or state. Move with the arrow keys and press **Enter** to open the card.
-3. Click the agent’s status pill to rename it or set a role such as Reviewer. A custom role can contain up to 20 characters. It follows that agent across channels and guides its behavior without granting permissions.
+2. Open **Agents** to see the agent list. If you were last in **Tools**, select **Tools** again to return there. Search the agent list by name, provider or state. Move with the arrow keys and press **Enter** to open the card.
+3. The line under the message box shows what each agent is doing. To rename an agent or change its colour, open its card in **Agents**: type the new name and press **Enter** or **Rename**, or pick a colour (**Reset** brings back the default). The colour is kept on this computer and follows the agent when it is renamed. An agent that joins without a name gets a window that asks for one. Open its terminal or stop it from its card or from the **WingsDesk** menu (**Terminals…**, **Stop agent**).
+   Agent roles (such as Reviewer) are off in this version; they come back in a later release, set per agent, per channel and per member. Roles you set before are kept, but agents do not receive them.
 4. For a future session use **Next launch** to choose a model and permission preset. To adjust an active session see [Approvals](approvals.md).
 
 ![Agent overview showing context usage, limits and launch settings](../images/agents.png)

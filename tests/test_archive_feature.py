@@ -194,6 +194,23 @@ class ArchiveRoundTripTests(unittest.TestCase):
         self.assertEqual(second_report["sections"]["rules"]["duplicates"], 2)
         self.assertEqual(self.target_rules.epoch, epoch_before)
 
+    def test_an_archive_with_many_channels_keeps_every_channel(self):
+        # 30 channels: none may land in general (there used to be a cut at 8). Only a name that can't be a channel does.
+        names = [f"team-{n}" for n in range(30)]
+        for n, name in enumerate(names):
+            self.source_store.add("ben", f"message {n}", channel=name)
+        self.source_store.add("ben", "a bad name", channel="Not A Channel!")
+        blob = archive.build_export(self.source_store, self.source_jobs, self.source_rules, self.source_summaries, app_version="test")
+        channel_list = ["general"]
+        report = archive.import_archive(blob, self.target_store, self.target_jobs, self.target_rules, self.target_summaries, channel_list)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["channels"]["created"], names)
+        self.assertEqual(channel_list, ["general", *names])
+        self.assertEqual([r["from"] for r in report["channels"]["remapped"]], ["Not A Channel!"])
+        got = {m["text"]: m.get("channel") for m in self.target_store.get_recent(1000)}
+        self.assertEqual(got["message 29"], "team-29")
+        self.assertEqual(got["a bad name"], "general")
+
     def test_rejects_newer_schema_version(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:

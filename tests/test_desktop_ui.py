@@ -307,23 +307,47 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(ui.window.hidden)
         self.assertFalse(ui.quitting)
 
-    def test_reopen_only_after_tray_close(self):
-        import threading
-        ui, _ = make()
-        notified = threading.Event()
-        ui.window.run_js = lambda script: notified.set() if "desktop-reopened" in script else None
-        ui.show()
-        self.assertFalse(notified.is_set())
-        ui.window.events.closing.fire()
-        ui.show()
-        self.assertTrue(notified.wait(2))
-        self.assertFalse(ui._in_tray)
-
     def test_close_without_tray_quits_when_nothing_active(self):
         ui, _ = make([dict(ROWS[1])], tray=False)  # only an idle agent
         ui.tick()
-        self.assertEqual(ui.window.events.closing.fire(), [True])
-        self.assertTrue(ui.quitting)
+        ui.window.events.closing.fire()
+        self.asked()
+        self.assertTrue(ui.window.destroyed)
+        self.assertFalse(hasattr(ui.window, "last_dialog"))
+
+    def asked(self):
+        import threading
+        for t in threading.enumerate():
+            if t.name == "desktop-quit":
+                t.join(4)
+
+    def test_unsaved_text_is_named_before_closing(self):
+        for tray in (True, False):  # Quit in the menu; and closing the window where nothing else asks
+            ui, _ = make([dict(ROWS[1])], tray=tray)
+            ui.tick()
+            ui.window.evaluate_js = lambda code: "hasUnsaved" in code
+            asked = []
+            ui._ask_quit = lambda dialog: asked.append(dialog) or "cancel"
+            ui.confirm_quit() if tray else ui.window.events.closing.fire()
+            self.asked()
+            self.assertEqual(asked[0].details[0], du.UNSAVED)   # the first line, before anything about agents
+            self.assertFalse(ui.window.destroyed)
+
+    def test_quit_goes_on_when_the_page_hangs_or_fails(self):
+        import threading
+        stuck = threading.Event()
+        self.addCleanup(stuck.set)
+        def fails(code):
+            raise RuntimeError("no page")
+        for page in (lambda code: stuck.wait(), fails, lambda code: "true", lambda code: None):
+            ui, _ = make([dict(ROWS[1])])   # nothing active: quits without a question
+            ui.window.evaluate_js = page
+            asked = []
+            ui._ask_quit = lambda dialog: asked.append(dialog) or "cancel"
+            ui.confirm_quit()
+            self.asked()
+            self.assertTrue(ui.window.destroyed)
+            self.assertEqual(asked, [])
 
     def test_close_without_tray_asks_when_active_or_unknown(self):
         import threading
@@ -331,11 +355,13 @@ class WindowTests(unittest.TestCase):
             ui, _ = make(rows, tray=False)
             if tick:
                 ui.tick()
-            ui.window.confirm_answer = False
+            asked = []
+            ui._ask_quit = lambda dialog: asked.append(dialog) or "cancel"
             self.assertEqual(ui.window.events.closing.fire(), [False])
             for t in threading.enumerate():
                 if t.name == "desktop-quit":
                     t.join(2)
+            self.assertIn("Claude (claude-opus-5-5): working (not started by this app", asked[0].details[0])
             self.assertFalse(ui.quitting)
             self.assertFalse(ui.window.destroyed)
 
@@ -354,8 +380,8 @@ class WindowTests(unittest.TestCase):
         gate = threading.Event()
         calls = []
         def slow(*a):
-            calls.append(1); gate.wait(2); return False
-        ui.window.create_confirmation_dialog = slow
+            calls.append(1); gate.wait(2); return "cancel"
+        ui._ask_quit = slow
         ui.confirm_quit(); ui.confirm_quit(); ui.confirm_quit()
         gate.set()
         for t in threading.enumerate():
@@ -370,6 +396,11 @@ class WindowTests(unittest.TestCase):
             raise RuntimeError("no dialog")
         ui.window.create_confirmation_dialog = boom
         self.assertFalse(ui._confirm())
+        ui._ask_quit = boom
+        ui.confirm_quit()
+        self.asked()
+        self.assertFalse(ui.quitting)
+        self.assertFalse(ui.window.destroyed)
 
     def test_quit_message_lists_active_agents(self):
         ui, _ = make()
@@ -387,13 +418,15 @@ class WindowTests(unittest.TestCase):
     def test_confirm_quit_yes_destroys_no_keeps(self):
         import threading
         ui, _ = make()
-        ui.window.confirm_answer = False
-        ui.confirm_quit()
-        for t in threading.enumerate():
-            if t.name == "desktop-quit":
-                t.join(2)
-        self.assertFalse(ui.window.destroyed)
-        ui.window.confirm_answer = True
+        for answer in ("cancel", "keep"):   # Keep running hides the window; the app goes on
+            ui.window.show()
+            ui._ask_quit = lambda dialog, answer=answer: answer
+            ui.confirm_quit()
+            self.asked()
+            self.assertFalse(ui.window.destroyed)
+            self.assertFalse(ui.quitting)
+            self.assertEqual(ui.window.hidden, answer == "keep")
+        ui._ask_quit = lambda dialog: "stop"
         ui.confirm_quit()
         for t in threading.enumerate():
             if t.name == "desktop-quit":

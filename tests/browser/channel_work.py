@@ -26,6 +26,11 @@ FAKE = r"""
     if (path === '/api/sharing') return reply({channels: ['launch', 'design'].map(c => ({channel: c, channel_id: c, shared: true, agent_tags: true, shared_from: 1, owner: username, agents: [], access: [],
       agent_access: [{id: 'a1', name: 'codex', label: 'Codex', owner: 'asha', owner_id: 'm1', tag: 'asha/codex', state: 'allowed', online: true}],
       members: [{member_id: 'owner', name: username, role: 'owner', agents: []}, {member_id: 'm1', name: 'asha', role: 'member', agents: []}]}))});
+    if (path === '/api/rules/book') {
+      if (method === 'POST') return window.fetch('/api/channel-work/' + body.channels[0] + '/rules', {method, body: JSON.stringify({...body, action:'propose'})});
+      return reply({rules: [], team_rules: Object.entries(F.boards).flatMap(([channel, b]) =>
+        b.rules.filter(r => b.can_approve || ['active', 'pending'].includes(r.status)).map(r => ({...r, channel, me:b.me, may_approve:b.can_approve})))});
+    }
     const m = path.match(/^\/api\/channel-work\/(\w+)(\/jobs|\/rules)?(.*)$/);
     if (!m) return real(url, options);
     F.calls.push([method, path, body]);
@@ -153,14 +158,16 @@ with LiveRoom(1280, 800) as room:
     press = lambda text: room.js(f"[...document.querySelectorAll('#rules-list button')].find(b => b.textContent === {text!r}).click()")
     room.js("toggleRulesPanel(); __work.boards.launch.rules.push({id: 7, text: 'Use short sentences', status: 'pending', author: 'asha', creator_id: 'm1'}); __work.news('launch')")
     room.wait(f"{rules} === 'Use short sentences'", "a suggestion waits for a member")
-    check("the panel says whose rules these are", room.js("document.querySelector('#rules-title').textContent") == "Rules in #launch" and "Any member can approve" in room.js("document.querySelector('#rules-guide').textContent"))
+    check("the panel says whose rules these are", room.js("document.querySelector('.rule-tags .current').textContent") == "#launch" and "Any member can approve" in room.js("document.querySelector('#rules-guide').textContent"))
     shot("rules-host-1280")
     press("Approve")
     room.wait("document.querySelector('#rules-counter').textContent === '1 active'", "approved")
     go("general")
-    check("own rules stay separate", room.js("document.querySelector('#rules-title').textContent") == "Rules in #general" and "short sentences" not in room.js(rules))
+    check("team rules remain labelled in the book", room.js("document.querySelector('.rule-tags').textContent") == "#launch" and "short sentences" in room.js(rules))
     room.js("Object.assign(__work.boards.design, {can_approve: false, me: 'm2'}); __work.boards.design.rules.push({id: 1, text: 'Dark colours', status: 'active', author: 'asha', creator_id: 'm1'}, {id: 2, text: 'Old', status: 'archived', author: 'asha'}); 0")
     go("design")
+    room.wait("ruleChannels().includes('design')", "team filter")
+    room.js("document.querySelector('#rule-filter').value='design'; document.querySelector('#rule-filter').dispatchEvent(new Event('change'))")
     room.wait(f"{rules} === 'Dark colours'", "a member sees the active rules")
     check("and cannot change them", not room.js("!!document.querySelector('#rules-list .rule-controls button') || document.querySelector('.rules-remind-btn').checkVisibility()"))
     room.js("showCreateRule()")

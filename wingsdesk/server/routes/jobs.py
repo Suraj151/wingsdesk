@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import channels, state
+from wingsdesk.server import channel_agents, channels, state
 from wingsdesk.server.routes import job_copy
 
 routes = APIRouter()
@@ -118,7 +118,7 @@ async def post_job_message(job_id: int, request: Request):
                 targets.extend(state.registry.resolve_to_instances(t))
             else:
                 targets.append(t)
-        targets = list(dict.fromkeys(targets))
+        targets = [t for t in dict.fromkeys(targets) if channel_agents.allowed(channel, t)]
         if body.get("ask") is True:  # "Ask … to start" or "Not finished…"
             state.jobs.ask(job_id, sorted(t for t in targets if state.agents.is_available(t)))
 

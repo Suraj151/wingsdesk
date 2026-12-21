@@ -63,7 +63,7 @@ def own_port(room):
 
 
 def join(u, invite, name="ben"):
-    menu(u, "Join channel")
+    menu(u, "Join a team channel")
     u.wait("document.activeElement.closest('#join-dialog') !== null", "ready for the code")
     u.type(invite)
     u.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "what it is", LONG)
@@ -113,10 +113,10 @@ def open_job(u, title):
 
 # --- Share ---
 
-@way(SHARE, "+, New shared channel, invite, Join channel")
+@way(SHARE, "+, New team channel, invite, Join a team channel")
 def _(w):
     for name in ("launch", "garden"):
-        menu(w.maya, "New shared channel")
+        menu(w.maya, "New team channel")
         w.maya.wait("!!document.querySelector('#new-shared-dialog')", "the dialog")
         w.maya.type(name)
         w.maya.click("#new-shared-dialog input[value=claude]")
@@ -217,7 +217,7 @@ def _(w):
 # --- Rules ---
 
 def suggest(w, text):
-    """Ben's agent does it; a person's own rule needs no answer."""
+    """Ben's agent proposes a team rule."""
     said = w.agents["ben"].tool("chat_channel_work", channel=w.keys["launch"], kind="rule", action="add", text=text)
     assert "awaits" in said, said
 
@@ -228,7 +228,12 @@ def _(w):
     w.ben.plus("rule")
     w.ben.wait("document.activeElement.className === 'rule-create-text'", "the form")
     w.ben.type("Say what you tested")
-    w.ben.click((".create-btn", "Add rule"))
+    w.ben.click((".create-btn", "Suggest rule"))
+    w.maya.shows("rule", "Say what you tested Needs you", "waiting at the host", LONG)
+    w.maya.page("rule")
+    w.maya.click(("#rules-list .rule-controls button", "Approve"))
+    w.maya.leave()
+    w.ben.wait("ruleBook.here().some(r => r.text === 'Say what you tested' && r.status === 'active')", "active after approval", LONG)
     w.ben.leave()
     for u in (w.maya, w.ben):
         u.shows("rule", "Say what you tested", u.name, LONG)
@@ -246,9 +251,9 @@ def _(w):
     for u in (w.maya, w.ben):
         u.shows("rule", "Ask before you delete Needs you", u.name, LONG)
         u.closed()
-    row(w.maya, "rule", "Ask before you delete")
+    w.maya.page("rule")
     w.maya.click(("#rules-list .rule-controls button", "Approve"))
-    w.ben.wait("[...document.querySelectorAll('#side-rule .side-name')].some(e => e.innerText.trim() === 'Ask before you delete')", "in use at ben, nothing opened", LONG)
+    w.ben.wait("ruleBook.here().some(r => r.text === 'Ask before you delete' && r.status === 'active')", "in use at ben, nothing opened", LONG)
     w.ben.closed()
     w.maya.leave()
 
@@ -259,7 +264,7 @@ def _(w):
     suggest(w, "A bad idea")
     w.ben.shows("rule", "A bad idea", "waits", LONG)
     w.maya.shows("rule", "A bad idea", "waits", LONG)
-    row(w.ben, "rule", "A bad idea")
+    w.ben.page("rule")
     w.ben.click(("#rules-list .rule-controls button", "Decline"))
     w.maya.hides("rule", "A bad idea", "gone at maya", LONG)
     w.ben.leave()
@@ -271,14 +276,16 @@ def _(w):
     go(w, w.ben, "garden")
     w.maya.plus("rule")
     w.maya.type("Only small steps")
-    w.maya.click((".create-btn", "Add rule"))
+    w.maya.click((".create-btn", "Suggest rule"))
+    w.maya.click(".rule-tags [aria-label='Approve in #launch']")
+    w.maya.wait("ruleBook.here().some(r => r.text === 'Only small steps' && r.status === 'active')", "active at maya", LONG)
     w.maya.shows("rule", "Only small steps", "at maya", LONG)
     time.sleep(1)
     w.ben.hides("rule", "Only small steps", "not in #garden")
     go(w, w.ben, "launch")
     w.ben.shows("rule", "Only small steps", "after coming back", LONG)
     number = w.maya.js("[...document.querySelectorAll('#rules-list .rule-card')].find(c => c.innerText.includes('Only small steps')).dataset.id")
-    w.maya.click((f"#rules-list .rule-card[data-id='{number}'] .rule-controls button", "Remove"))
+    w.maya.click(f"#rules-list .rule-card[data-id='{number}'] .rule-tags [aria-label='Remove from #launch']")
     w.ben.hides("rule", "Only small steps", "gone at ben by itself", LONG)
     w.maya.leave()
 
@@ -336,17 +343,17 @@ def _(w):
     w.ben.escape()
 
 
-@way(SHARE, "there and back while an older answer about common changes is still on its way")
+@way(SHARE, "there and back while an older answer about shared commits is still on its way")
 def _(w):
     both(w, "garden")
     old = w.maya.api("team-work?channel=launch")
-    ben = next(m for m in old["people"] if m != old["me"])
-    old["met"] = [{"workspace": "1", "members": [old["me"], ben], "files": [{"path": "shop.py", "lines": [1, 2]}]}]
+    old["commits"] = [{"id": "1" * 32, "workspace": "1", "member": old["me"], "name": "maya", "commit": "a" * 40, "subject": "Taken back long ago", "branch": "main", "files": 1, "pushed": True, "note": "", "at": time.time()}]
     slow(w.maya, "/api/team-work?", old)
     for channel in ("launch", "garden", "launch"):
         go(w, w.maya, channel)
     time.sleep(2.5)
-    assert not w.maya.sees("#team-asks"), "a warning that was over: " + w.maya.text("#team-asks")
+    late = w.maya.js("[TeamWork.commits('').map(c => c.name), performance.getEntriesByType('resource').filter(e => e.name.includes('/api/team-work?')).length]")
+    assert late[0] == [], f"an older answer replaced a newer one: {late}"
     w.maya.net(None)
 
 
@@ -444,7 +451,7 @@ def _(w):
     w.maya.click("#members-dialog button[aria-label='Yes, remove ben']")
     w.ben.wait("/You no longer have access/.test(document.querySelector('#shared-note').innerText)", "ben is told", LONG)
     w.ben.wait("document.querySelectorAll('#side-job .side-item').length === 0", "the jobs are gone", LONG)
-    w.ben.wait("document.querySelectorAll('#side-rule .side-item').length === 0", "the rules are gone", LONG)
+    w.ben.wait("ruleBook.here().length === 0", "the rules are gone", LONG)
     assert "shared-" not in (w.ben.text("#app-main") or ""), "the channel's inner name is on the screen"
     assert "hello from maya" not in " ".join(w.ben.rows()), "and the messages"
     w.maya.wait("!document.querySelector('#members-dialog').innerText.includes('ben')", "gone from the open list")

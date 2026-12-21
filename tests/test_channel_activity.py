@@ -15,6 +15,45 @@ class ChannelActivity(unittest.IsolatedAsyncioTestCase):
         if self.a.timer:
             self.a.timer.cancel()
 
+    async def test_overlapping_channels(self):
+        from types import SimpleNamespace
+        from wingsdesk.sharing.live import Live
+
+        live = SimpleNamespace(progress=self.a, typing={})
+        for first, last in (("private", "team"), ("team", "private")):
+            self.a.queued("c", "team")
+            self.a.heartbeat("c", True, "tool:read")
+            self.a.queued("c", "private")
+            self.a.queued("c", "private")
+            row = json.loads(self.a.snapshot())["data"]["c"]
+            self.assertEqual(row["also"], ["team"])
+            self.assertEqual(Live.local(live, "team", {"c"})["agents"],
+                             [dict(name="c", activity="tool:read", since=self.now)])
+            self.assertFalse(Live.local(live, "team", set())["agents"])
+            self.assertFalse(Live.local(live, "unrelated", {"c"})["agents"])
+            self.a.finish("c", first)
+            self.assertEqual(self.a.rows["c"]["channel"], last)
+            self.assertNotIn("also", self.a.rows["c"])
+            self.a.finish("c", last)
+            self.assertFalse(self.a.rows)
+
+    async def test_pending_cleanup(self):
+        for end in ("expire", "offline", "stop"):
+            for channel in ("a", "b", "c"):
+                self.a.queued("c", channel)
+            self.a.rename_channel("a", "z")
+            self.a.delete_channel("c")
+            self.assertEqual(self.a.rows["c"]["also"], ["z"])
+            if end == "expire":
+                self.now += 31
+                self.a.expire({"c"})
+            elif end == "offline":
+                self.a.overview([dict(name="c", state="offline")])
+            else:
+                self.a.finish("c")
+            self.assertFalse(self.a.rows)
+            self.assertFalse(self.a.last_signal)
+
     async def test_burst(self):
         for i in range(60):
             name = "a"+str(i)

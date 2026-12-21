@@ -124,7 +124,9 @@ class Store:
             raise SaveError("Reopen the board before saving again")
         try:
             with self._snapshot() as stream:
-                stream.write(json.dumps(records, ensure_ascii=False, indent=2) + "\n")
+                # One job in a line. Every new message in a job writes all jobs, and with indents that took three times as long.
+                stream.write("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n]\n" if isinstance(records, list)
+                             else json.dumps(records, ensure_ascii=False, indent=2) + "\n")
         except (OSError, ValueError, TypeError) as error:
             # The caller still holds the board lock. Discard unpublished changes
             # before another operation can read or persist them.
