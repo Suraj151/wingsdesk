@@ -33,6 +33,12 @@ You can fold or reopen the panel while reading a workspace file. The file stays 
 
 ![Light theme with two channels sharing the same initial and the station workspace open](../images/panel-folded.png)
 
+**Colours like VS Code**
+
+Open **Settings → Appearance → Theme** and choose **VS Code dark**. It has the grey and the bright text of VS Code’s Dark Modern theme, and its blue accent. If you already chose another accent, that one stays.
+
+![VS Code dark: grey left panel, bright text and the find bar in a file](../images/theme-vscode.png)
+
 To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general. Rules that applied only there go to the archive. Rules shared with other channels keep their remaining tags. In a channel you share, jobs and rules are deleted too, for every member. Scheduled messages of the channel are not deleted: delete them in the bar that lists scheduled messages.
 
 A deleted message can’t be brought back, so WingsDesk asks first. A sent file can’t be removed alone, because the message refers to it: delete the message, and its files go with it.

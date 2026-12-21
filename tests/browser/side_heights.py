@@ -49,7 +49,7 @@ def main():
         m = desk.js(MEASURE)
         print("folded", json.dumps(m))
         if "--look" not in sys.argv:
-            check("folded: every row is a round button of 34 px and the panel itself does not scroll", m["jobPx"] == 34 and m["workspacePx"] == 34 and m["foot"] and not m["scrolls"], m)
+            check("folded: every row is a round button of 36 px and the panel itself does not scroll", m["jobPx"] == 36 and m["workspacePx"] == 36 and m["foot"] and not m["scrolls"], m)
         desk.js("document.body.classList.remove('side-folded')")
     print("side heights: all passed")
 

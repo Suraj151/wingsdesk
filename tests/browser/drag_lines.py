@@ -1,8 +1,9 @@
-"""Every dividing line follows the pointer at once; what it divides takes the size at a rest and when it is let go.
+"""Every dividing line follows the pointer, and what it divides moves with it in every frame, also without a rest.
 
 All five lines: left panel, page beside the chat, workspace window, its file list, its list of changes. While one is
-dragged nothing may be laid out again; Escape brings the old size back; letting go counts without a last move; a click
-changes nothing; and a line that is taken away during the drag leaves nothing behind.
+dragged it lights up as a thin line, while the part to take hold of stays as wide as it was; Escape brings the old size
+back; letting go counts without a last move; a click changes nothing; and a line that is taken away during the drag leaves
+nothing behind.
 """
 import sys, time
 from live_harness import LiveRoom, ROOT, open_file
@@ -31,10 +32,8 @@ with LiveRoom(1440, 860) as room:
     def key(name):
         for kind in ("keyDown", "keyUp"): room.call("Input.dispatchKeyEvent", type=kind, key=name, code=name, windowsVirtualKeyCode=27)
     def at(grip): return js(f"(r=>[r.x+r.width/2,r.y+r.height/2])(document.querySelector({grip!r}).getBoundingClientRect())")
-    def line(): return js("(l=>l&&(r=>[r.x+r.width/2,r.y+r.height/2])(l.getBoundingClientRect()))(document.querySelector('.drag-line'))")
-    def layouts(): return {m["name"]: m["value"] for m in room.call("Performance.getMetrics")["metrics"]}["LayoutCount"]
-    room.call("Performance.enable")
-    clean = "!document.querySelector('.drag-line') && !document.querySelector('.dragging')"
+    def frame(): js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => 1)")
+    clean = "!document.querySelector('.dragging') && !document.documentElement.classList.contains('line-dragged')"
 
     def one(name, grip, size, by, down=False):
         """`size`: the JS number that the line changes, `by`: pixels that are inside its limits."""
@@ -44,17 +43,17 @@ with LiveRoom(1440, 860) as room:
         mouse("mousePressed", x, y); mouse("mouseReleased", x, y)
         check(f"{name}: a click changes nothing", px() == first and js(clean), (first, px()))
         mouse("mousePressed", x, y)
-        before, off = layouts(), []
+        off, sizes = [], []
         for i in range(1, 21):  # there, back, and there again, without a rest
             d = by * (i if i <= 10 else 20 - i) / 10 or by / 10
-            p = to(x, y, d); mouse("mouseMoved", *p)
-            off.append(abs(line()[down] - p[down]))
-        held = px()
-        check(f"{name}: the line is under the pointer at every step", max(off) <= 6, off)
-        check(f"{name}: nothing is laid out again meanwhile", held == first and layouts() - before <= 45, (first, held, layouts() - before))
-        p = to(x, y, by); mouse("mouseMoved", *p)
-        wait(f"Math.abs(({size})-({first})) > 5", f"{name} at rest")
-        check(f"{name}: at a rest the page takes the size", line() is not None)
+            p = to(x, y, d); mouse("mouseMoved", *p); frame()
+            off.append(abs(at(grip)[down] - p[down])); sizes.append(px())
+        check(f"{name}: the line is under the pointer at every step", max(off) <= 2, off)
+        check(f"{name}: and the page beside it moves with every step", all(abs(a - b) >= 1 for a, b in zip(sizes[:19], sizes[1:19])) and
+              abs(abs(sizes[9] - first) - abs(by)) <= 6, (first, sizes))
+        look = js(f"(g => [getComputedStyle(g).backgroundSize, parseFloat(getComputedStyle(g, '::before').height), g.offsetWidth, g.offsetHeight])(document.querySelector({grip!r}))")
+        check(f"{name}: it lights up 3 pixels wide, and 6 or more can be taken hold of", (look[1] == 3 if down else look[0].startswith("3px")) and min(look[2:]) >= 6, look)
+        p = to(x, y, by); mouse("mouseMoved", *p); frame()
         rest = px(); key("Escape")
         check(f"{name}: Escape brings the old size back", abs(px() - first) <= 1 and js(clean), (first, rest, px()))
         mouse("mouseMoved", *to(x, y, by / 2)); mouse("mouseReleased", *to(x, y, by / 2))
@@ -67,19 +66,19 @@ with LiveRoom(1440, 860) as room:
         check(f"{name}: let go elsewhere without any move, it stands there", abs(at(grip)[down] - to(*after, -by / 2)[down]) <= 6, at(grip))
         x, y = at(grip); held = px()
         mouse("mousePressed", x, y); mouse("mouseMoved", *to(x, y, by / 2)); js(f"document.querySelector({grip!r}).style.display='none'"); time.sleep(.1)
-        check(f"{name}: hidden during a drag, it leaves nothing", js("!document.querySelector('.drag-line')"))
+        check(f"{name}: hidden during a drag, it leaves nothing", js(clean))
         mouse("mouseReleased", *to(x, y, by / 2)); js(f"document.querySelector({grip!r}).style.display=''")
         check(f"{name}: and the size stays", abs(px() - held) <= 1, (held, px()))
         after = at(grip)
-        far = to(x, y, -5000); mouse("mousePressed", *after); mouse("mouseMoved", *far)
-        seen = line(); mouse("mouseReleased", *far)
+        far = to(x, y, -5000); mouse("mousePressed", *after); mouse("mouseMoved", *far); frame()
+        seen = at(grip); mouse("mouseReleased", *far)
         now = at(grip)
         check(f"{name}: at its limit the line shows where it will stand", abs(seen[down] - now[down]) <= 6, (seen, now))
         x, y = now
         mouse("mousePressed", x, y); mouse("mouseMoved", *to(x, y, by))
         js(f"window.gone=document.querySelector({grip!r}); window.spot=[gone.parentNode,gone.nextSibling]; gone.remove()")
         mouse("mouseMoved", *to(x, y, by)); mouse("mouseReleased", *to(x, y, by))
-        check(f"{name}: taken away during a drag, it leaves nothing", js("!document.querySelector('.drag-line')"))
+        check(f"{name}: taken away during a drag, it leaves nothing", js(clean))
         js("spot[0].insertBefore(gone, spot[1]?.isConnected ? spot[1] : null)")
 
     one("left panel", "#channel-sidebar-grip", "document.querySelector('#channel-sidebar').offsetWidth", 90)

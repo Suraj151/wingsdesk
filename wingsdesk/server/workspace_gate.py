@@ -447,14 +447,13 @@ class Gate:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             tree = tx.tree
         end, found, cut = time.monotonic() + self.FIND, [], False
-        names = tree.everything(end)
+        names = tree.everything(end, find)
         try:
             for path in names:
-                if find in path.casefold():
-                    found.append(path)
-                    if len(found) >= 2 * self.FOUND:
-                        cut = True
-                        break
+                found.append(path)
+                if len(found) >= 2 * self.FOUND:
+                    cut = True
+                    break
         finally:
             names.close()
         cut |= time.monotonic() >= end

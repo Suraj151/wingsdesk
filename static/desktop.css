@@ -42,6 +42,7 @@ html[data-accent="teal"]   { --accent-rgb: 15, 118, 110; }
 html[data-accent="green"]  { --accent-rgb: 21, 128, 61; }
 html[data-accent="orange"] { --accent-rgb: 194, 65, 12; }
 html[data-accent="pink"]   { --accent-rgb: 190, 24, 93; }
+html[data-accent="vscode"] { --accent-rgb: 0, 120, 212; }
 html[data-accent]:not([data-accent="violet"]) body {
     --accent: rgb(var(--accent-rgb));
     --accent-soft: rgba(var(--accent-rgb), 0.15);
@@ -71,6 +72,19 @@ html[data-theme="nord"] body {
     --text: #d8dee9; --text-dim: #bcc6d8; --text-system: #bcc6d8; --text-muted: #eceff4; --ink-mix: 35%;
     --user-color: var(--accent-text); --error-color: #fca9a9; --danger: #fca9a9; --success: #6ee7b7; --info: #9dceff;
 }
+
+/* The colours of VS Code's "Dark Modern": neutral greys, bright text, grey for what is chosen or pointed at.
+   The accent colour stays for buttons, badges, links and the frame of the field in use. */
+html[data-theme="vscode"][data-accent] body {
+    --bg: #1f1f1f; --bg-editor: #1f1f1f; --bg-header: #181818; --bg-input: #313131; --bg-msg: #1f1f1f;
+    --bg-msg-hover: #2a2d2e; --bg-elevated: #252526; --border: #2b2b2b; --border-strong: #3c3c3c;
+    --text: #cccccc; --text-dim: #a6a6a6; --text-system: #a6a6a6; --text-muted: #d7d7d7; --text-strong: #ffffff;
+    --system-color: #a6a6a6; --accent-soft: #37373d; --accent-dim: #37373d; --accent-hover: #2a2d2e; --user-color: var(--accent-text);
+}
+html[data-theme="vscode"] :is(.channel-tab, .channel-sidebar-row).active, html[data-theme="vscode"] .side-item.active, html[data-theme="vscode"] .side-item.active .side-name { color: var(--text-strong); }
+html[data-theme="vscode"] #app-main > aside { background: var(--bg); }
+html[data-theme="vscode"] .channel-tab.active { background: var(--accent-soft); }
+html[data-theme="vscode"] .channel-tab.active:hover { background: #45454d; }
 
 /* Light theme: surfaces, text and the white-alpha tints flip to dark-alpha. */
 html[data-theme="light"] body {

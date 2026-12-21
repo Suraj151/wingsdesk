@@ -400,7 +400,7 @@ header h1 {
 .settings-btn.active {
     color: var(--text);
     border-color: var(--accent);
-    background: rgba(124, 58, 237, 0.12);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 /* --- Shared close / dismiss button --- */
@@ -1439,7 +1439,7 @@ dialog { overflow-wrap: break-word; }
 .channel-unread-dot {
     background: var(--pending);
     color: var(--on-pending);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 700;
     min-width: 16px;
     height: 16px;
@@ -1564,7 +1564,7 @@ dialog { overflow-wrap: break-word; }
 .msg-hashtag {
     color: var(--accent-text);
     font-weight: 500;
-    background: rgba(124, 58, 237, 0.1);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
     padding: 1px 4px;
     border-radius: 3px;
     cursor: default;
@@ -1729,7 +1729,7 @@ dialog { overflow-wrap: break-word; }
 .channel-sidebar-row-unread {
     background: var(--pending);
     color: var(--on-pending);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 700;
     min-width: 16px;
     height: 16px;
@@ -1784,13 +1784,15 @@ dialog { overflow-wrap: break-word; }
     transition: background 0.15s;
 }
 
-.channel-sidebar-grip:hover {
-    background: var(--accent);
+/* Every dividing line lights up as a thin line. The part that can be taken hold of stays wider. */
+:is(.channel-sidebar-grip, #page-grip, .workspace-grip, .workspace-tree-divider):is(:hover, :focus-visible, .dragging) {
+    background-image: linear-gradient(var(--accent), var(--accent));
+    background-position: var(--line-at, center);
+    background-size: var(--line-size, 3px 100%);
+    background-repeat: no-repeat;
 }
-
-/* While a dividing line is dragged, this copy of it follows the pointer (drag-line.js); the line itself waits at its place. */
-.drag-line { position: fixed; z-index: 10000; background: var(--accent); will-change: transform; touch-action: none; }
-.dragging { opacity: 0; }
+.channel-sidebar-grip { --line-at: right; }
+.workspace-grip { --line-at: left; }
 
 body.channels-in-sidebar #channel-bar {
     display: none;
@@ -1858,7 +1860,7 @@ body.channels-in-sidebar #channel-bar {
     border-radius: var(--radius-sm);
     cursor: pointer;
     border: 1px solid var(--accent);
-    background: rgba(124, 58, 237, 0.1);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
     color: var(--accent-text);
     transition: background 0.15s, color 0.15s;
 }
@@ -2182,7 +2184,7 @@ body.channels-in-sidebar #channel-bar {
     right: -4px;
     background: var(--pending);
     color: var(--on-pending);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 700;
     min-width: 16px;
     height: 16px;
@@ -2383,8 +2385,8 @@ body.channels-in-sidebar #channel-bar {
     max-width: min(690px, 100%);
     width: fit-content;
     box-sizing: border-box;
-    background: rgba(124, 58, 237, 0.06);
-    border: 1px solid rgba(124, 58, 237, 0.15);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
     border-radius: var(--radius-lg);
     padding: 12px 16px;
 }
@@ -2401,7 +2403,7 @@ body.channels-in-sidebar #channel-bar {
 }
 
 .proposal-pill {
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -2466,7 +2468,7 @@ body.channels-in-sidebar #channel-bar {
     cursor: pointer;
     transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
-.proposal-request-changes:hover { color: var(--accent-text); background: rgba(124, 58, 237, 0.08); }
+.proposal-request-changes:hover { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 
 .proposal-dismiss {
     background: none;
@@ -4217,8 +4219,8 @@ body.chat-empty #clear-chat-btn { display: none; }  /* nothing to clear */
     top: 8px;
     right: 10px;
     padding: 2px 8px;
-    background: rgba(124, 58, 237, 0.1);
-    border: 1px solid rgba(124, 58, 237, 0.5);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
     border-radius: 4px;
     font-size: 10px;
     color: var(--accent-text);
@@ -4227,8 +4229,8 @@ body.chat-empty #clear-chat-btn { display: none; }  /* nothing to clear */
     animation: hgPillPulse 2.5s ease-in-out infinite;
 }
 @keyframes hgPillPulse {
-    0%, 100% { border-color: rgba(124, 58, 237, 0.5); }
-    50% { border-color: rgba(124, 58, 237, 0.9); box-shadow: 0 0 8px rgba(124, 58, 237, 0.15); }
+    0%, 100% { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+    50% { border-color: color-mix(in srgb, var(--accent) 90%, transparent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 15%, transparent); }
 }
 
 /* --- Panel mockups (Jobs, Rules) --- */
@@ -4381,8 +4383,8 @@ body.chat-empty #clear-chat-btn { display: none; }  /* nothing to clear */
 .hg-custom-session {
     margin-top: 8px;
     padding: 8px 12px;
-    background: var(--accent-soft, rgba(124, 58, 237, 0.15));
-    border: 1px solid rgba(124, 58, 237, 0.25);
+    background: var(--accent-soft, color-mix(in srgb, var(--accent) 15%, transparent));
+    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
     border-radius: 8px;
     font-size: 11px;
     line-height: 1.5;
@@ -4563,17 +4565,23 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
 #app-main.page-open:not(.beside) > :not(aside, .center-reader) * { visibility: hidden; }
 @media (min-width: 901px) {
     #app-main.reader-beside { padding-right: var(--reader-px, 62%); }
-    #app-main.reader-beside > dialog.center-reader { left: auto; width: min(var(--reader-w, 62%), 100% - 340px); border-left: 1px solid var(--border); }
+    #app-main.reader-beside > dialog.center-reader { --reader-w: inherit; left: auto; width: min(var(--reader-w, 62%), 100% - 340px); border-left: 1px solid var(--border); }
     #app-main.reader-beside > aside { visibility: hidden; }
     #app-main.page-open.reader-beside > :not(aside, .center-reader), #app-main.page-open.reader-beside > :not(aside, .center-reader) * { visibility: visible; }
 }
 /* Or beside the chat, which then keeps the rest of the width. */
+/* These widths change with every frame while a line is dragged. Not inherited: only the two boxes that use one are styled again,
+   not every message below them. A child that needs it takes it with `inherit`. */
+@property --channel-sidebar-w { syntax: '*'; inherits: false; }
+@property --page-w { syntax: '*'; inherits: false; }
+@property --reader-w { syntax: '*'; inherits: false; }
+@property --reader-px { syntax: '*'; inherits: false; }
 #app-main { --page-w: 40vw; }
+#app-main.beside > :is(aside, #page-grip) { --page-w: inherit; }
 #app-main.beside > aside { left: auto; width: var(--page-w); border-left: 1px solid var(--border); }
 #app-main.beside.page-open:not(.reader-beside) { padding-right: var(--page-w); }
 #page-grip { display: none; }
 #app-main.beside.page-open:not(.reader-beside) > #page-grip { display: block; position: absolute; top: 0; bottom: 0; right: calc(var(--page-w) - 4px); width: 8px; z-index: 31; cursor: col-resize; touch-action: none; }
-#page-grip:hover, #page-grip.dragging { background: var(--accent); }
 #app-main .page-corner { position: absolute; width: auto; top: 8px; right: 10px; display: flex; gap: 4px; }
 #app-main .page-corner button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); cursor: pointer; }
 #app-main .page-corner button:hover { background: var(--accent-hover); color: var(--text-strong); }
@@ -4629,6 +4637,7 @@ body :is(.channel-sidebar-header, .side-more, .session-dock-none, .session-dock-
     border-radius: var(--radius-md); padding: 5px 9px; min-width: 0; max-width: 100%;
 }
 .rule-filters input { flex: 1 1 140px; }
+.rule-filters :is(input, select), .rule-filters .channel-picker-lookup input[role=combobox] { font-size: 13px; }
 .rule-filters .channel-picker { flex: 0 1 220px; margin: 0; }
 .rule-filters .channel-picker-lookup input[role=combobox] { width: 100%; }
 .channel-picker.open { display: block; }

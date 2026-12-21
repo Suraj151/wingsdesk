@@ -376,12 +376,15 @@ with LiveRoom() as maya, LiveRoom() as ben:
     for name, words in (("", "Write a name"), ("   ", "Write a name"), ("/notes.txt", "without /"), ("notes/", "without /"), ("a//b.txt", "without /"), ("../b.txt", "without /"),
                         ("a\\b.txt", "separated with /"), ("README.md", "exists already"), ("src", "is a folder"), ("README.md/a.txt", "is a file, not a folder"),
                         (".env", "never shared"), ("asha/.hidden/a.txt", "never shared"), ("my-password.txt", "never shared")):
-        said = new_file(name)
+        said, end = new_file(name), time.time() + 10
+        while words not in said and time.time() < end:  # the answer replaces the one about the name before
+            time.sleep(.1)
+            said = ben.js("document.querySelector('.review-share .review-warn-text')?.textContent || ''")
         check(f"a name that can't be used is explained: {name!r}", words in said, said)
     shot(ben, "bad-name")
     for name, text in (("asha/testfile.txt", "this is new file i am trying to add"), ("Bücher/आशा नोट्स/My File.txt", "ok\n"), ("empty.txt", "")):
-        check(f"a name that works: {name}", new_file(name) == "")
-        ben.wait("!document.querySelector('.workspace-extra')", "the question is gone")
+        new_file(name)
+        ben.wait("!document.querySelector('.workspace-extra')", "a name that works: " + name)
         draft(ben, "")
         check("the new file is not in the common list", ben.js(f"{OPENED}.dataset.path") == name and name not in find_files(ben, name))
         if text:

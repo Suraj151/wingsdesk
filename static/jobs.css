@@ -185,7 +185,7 @@
 }
 
 .job-unread-dot {
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 700;
     min-width: 16px;
     height: 16px;
@@ -759,6 +759,7 @@ body.archive-no-select * {
     background: var(--bg-input);
     color: var(--text);
     font: inherit;
+    font-size: 13px;
 }
 
 .job-input-row {

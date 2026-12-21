@@ -9,6 +9,7 @@
 .wt-head { gap: 2px; padding: 6px; }
 .wt-search { flex: 1; gap: 4px; padding-left: 7px; background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 6px; }
 .wt-search:focus-within { border-color: var(--accent-text); }
+.wt-search .wt-find:focus-visible { outline: none; }  /* the box around it lights up */
 .wt-pane .wt-find { flex: 1; min-width: 0; width: 0; padding: 5px 3px; font: inherit; color: var(--text-strong); background: transparent; border: none; outline: none; }
 .wt-pane svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .wt-tool, .wt-command { background: none; color: var(--text-strong); border: 0; border-radius: 5px; cursor: pointer; font: inherit; }
@@ -17,7 +18,7 @@
 .wt-count { border-radius: 9px; padding: 0 6px; background: var(--accent-soft); color: var(--accent-text); line-height: 18px; }
 .wt-split { cursor: row-resize; display: grid; align-items: center; touch-action: none; }
 .wt-split::before { content: ''; height: 1px; width: 100%; background: var(--border-strong); }
-.wt-split:hover::before, .wt-split:focus-visible::before, .wt-split:active::before { height: 3px; background: var(--accent-text); }
+.wt-split:hover::before, .wt-split:focus-visible::before, .wt-split.dragging::before { height: 3px; background: var(--accent-text); }
 .wt-scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; outline: none; }
 .wt-pad { position: relative; }
 .wt-row { position: absolute; left: 0; right: 0; height: 28px; box-sizing: border-box; gap: 5px; padding-right: 8px; cursor: pointer; overflow: hidden; }

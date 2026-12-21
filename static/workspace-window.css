@@ -1,13 +1,11 @@
 /* The window of a workspace (workspace-window.js): files on the left, tabs and the open file on the right. */
 .workspace-grip { display: none; }
 .with-chat > .workspace-grip { display: block; position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 6px; cursor: col-resize; touch-action: none; }
-.workspace-grip:is(:hover, :focus-visible) { background: var(--accent); }
 @media (max-width: 900px) { .with-chat > .workspace-grip { display: none; } }
 .workspace-window .review-body { grid-template-columns: var(--tree-size, 280px) 6px minmax(0, 1fr); }
 .workspace-name { display: flex; flex: none; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px; }
 .workspace-tree-divider { cursor: col-resize; touch-action: none; user-select: none; background: var(--bg-header); }
-.workspace-tree-divider:is(:hover, :active, :focus-visible) { background: var(--accent); }
-@container (max-width: 560px) { .workspace-tree-divider { cursor: row-resize; } }
+@container (max-width: 560px) { .workspace-tree-divider { cursor: row-resize; --line-size: 100% 3px; } }
 .workspace-name h2 { min-width: 0; overflow: hidden; color: var(--text-strong); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-top { display: flex; flex: none; border-bottom: 1px solid var(--border); background: var(--bg-header); }
 .workspace-top .workspace-tabs { flex: 1; min-width: 0; min-height: 38px; border-bottom: 0; }

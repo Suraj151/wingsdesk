@@ -107,6 +107,16 @@ with LiveRoom(1280, 800) as room:
     named = js("['rules', 'approvals', 'overview', 'settings'].map(n => document.getElementById(n + '-toggle').title.split(/[ :]/)[0]).join()")
     check("the tips have the names of the open panel", named == "Rules,Approvals,Agents,Settings", named)
 
+    # Sizes fit the window, and the mark of the open channel is as large as its button. A shared channel's icon stays away.
+    sizes = js("""(() => { const px = (s, e, p) => parseFloat(getComputedStyle(document.querySelector(s), e)[p]), row = '.channel-sidebar-row.active';
+        const mark = document.createElement('span'); mark.innerHTML = '<svg width=14 height=14></svg>'; document.querySelector(row).append(mark);
+        const seen = mark.checkVisibility(); mark.remove();
+        return {letter: px(row, '::before', 'fontSize'), icon: px('.side-fold', '::before', 'width'), tool: Math.min(...[...document.querySelectorAll('#side-foot #app-tools button svg')].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect().width), px('#approvals-toggle', '::before', 'width'), px('#overview-toggle', '::before', 'width')),
+                ring: px(row, null, 'outlineOffset') + px(row, null, 'outlineWidth'), seen}; })()""")
+    check("letters and icons are as large as the rest of the window", sizes["letter"] >= 14 and sizes["icon"] >= 22 and sizes["tool"] >= 20, sizes)
+    check("the ring is not larger than its button", sizes["ring"] <= 0, sizes)
+    check("no other icon pushes the letter away", not sizes["seen"], sizes)
+
     # A low window: every group keeps a row that can be clicked, the rail scrolls, its last buttons stay in sight.
     call(d, "/api/workspaces?channel=general", {"name": "space"})
     js("Tags.load('general')")

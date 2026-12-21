@@ -29,6 +29,15 @@ log = logging.getLogger("wingsdesk.desktop")
 from wingsdesk.desktop.rooms import Conflict, StartupError, managed_pid, recover
 
 
+def code_mark(root=ROOT):
+    """Tells one version of the app's files from another."""
+    mark = hashlib.sha256()
+    for path in [root / "desktop.py", root / "run.py", root / "wrapper.py", root / "static/index.html", *sorted((root / "wingsdesk").rglob("*.py"))]:
+        with contextlib.suppress(OSError):
+            mark.update(str(path.relative_to(root)).encode() + b"\0" + path.read_bytes())
+    return mark.hexdigest()
+
+
 class Instance:
     """OS releases the lock even after a crash. A second click only requests focus."""
 
@@ -52,13 +61,38 @@ class Instance:
             self.file.close()
             if os.name != "nt":
                 raise
-            self.wake.touch()
             return None
         except BlockingIOError:
             self.file.close()
-            self.wake.touch()
             return None
+        (self.directory / "running-code").write_text(code_mark(), "utf-8")
         return self
+
+    def show(self):
+        """Brings the window that is already open to the front."""
+        self.wake.touch()
+
+    def outdated(self):
+        """The open window was started before an update. Versions that left no mark are older than this check."""
+        try:
+            return (self.directory / "running-code").read_text("utf-8") != code_mark()
+        except OSError:
+            return True
+
+    def restart(self, wait=120):
+        """Asks the open window to quit, with its own question about running agents. A new lock when it did, None when it stays."""
+        (self.directory / "confirm-quit").touch()
+        self.wake.touch()
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            time.sleep(0.3)
+            fresh = Instance(self.directory)
+            if fresh.__enter__():
+                return fresh
+        for name in ("confirm-quit", "show-window"):  # nobody listened: no late quit
+            with contextlib.suppress(FileNotFoundError):
+                (self.directory / name).unlink()
+        return None
 
     def listen(self, show, confirm_quit=None):
         def watch():
@@ -76,9 +110,12 @@ class Instance:
                         confirm_quit()
         threading.Thread(target=watch, name="desktop-focus", daemon=True).start()
 
-    def __exit__(self, *_):
+    def close(self):
         self.stop.set()
         self.file.close()
+
+    def __exit__(self, *_):
+        self.close()
 
 
 def listening(port):
@@ -247,11 +284,46 @@ def enable_page_gc(env=os.environ) -> None:
     env["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(flags)
 
 
+def ask_restart():
+    """The open window still runs the version from before an update: may it be restarted?"""
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return False
+    from qtpy import QtWidgets, QtWebEngineWidgets  # noqa: F401 - initialize WebEngine before QApplication
+    from wingsdesk.desktop.theme import MessageBox
+    from wingsdesk.desktop.ui import widen_dialogs
+    global _app  # the window that follows uses the same one
+    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([sys.argv[0]])
+    widen_dialogs(_app)
+    box = MessageBox()
+    box.setWindowTitle("WingsDesk")
+    box.setText("Restart this window for the new version?")
+    box.setInformativeText("WingsDesk was updated, but this window was already open and still runs the old version. Your messages stay.")
+    again = box.addButton("Restart now", box.ButtonRole.AcceptRole)
+    box.addButton("Show it as it is", box.ButtonRole.RejectRole)
+    box.setDefaultButton(again)
+    box.exec()
+    return box.clickedButton() is again
+
+
+def take_over(directory):
+    """The lock of this room. When its window is already open: shows that one and gives None, or restarts it after an update."""
+    lock = Instance(directory)
+    if lock.__enter__():
+        return lock
+    if lock.outdated() and ask_restart():
+        fresh = lock.restart()
+        if fresh:
+            return fresh
+    lock.show()
+    return None
+
+
 def launch(server, *, services=False):
     enable_page_gc()
-    with Instance(server.data / ".desktop") as instance:
-        if not instance:
-            return
+    instance = take_over(server.data / ".desktop")
+    if not instance:
+        return
+    with contextlib.closing(instance):
         from concurrent.futures import ThreadPoolExecutor
         with contextlib.ExitStack() as cleanup:
             directory = server.data / ".desktop"

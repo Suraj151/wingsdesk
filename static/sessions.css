@@ -154,7 +154,7 @@
     border-radius: var(--radius-sm);
     background: var(--accent-soft);
     color: var(--accent-text);
-    border: 1px solid rgba(124, 58, 237, 0.25);
+    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 /* Session banners in timeline */
@@ -166,8 +166,8 @@
 }
 
 .session-banner-start {
-    background: linear-gradient(90deg, transparent, rgba(124, 58, 237, 0.08), transparent);
-    border: 1px solid rgba(124, 58, 237, 0.19);
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 8%, transparent), transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 19%, transparent);
 }
 
 .session-banner-end {
@@ -177,8 +177,8 @@
 
 /* Cast preview step */
 .session-banner-phase {
-    background: linear-gradient(90deg, transparent, rgba(124, 58, 237, 0.03), transparent);
-    border: 1px dashed rgba(124, 58, 237, 0.15);
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 3%, transparent), transparent);
+    border: 1px dashed color-mix(in srgb, var(--accent) 15%, transparent);
     font-size: var(--fs-sm);
     color: var(--text-dim);
 }
@@ -186,7 +186,7 @@
 /* Output highlighting */
 .session-output {
     border-left: 3px solid var(--accent);
-    background: rgba(124, 58, 237, 0.03);
+    background: color-mix(in srgb, var(--accent) 3%, transparent);
 }
 
 .session-output-flash {
@@ -195,7 +195,7 @@
 
 @keyframes session-output-pulse {
     0% { background: var(--accent-hover); }
-    100% { background: rgba(124, 58, 237, 0.03); }
+    100% { background: color-mix(in srgb, var(--accent) 3%, transparent); }
 }
 
 .session-output-link {
@@ -290,9 +290,9 @@
 }
 
 .session-draft-btn-save.saved {
-    background: rgba(124, 58, 237, 0.14);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
     color: var(--accent-text);
-    border-color: rgba(124, 58, 237, 0.35);
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
     cursor: default;
 }
 

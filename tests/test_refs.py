@@ -136,7 +136,9 @@ class Files(unittest.TestCase):
     def test_a_folder_without_git_has_files_too(self):
         import shutil
         shutil.rmtree(self.root / ".git")
-        self.assertEqual(refs.paths("general", "src/", self.id)[0], [], "rules of Git, but no Git to ask: nothing is guessed")
+        names = lambda text: [t["name"] for t in refs.paths("general", text, self.id)[0]]
+        self.assertEqual(names("src/"), ["src/cart view.py", "src/cart.py"])
+        self.assertEqual(names("big"), [], "its .gitignore counts without a repository too")
         (self.root / ".gitignore").unlink()
         refs._files.clear()
         self.assertEqual([t["name"] for t in refs.paths("general", "src/", self.id)[0]], ["src/cart view.py", "src/cart.py"])

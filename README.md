@@ -10,10 +10,11 @@ WingsDesk brings Claude Code, OpenAI Codex, Gemini CLI and your teammates into o
 
 ## What's new
 
-- [Drag the left divider](docs/images/column-width.png) to resize the panel. Pause or release to apply the width, or press Esc to cancel. In a narrow window, [open Skills with the star button](docs/images/skills-narrow.png).
+- [Drag the left divider](docs/images/column-width.png) to resize the panel. The chat moves with it. Press Esc to keep the old width. In a narrow window, [open Skills with the star button](docs/images/skills-narrow.png).
 - Team edits warn you when someone else changed a [job title](docs/images/member-conflict-title.png) or [rule](docs/images/member-conflict-rule.png). Copy your draft before reopening the latest version. See [removed rules](docs/images/member-rule-gone.png) and what happens in [Members](docs/images/member-removed.png) and [Jobs](docs/images/member-removed-jobs.png) when access ends.
 - **Folders of any size open.** Each folder is read when you unfold it. Submodules have their own icon, and Git follows the submodule you are in. See [Large projects](docs/features/large-projects.md).
 - **One search bar everywhere**, with **Aa** (match case), **ab** (whole words) and **.\*** (regular expression), and filters that show their counts. See [Search](docs/features/search.md#the-search-bar).
+- **Choose your colours** in **Settings → Appearance → Theme**. [VS Code dark](docs/images/theme-vscode.png) looks like VS Code’s own dark theme.
 - **Fold the left panel** above **Channels** to open items by their initials. Hover for full names. Move the button to the bottom in **Settings → Appearance → Fold panel button**. See [Chat and channels](docs/features/chat.md).
 - **Rules can have up to 1,000 characters.** See [Jobs, rules and pins](docs/features/jobs.md#apply-a-rule-in-more-than-one-channel).
 - **No more size limits** for team channels (the 20-channel and 16,384-character limits are gone) or for Changes and reviews (the 1,000-file, 40-file and 8-second limits are gone).

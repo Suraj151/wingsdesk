@@ -25,7 +25,7 @@ with LiveRoom() as room:
     js, wait = desk.js, desk.wait
     room.resize(800, 480)
     js("""(async () => {
-        window.edModule = await import('/static/code-editor.js?v=6');
+        window.edModule = await import('/static/code-editor.js?v=7');
         window.box = document.createElement('div');
         box.className = 'workspace-text code';
         box.style.cssText = 'position:fixed;inset:12px;width:auto;height:300px;z-index:99999';

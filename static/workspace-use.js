@@ -20,7 +20,7 @@
 
     /** The box a file is written in: the code editor, used like a text box. If it can't be loaded, a plain text box. */
     let editors = null;
-    const loadEditor = () => editors ||= import('/static/code-editor.js?v=6').catch(() => { editors = null; return null; });
+    const loadEditor = () => editors ||= import('/static/code-editor.js?v=7').catch(() => { editors = null; return null; });
     function textBox(Editor, path, text, locked) {
         if (!Editor) {
             const box = el('textarea', 'workspace-text');

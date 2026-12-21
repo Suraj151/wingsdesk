@@ -241,6 +241,29 @@ class RealWindow(OnScreen):
         d.start()
         d.wait("['before the restart', 'it still works'].every(t => document.getElementById('messages').innerText.includes(t))", "the messages are there")
 
+    def test_a_window_from_before_an_update_offers_a_restart(self):
+        d = self.desk
+        d.start()
+        self.send("written in the old window")
+        first, mark = d.app, d.data / ".desktop/running-code"
+        self.assertTrue(mark.is_file())
+        for answer in ("Escape", "Return"):
+            mark.write_text("an older version", "utf-8")
+            second = d.launch()
+            until("the question opens", 30, lambda: [w for w in d.screen.windows() if not w.popup and w.title == "WingsDesk" and w.height < 400])
+            d.shot("window-updated-" + answer.lower())
+            time.sleep(.4)
+            d.key(answer)
+            if answer == "Escape":
+                self.assertEqual(second.wait(timeout=20), 0)
+                self.assertIsNone(first.poll(), "the open window stays")
+        self.assertEqual(first.wait(timeout=60), 0)
+        d.app = second
+        d.forget_page()
+        d.ready()
+        d.wait("document.getElementById('messages').innerText.includes('written in the old window')", "the message is there")
+        self.assertNotEqual(mark.read_text("utf-8"), "an older version")
+
     def test_the_pointer_follows_the_screens_scaling(self):
         if not shutil.which("xrdb") or not Path("/usr/share/icons/Yaru/cursors").is_dir():
             self.skipTest("needs xrdb and the Yaru pointers")

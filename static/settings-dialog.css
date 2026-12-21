@@ -36,7 +36,7 @@
 .sd-head { display: flex; align-items: center; gap: 8px; }
 .sd-label { font-weight: 600; color: var(--text-muted); font-size: 14px; margin: 0; }
 .sd-badge {
-    font-size: 10px; text-transform: uppercase; letter-spacing: .5px; padding: 1px 6px;
+    font-size: 11px; text-transform: uppercase; letter-spacing: .5px; padding: 1px 6px;
     border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-dim);
 }
 #settings-dialog .sd-main .sd-help-btn {

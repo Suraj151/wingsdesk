@@ -53,7 +53,8 @@ What the app's owner decided. Read this list before you build something, and che
 | Members and their agents get nothing the owner of the files didn't allow. A workspace's path never leaves its computer. | `workspace_use.py`, `test_workspace_security.py` |
 | Plain words and everyday examples. One text size for the middle and the sides. | `font_sizes.py` |
 | It stays fast on a slow computer. | `speed.py` |
-| Everything moves at once with the hand: while something is dragged only the line moves, and a movement runs only for what is new. | `drag_lines.py`, `arrival_motion.py` |
+| Everything moves at once with the hand: a dividing line and the columns beside it move together in every frame, never after a rest, and a movement runs only for what is new. A line lights up 3 pixels wide; the part to take hold of stays at least 6 wide. | `drag_lines.py`, `arrival_motion.py` |
+| No text is smaller than 11 pixels and no field smaller than 13, the find bar in a file included. A field in use has one frame. | `text_sizes.py` |
 
 ## Adding a feature
 

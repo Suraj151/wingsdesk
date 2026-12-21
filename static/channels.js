@@ -654,9 +654,8 @@ function setupChannelSidebarGrip() {
             at(e) {
                 const wish = width + e.clientX - start.clientX;
                 // Narrower than the threshold folds the panel to icons; dragging the icons wider opens it again (left-rail.js).
-                if (rail && wish < rail.SNAP) return { size: 'rail', by: 52 - width };
-                const size = Math.round(Math.min(Math.max(wish, 140), most));
-                return { size, by: size - width };
+                if (rail && wish < rail.SNAP) return 'rail';
+                return Math.round(Math.min(Math.max(wish, 140), most));
             },
             apply(size) {
                 if (size === 'rail') { if (!rail.folded()) rail.fold(true, false); return; }

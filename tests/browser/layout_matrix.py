@@ -15,7 +15,7 @@ from pathlib import Path
 from live_harness import LiveRoom
 
 SIZES = [(360, 740), (480, 800), (768, 900), (1024, 600), (1280, 800), (1920, 1080)]
-THEMES = ["default", "midnight", "dimmed", "solarized", "nord", "light"]
+THEMES = ["default", "vscode", "midnight", "dimmed", "solarized", "nord", "light"]
 WORD = "Supercalifragilistic" * 9
 CODE = "```python\n" + "\n".join(f"def step_{i}(value): return value + {i}  # " + "x" * (i * 9) for i in range(25)) + "\n```"
 AGENT_STATES = ["working", "tool", "approval", "limited", "question", "idle", "offline", "unknown"]

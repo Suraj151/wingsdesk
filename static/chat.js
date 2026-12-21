@@ -3089,8 +3089,10 @@ function updateSlashMenu(text) {
             selectSlashCommand(item.cmd);
         });
         row.addEventListener('mousemove', () => {
+            if (slashMenuIndex === i) return;
+            menu.children[slashMenuIndex]?.classList.remove('active');
+            row.classList.add('active');
             slashMenuIndex = i;
-            menu.querySelectorAll('.slash-item').forEach((el, j) => el.classList.toggle('active', j === i));
         });
         menu.appendChild(row);
     });
@@ -3180,8 +3182,10 @@ function updateMentionMenu() {
             selectMention(item.name);
         });
         row.addEventListener('mousemove', () => {
+            if (mentionMenuIndex === i) return;
+            menu.children[mentionMenuIndex]?.classList.remove('active');
+            row.classList.add('active');
             mentionMenuIndex = i;
-            menu.querySelectorAll('.mention-item').forEach((el, j) => el.classList.toggle('active', j === i));
         });
         menu.appendChild(row);
     });
@@ -3759,13 +3763,12 @@ function setupPanelRoom() {
     main.append(grip);
     const saved = Number(localStorage.getItem('wingsdesk-page-width'));
     if (saved) main.style.setProperty('--page-w', `min(${saved}px, 100vw - 620px)`);
-    window.DragLine.on(grip, () => {
+    window.DragLine.on(grip, start => {
         const room = main.getBoundingClientRect(), line = grip.getBoundingClientRect(), before = main.style.getPropertyValue('--page-w');
-        const from = room.right - line.left - line.width / 2;
+        const off = line.left + line.width / 2 - start.clientX;  // where on the line it was taken
         return {
             at(e) {
-                const size = Math.round(Math.min(Math.max(room.right - e.clientX, 340), main.clientWidth - 360));
-                return { size, by: from - size };
+                return Math.round(Math.min(Math.max(room.right - e.clientX - off, 340), main.clientWidth - 360));
             },
             apply(size) { main.style.setProperty('--page-w', size + 'px'); },
             done() { localStorage.setItem('wingsdesk-page-width', parseInt(main.style.getPropertyValue('--page-w'))); },

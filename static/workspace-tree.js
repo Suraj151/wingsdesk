@@ -173,18 +173,16 @@ window.WorkspaceTree = (() => {
         split.setAttribute('aria-valuemin','15');
         split.setAttribute('aria-valuemax','85');
         function resize(value) {
-            state.split = Math.min(85, Math.max(15, Math.round(value)));
+            state.split = Math.min(85, Math.max(15, value));
             pane.style.setProperty('--wt-top', state.split + '%');
-            split.setAttribute('aria-valuenow', state.split);
+            split.setAttribute('aria-valuenow', Math.round(state.split));
         }
         resize(state.split);
         window.DragLine.on(split, start => {
             const height = pane.getBoundingClientRect().height, before = state.split;
             return height ? {
-                across: true,
                 at(e) {
-                    const size = Math.min(85, Math.max(15, Math.round(before + (e.clientY - start.clientY) * 100 / height)));
-                    return {size, by: (size - before) / 100 * height};
+                    return Math.min(85, Math.max(15, before + (e.clientY - start.clientY) * 100 / height));
                 },
                 apply: resize,
                 undo() { resize(before); },

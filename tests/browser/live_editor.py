@@ -13,7 +13,7 @@ with LiveRoom() as room:
         await import('/static/file-feedback.js');
         const link = document.createElement('link');
         link.rel = 'stylesheet'; link.href = '/static/live.css'; document.head.append(link);
-        window.mod = await import('/static/code-editor.js?v=6');
+        window.mod = await import('/static/code-editor.js?v=7');
         window.cm = await import('/static/vendor/codemirror.js?v=3');
         const surface = document.createElement('div');
         surface.style.cssText='position:fixed;inset:0;z-index:99999;background:var(--bg);padding:10px;overflow:auto';

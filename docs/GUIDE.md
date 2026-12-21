@@ -75,7 +75,8 @@ See [Workspaces and tags](features/workspaces.md), [Change reviews and sharing](
   time on this computer, keeps 20 runs in memory and stops active work on quit.
   Python uses the desktop environment. npm pre- and post-scripts are disabled.
   The local test runner is separate from chat jobs and remote build queues.
-- **New window…** opens a new window or focuses an existing project. A project
+- **New window…** opens a new window or focuses an existing project. If that window still
+  runs the version from before an update, WingsDesk offers to restart it. A project
   gets separate chat data and terminals. Provider logins may still be shared.
   The folder you choose is where its agents work, and it is the window's first workspace.
   To invite someone in another window on this computer, see [Team channels](TEAM_ROOMS.md).
@@ -371,9 +372,9 @@ Use **Agents**, **Approvals**, **Rules** or **Settings** to open the starting vi
 
 ### Change the width of a column
 
-Drag the line between two columns: the left panel, a page beside the chat, the workspace window or its lists. The line follows the mouse, and the columns take the new size when you pause or let go. Press Esc while dragging to keep the old size. Drag the left panel’s edge far to the left to fold it to icons.
+Drag the line between two columns: the left panel, a page beside the chat, the workspace window or its lists. The columns move with the line all the time. Press Esc while dragging to keep the old size. Drag the left panel’s edge far to the left to fold it to icons.
 
-![The line of the left panel follows the mouse; the columns change when it is let go](images/column-width.png)
+![Dragging the line of the left panel: the panel and the chat move with it](images/column-width.png)
 
 ### Agent-to-agent communication
 
