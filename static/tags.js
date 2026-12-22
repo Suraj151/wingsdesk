@@ -494,7 +494,7 @@
                 b.type = 'button';
                 b.title = `${KINDS[r.type]}: ${r.name}`;
                 b.append(el('span', 'tag-kind', r.file ? 'Discussion' : KINDS[r.type]), r.file ? `${r.owner}/${r.name}` : r.type === 'file' ? base(r.name) : r.type === 'folder' ? r.name + '/' : r.type === 'job' ? r.name : p.slice(1));
-                if (r.type === 'job') { const s = el('span', 'msg-tag-state'); s.dataset.job = r.id; b.append(s); window.showJobState?.(s); }
+                if (r.type === 'job') { const s = el('span', 'msg-tag-state'); s.dataset.job = r.id; if (r.own) s.dataset.own = 'true'; b.append(s); window.showJobState?.(s); }
                 b.onclick = () => open(r);
                 frag.append(b);
             }
@@ -512,7 +512,7 @@
         if (r.type === 'channel') return window.switchChannel(r.id);
         if (r.type === 'job') {
             if ($('jobs-panel').classList.contains('hidden')) toggleJobsPanel();
-            return openJobConversation(Number(r.id));
+            return r.own ? openJobFromBreadcrumb(Number(r.id), true) : openJobConversation(Number(r.id));
         }
         if (r.type === 'rule') { if ($('rules-panel').classList.contains('hidden')) toggleRulesPanel(); return; }
         if (r.type === 'skill') { const s = window.channelSkills?.().find(x => x.uid === r.id); return s ? window.Skills.view(s.id) : showToast('This skill was deleted, or isn’t used in this channel.', 'info'); }

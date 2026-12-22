@@ -37,8 +37,8 @@ def main():
         maya.js("window.pywebview = {api: {choose_workspace_folder: async () => window.__pick}}")
         ben.js("Changes.toggle(true)")
         maya.js("WorkspaceUse.load().then(() => 1)")
-        ben.wait("document.querySelector('#workspace-list').innerText.includes('Ask to use')", "can ask", LONG)
-        ben.click((card + " button", "Ask to use"))
+        ben.wait("document.querySelector('#workspace-list').innerText.includes('Ask for access')", "can ask", LONG)
+        ben.click((card + " button", "Ask for access"))
 
         def approve(choice):
             maya.wait("!!document.querySelector('#workspace-asks button.review-main')", "new permission question", LONG)
@@ -69,7 +69,7 @@ def main():
 
         def locked():
             # The notices must arrive without the guest having to provoke a denial.
-            ben.wait("""document.querySelector('#workspace-list').innerText.includes('Ask to use')
+            ben.wait("""document.querySelector('#workspace-list').innerText.includes('Ask for access')
                 && /folder/i.test(document.querySelector('#side-workspace').innerText)
                 && /folder/i.test(document.querySelector('#workspace-list').innerText)""",
                      "both views explain the folder change", LONG)
@@ -134,10 +134,10 @@ def main():
         ben.click((card + " button", "Open files"))
         ben.wait("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('has to allow this workspace again'))", "the owner refused the stale grant")
         print("Old installation", ben.text(card), ben.text(".toast"))
-        ben.wait("document.querySelector('#workspace-list').innerText.includes('Ask to use')", "offer a fresh request")
+        ben.wait("document.querySelector('#workspace-list').innerText.includes('Ask for access')", "offer a fresh request")
         shot(ben, "moved-upgrade")
         locked()
-        ben.click((card + " button", "Ask to use"))
+        ben.click((card + " button", "Ask for access"))
         approve("Read only")
         read("Replacement only\n")
         print("workspace_moved passed")

@@ -13,7 +13,7 @@
 .review-main { border-color: transparent; background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
 :is(.review-plain, .review-x):hover:not(:disabled) { border-color: var(--accent-text); background: var(--accent-hover); }
 :is(.review-plain, .review-main):disabled { opacity: .5; cursor: default; }
-:is(#review-card, .review-dialog, #workspace-list, #review-list) :is(button, select, input:not(.wt-find)):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+:is(#review-card, .review-dialog, #workspace-list, #review-list) :is(button, select, input:not(.wt-find, .workspace-find)):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
 .review-dialog { box-sizing: border-box; width: min(1500px, 96vw); height: 94vh; max-width: none; max-height: none; margin: auto; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text); overflow: hidden; }
 .review-dialog[open] { display: flex; flex-direction: column; }
@@ -82,6 +82,15 @@
 .review-ask input { flex: 1; min-width: 160px; min-height: 32px; box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
 /* One card for each workspace, then a part of its own for adding one. */
 #workspace-list { display: flex; flex: 0 1 auto; flex-direction: column; gap: 10px; min-height: 120px; max-height: none; }
+/* Cards follow the available pane width, including in split view. */
+#workspace-list:has(~ #changes-body:empty) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+    align-content: start;
+}
+#workspace-list > .workspace { align-content: start; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+#workspace-list > :not(.workspace) { grid-column: 1 / -1; min-width: 0; }
+.workspace-add { justify-self: start; }
 /* While changes are open, only their own workspace stays above them. */
 #changes-panel:not(:has(#changes-body:empty)) #workspace-list { min-height: 0; max-height: 45vh; }
 #changes-panel:not(:has(#changes-body:empty)) :is(.workspace:not(.active), .workspace-new, .workspace-add) { display: none; }

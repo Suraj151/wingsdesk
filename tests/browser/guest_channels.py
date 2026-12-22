@@ -59,9 +59,9 @@ def main():
         ben.click("#side-all-channels")
         ben.wait("!!document.querySelector('#all-channels-page[open] .channel-card')", "cards again")
         ben.click(f'.channel-card[data-channel="{key}"] [data-action="leave"]')
-        ben.wait("/You need a new invite/.test(document.querySelector('#leave-dialog[open]')?.innerText)", "leave question")
-        ben.js("[...document.querySelectorAll('#leave-dialog button')].find(b => b.textContent === 'Cancel').click()")
-        ben.wait("!document.querySelector('#leave-dialog[open]')", "cancel closes")
+        ben.wait("/You need a new invite/.test(document.querySelector('#ask-once')?.innerText)", "leave question")
+        ben.js("[...document.querySelectorAll('#ask-once button')].find(b => b.textContent === 'Cancel').click()")
+        ben.wait("!document.querySelector('#ask-once')", "cancel closes")
         assert ben.js(f"Shared.is({json.dumps(key)}) && _channelNames().includes({json.dumps(key)})")
         ben.js("document.querySelector('#all-channels-page').close()")
         # A second team channel, left for real from its card
@@ -77,9 +77,9 @@ def main():
         sel = f".channel-card[data-channel={json.dumps(second)}]"
         ben.wait(f"!!document.querySelector({json.dumps(sel + ' [data-action=leave]')})", "second card")
         ben.click(f'.channel-card[data-channel="{second}"] [data-action="leave"]')
-        ben.wait("!!document.querySelector('#leave-dialog[open] .danger')", "leave question 2")
-        ben.js("document.querySelector('#leave-dialog .danger').click()")
-        ben.wait(f"!_channelNames().includes({json.dumps(second)}) && !document.querySelector('#leave-dialog[open]')", "left second", 400)
+        ben.wait("!!document.querySelector('#ask-once .review-main')", "leave question 2")
+        ben.js("document.querySelector('#ask-once .review-main').click()")
+        ben.wait(f"!_channelNames().includes({json.dumps(second)}) && !document.querySelector('#ask-once')", "left second", 400)
         ben.wait(f"!document.querySelector({json.dumps(sel)})", "card gone after leaving")
         assert ben.js(f"Shared.is({json.dumps(key)})"), "the first team channel stays"
         # Leaving one team channel leaves the other one from the same host alone, on both sides
@@ -94,8 +94,8 @@ def main():
         maya.js("switchChannel('launch')")
         maya.wait("activeChannel === 'launch'", "host back in launch")
         maya.wait("""!!document.querySelector('#members-btn')""", "members")
-        maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [aria-label=\"Remove ben\"]').click(); document.querySelector('#members-dialog .danger').click()")
-        ben.wait("document.querySelector('#input').disabled && /no longer have access/.test(document.querySelector('#shared-note').innerText)", "access removed", 600)
+        maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [aria-label=\"Remove ben\"]').click(); document.querySelector('#ask-once .review-main').click()")
+        ben.wait("document.querySelector('#input').disabled && /Access ended by/.test(document.querySelector('#shared-note').innerText)", "access removed", 600)
         ben.js("document.querySelector('#shared-forget').click()")
         ben.wait(f"!_channelNames().includes({json.dumps(key)})", "forgotten")
         assert ben.js("channelList.includes('ben-private')")

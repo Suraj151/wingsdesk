@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Detected a custom API key in your environment
+
+  ANTHROPIC_API_KEY: sk-ant-...-ant-api03-fake-0000
+
+  Do you want to use this API key?
+
+    Yes
+  ❯ No (recommended)
+
+  enter to confirm · esc to cancel

@@ -59,6 +59,27 @@ class RuleBook(unittest.TestCase):
         stranger = {"x-session-token": self.server.desktop["x-session-token"]}
         self.assertEqual(self.api("rules/book", dict(text="x", all=True), headers=stranger)["code"], 403)
 
+    def test_a_channel_that_becomes_shared_keeps_its_rules(self):
+        self.server = Server(self.tmp.name + "/along")
+        self.addCleanup(self.server.stop)
+        ids = {}
+        for text, places, active in (("of this one", dict(channels=["two"]), True), ("of both", dict(channels=["one", "two"]), True),
+                                     ("not yet", dict(channels=["two"]), False), ("of all", dict(all=True), True), ("elsewhere", dict(channels=["one"]), True)):
+            ids[text] = self.make(text, **places)["id"]
+            if active:
+                self.api("rules", dict(action="activate", id=ids[text]))
+        self.assertNotIn("code", self.api("sharing/two/invites", dict(uses=1)))
+        there = {r["text"]: r["status"] for r in self.api("channel-work/two/rules")}
+        self.assertEqual({k: v for k, v in there.items() if v == "active"}, {"of this one": "active", "of both": "active"})
+        self.assertIn(there.get("not yet"), ("pending", "proposed"))
+        self.assertEqual(len(there), 3, "rules for all channels and for others stay private")
+        book = {r["id"]: r for r in self.api("rules/book")["rules"]}
+        self.assertEqual([(t["channel"], t["status"]) for t in book[ids["of this one"]]["teams"]], [("two", "active")])
+        self.assertEqual(book[ids["of both"]]["channels"], ["one"])
+        self.assertIn("of both", self.active("one"))
+        self.api("sharing/two/invites", dict(uses=1))
+        self.assertEqual(len(self.api("channel-work/two/rules")), 3, "a second invite copies nothing twice")
+
     def test_a_team_channel_approves_for_itself(self):
         self.server = Server(self.tmp.name + "/crew")
         self.addCleanup(self.server.stop)

@@ -155,7 +155,7 @@ def inject(text: str, *, tmux_session: str, delay: float = 0.3, identity=None,
 
 def _wait_for_model_choice(identity, stop_requested):
     """Hold the queued mention while Codex shows a menu or asks for permission."""
-    from wingsdesk.approvals.requests import LIMIT_NOTICE, parse_prompt
+    from wingsdesk.approvals.requests import LIMIT_NOTICE, visible_request
     while not (stop_requested and stop_requested()):
         pane = _owned_pane(identity)
         if not pane:
@@ -166,8 +166,12 @@ def _wait_for_model_choice(identity, stop_requested):
             return False
         from wingsdesk.approvals.codex_live_permissions import menu_open
         screen = result.stdout.decode("utf-8", "replace")
+        if not screen.strip():  # still starting: its first question may come next, and a digit in the message would choose
+            time.sleep(1)
+            continue
         # The usage-limit notice is not a question, so it must not hold the queue.
-        asking = parse_prompt("codex", screen) not in (None, LIMIT_NOTICE)
+        # Enter on any other question would answer it for the owner: "Trust and continue" is the first choice.
+        asking = visible_request("codex", screen) not in (None, LIMIT_NOTICE)
         # Narrow terminals wrap the footer, so join the last lines.
         footer = " ".join(screen.split()[-16:])
         if not asking and not menu_open(screen) and not re.search(
@@ -180,7 +184,7 @@ def _wait_for_model_choice(identity, stop_requested):
 
 def _wait_for_claude_input(identity, stop_requested):
     """Keep the current queue item in the watcher until the owner clears the menu."""
-    from wingsdesk.approvals.requests import parse_prompt
+    from wingsdesk.approvals.requests import visible_request
     while not (stop_requested and stop_requested()):
         pane = _owned_pane(identity)
         if not pane:
@@ -194,7 +198,7 @@ def _wait_for_claude_input(identity, stop_requested):
         footer = screen.splitlines()[-1].strip()
         menu = re.search(r"(?i)\benter\s+to\s+(?:select|confirm|continue|submit)\b"
                          r"|\besc to cancel\b", footer)
-        if not menu and not parse_prompt("claude", screen):
+        if not menu and not visible_request("claude", screen):
             return not (stop_requested and stop_requested())
         time.sleep(1)
     return False

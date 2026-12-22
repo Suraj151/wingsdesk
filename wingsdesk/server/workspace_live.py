@@ -226,7 +226,8 @@ class Live:
                 for f in folders:  # one answer has to fit into one message
                     size += sum(len(r["path"]) + 40 for r in f.get("rows", ()))
                     kept.append(f if size <= 2 * self.gate.PAGE_BYTES or not kept else {"folder": f["folder"], "later": True})
-                changed = await asyncio.to_thread(self.gate.changed, link, own, data.get("changes") or "", repo=data.get("repo") or "")
+                changed = await asyncio.to_thread(self.gate.changed, link, own, data.get("changes") or "", repo=data.get("repo") or "",
+                                                  force=own is None and data.get("force") is True)
                 return {"folders": kept, "changed": changed, **about}
             # An app from before folders were asked one by one: the names of the files, as many as Go to file finds.
             names = await asyncio.to_thread(self.gate.names, link, own)
@@ -363,6 +364,28 @@ class Live:
         """The message or the mark that `data` adds to what was said about a file: {id: item}. `text`: the open file's.
         `own`: from the owner of the workspace. Only they and who started a discussion may close it and open it again."""
         do, key, words, agent = data.get("do"), data.get("id"), data.get("text", ""), data.get("agent", "")
+        if do == "react":
+            from .store import reaction_emoji
+            check(isinstance(key, str) and key in items, "This message is gone.", 404)
+            emoji = reaction_emoji(data.get("emoji"))
+            check(emoji is not None, "Choose one emoji.")
+            item = dict(items[key])
+            target = item
+            if "answer" in data:  # answers are append-only in the owner's original order
+                index = data["answer"]
+                answers = item["answers"] = list(item["answers"])
+                check(type(index) is int and 0 <= index < len(answers), "This reply is gone.", 404)
+                target = answers[index] = dict(answers[index])
+            reactions = dict(target.get("reactions", {}))
+            if not emoji or reactions.get(name) == emoji:
+                reactions.pop(name, None)
+            else:
+                reactions[name] = emoji
+            if reactions:
+                target["reactions"] = reactions
+            else:
+                target.pop("reactions", None)
+            return {key: item}
         check(do in ("add", "reply", "done", "open") and isinstance(words, str) and len(words) <= WORDS and isinstance(agent, str) and len(agent) <= 64)
         check(do in ("done", "open") or words.strip(), "Write what you want to say.")
         said = dict(who=name, member=member, agent=agent, text=words.strip(), at=time.time())
@@ -397,16 +420,18 @@ class Live:
     async def said(self, file, name, member, data, own=False):
         async with file.lock:
             new = self.speak(file.items, name, member, data, file.text, own)
-            file.items.update(new)
             await asyncio.to_thread(self.gate.feedback, file.link, file.path, lambda _: new)
+            file.items.update(new)
             self.add(file, [{"t": "feedback", "items": list(file.items.values()), "version": file.text.version}])
+        return next(iter(new))
 
     async def feedback(self, file, window, rights, data):
         if data.get("do") == "add" and data.get("from") is not None and data.get("version") != file.text.version:
             return {"stale": True}  # the text changed meanwhile: the editor has it in a moment, and sends the right place
-        await self.said(file, window.name, window.member, data, window.member == self.who(window.channel)[1])
-        self.talked(window.channel, window.room, window.workspace, mark(file.link, file.path), window.member, data["do"])
-        return {"ok": True}
+        key = await self.said(file, window.name, window.member, data, window.member == self.who(window.channel)[1])
+        if data["do"] != "react":
+            self.talked(window.channel, window.room, window.workspace, mark(file.link, file.path), window.member, data["do"])
+        return {"ok": True, "id": key}
 
     async def remark(self, link, path, name, member, words):
         """The reason of a declined suggestion, kept with the file."""

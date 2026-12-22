@@ -153,7 +153,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     base = {"channel": key, "workspace": made["id"], "owner": "owner"}
     no = api(ben, "workspace-use/read", {**base, "path": "README.md"})
     check("nothing can be read before maya allows it", no["status"] >= 400 and "Shop" not in json.dumps(no), no)
-    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#members-dialog .member-ask + button').click()")
+    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#ask-once .review-main').click()")
     ben.wait("!!document.querySelector('#members-dialog [data-manage=codex]')", "ben's agent is in", 400)
     ben.js("document.querySelector('#members-dialog').close()")
     time.sleep(1)
@@ -171,6 +171,6 @@ with LiveRoom() as maya, LiveRoom() as ben:
     says(maya, "#workspace-list", "shop", "workspace opened")
     check("pending request is not duplicated", "Already asked" in request("ask", workspace="maya/shop"))
     click(maya, "Decline", "document.querySelector('#workspace-asks')")
-    says(ben, "#workspace-list", "maya said no", "refusal delivered")
+    says(ben, "#workspace-list", "maya denied access", "refusal delivered")
     check("second request is refused", "said no" in request("ask", workspace="maya/shop"))
     check("no reads after rejection", "Error" in request("read", workspace="maya/shop", path="README.md"))

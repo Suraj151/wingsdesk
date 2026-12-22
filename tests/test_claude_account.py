@@ -79,7 +79,7 @@ class AccountTests(unittest.TestCase):
             with patch.object(account.Target, "run", side_effect=run):
                 target = account.Target(folder, "renamed")
                 self.assertEqual(target.read().index, 2)
-                self.assertEqual(approvals.pending(folder, "renamed", "claude"), account.NOTICE)
+                self.assertEqual(approvals.visible_request("claude", approvals.screen(folder, "renamed", "claude")), account.NOTICE)
                 switch.managed_pane = lambda: b"123 $2 %3 5"
                 switch.requested()
                 with self.assertRaises(ValueError):

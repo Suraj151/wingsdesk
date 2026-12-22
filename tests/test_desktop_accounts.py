@@ -292,6 +292,166 @@ class Window(Fakes):
 
         self.run_window([narrow, check])
 
+    def logins(self):
+        env = mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.dir / "cl"), CODEX_HOME=str(self.dir / "cx"))
+        env.start()
+        self.addCleanup(env.stop)
+        for path in (self.dir / "cl/.credentials.json", self.dir / "cx/auth.json"):
+            path.parent.mkdir()
+            path.write_text("x")
+
+    def until(self, d, test, seconds=5):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not test(d):
+            self.app.processEvents(self.core.QEventLoop.ProcessEventsFlag.AllEvents, 20)
+            time.sleep(0.01)
+        return test(d)
+
+    def test_follows_a_sign_in_without_refresh(self):
+        """suraj #3169: after signing in, the window kept the old account until Refresh was clicked."""
+        self.logins()
+        seen = {}
+        with mock.patch.object(da, "sign_in"):
+            def start(d):
+                d.watch.setInterval(50)
+                self.answer("Continue to sign-in")
+                d.rows["claude"][1].click()
+
+            def waiting(d):
+                seen["note"] = d.rows["claude"][0].text()
+                seen["idle_calls"] = len(self.calls())
+                self.until(d, lambda _: False, 0.5)            # ten quiet checks of the file
+                seen["idle_after"] = len(self.calls())
+                # The sign-in finishes in its own terminal: the CLI writes the new login.
+                (self.dir / "claude.in").write_text("new@example.invalid")
+                (self.dir / "cl/.credentials.json").write_text("new")
+                seen["shown"] = self.until(d, lambda d: "new@example.invalid" in d.rows["claude"][0].text())
+                seen["waiting"] = set(d.signing_in)
+                seen["codex"] = d.rows["codex"][0].text()
+            self.run_window([start, waiting])
+        self.assertIn("by itself", seen["note"])
+        self.assertEqual(seen["idle_calls"], seen["idle_after"])
+        self.assertTrue(seen["shown"])
+        self.assertEqual(seen["waiting"], set())
+        self.assertIn("Signed in", seen["codex"])
+
+    def test_follows_changes_made_elsewhere(self):
+        """Sign-out in a terminal or VS Code while the window is open, then sign-in again."""
+        self.logins()
+        seen = {}
+
+        def go(d):
+            d.watch.setInterval(50)
+            (self.dir / "codex.in").unlink()
+            (self.dir / "cx/auth.json").unlink()
+            seen["out"] = self.until(d, lambda d: d.rows["codex"][0].text().startswith("Signed out"))
+            (self.dir / "codex.in").touch()
+            (self.dir / "cx/auth.json").write_text("again")
+            seen["in"] = self.until(d, lambda d: d.rows["codex"][0].text().startswith("Signed in"))
+        self.run_window([go])
+        self.assertTrue(seen["out"])
+        self.assertTrue(seen["in"])
+
+    def back(self, d):
+        """The user comes back to the window, for example from the browser."""
+        with mock.patch.object(d, "isActiveWindow", return_value=True):
+            self.app.sendEvent(d, self.core.QEvent(self.core.QEvent.Type.ActivationChange))
+
+    def test_cancelled_sign_in_shows_the_current_account(self):
+        """Coming back without finishing: the note gives way to the account that is still signed in."""
+        self.logins()
+        seen = {}
+        with mock.patch.object(da, "sign_in"):
+            def start(d):
+                d.watch.setInterval(50)
+                self.answer("Continue to sign-in")
+                d.rows["claude"][1].click()
+
+            def cancel(d):
+                self.back(d)
+                seen["shown"] = self.until(d, lambda d: d.rows["claude"][0].text().startswith("Signed in as test@"))
+                seen["still_waiting"] = set(d.signing_in)
+                # Signing in finishes later after all, after a second return.
+                (self.dir / "claude.in").write_text("late@example.invalid")
+                (self.dir / "cl/.credentials.json").write_text("late")
+                seen["late"] = self.until(d, lambda d: "late@example.invalid" in d.rows["claude"][0].text())
+            self.run_window([start, cancel])
+        self.assertTrue(seen["shown"])
+        self.assertEqual(seen["still_waiting"], {"claude"})
+        self.assertTrue(seen["late"])
+
+    def test_slow_write_is_read_once_finished(self):
+        """A login file written in steps is read after it stops changing, not halfway."""
+        self.logins()
+        seen = {}
+
+        def go(d):
+            d.watch.setInterval(200)
+            before = len(self.calls())
+            path = self.dir / "cl/.credentials.json"
+            for n in range(4):                       # changes faster than the check: no reading yet
+                path.write_text("y" * (n + 2))
+                self.until(d, lambda _: False, 0.1)
+            seen["during"] = len(self.calls()) - before
+            (self.dir / "claude.in").write_text("slow@example.invalid")
+            path.write_text("done")
+            seen["shown"] = self.until(d, lambda d: "slow@example.invalid" in d.rows["claude"][0].text())
+            self.until(d, lambda _: False, 0.6)
+            seen["reads"] = [c for c in self.calls()[before:] if c.startswith("claude auth status")]
+        self.run_window([go])
+        self.assertEqual(seen["during"], 0)
+        self.assertTrue(seen["shown"])
+        self.assertEqual(len(seen["reads"]), 1)
+
+    def test_keychain_return_reads_again(self):
+        """No login file (macOS keychain), with and without the config folder: every return reads the status
+        until it shows the new account; an early return before that changes nothing."""
+        for folder in (False, True):
+            with self.subTest(folder=folder):
+                home = self.dir / ("kc-folder" if folder else "kc-none")
+                if folder:
+                    home.mkdir()
+                env = mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(home))
+                env.start()
+                self.addCleanup(env.stop)
+                (self.dir / "claude.in").write_text("")
+                seen = {}
+                with mock.patch.object(da, "sign_in"), mock.patch.object(da.sys, "platform", "darwin"):
+                    def start(d):
+                        self.answer("Continue to sign-in")
+                        d.rows["claude"][1].click()
+
+                    def back(d):
+                        seen["note"] = d.rows["claude"][0].text()
+                        self.back(d)                       # too early: still the old account
+                        self.until(d, lambda d: not d.jobs)
+                        seen["early"] = set(d.signing_in)
+                        (self.dir / "claude.in").write_text("key@example.invalid")
+                        self.back(d)
+                        seen["shown"] = self.until(d, lambda d: "key@example.invalid" in d.rows["claude"][0].text())
+                        seen["waiting"] = set(d.signing_in)
+                    self.run_window([start, back])
+                self.assertIn("Refresh", seen["note"])
+                self.assertEqual(seen["early"], {"claude"})
+                self.assertTrue(seen["shown"])
+                self.assertEqual(seen["waiting"], set())
+
+    def test_without_login_file_asks_for_refresh(self):
+        """macOS keeps Claude's login in the keychain: nothing to follow, so the note keeps naming Refresh."""
+        env = mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.dir / "none"))
+        env.start()
+        self.addCleanup(env.stop)
+        seen = {}
+        with mock.patch.object(da, "sign_in"), mock.patch.object(da.sys, "platform", "darwin"):
+            def start(d):
+                self.answer("Continue to sign-in")
+                d.rows["claude"][1].click()
+
+            def check(d):
+                seen["note"] = d.rows["claude"][0].text()
+            self.run_window([start, check])
+        self.assertIn("choose Refresh", seen["note"])
+
     def test_close_while_checking_does_not_block(self):
         with mock.patch.object(da, "read_status", side_effect=lambda p: time.sleep(1.5)):
             self.core.QTimer.singleShot(50, lambda: self.app.activeModalWidget().reject())

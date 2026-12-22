@@ -1,9 +1,13 @@
-"""Local dashboard. No CLI input, prompts, arguments or arbitrary commands."""
+"""Local dashboard. No CLI input, arguments or arbitrary commands. Of a terminal only what it asks its owner."""
 from pathlib import Path
+import time
 
 from wingsdesk.agents import codex_overview
-from wingsdesk.approvals import requests as approvals
+from wingsdesk.approvals import requests as approvals, terminal_asks
 from wingsdesk.agents.launch_settings import MODES as PRESETS, launch_args, launch_marker, read, save
+
+
+_still = terminal_asks.Still()
 
 
 def provider(cfg):
@@ -59,11 +63,17 @@ def collect(cfg, instances, status):
                         except (OSError, UnicodeError):
                             pass
                 single = providers[cli] == 1
-                reason = approvals.pending(directory, name, cli, single=single)
-                error = "" if reason or info.get("busy") else approvals.terminal_error(
-                    cli, approvals.screen(directory, name, cli, single=single))
-                if error and row.get("state") not in ("limited", "signin", "billing", "context_full"):
-                    row.update(state="failed", error=error)
+                pane = approvals.screen(directory, name, cli, single=single)
+                reason = approvals.visible_request(cli, pane)
+                shown = {} if reason not in (None, approvals.QUESTION, approvals.LIMIT_NOTICE) else terminal_asks.look(cli, pane)
+                if shown.get("error") and info.get("busy"):
+                    shown = {}
+                if shown.get("state") == "failed" and row.get("state") in ("limited", "signin", "billing", "context_full"):
+                    shown = {}
+                still = _still.waits(name, cli, pane, time.monotonic())
+                if still and not reason and not shown and cli != "gemini":
+                    shown = dict(state="question", asks=terminal_asks.WAITS, lines=terminal_asks.last_lines(pane))
+                row.update(shown)
                 if reason == approvals.LIMIT_NOTICE:
                     row["state"] = "limited"
                     reason = None
@@ -77,7 +87,7 @@ def collect(cfg, instances, status):
                 if row.get("waiting") == "permission":
                     reason = reason or "Claude Code is waiting for permission."
                 if reason == approvals.QUESTION:
-                    row["state"] = "question"
+                    row["state"] = shown.get("state", "question")
                     reason = None
                 if cli == "claude" and reason:
                     from wingsdesk.agents.claude_account import NOTICE

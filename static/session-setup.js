@@ -24,14 +24,49 @@
 
     // --- The left panel ---
 
-    /** "Channels" and "Sessions" fold open and closed, and stay as the person left them. */
+    /** Every section folds open and closed, and stays as the person left them. */
     function folds() {
         for (const b of document.querySelectorAll('#channel-sidebar .side-fold')) {
             const key = 'wingsdesk-fold-' + b.getAttribute('aria-controls'), body = $(b.getAttribute('aria-controls'));
             const set = open => { b.setAttribute('aria-expanded', String(open)); body.hidden = !open; };
             set(localStorage.getItem(key) !== 'closed');
-            b.onclick = () => { const open = body.hidden; set(open); localStorage.setItem(key, open ? 'open' : 'closed'); };
+            b.onclick = () => {
+                const open = body.hidden;
+                if (open && b.dataset.auto) kept.add(body.id);  // opened by hand after the panel folded it: it stays open
+                if (b.dataset.auto) { b.title = b.dataset.title || ''; delete b.dataset.auto; delete b.dataset.title; }
+                set(open); localStorage.setItem(key, open ? 'open' : 'closed'); fit();
+            };
         }
+        const area = $('side-scroll');
+        if (!area) return;
+        let queued = false;
+        const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; fit(); }); } };
+        const watch = new ResizeObserver(later);
+        watch.observe(area);
+        for (const list of area.querySelectorAll('#channel-sidebar-list, .side-list, #session-dock-list')) watch.observe(list);
+        new MutationObserver(later).observe(area, { childList: true, subtree: true });
+    }
+
+    /* When the open sections need more height than the window has, the panel folds the least used ones for the
+       moment, from the bottom: Sessions, then Skills, then Jobs. Channels and Workspaces stay open. A folded
+       heading still shows its count and opens with a click; when room comes back, the panel opens it again. */
+    const SPARE = ['session-dock-list', 'side-skill', 'side-job'], kept = new Set();
+    function fit() {
+        const area = $('side-scroll');
+        if (!area) return;
+        const head = id => document.querySelector(`#channel-sidebar .side-fold[aria-controls="${id}"]`);
+        const show = (id, open) => {
+            const b = head(id), body = $(id);
+            if (!b || !body) return;
+            b.setAttribute('aria-expanded', String(open)); body.hidden = !open;
+            if (open) { b.title = b.dataset.title || ''; delete b.dataset.auto; delete b.dataset.title; if (!b.title) b.removeAttribute('title'); }
+            else { b.dataset.title = b.title; b.dataset.auto = '1'; b.title = 'Folded to make room. Click to open.'; }
+        };
+        for (const id of SPARE) if (head(id)?.dataset.auto) show(id, true);  // first everything as the person left it
+        const over = () => area.scrollHeight > area.clientHeight + 1;
+        const fold = id => { if (over() && !kept.has(id) && !$(id)?.hidden && !$(id)?.contains(document.activeElement)) show(id, false); };  // never folds away the keyboard's place
+        if (!document.body.classList.contains('side-folded')) for (const id of SPARE) fold(id);
+        area.classList.toggle('scrolls', over());
     }
 
     function state(s) {
@@ -346,8 +381,9 @@
         const judge = () => {
             const used = new Set(casts.map(s => s.value).filter(v => v !== me()));
             const turns = countTurns(t, Number(options.get('rounds')?.value) || 1);
+            note.classList.toggle('review-warn-text', !agents.length);
             const names = [...new Set(casts.map(s => s.value === me() ? 'you' : s.value))];
-            note.textContent = !agents.length ? 'No agent is running. Start one first, or give every answer yourself.'
+            note.textContent = !agents.length ? 'No agent is running. You can start the session, but nobody answers in it until you start an agent.'
                 : `${names.join(' and ')} ${names.length > 1 ? 'take turns' : 'takes every turn'}: ${turns} answers in all.` + (used.size === 1 && casts.length > 1 ? ' A second agent would check the first one better.' : '');
         };
         form.onchange = judge;
@@ -356,6 +392,7 @@
         const row = foot(form, 'Start session', async () => {
             if (activeChannel !== here) throw new Error(`You changed the channel. This form is for #${here}.`);
             if (read.problem()) throw new Error(read.problem());
+            if (!goal.value.trim()) { goal.focus(); throw new Error('Write the goal first: what should be there at the end?'); }
             const begun = await ask('start', { template_id: t.id, ...(draftId && { draft_message_id: draftId }), channel: here, goal: goal.value.trim(), started_by: me(),
                 cast: Object.fromEntries(casts.map(s => [s.dataset.role, s.value])),
                 setup: { options: Object.fromEntries([...options].map(([k, c]) => [k, c.value])), workspace: space.value, job: Number(job.value) || 0,

@@ -86,9 +86,9 @@ def same(*pages, has=()):
 
 def open_file(page, path):
     page.js(f"""(() => {{ const i = {WINDOW}.querySelector('.wt-find'); i.value = {json.dumps(path)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()""")
-    page.wait(f"!![...{WINDOW}.querySelectorAll('[role=treeitem]')].find(e => e.textContent.includes({json.dumps(path.split('/')[-1])}))", "the tree shows " + path, 300)
-    page.js(f"[...{WINDOW}.querySelectorAll('[role=treeitem]')].find(e => e.textContent.includes({json.dumps(path.split('/')[-1])})).dispatchEvent(new MouseEvent('click', {{bubbles: true, detail: 2}}))")
-    page.wait(f"{BOX}?.dataset.path === {json.dumps(path)} && !!{BOX}.querySelector('.cm-content')", path + " is open", 400)
+    page.wait(f"!![...{WINDOW}.querySelectorAll('[role=tree][aria-label=Files] [role=treeitem]')].find(e => e.textContent.includes({json.dumps(path.split('/')[-1])}))", "the tree shows " + path, 300)
+    page.js(f"[...{WINDOW}.querySelectorAll('[role=tree][aria-label=Files] [role=treeitem]')].find(e => e.textContent.includes({json.dumps(path.split('/')[-1])})).dispatchEvent(new MouseEvent('click', {{bubbles: true, detail: 2}}))")
+    page.wait(f"{BOX}?.dataset.path === {json.dumps(path)} && {BOX}.querySelector('.cm-content')?.checkVisibility()", path + " is open", 400)
 
 
 def share(maya, ben):
@@ -276,6 +276,13 @@ with TeamRoom() as maya, LiveRoom() as ben:
         check("local copy after revocation", ben.js("__copy.includes('must stay local')"))
         check("no sending or applying after revocation", ben.js(f"{BOX}.querySelector('.ff-submit').disabled && !{BOX}.innerText.includes('Put my text in')"))
         check("nothing written after revocation", "must stay local" not in cart.read_text())
+        ben.wait(f"{BOX}.querySelector('.workspace-undone').innerText.includes('The owner denied access to this workspace.')", "confirmed denial explained", 300)
+        ben.wait("document.querySelector('#side-workspace').innerText.includes('maya denied access') && document.querySelector('.workspace-may').textContent === 'Access denied by owner'", "no stale edit permission", 300)
+        shot(ben, "ask-again")
+        click(ben, "Ask for access", BOX)
+        ben.wait(f"{BOX}.innerText.includes('Waiting for approval')", "access request pending", 200)
+        until(lambda: api(maya, "workspace-use?channel=launch")["body"]["workspaces"][0]["asks"], "owner receives the request")
+        check("request preserves draft without saving", ben.js(f"{field}.value === 'Keep this draft 📝' && {field}.readOnly") and "must stay local" not in cart.read_text())
         print("workspace reconnect passed")
         sys.exit(0)
 
@@ -286,7 +293,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
     ben.register("claude")
     ben.wait("[...document.querySelectorAll('#members-dialog .member-row')].some(r => r.innerText.includes('ben/claude') && r.querySelector('.add-agent'))", "the new one is offered at once", 100)
     ben.js("document.querySelector('#members-dialog .add-agent').click()")
-    ben.js("document.querySelector('#members-dialog .member-ask + button')?.click()")
+    ben.js("document.querySelector('#ask-once .review-main')?.click()")
     ben.wait("!!document.querySelector('#members-dialog [data-manage=claude]')", "and can be added", 400)
     ben.js("document.querySelector('#members-dialog').close()")
 
@@ -420,7 +427,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
     until(lambda: "# maya 0" not in cart.read_text(), "and the file too")
 
     # --- Search, a new file, and going to a person ---
-    click(ben, "Search", WINDOW)
+    ben.js(f"{WINDOW}.querySelector('.workspace-search-toggle').click()")
     ben.js(f"(() => {{ const i = {WINDOW}.querySelector('.workspace-search input'); i.value = 'shop'; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
     ben.wait(f"{WINDOW}.querySelector('.workspace-hit')?.innerText.includes('README.md')", "found in another file", 300)
     ben.js(f"{WINDOW}.querySelector('.workspace-hit-line').click()")

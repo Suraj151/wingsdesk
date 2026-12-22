@@ -1,11 +1,11 @@
 # Using a teammate’s workspace
 
-In a team channel you can ask to use another member’s copy of a project. Its owner decides what you may do and can change or end it at any time.
+In a team channel you can ask for access to another member’s copy of a project. Its owner decides what you may do and can change or end it at any time.
 
 ## How to use it
 
 1. Both join the same [team channel](members.md). The owner links a folder to the [workspace](workspaces.md).
-2. Open **Workspaces**. Teammates’ copies appear under the workspace as `maya/shop`. Click **Ask to use**. The card then says **Waiting for maya to give permission.**
+2. Open **Workspaces**. Teammates’ copies appear under the workspace as `maya/shop`. Click **Ask for access**. The card then says **Waiting for maya to give permission.**
 3. The owner sees the request above the message box, clicks **Choose access…** and selects one of these:
 
 | Access | What the teammate can do |
@@ -36,7 +36,7 @@ Your own agent can do it as well. For example, ask `@codex fix the total in maya
 ![A large workspace: folders open one by one, a submodule with its own icon, dots on folders with changes](../images/workspace-large.png)
 
 - **New, renamed and deleted files.** Click the **New file** icon, or right-click a file for **New file**, **Rename** and **Delete**. You see only what you may do. A renamed file keeps its discussion and its versions. If an open file is deleted, its tab says so, and goes on by itself when the file is there again.
-- **Saving.** What you type is saved by itself. **Saved** appears only when the owner’s app has the text; otherwise the line says what isn’t saved and why. If the connection is lost, your text stays and is sent again. Closing a file, the window or WingsDesk asks first while text or a discussion draft isn’t sent. If your permission ends meanwhile, you can still copy your text.
+- **Saving.** What you type is saved by itself. **Saved** appears only when the owner’s app has the text; otherwise the line says what isn’t saved and why. If the connection is lost, keep the window open: new text is not saved until the connection is back. Closing a file, the window or WingsDesk asks first while text or a discussion draft isn’t sent. If access ends, choose **Copy my text** before closing the file. **Ask for access** sends the owner a request without sharing your draft. If the folder changed, check the new file before pasting.
 - **Who is here.** Pictures at the top, in the file list and beside the lines show who is where. Click a picture at the top to go to that person.
 - **Chat** keeps the conversation beside the files, and **Hide chat** gives the files the whole width again. **Ask an agent** opens the chat for your question and writes the file and the selected lines into the message box.
 - **Preview** uses the full editor width for Markdown and updates as people type. Scroll a wide table or code block sideways without moving the rest of the document. Images appear as descriptions. Click a local file link to open it in the workspace.
@@ -63,7 +63,7 @@ Type `#`, the workspace and `/`, for example `#shop/src`. The list shows the fol
 
 **Suggestions and answers**
 
-The card says how many of your changes still wait for the owner. What happened stands in the channel as short grey lines. The owner opens a suggestion from its line with **Look at it**. Many lines of one kind in a row become one.
+The card says how many of your changes still wait for the owner. After you send one, the file has a button **Your suggestion of 14:05**, for example. It shows the text you sent. The button stays until the text is taken over or you load WingsDesk again. What happened stands in the channel as short grey lines. The owner opens a suggestion from its line with **Look at it**. Many lines of one kind in a row become one.
 
 The answer to a suggestion appears above the message box of the person who sent it, with the owner’s words. **Edit again** opens a declined change with the text that was sent. If the owner wrote a reason, it also stands in the file’s **Discussion**.
 
@@ -93,10 +93,10 @@ A permission counts only for the folder it was given for, because another folder
 
 - The access to it ends for everybody at once. Nobody can read the new folder before you allow it.
 - WingsDesk asks you again for each teammate who had access: click **Choose access…** or **Decline**.
-- Teammates see **maya chose another folder and has to allow it again.** They can also click **Ask to use**.
+- Teammates see **maya changed the folder. Ask for access to the new folder.** They can also click **Ask for access**.
 - A suggestion that still waited is not written. Its sender is told.
 
-![What the teammate sees: maya chose another folder and has to allow it again, with Ask to use](../images/member-moved.png)
+![What the teammate sees: maya changed the folder. Ask for access to the new folder, with Ask for access](../images/member-moved.png)
 
 ![What the owner sees: a question above the message box, with Choose access and Decline](../images/member-moved-owner.png)
 
@@ -129,10 +129,10 @@ Everyone in the channel sees short grey lines for requests, decisions and change
 
 ## Troubleshooting
 
-- **The owner has to allow a workspace again.** The owner chose another folder. Click **Ask to use**, or wait until the owner answers.
+- **The owner has to allow a workspace again.** The owner chose another folder. Click **Ask for access**, or wait until the owner answers.
 - **No teammate’s copy in the list.** The owner has to link a folder and open Workspaces once. Both need this version of WingsDesk.
 - **The app of a teammate does not answer.** The teammate’s WingsDesk must be open and connected to read and edit files. A suggestion you send is kept for up to seven days and handled when their app opens.
-- **Not connected.** Your text stays in the window and is sent again by itself. If it can’t be sent, choose **Put my text in** or **Copy my text**.
+- **Not connected.** Keep the window open: your text stays there, but it is not saved until the connection is back. If the owner’s app was closed meanwhile, choose **Put my text in** or **Copy my text**.
 - **The file was changed or removed meanwhile.** Copy your suggestion, open the file again and repeat it.
 - **A name is not accepted.** Write the folder and the name, for example `notes/todo.txt`. A folder that doesn’t exist yet is made when the file is written. Names that start with a dot, look like a password or key, or are ignored by Git can’t be used.
 - **Windows.** **Open files** for your own folder, and opening it to teammates, currently work on Linux and macOS. On Windows you can still use a teammate’s workspace.

@@ -22,8 +22,12 @@
 .workspace-face { padding: 2px; border: 0; border-radius: 50%; background: none; cursor: pointer; }
 .workspace-face:hover .live-face { border-color: var(--accent-text); }
 .workspace-window .review-side { display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow: hidden; min-height: 0; }
-.workspace-modes { flex: none; }
-.workspace-modes button { flex: 1; min-height: 28px; padding: 2px 8px; }
+.workspace-search-toggle {
+    flex: none; margin-left: auto; display: grid; place-items: center; width: 30px; height: 30px;
+    border: 0; border-radius: var(--radius-md); padding: 0; background: transparent; color: var(--text); cursor: pointer;
+}
+.workspace-search-toggle svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
+.workspace-search-toggle:hover, .workspace-search-toggle[aria-expanded=true] { background: var(--accent-hover); color: var(--accent-text); }
 .workspace-tree-box { flex: 1; min-height: 0; overflow: hidden; }
 .workspace-search { display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; }
 .workspace-search .workspace-find { margin: 0; }
@@ -47,7 +51,23 @@
 .workspace-tab-x:hover { background: var(--accent-hover) !important; color: var(--text-strong); }
 .workspace-tab.dirty .workspace-tab-name::after { content: "•"; margin-left: 6px; color: var(--accent-text); }
 .workspace-stage { display: grid; flex: 1; min-height: 0; }
-.workspace-stage > .review-empty { place-self: center; }
+.workspace-intro {
+    box-sizing: border-box;
+    width: min(100%, 560px);
+    min-height: 0;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    scrollbar-gutter: stable both-edges;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    color: var(--text);
+    font-size: var(--fs-main);
+    line-height: 1.5;
+}
+.workspace-intro .first-steps { margin-bottom: auto; }
+.workspace-intro h2 { margin: auto 0 14px; color: var(--text-strong); font-size: 1.15em; font-weight: 600; }
 .workspace-window .workspace-file { min-width: 0; padding: 8px 12px 12px; }
 .workspace-file > .workspace-views { flex: none; flex-wrap: wrap; align-items: center; }
 .workspace-views .workspace-path { flex: 1 1 120px; color: var(--text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -73,20 +93,21 @@
 }
 @container (max-width: 560px) {
     .workspace-corner { position: absolute; top: 6px; right: 0; }
-    .workspace-name { padding-right: 176px; }
+    .workspace-name { padding-right: calc(116px + 6rem); }
     .workspace-window .review-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--tree-size, 34%) 6px minmax(0, 1fr); }
     .workspace-window .review-side { max-height: none; }
     .workspace-file.split { display: flex; }
     .workspace-file.split > .workspace-aside { flex: 1 1 40%; border-left: 0; border-top: 1px solid var(--border); }
     .workspace-view:has(.workspace-versions) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(80px, 30%) minmax(0, 1fr); }
 }
-/* The search in all files: the shared search box (find.css) with "…" beside it and files to include or exclude under it. */
-.workspace-find-form { gap: 6px; }
+/* Keep the search options below the field, aligned to its right edge. */
+.find-bar.workspace-find-form { --search-gap: 8px; gap: var(--search-gap); }
 .workspace-find-top { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .workspace-find-top .fb-box { flex: 1; }
-.workspace-find-extra { display: grid; gap: 6px; }
+.workspace-find-extra { display: grid; gap: var(--search-gap); }
 .workspace-find-extra[hidden] { display: none; }
-.workspace-find-extra label { display: grid; gap: 2px; }
+.workspace-find-extra label { display: grid; gap: var(--search-gap); min-width: 0; line-height: 16px; }
+.workspace-find-form .workspace-find-extra .fb-facet-find { width: 100%; box-sizing: border-box; min-height: 32px; }
 
 /* A Markdown file as GitHub shows it: the whole width, clear headings, tables and code that scroll by themselves. */
 .workspace-preview { padding: 0; }
@@ -117,3 +138,49 @@
 .markdown-preview blockquote { padding: 0 1em; border-left: .25em solid var(--border-strong); }
 .markdown-preview hr { height: 0; margin: 24px 0; border-top: 3px solid var(--border); }
 @media (max-width: 700px) { .markdown-preview { padding: 16px 16px 32px; } }
+
+/* A suggestion that was sent, to read again. */
+.workspace-sent { width: min(900px, 94vw); }
+.workspace-sent .workspace-text { height: 60vh; }
+
+/* The terminal under the files (workspace-terminal.js). */
+.workspace-corner .workspace-terminal-button.on { background: var(--accent-hover); color: var(--text-strong); }
+.workspace-terminal { display: flex; flex: none; flex-direction: column; height: 32%; min-height: 90px; border-top: 1px solid var(--border); background: var(--bg); }
+.workspace-terminal[hidden] { display: none; }
+.workspace-terminal-line { flex: none; height: 5px; margin-top: -3px; cursor: row-resize; }
+/* Its highlight is the shared thin line of every divider (style.css), drawn across. */
+.workspace-terminal-line { --line-size: 100% 3px; outline: none; }
+.workspace-terminal-head { display: flex; flex: none; align-items: center; gap: 4px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
+.workspace-terminal-title { flex: none; margin-right: 8px; color: var(--text-muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.workspace-terminal-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; }
+.workspace-terminal-tab { display: flex; flex: none; align-items: center; gap: 2px; padding: 0 2px 0 10px; color: var(--text-muted); font-size: 13px; cursor: pointer; }
+.workspace-terminal-tab.active { color: var(--text-strong); box-shadow: inset 0 -2px 0 var(--accent-text); }
+.workspace-terminal-tab:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.workspace-terminal-close, .workspace-terminal-new, .workspace-terminal-hide { display: grid; place-items: center; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.workspace-terminal-close:hover, .workspace-terminal-new:hover, .workspace-terminal-hide:hover { background: var(--accent-hover); color: var(--text-strong); }
+.workspace-terminal-screens { position: relative; flex: 1; min-height: 0; }
+.workspace-terminal-screen { position: absolute; inset: 4px 0 0 8px; }
+.workspace-terminal-screen[hidden] { display: none; }
+
+/* Git in the changed files, as in VS Code (workspace-tree.js). */
+.wt-git { display: grid; flex: none; place-items: center; width: 22px; height: 22px; min-height: 0; margin-left: 2px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-muted); font-size: 16px; line-height: 1; cursor: pointer; }
+.wt-git:hover, .wt-git:focus-visible { background: var(--accent-hover); color: var(--text-strong); }
+.wt-row .wt-git:not(.wt-refresh) { visibility: hidden; }
+.wt-row:hover .wt-git:not(.wt-refresh), .wt-row[aria-selected="true"] .wt-git:not(.wt-refresh), .wt-row:focus-within .wt-git:not(.wt-refresh), .wt-row.wt-group-head .wt-git:not(.wt-refresh) { visibility: visible; }
+.wt-title .wt-refresh { margin-left: auto; }
+.wt-group-head { cursor: pointer; }
+.wt-group-head .wt-arrow { width: 14px; }
+.wt-git-busy .wt-commit-button { opacity: .5; }
+.wt-commit { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.wt-commit[hidden] { display: none; }
+.wt-commit-message { flex: 1 1 150px; min-width: 0; min-height: 30px; max-height: 120px; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+.wt-commit-button { flex: none; height: 30px; padding: 0 12px; border: 0; border-radius: var(--radius-md); background: var(--accent); color: var(--on-accent, #fff); font-size: 13px; cursor: pointer; }
+.wt-commit-button:disabled { opacity: .45; cursor: default; }
+
+/* Search in all files: one frame round the field, as in VS Code. The keyboard shows as that frame in the accent colour, as in VS Code,
+   never as a second frame inside it. "…" (files to include or exclude) sits under the field at its right end. */
+.workspace-find-form .fb-box .workspace-find, .workspace-find-form .fb-box .workspace-find:focus-visible { outline: 0; border: 0; box-shadow: none; }
+.workspace-find-top { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--search-gap); }
+.workspace-find-top .fb-box { flex: 1 1 100%; }
+.workspace-find-form .workspace-find-top .workspace-find-more { min-height: 0; height: 20px; padding: 0 8px; border-color: transparent; background: transparent; color: var(--text-dim); line-height: 1; }
+.workspace-find-form .workspace-find-top .workspace-find-more:hover, .workspace-find-form .workspace-find-top .workspace-find-more[aria-expanded="true"] { border-color: transparent; background: var(--bg-subtle); color: var(--text-strong); }

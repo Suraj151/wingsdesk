@@ -13,6 +13,10 @@ Find a decision in local history, follow a file reference, or add context to a c
 
 ## The search bar
 
+Choose **Filters** and open **more…** under **Sender** to find a person by name. The highlighted border shows which field has focus as you move with **Tab**.
+
+![Find a sender with one highlighted field border](../images/search-sender.png)
+
 When the room has the search engine, the search window shows one search bar. Every long list will use the same bar: chat, jobs, the Rules page, the Sessions list and All workspaces now, and later channels, members, reviews and files.
 
 - **The box and its three switches.** Type words and the list follows after a short pause. The words are matched as typed. Three small switches sit at the right end of the box, as in VS Code. Each one is highlighted while it is on:

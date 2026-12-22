@@ -14,9 +14,13 @@ The pictures also stand beside the files in the list. If there are many people, 
 
 ### When two people write in the same file
 
-Both see each other’s words as they are typed, with a picture beside the line. The text is saved by itself. This needs **Edit** or **Full access** for everyone except the owner.
+Both see edits as they happen. The editor reserves space beside the line numbers for teammate pictures and discussion markers, so the text stays in place as people move between lines. Changes save automatically. This needs **Edit** or **Full access** for everyone except the owner.
 
 ![Two members write in the same file](../images/team-clash.png)
+
+If the owner denies access while you edit, the file becomes read-only. Choose **Copy my text** before closing it. **Ask for access** requests access from the folder owner without sending your draft. If the folder changed, check the new file before pasting.
+
+![A guest can copy unsaved text and ask the owner for access](../images/live-ask-again.png)
 
 Open **Discussion** beside the file to talk about a line. **Versions** shows who changed what and when, and can bring an earlier text back.
 

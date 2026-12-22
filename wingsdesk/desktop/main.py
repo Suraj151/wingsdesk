@@ -26,6 +26,7 @@ os.environ.setdefault("QT_API", "pyside6")
 log = logging.getLogger("wingsdesk.desktop")
 
 
+from wingsdesk.desktop import APP_ID
 from wingsdesk.desktop.rooms import Conflict, StartupError, managed_pid, recover
 
 
@@ -36,6 +37,9 @@ def code_mark(root=ROOT):
         with contextlib.suppress(OSError):
             mark.update(str(path.relative_to(root)).encode() + b"\0" + path.read_bytes())
     return mark.hexdigest()
+
+
+HOSTING = "hosting"
 
 
 class Instance:
@@ -79,9 +83,10 @@ class Instance:
         except OSError:
             return True
 
-    def restart(self, wait=120):
-        """Asks the open window to quit, with its own question about running agents. A new lock when it did, None when it stays."""
-        (self.directory / "confirm-quit").touch()
+    def restart(self, wait=120, agreed=""):
+        """Asks the open window to quit, with its own question about running agents. A new lock when it did, None when it stays.
+        `agreed`: HOSTING, if the owner has already said yes to disconnecting teammates."""
+        (self.directory / "confirm-quit").write_text(agreed, "utf-8")
         self.wake.touch()
         end = time.monotonic() + wait
         while time.monotonic() < end:
@@ -102,12 +107,13 @@ class Instance:
                 except FileNotFoundError:
                     continue
                 try:
+                    agreed = (self.directory / "confirm-quit").read_text("utf-8")
                     (self.directory / "confirm-quit").unlink()
                 except FileNotFoundError:
                     show()
                 else:
                     if confirm_quit:
-                        confirm_quit()
+                        confirm_quit(*[True] * (agreed == HOSTING))
         threading.Thread(target=watch, name="desktop-focus", daemon=True).start()
 
     def close(self):
@@ -292,7 +298,7 @@ def ask_restart():
     from wingsdesk.desktop.theme import MessageBox
     from wingsdesk.desktop.ui import widen_dialogs
     global _app  # the window that follows uses the same one
-    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([sys.argv[0]])
+    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([APP_ID])
     widen_dialogs(_app)
     box = MessageBox()
     box.setWindowTitle("WingsDesk")
@@ -432,10 +438,11 @@ def main():
     parser.add_argument("--check", action="store_true", help="Check imports and config without starting anything")
     parser.add_argument("--new-window", action="store_true", help="Choose a project for a separate window")
     args = parser.parse_args()
+    sys.argv[0] = APP_ID  # pywebview names its windows after it
     if args.new_window and not args.check:
         from qtpy.QtWidgets import QApplication
         from wingsdesk.desktop.workspaces import show_workspaces
-        app = QApplication.instance() or QApplication([sys.argv[0]])
+        app = QApplication.instance() or QApplication([APP_ID])
         app.setApplicationDisplayName("WingsDesk")
         show_workspaces(None, None)
         return 0
@@ -443,6 +450,9 @@ def main():
         apply_cli_overrides()
         normalize_room_env()
         if not args.check:
+            from wingsdesk.desktop import install_app
+            if install_app.settle(ROOT):
+                os.execv(sys.executable, [sys.executable, str(ROOT / "desktop.py"), *sys.argv[1:]])
             ensure_tools(desktop_tools)  # before reading config: repair can change the room marker
         if not args.check:
             former_name.own_folders()
@@ -473,7 +483,7 @@ def main():
             with contextlib.suppress(Exception):
                 from qtpy.QtWidgets import QApplication
                 from wingsdesk.desktop.theme import MessageBox
-                app = QApplication.instance() or QApplication([])
+                app = QApplication.instance() or QApplication([APP_ID])
                 from wingsdesk.desktop.ui import widen_dialogs
                 widen_dialogs(app)
                 from wingsdesk.desktop import repair

@@ -55,7 +55,7 @@ def main():
         maya.js("closePages()")
         maya.click("#members-btn")
         maya.click('#members-dialog [aria-label="Remove ben"]')
-        maya.click('#members-dialog .danger')
+        maya.click('#ask-once .review-main')
         ben.wait("!document.querySelector('#jobs-list .job-other')", "removed guest loses the card in general", 500)
         assert ben.texts("#jobs-list .job-title") == ["ben-job"]
         agent.on = False

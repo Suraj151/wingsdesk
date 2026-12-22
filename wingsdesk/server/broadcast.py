@@ -63,7 +63,7 @@ async def broadcast_settings():
 def _newest(store, action, item):
     """The saved state at the moment of sending. Two threads can announce their changes in the wrong order, and the
     page would keep the older one. None: it was deleted meanwhile, which its own news says."""
-    if store is None or action in ("delete", "message", "message_delete") or not isinstance(item, dict) or "id" not in item:
+    if store is None or action in ("delete", "moved", "message", "message_delete") or not isinstance(item, dict) or "id" not in item:
         return item
     return store.get(item["id"])
 

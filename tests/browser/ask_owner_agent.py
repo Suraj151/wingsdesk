@@ -202,15 +202,15 @@ with LiveRoom() as maya, LiveRoom() as ben:
 
     # --- ben's agent suggests two files, maya takes only one of them ---
     ben.js("document.querySelector('#changes-toggle').click()")
-    says(ben, "#workspace-list", "Ask to use", "can ask")
-    click(ben, "Ask to use", "document.querySelector('#workspace-list')")
+    says(ben, "#workspace-list", "Ask for access", "can ask")
+    click(ben, "Ask for access", "document.querySelector('#workspace-list')")
     allow(maya, "ben", "Suggest edits")
     click(maya, "Allow", "document.querySelector('.review-share')")
     says(ben, "#workspace-list", "Suggest edits", "ben may suggest", 600)
     files = [dict(path=f"{n}.txt", op="create", version="", text=n + "\n") for n in ("one", "two")]
     suggest = lambda: asyncio.run(tool(ben.mcp_url, agents["ben"][1], dict(action="change", channel=ben.js("activeChannel"), workspace="maya/shop", files=files, note="Two files")))
     check("an agent outside the channel is told what is missing", "Your user can add you under Members" in suggest(), suggest())
-    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#members-dialog .member-ask + button').click()")
+    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#ask-once .review-main').click()")
     ben.wait("!!document.querySelector('#members-dialog [data-manage=codex]')", "ben's agent is in", 400)
     ben.js("document.querySelector('#members-dialog').close()")
     time.sleep(1)

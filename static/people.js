@@ -96,6 +96,8 @@
             if (changed.has(box.dataset.picture)) decorate(box);
         }
     }
+    /** Whether a member of a channel that this person shares is seen as offline here. */
+    const away = (channel, id) => (states.get('/api/sharing/' + encodeURIComponent(channel) + '/avatars/' + id) || 'offline') === 'offline';
     function disconnected() {
         states.clear();
         all('.person-avatar').forEach(decorate);
@@ -204,5 +206,5 @@
         setPicture(OWN, 'start');
     }
 
-    window.People = { presence, disconnected, reconnect: () => announce(true), color, avatar, setPicture, choose, init, OWN };
+    window.People = { presence, away, disconnected, reconnect: () => announce(true), color, avatar, setPicture, choose, init, OWN };
 })();

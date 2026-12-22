@@ -26,6 +26,21 @@
         if (text != null) item.textContent = text;
         return item;
     }
+    // Both the agent card and Approvals can be rebuilt during a native dialog.
+    const accountReviews = new Map();
+    function syncReview(button) {
+        const review = accountReviews.get(button.dataset.reviewAgent);
+        button.disabled = !!review;
+        button.nextElementSibling.textContent = review?.sent
+            ? 'Choice sent. Check Claude for confirmation.' : review ? 'Review in progress…' : '';
+    }
+    function updateReviews(name, message = '') {
+        for (const button of document.querySelectorAll('.ov-account-review')) {
+            if (button.dataset.reviewAgent !== name) continue;
+            syncReview(button);
+            if (message) button.nextElementSibling.textContent = message;
+        }
+    }
     function addAccountReview(container, agent) {
         const api = window.pywebview?.api;
         if (!api?.review_account) {
@@ -36,19 +51,29 @@
         button.type = 'button';
         const status = el('small');
         status.setAttribute('role', 'status');
+        const name = agent.name;
+        button.dataset.reviewAgent = name;
+        container.append(button, status);
+        syncReview(button);
         button.onclick = async () => {
-            button.disabled = true;
+            if (accountReviews.has(name)) return;
+            const review = {sent: false, registered: agent.registered_at, prompt: agent.approval};
+            accountReviews.set(name, review);
+            updateReviews(name);
+            let message = '';
             try {
-                const result = await Busy.wait('Opening account review…', api.review_account(agent.name));
-                status.textContent = result === 'sent' ? 'Choice sent. Check Claude for confirmation.'
-                    : result === 'cancelled' ? 'Left in terminal.' : 'Prompt changed or unavailable. Check the Claude terminal.';
+                const result = await Busy.wait('Opening account review…', api.review_account(name));
+                review.sent = result === 'sent';
+                if (!review.sent) message = result === 'cancelled' ? 'Left in terminal.'
+                    : 'Prompt changed or unavailable. Check the Claude terminal.';
             } catch (_) {
-                status.textContent = 'Review this choice in the Claude terminal.';
+                message = 'Review this choice in the Claude terminal.';
             } finally {
-                button.disabled = false;
+                if (!review.sent) accountReviews.delete(name);
+                updateReviews(name, message);
+                if (review.sent) refresh(true);
             }
         };
-        container.append(button, status);
     }
     function stateText(a) {
         if (a.account_choice) return 'Account choice needed';
@@ -56,6 +81,23 @@
         if (a.state === 'limited' && a.limit_reset)
             return 'Usage limit reached · Resets ' + new Date(a.limit_reset * 1000).toLocaleString();
         return states[a.state] || 'Unknown';
+    }
+    /** What this agent's terminal needs from its owner, as one sentence without the name, or ''. */
+    function needs(a) {
+        const said = a.error ? ' It said: ' + a.error : '';
+        if (a.asks) return a.asks;
+        if (a.approval) return (a.account_choice || a.model_choice ? 'needs your choice: ' : 'asks for your permission: ') + a.approval;
+        return a.state === 'question' ? 'needs your answer in the terminal.'
+            : a.state === 'signin' ? 'needs you to sign in again. Sign in in its terminal, then send your message again.' + said
+            : a.state === 'limited' ? 'reached its usage limit.' + said
+            : a.state === 'billing' ? 'has a billing problem.' + said
+            : a.error ? 'stopped with an error: ' + a.error : '';
+    }
+    /** The last lines of a terminal nobody could put into words. Always as text. */
+    function lastLines(a, count) {
+        const box = el('div', a.lines.split('\n').slice(-count).join('\n'), 'ov-lines');
+        box.setAttribute('aria-label', 'Last lines of the terminal of ' + (a.label || a.name));
+        return box;
     }
     function age(t) {
         if (!t) return '';
@@ -211,7 +253,7 @@
         } catch { /* A disconnected desktop bridge also needs a way back. */ }
         showToast('Could not open @' + name + ' here. In the owner’s WingsDesk window, select WingsDesk → Terminals.', 'error');
     }
-    window.AgentsPanel = { focus: focusAgent, refresh, answer, terminalControl, terminalRoute };
+    window.AgentsPanel = { focus: focusAgent, refresh, answer, terminalControl, terminalRoute, needs, lastLines };
     const statusPills = document.getElementById('agent-status');
     let activity = new Map();
     // Preserve the normal pill menu on the agent name. Only the answer
@@ -505,8 +547,9 @@
         box.append(head, el('small', ['@' + a.name, a.model, age(a.updated)].filter(Boolean).join(' · ')), look(a));
         if (alerts[a.state]) {
             const warning = el('div', stateText(a), 'ov-alert');
-            warning.append(el('p', a.state === 'question' ? 'Open this agent’s terminal to answer the question.'
-                : a.error || 'Check the terminal for details before retrying.'));
+            const what = needs(a);
+            warning.append(el('p', what ? (a.label || a.name) + ' ' + what : 'Check the terminal for details before retrying.'));
+            if (a.lines) warning.append(lastLines(a, 8));
             box.append(warning);
         }
         if (a.approval) {
@@ -666,13 +709,15 @@
     let received;
     let rendered = '';
     let stripKey = '';
+    const foot = document.getElementById('ov-foot'), footText = foot.textContent;
     function renderCards() {
         if (!latest) return;
         const agents = latest;
         const shown = chooseFrom(agents);
         const key = JSON.stringify([!!window.pywebview?.api?.open_terminal, agents, agents.map(a => [age(a.updated),
             (a.children || []).map(c => age(c.updated))]), [...drafts], [...savedNotice], selected, query]);
-        note.textContent = agents.length ? (window.overviewPreview ? 'Live chat · Updated ' : 'Local sessions · Updated ') + received.toLocaleTimeString() : 'No agents registered';
+        note.textContent = agents.length ? (window.overviewPreview ? 'Live chat · Updated ' : 'Local sessions · Updated ') + received.toLocaleTimeString() : 'No agent is running';
+        foot.textContent = agents.length ? footText : 'No agent is running yet. To start Claude, Codex or Gemini, open the menu at the top: WingsDesk → Start agent. Add agent shows which others work here and how to start them.';
         if (rendered === key) return;
         // Typing a new name or using the colour picker: wait, so nothing typed is lost.
         if (document.activeElement?.matches?.('.ov-look input') && list.contains(document.activeElement)) return;
@@ -770,7 +815,7 @@
     }
     function announce(agents) {
         for (const a of agents) {
-            if (!((a.state === 'question' || a.error) && window.pywebview?.api?.open_terminal)
+            if (!(needs(a) && window.pywebview?.api?.open_terminal)
                     && alerts[a.state] && activity.get(a.name)?.state !== a.state && typeof showToast === 'function')
                 showToast((a.label || a.name) + ' · ' + stateText(a) + '. Open Agents for details.', 'error');
             if (a.account_choice && !activity.get(a.name)?.account_choice && typeof showToast === 'function')
@@ -834,7 +879,7 @@
             frame.removeAttribute('src');
             showPair('offline');
             hint.hidden = false;
-            hint.textContent = 'This room runs on port ' + (location.port || '80') + '. Open Agents and select the agent to find its terminal.';
+            hint.textContent = 'Your agents ask in their own terminals here, not on this page. To answer one, open Agents, select the agent and open its terminal.';
             setBrowserCount(0);
             return;
         }
@@ -922,12 +967,20 @@
                     pendingPermissions.delete(name);
                 }
             }
+            for (const [name, review] of accountReviews) {
+                if (!review.sent) continue;
+                const row = agents.find(a => a.name === name);
+                if (!row?.account_choice || row.registered_at !== review.registered || row.approval !== review.prompt) {
+                    accountReviews.delete(name);
+                    updateReviews(name);
+                }
+            }
             latest = agents;
             document.dispatchEvent(new CustomEvent('agents-overview', {detail: agents}));
             received = new Date();
             // Ignore log timestamps, model lists and other details not shown in the strip.
             const key = JSON.stringify(agents.map(a => [
-                terminalRoute(a), a.name, a.label, a.provider, a.state, a.approval, a.account_choice, a.model_choice, a.limit_reset, a.tool, a.model,
+                terminalRoute(a), a.name, a.label, a.provider, a.state, a.approval, a.asks, a.error, a.lines, a.account_choice, a.model_choice, a.limit_reset, a.tool, a.model,
                 a.context_left, a.capacity, a.tokens, a.session_left, a.weekly_left,
                 (a.children || []).filter(c => busy(c.state)).length
             ]));

@@ -2,11 +2,12 @@
 import asyncio
 import json
 import logging
+import re
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from wingsdesk.server import state
+from wingsdesk.server import file_answers, state
 from wingsdesk.server.broadcast import _broadcast
 from wingsdesk.server.routes import channel_work, shared, sharing, workspace_use
 from wingsdesk.server.routes.workspace_use import Sent, run
@@ -117,8 +118,25 @@ def came(channel, sender, body):
     later(handle())
 
 
+@routes.post("/answers")
+async def answers(body: Sent):
+    """What agents answered in this channel about one file. Only from messages this person can read there anyway."""
+    channel, about, since = body.get("channel"), body.get("mark"), body.get("since", 0)
+    if not isinstance(channel, str) or not isinstance(about, str) or not re.fullmatch("[0-9a-f]{24}", about) or type(since) not in (int, float):
+        raise HTTPException(422, "Invalid request")
+    return await file_answers.of(channel, workspace_use.whose(channel)[2], about, since)
+
+
 @routes.post("/{op}")
 async def ask(op: str, body: Sent):
+    # Only our local authenticated page may write Git. Never add this to peer OPS.
+    if op == "git":
+        from wingsdesk.server.workspace_git import apply
+        channel = body.get("channel")
+        if body.get("owner") not in ("me", workspace_use.whose(channel)[1]):
+            raise HTTPException(403, "Git actions are only available in your own workspace.")
+        link = await workspace_use.access().linked(channel, body.get("workspace"))
+        return await run(asyncio.to_thread(apply, live().gate, link, body))
     return await run(live().page(body.get("channel"), op, {k: v for k, v in body.items() if k != "channel"}))
 
 

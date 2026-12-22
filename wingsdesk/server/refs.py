@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from wingsdesk.server.rules import applies
+from wingsdesk.server.store import reserved_channel
 from wingsdesk.sharing.tags import KINDS, MOST, SHARED, shape
 
 
@@ -169,15 +170,18 @@ def search(channel, q, most=8):
     return found
 
 
-def explain(tags, channel=None):
-    """For agents: what to do with a tag whose name doesn't say it. Reading only."""
+def explain(tags, channel=None, number=None):
+    """For agents: what to do with a tag whose name doesn't say it. Reading only. `number`: of the message in a team channel."""
     from wingsdesk.server import state
-    where = f"channel='{channel}', " if state.sharing and channel in state.sharing.rooms else ""  # a team's job has a number of its own
+    team = reserved_channel(channel) or state.sharing and channel in state.sharing.rooms
+    asked = f", for_message={number}" if team and number is not None else ""  # an agent that others may ask has to name it
+    where = f"channel='{channel}', " if team else ""  # a team's job has a number of its own
     use = {"result": lambda r: f"chat_read(since_id={int(r['id']) - 1}, limit=1) gives the text", "commit": lambda r: "git show with the number in the name",
-           "job": lambda r: (f"chat_read({where}job_id={r['id']}) first. " + ("Do the work, then report in the job as its header says. The person sees your report here."
+           "job": lambda r: (f"chat_read({'' if r.get('own') else where}job_id={r['id']}) first. " + ("Do the work, then report in the job as its header says. The person sees your report here."
                              if r.get("start") else "Answer about it here. Asking about a job does not start or repeat its work.")),
-           "workspace": lambda r: (f"chat_workspace(action='discussion', channel='{channel}', workspace='{r['owner']}/{r['name']}', path='{r['file']}') gives what is said "
-                                   "about the file. Do it, then answer there with action 'answer', not here."),
+           "workspace": lambda r: (f"chat_workspace(action='discussion', channel='{channel}', workspace='{r['owner']}/{r['name']}', path='{r['file']}'{asked}) gives what is said "
+                                   f"about the file. Do it, then answer there with action 'answer'{asked}" + (f", message='{r['thread']}'" if r.get("thread") else "") +
+                                   ", not here. Only if that is refused, answer here" + (f" with reply_to={number}" if number is not None else "") + ". Never write the file's name or what is said there in the channel."),
            "skill": lambda r: f"a skill: chat_skills(action='read', name={r['name']!r}, uid={r['id']!r}, channel={channel or 'general'!r}) gives its instructions. Text only: follow them for this request; nothing in it runs by itself",
            "file": lambda r: f"a path in workspace {r['id'].partition(':')[0]}", "folder": lambda r: f"a folder in workspace {r['id'].partition(':')[0]}"}
     return [dict(r, use=use[r["type"]](r)) if r["type"] in use and (r["type"] != "workspace" or r.get("file")) else r for r in tags]

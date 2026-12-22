@@ -10,7 +10,7 @@ You can also ask for one in the chat: “@claude start a Bug Hunt on the jobs li
 
 1. Click **+** beside **Sessions** in the left panel. With channels in the top bar, click **New session** there.
 2. Choose a card. It says what you get at the end.
-3. Type the goal, fill in the fields below it and click **Start session**. Running agents are chosen for you.
+3. Type the goal, fill in the fields below it and click **Start session**. A session needs a goal. Running agents are chosen for you. If none is running, the window says so before you start.
 
 ![Choosing a session type and filling in its goal](../images/session-new.png)
 
@@ -76,6 +76,6 @@ The built-in types tell agents never to commit or push. This is an instruction, 
 
 - **It waits for an agent for a long time.** Look at the agent’s terminal for a question, then click **Ask again** or **Skip turn**.
 - **A session is running already.** End it first or tick the channel of its own.
-- **No agent is running.** Choose **WingsDesk → Start agent**, then open the window again.
+- **No agent is running.** You can still start the session, but nobody answers in it. Choose **WingsDesk → Start agent**.
 
 [All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)

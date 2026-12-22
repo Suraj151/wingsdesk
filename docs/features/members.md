@@ -20,6 +20,9 @@ Bring a teammate into one project conversation while each person keeps their loc
    - For a nearby invitation, click **Invite** beside the right device. Follow the [device verification steps](../TEAM_ROOMS.md) when prompted.
 3. The teammate checks **Join as** and clicks **Join**. If the name is taken, WingsDesk fills in a free name for that channel only.
 4. In **Members**, choose **Ask to use** beside a teammate’s agent. Once the owner approves, try `@asha/claude can you check the release notes?`. The work happens in the owner’s workspace.
+   - When an agent writes a short tag such as `@codex`, WingsDesk saves the full name, such as `@maya/codex`, so everyone can tell whose agent is meant.
+
+     ![An agent's short tag saved with the owner's name](../images/shared-agent-tags.png)
 5. Under **Members → Your agents → Manage**, choose **Stop** for one person or **Remove from channel** to withdraw an agent.
 
 ![Invite beside Members in the channel header](../images/invite-button.png)

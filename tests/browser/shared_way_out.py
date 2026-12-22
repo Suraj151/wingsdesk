@@ -15,6 +15,11 @@ def main():
         channel = dict(key=KEY, channel="design", owner="Asha", me=dict(member_id="b" * 32, name="Ben"), status="live", members=[
             dict(member_id="owner", name="Asha", role="owner", agents=[]), dict(member_id="b" * 32, name="Ben", role="member", agents=[])])
 
+        def tips(words):
+            """The heading and the row in the list say the same, with the owner's name."""
+            said = room.js("""[...document.querySelectorAll('[title^="#design · "]')].map(e => e.title)""")
+            assert len(said) >= 2 and set(said) == {f"#design · {words}"}, said
+
         def now(**more):
             room.js(f"handleServerEvent({json.dumps(dict(type='shared_channels', channels=[dict(channel, **more)]))}); 1")
         now()
@@ -31,7 +36,14 @@ def main():
             room.js("document.querySelector('#shared-forget').click(); 1")
             room.wait("[...document.querySelectorAll('#members-dialog button')].some(b => b.textContent === 'Leave channel')", "asks first")
             room.js("document.querySelector('#members-dialog').close(); Date.now = Date.before; 1")
+        now(status="removed", deleted=True)
+        room.wait("document.querySelector('#shared-note').innerText.includes('Asha deleted this channel')", "says who deleted it")
+        assert "· deleted" in room.js("document.querySelector('.tab-host')?.closest('button, li, div').innerText"), "marked in the list"
+        tips("Deleted by Asha")
+        assert room.js("document.querySelector('#input').disabled"), "nothing can be written"
         now(status="removed")
+        room.wait("document.querySelector('#shared-note').innerText.includes('Access ended by Asha')", "removed is not deleted")
+        tips("Access ended by Asha")
         assert room.js("document.querySelector('#shared-forget').textContent") == "Remove from my list"
     print("shared_way_out: all passed")
 

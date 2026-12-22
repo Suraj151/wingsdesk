@@ -23,7 +23,7 @@ async def get_active_rules(request: Request):
     """Get compact active rules for agent injection."""
     channel=channels.current(request.query_params.get("channel",""))
     data = state.rules.active_list(channel)
-    data["refresh_interval"] = state.room_settings.get("rules_refresh_interval", 1)
+    data["refresh_interval"] = state.room_settings.get("rules_refresh_interval", 5)
     if channel:
         from wingsdesk.server.security import _resolve_authenticated_agent
         from wingsdesk.server import mcp_bridge
@@ -33,6 +33,7 @@ async def get_active_rules(request: Request):
         if inst:
             raw=request.query_params.get("job_id","0")
             job=int(raw) if raw.isascii() and raw.isdecimal() and len(raw)<17 else 0
+            shared_names = team = None
             if mcp_bridge.shared_destination(channel):
                 active=await execute(channel,"GET","active",inst=inst)
                 if not isinstance(active,dict) or not isinstance(active.get("rules"),list):
@@ -40,13 +41,21 @@ async def get_active_rules(request: Request):
                 room=active.get("room")
                 if not isinstance(room,str) or not room:
                     raise HTTPException(502,"Invalid channel identity")
+                team = active.get("team")
+                shared_names = active.get("workspace_names", [])
                 data["rules"] = state.rules.active_list()["rules"]
                 data.update(room=room,shared_rules=[x for x in active["rules"] if isinstance(x,str) and len(x)<=MAX_TEXT_CHARS])
             mcp_bridge.bind_work(inst,channel,job,data.get("room"))
-            if not job and not data.get("room") and (waiting := mcp_bridge.waiting_for(inst["name"], channel)):
-                data["waiting"] = waiting
+            if not job and not (inst.get("private_tools") and data.get("room")):
+                waiting = mcp_bridge.waiting_for(inst["name"], channel, handoffs=True, room=data.get("room"))
+                if waiting:
+                    data["waiting"] = waiting
             if not data.get("room") and (text := mcp_bridge.expected(inst["name"], channel, job)):
                 data["expectations"] = text
+            from wingsdesk.server.task_context import describe
+            roles = mcp_bridge.get_all_roles()
+            data["role"] = roles.get(inst["name"]) or roles.get(inst.get("base"), "")
+            data["task"] = describe(inst, channel, job, data.get("room"), data.get("waiting"), shared_names, team)
     return JSONResponse(data)
 
 

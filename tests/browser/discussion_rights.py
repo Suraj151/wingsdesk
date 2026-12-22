@@ -166,6 +166,9 @@ with LiveRoom() as maya, LiveRoom() as ben:
         click(page, "Open files", "document.querySelector('#workspace-list')")
         page.wait(f"{WINDOW}?.querySelectorAll('[role=treeitem]').length > 1", "the tree", 400)
         check("a key never shows", ".env" not in page.js(f"{WINDOW}.innerText"))
+        guide = page.js(f"{WINDOW}.querySelector('.workspace-intro').innerText")
+        check("live editing guide", "real time" in guide, guide)
+        check("only owner gets Terminal", ("Terminal" in guide) == (page is maya), guide)
         open_file(page, "src/cart.py")
     check("the owner's says whose it is", "Yours" in maya.js(f"{WINDOW}.querySelector('.workspace-may').textContent"))
     def buttons(page, words):
@@ -199,6 +202,9 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.wait("WorkspaceUse.holders(" + json.dumps(made["id"]) + ").some(c => c.state === 'allowed' && c.rights.read && !c.rights.modify)", "read-only grant arrives", 600)
     ben.js("document.querySelector('#side-workspace .side-name').click()")
     ben.wait(f"!!{WINDOW}?.querySelector('[role=treeitem]')", "member can browse again", 400)
+    guide = ben.js(f"{WINDOW}.querySelector('.workspace-intro').innerText")
+    check("read-only guide", "Discussion" in guide and all(w not in guide for w in
+          ("Terminal", "Commit", "Edit text", "Suggest a change")), guide)
     open_file(ben, "src/cart.py")
     check("restored read-only", ben.js(f"{BOX}.querySelector('.cm-content').getAttribute('aria-readonly') === 'true'"))
     click(ben, "Discussion", BOX)

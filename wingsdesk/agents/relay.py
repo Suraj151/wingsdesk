@@ -52,6 +52,7 @@ _SENDER_PARAMS = {
     "chat_decision": "sender",
     "chat_channels": None,
     "chat_set_hat": "sender",
+    "chat_react": "sender",
     "chat_claim": "sender",
 }
 

@@ -18,7 +18,7 @@ class InstructionsFitTests(unittest.TestCase):
         text = mcp_bridge._MCP_INSTRUCTIONS
         for name in ("chat_send", "chat_read", "chat_join", "chat_rules", "chat_claim",
                      "chat_summary", "chat_propose_job", "job_id", "[suggestion]", "refs", "chat_workspace",
-                     "chat_team_work", "chat_show_changes", "chat_channel_work"):
+                     "@owner/agent", "chat_team_work", "chat_show_changes", "chat_channel_work"):
             self.assertIn(name, text)
 
 

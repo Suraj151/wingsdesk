@@ -7,6 +7,7 @@ import threading
 import time
 
 from wingsdesk import former_name
+from wingsdesk.desktop import APP_ID
 
 
 class StartupError(Exception):
@@ -24,7 +25,7 @@ def choose(conflict):
     from qtpy import QtWidgets, QtWebEngineWidgets  # initialize WebEngine before QApplication
     from wingsdesk.desktop.theme import MessageBox
     global _app
-    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([APP_ID])
     from wingsdesk.desktop.ui import widen_dialogs
     widen_dialogs(_app)
     box = MessageBox()

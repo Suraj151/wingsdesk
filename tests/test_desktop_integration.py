@@ -115,7 +115,7 @@ class RealGui(unittest.TestCase):
         self.assertTrue(r["url"].startswith("http://127.0.0.1:"), r)
         self.assertEqual(r["api_status"]["agents"][0]["name"], "claude")
         self.assertNotIn("SECRET", json.dumps(r["api_status"]))
-        self.assertEqual(sorted(r["api_keys"]), ["appearance_changed", "choose_workspace_folder", "notifications", "open_in_editor", "open_terminal", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "start_agent_menu", "status", "workspace_paths"])
+        self.assertEqual(sorted(r["api_keys"]), ["appearance_changed", "choose_workspace_folder", "notifications", "open_in_editor", "open_terminal", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "start_agent_menu", "status", "update_now", "update_result", "workspace_paths"])
         self.assertEqual(r["title"], "WingsDesk (1 waiting)")
 
     def test_no_tray_close_quits_cleanly(self):

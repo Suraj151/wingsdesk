@@ -48,7 +48,7 @@ function _keepNameBox(list, box, typing) {
 
 /** A dot on a channel that isn't open when something in it waits: its jobs and sessions are listed only while it is open. */
 function _showNeeds(row, name) {
-    const needs = name === window.activeChannel ? [] : [...window.jobsWaiting?.(name) || [], ...window.SessionSetup?.waits(name) ? ['Its session needs you'] : [], ...window.Reviews?.waits(name) || []];
+    const needs = name === window.activeChannel ? [] : [...window.jobsWaiting?.(name) || [], ...window.SessionSetup?.waits(name) ? ['Its session needs you'] : [], ...window.Reviews?.waits(name) || [], ...window.WorkspaceUse?.waits(name) || []];
     let dot = row.querySelector('.channel-needs');
     if (!needs.length) { dot?.remove(); return; }
     if (!dot) {
@@ -355,6 +355,25 @@ function _showSidebarRenameDialog(oldName) {
 // Switch / filter
 // ---------------------------------------------------------------------------
 
+// A team channel may have a badge before its first page has arrived.
+let unreadTarget = null;
+function showFirstUnread(channel) {
+    const target = unreadTarget;
+    if (!target || target.channel !== channel || channel !== window.activeChannel) return false;
+    const row = messageRow(target.id);
+    if (!row) return false;
+    unreadTarget = null;
+    cancelScrollRestore?.();
+    autoScroll = false;
+    toEnd = false;
+    window.revealMessage?.(row);
+    row.closest('.job-group:not(.expanded)')?.querySelector('.job-group-summary')?.click();
+    row.scrollIntoView({ block: 'start', behavior: 'instant' });
+    updateScrollAnchor();
+    dayFloatRefresh();
+    return true;
+}
+
 function switchChannel(name) {
     if (!closeReader()) return;
     window.HostVoice?.cancel();
@@ -369,8 +388,11 @@ function switchChannel(name) {
     if (topId) _channelScrollMsg[window.activeChannel] = topId;
     else delete _channelScrollMsg[window.activeChannel];
     const before = window.activeChannel;
+    const firstUnread = window.ReadMarks.first(name);
+    unreadTarget = firstUnread ? { channel: name, id: firstUnread } : null;
     window._setActiveChannel(name);
     window.channelUnread[name] = 0;
+    window.ReadMarks.read(name);
     localStorage.setItem('wingsdesk-channel', name);
     filterMessagesByChannel();
     window.fillVisibleHistory?.();
@@ -378,6 +400,11 @@ function switchChannel(name) {
     window.Expect?.schedule();
     Store.set('activeChannel', name);
     document.querySelector('#channel-tabs .channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (unreadTarget) {
+        autoScroll = false;
+        if (showFirstUnread(name) || historyLoading || window.Shared?.is(name)) return;
+        unreadTarget = null;
+    }
     // Restore: scroll to saved message, or bottom if none saved
     const savedId = _channelScrollMsg[name];
     if (savedId) {
@@ -594,12 +621,20 @@ function _deleteLines(name) {
     const later = schedulesList.filter(s => (s.channel || 'general') === name).length;
     return [
         shared ? 'All its messages, jobs and rules are deleted, for every member. This can’t be undone.' : 'All its messages are deleted, with the session results in them. This can’t be undone.',
+        shared && _whoHearsLater(name),
         activeSessionsByChannel[name] && 'Its running session ends without a result.',
         jobs && `${count(jobs, 'job moves', 'jobs move')} to #general.`,
         rules && `${count(rules, 'rule goes', 'rules go')} to the archive under Rules.`,
         later && `${count(later, 'scheduled message is', 'scheduled messages are')} paused and kept in #general.`,
         'Your project folders stay as they are.',
     ];
+}
+
+function _whoHearsLater(name) {
+    const people = window.Shared.absent(name), more = people.length - 3;
+    if (!people.length) return '';
+    const who = more > 0 ? `${people.slice(0, 3).join(', ')} and ${more === 1 ? '1 other' : more + ' others'}` : people.join(', ').replace(/, ([^,]*)$/, ' and $1');
+    return `Offline now: ${who}. The channel stays in their list until your computer and theirs are on the same network again, with WingsDesk open.`;
 }
 
 function deleteChannel(name) {

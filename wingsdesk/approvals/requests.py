@@ -45,7 +45,7 @@ def parse_prompt(provider, pane):
         return LIMIT_NOTICE
     questions = {
         "codex": r"Would you like to (?:run the following command|make the following edits)\?",
-        "claude": r"Do you want to (?:proceed|allow|make this edit)",
+        "claude": r"(?:Do you want to \w+|Would you like to proceed)",
     }
     if provider not in questions:
         return None
@@ -63,9 +63,7 @@ def parse_prompt(provider, pane):
     if not no:
         return None
     footer = block[menu.end() + no.end():].strip()
-    if footer and not re.fullmatch(
-            r"(?i)(?:press )?enter to confirm(?: or | · )esc to cancel|"
-            r"esc to cancel(?: · tab to amend(?: · ctrl\+e to explain)?)?", footer):
+    if footer and not _hints(footer):
         return None
     if provider == "claude":
         return "Review the requested action in Claude Code."
@@ -101,9 +99,17 @@ def parse_prompt(provider, pane):
 QUESTION = "Needs your answer"
 
 
-_ANSWER = r"(?:press )?enter (?:to )?(?:confirm|select|submit|continue|accept)"
-_HINT = (_ANSWER + r"|(?:press )?(?:esc|tab|space|ctrl\+\w|\w|[↑↓←→/]+|(?:tab/)?arrow keys)"
-         r" (?:to )?(?:cancel|exit|go back|dismiss|navigate|move|select|toggle|switch|amend|add notes|edit(?: in \w+)?)")
+# The line of keys below a menu: "enter to confirm · esc to cancel", in Codex also "enter confirm · esc skip".
+_ANSWER = r"(?:press )?enter (?:to )?(?:confirm|select|submit|continue|accept|save)"
+_HINT = (_ANSWER + r"|(?:press )?(?:(?:esc|tab|space|shift\+tab|ctrl\+\w|\^\w|[↑↓←→/]+|(?:tab/)?arrow keys) (?:to )?|\w to )"
+         r"(?:cancel|exit|quit|go back|back|skip|reject(?: all)?|dismiss|navigate|move|select|toggle|switch|amend|explain|adjust|add notes"
+         r"|use this session only|(?:dis|en)able highlighting|edit(?: in \w+)?)")
+
+
+def _hints(line):
+    """The keys named in a menu's last line, or [] if anything else stands there."""
+    hints = re.split(r"\s*[·•|,]\s*|\s+or\s+", " ".join(line.lower().split()))
+    return hints if all(re.fullmatch(_HINT, h) for h in hints) else []
 
 
 def terminal_question(pane):
@@ -119,10 +125,14 @@ def terminal_question(pane):
         return True
     # Match keyboard hints even when split on a narrow terminal. Nothing
     # following a footer may be treated as part of the same menu.
-    for count in (1, 2, 3):
-        hints = re.split(r"\s*[·•|,]\s*|\s+or\s+", " ".join(lines[-count:]).lower())
-        if all(re.fullmatch(_HINT, h) for h in hints) and any(re.fullmatch(_ANSWER, h) for h in hints):
-            return True
+    footers = [_hints(" ".join(lines[-count:])) for count in (1, 2, 3)]
+    if any(re.fullmatch(_ANSWER, h) for hints in footers for h in hints):
+        return True
+    if footers[0]:  # only "esc to cancel": the menu above decides
+        lines.pop()
+    # Claude's sign-in has no line of keys, and its options wrap in a narrow window. An input box below means it is only quoted.
+    if re.search(r"Select login method: (?:❯ ?)?1\. (?:(?!──).){20,400}$|Paste code here(?: if prompted)? ?>[^─]{0,400}$", " ".join(lines)):
+        return True
     # Some CLIs omit the footer. Require a selected option in a final
     # numbered list directly below a question, never a bare numbered list.
     i = len(lines)
@@ -173,11 +183,23 @@ def visible_request(provider, pane):
     return QUESTION if terminal_question(pane) else None
 
 
+def terminal_problem(provider, pane):
+    """(state, the agent's own words) for the error it stopped with: signin, limited or failed. ("", "") without one."""
+    error = terminal_error(provider, pane)
+    if not error:
+        return "", ""
+    if re.search(r"(?i)/login|\b401\b|sign in again|invalid api key|not logged in|login expired", error):
+        return "signin", error
+    return "limited" if re.search(r"(?i)hit your .{0,30}limit|usage limit reached", error) else "failed", error
+
+
 def terminal_error(provider, pane):
     """The error an agent stopped with, in its own words, or "". Only if nothing came after it: no new question and no work."""
     lines = [line.strip() for line in pane[-4096:].splitlines()]
     mark = {"codex": r"■\s*(?!Conversation interrupted)(\S.*)",
-            "claude": r"[⎿●⏺]\s*((?:API Error|Invalid API key|Error:|Please run /login)\b.*)"}.get(provider)
+            "claude": r"(?:[⎿●⏺∷]\s*(?=API Error|Invalid API key|Error:|Please run /login)"
+                      r"|[⎿∷]\s*(?=(?:Not logged in|Login expired) · |You.ve hit your [\w -]{1,30}limit\b|Credit balance is too low))(\S.*)"
+            }.get(provider)
     if not mark:
         return ""
     for i in range(len(lines) - 1, -1, -1):
@@ -187,26 +209,20 @@ def terminal_error(provider, pane):
     else:
         return ""
     words, rest = [found[1]], i + 1
-    while rest < len(lines) and lines[rest] and not re.match(r"[─━]{5,}|[›❯>•●⏺■⚠✻✽✶]", lines[rest]):
+    while rest < len(lines) and lines[rest] and not re.match(r"[─━]{5,}|[›❯>•●⏺■⚠✻✽✶∷⎿▸✗]", lines[rest]):
         words.append(lines[rest])
         rest += 1
     below = lines[rest:]
     prompts = [n for n, line in enumerate(below) if re.match(r"[›❯>](?:\s|$)", line)]
     # One prompt below is the empty input line. A second one, an answer or a working line came after the error.
-    if len(prompts) > 1 or any(re.match(r"[•●⏺✻✽✶◦]", line) for line in below[:prompts[0] if prompts else None]) \
+    if len(prompts) > 1 or any(re.match(r"[•●⏺✻✽✶◦▸✗⎿]", line) for line in below[:prompts[0] if prompts else None]) \
             or re.search(r"(?i)esc (?:to )?interrupt", "\n".join(below)):
         return ""
     text = " ".join(words)
     text = re.sub(r"(?<=/)\s(?=\S)|(?<=\w/)\s+", "", text)  # a path that was cut at the edge of the window
     if re.search(r"(?i)\bsk-|bearer\s|(?:token|password|secret|api.key)\s*[=:]|[\w-]{40}", text):
         return "Details are in its terminal."
-    return text[:300]
-
-
-def pending(directory, name, provider, *, single=False):
-    """What waits in the agent's terminal, or None."""
-    pane = screen(directory, name, provider, single=single)
-    return visible_request(provider, pane) if pane else None
+    return re.sub(r"\S+@\S+", "(hidden)", text)[:300]
 
 
 def screen(directory, name, provider, *, single=False):

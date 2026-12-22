@@ -1715,6 +1715,19 @@
    "status_code": null
   },
   {
+   "path": "/api/shared/{key}/react",
+   "kind": "APIRoute",
+   "name": "react_shared_message",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/shared/{key}/reconnect",
    "kind": "APIRoute",
    "name": "reconnect_shared_channel",
@@ -2423,6 +2436,15 @@
    "status_code": null
   },
   {
+   "path": "/api/terminal",
+   "kind": "APIWebSocketRoute",
+   "name": "workspace_terminal",
+   "methods": [],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/trigger-agent",
    "kind": "APIRoute",
    "name": "trigger_agent_silent",
@@ -2577,6 +2599,20 @@
    "path": "/api/workspace-use/files",
    "kind": "APIRoute",
    "name": "files",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/live/answers",
+   "kind": "APIRoute",
+   "name": "answers",
    "methods": [
     "POST"
    ],

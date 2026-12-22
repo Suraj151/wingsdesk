@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from wingsdesk.approvals.requests import parse_prompt, pending
+from wingsdesk.approvals.requests import parse_prompt, screen, visible_request
 from wingsdesk.agents.overview import save, launch_args, selected
 
 
@@ -40,7 +40,7 @@ class ApprovalTests(unittest.TestCase):
 
     def test_missing_tmux(self):
         with patch("wingsdesk.approvals.requests.subprocess.run", side_effect=OSError):
-            self.assertIsNone(pending(".", "codex", "codex"))
+            self.assertIsNone(visible_request("codex", screen(".", "codex", "codex")))
 
     def test_preset(self):
         with tempfile.TemporaryDirectory() as d:
@@ -62,7 +62,7 @@ class ApprovalTests(unittest.TestCase):
             for sessions, target in [(b"wingsdesk-codex-2", "codex-2"),
                                      (b"wingsdesk-codex-1\nwingsdesk-codex-2", "codex")]:
                 run.side_effect = [CompletedProcess([], 0, sessions), CompletedProcess([], 0, menu)]
-                self.assertTrue(pending(d, "codex", "codex", single=True))
+                self.assertTrue(visible_request("codex", screen(d, "codex", "codex", single=True)))
                 self.assertEqual(run.call_args.args[0][-1], "=wingsdesk-" + target + ":")
 
 
@@ -87,7 +87,7 @@ class ModelChoiceTests(unittest.TestCase):
         from wingsdesk.desktop import ui as desktop_ui
         from wingsdesk.approvals.requests import MODEL_CHOICE
         notifier = desktop_ui.Notifier()
-        with tempfile.TemporaryDirectory() as tmp, patch("wingsdesk.approvals.requests.pending", return_value=MODEL_CHOICE), \
+        with tempfile.TemporaryDirectory() as tmp, patch("wingsdesk.approvals.requests.visible_request", return_value=MODEL_CHOICE), \
                 patch("wingsdesk.agents.codex_overview.snapshot", return_value={"state":"idle", "context_left":1}):
             data = overview.collect({"agents":{"codex":{"command":"codex"}}, "server":{"data_dir":tmp}},
                                     {"codex":{"base":"codex"}}, {"codex":{"available":True}})
@@ -117,7 +117,7 @@ class ModelChoiceTests(unittest.TestCase):
         self.assertEqual(parse_prompt("codex", pane), LIMIT_NOTICE)
         self.assertIsNone(parse_prompt("codex", pane+"\n› next question\n• Working"))
         for cli in ("codex", "claude"):
-            with tempfile.TemporaryDirectory() as tmp, patch("wingsdesk.approvals.requests.pending",return_value=None), \
+            with tempfile.TemporaryDirectory() as tmp, patch("wingsdesk.approvals.requests.screen",return_value=""), \
                     patch("wingsdesk.agents."+cli+"_overview.snapshot", return_value=dict(state="idle", weekly_left=0, reset=2000000000)):
                 data = overview.collect({"agents":{cli:{"command":cli}}, "server":{"data_dir":tmp}},
                                         {cli:{"base":cli}}, {cli:{"available":True}})

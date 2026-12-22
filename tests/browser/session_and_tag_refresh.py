@@ -7,6 +7,7 @@ with LiveRoom() as room:
     launcher(d)
     choose(d, "Planning")
     d.net("(m,p) => p.endsWith('/sessions/start') ? new Promise(resolve => window.finishStart = () => resolve([200,{channel:'general'}])) : null")
+    d.fill("#session-goal-input", "First goal")
     d.click(".session-start-btn")
     d.wait("!!window.finishStart", "start in flight")
     d.click(".session-x")

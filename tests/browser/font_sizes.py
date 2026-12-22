@@ -27,6 +27,8 @@ def main():
             main_ = {s: desk.js(f"{SIZE}({s!r})") for s in MAIN}
             detail = {s: desk.js(f"{SIZE}({s!r})") for s in DETAIL}
             check(f"main text at {size} px", set(main_.values()) == {size}, main_)
+            heading = desk.js(f"{SIZE}('#channel-head-name')")
+            check(f"channel title at {size + 1} px", heading == size + 1, heading)
             check(f"details at {size} px", all(v and abs(v - size * 6 / 7) < .1 for v in detail.values()), detail)
             small = desk.js(f"{SIZE}('.side-name small')")
             check(f"the state below a name is clearly smaller at {size} px", abs(small - size * 11 / 14) < .1, small)
@@ -48,9 +50,6 @@ def main():
                 for at in ("0", "1e6"):
                     desk.js(f"document.querySelector('#side-job .side-rows').scrollTop = {at}")
                     got = {s: desk.js(f"{seen}({s!r})") for s in ("#side-job .side-more", "#rules-toggle", "#side-workspace .side-more", "#settings-toggle")}
-                    if (size, height) == (18, 760):  # four groups in large letters: the panel itself scrolls to the last one
-                        got["#side-workspace .side-more"] = desk.js("(() => { const p = document.querySelector('#channel-sidebar'), e = document.querySelector('#side-workspace .side-more'); p.scrollTop = 1e6;"
-                            " const ok = e.getBoundingClientRect().bottom <= document.querySelector('#side-foot').getBoundingClientRect().top + 1; p.scrollTop = 0; return ok; })()")
                     check(f"in sight at {size} px, height {height}, scrolled {at}", all(got.values()), got)
                 check("the last job can be reached", desk.js("(() => { const r = document.querySelector('#side-job .side-rows'), l = [...r.querySelectorAll('.side-item')].at(-1); return r.scrollHeight > r.clientHeight && l.getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1; })()"))
             if "--shot" in sys.argv:
@@ -60,6 +59,9 @@ def main():
             room.resize(1024, height)
             desk.js(f"document.documentElement.style.setProperty('--app-font-size', '{size}px')")
             time.sleep(.3)
+            if desk.js("document.querySelector('#side-job').hidden"):
+                desk.click('[aria-controls="side-job"]')
+                desk.wait("document.querySelector('#side-job .side-name').checkVisibility()", "Jobs reopened")
             rows = desk.js("[...document.querySelectorAll('.side-list')].filter(l => l.querySelector('.side-item')).map(l => l.querySelector('.side-rows').clientHeight - l.querySelector('.side-item').offsetHeight)")
             check(f"one full row in a low window, {size} px, height {height}", rows and min(rows) >= 0, rows)
             check("Settings stays in sight", desk.js(f"{seen}('#settings-toggle')"))

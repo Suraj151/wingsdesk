@@ -21,6 +21,17 @@ Large lists show up to 100 jobs per group at a time. Use **Next** and **Previous
 
 ![A job that is ready to check: Close job, Not finished, the agent's report and the message box](../images/job-ready.png)
 
+**All jobs** shows cards in their saved order, from left to right and then down. A narrow pane shows one column. Click a title to open its job. Use **Move to To do**, **Make active** or **Close job** to change its status.
+
+To delete several closed jobs, hold Shift and click their titles. Click the delete button showing the selected count and review the confirmation.
+
+![All jobs as cards in a grid, a long title wrapping](../images/jobs-grid.png)
+
+Click a job in the left panel or press Enter on its name to open the conversation immediately. The title appears while messages load. Chat links, job tags, search results, cards and **Accept** on a proposal open the same view. Use **Back to chat** to return or **All jobs** to browse the other cards.
+
+![A job opened directly from the left panel with its title and reply box](../images/job-direct.png)
+
+
 ## Rename, close and delete
 
 - **A job.** Open it and click **Rename…**, or click its title. **Close job** keeps it under **Closed**. A closed job also has **Delete…**, which asks once and then deletes the job with its messages.
@@ -69,7 +80,13 @@ Open **Rules** above **Approvals** to see your rules together. Search by text or
 
 Rules for fewer channels come first. A rule just for #design takes priority over a rule for #design and #shop, and both take priority over one for all channels.
 
-A rule can have up to 1,000 characters. A longer one is not saved or cut: WingsDesk says how long it is, and you shorten it. The same applies when an agent proposes a rule. Active rules reach agents on their next trigger and refresh when changed or according to **Remind agents of the rules**. Use the buttons on each rule to activate it, return it to drafts or archive it. Rules guide work without changing system permissions.
+A rule can have up to 1,000 characters. A longer one is not saved or cut: WingsDesk says how long it is, and you shorten it. The same applies when an agent proposes a rule. Active rules reach agents on their next trigger and refresh when changed or according to **Settings → Rules → Remind agents of the rules** (default: every 5 messages). In between, an agent gets a short "Rules vN unchanged" line instead of the full text. It always gets the full rules the first time in a channel, after a change and after a failed delivery. Use the buttons on each rule to activate it, return it to drafts or archive it. Rules guide work without changing system permissions.
+
+The Rules page shows rules as cards side by side, in the same order as before (left to right, then the next row). Each card shows the whole rule text; in a narrow pane the cards stand in one column.
+
+![Rules as cards in a grid, a long rule shown in full](../images/rules-grid.png)
+
+![The Rules tab in Settings](../images/settings-rules.png)
 
 ### In a team channel
 

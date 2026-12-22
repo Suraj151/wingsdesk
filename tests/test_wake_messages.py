@@ -96,6 +96,21 @@ class WakeMessages(unittest.TestCase):
             self.store.add("maya", "@claude shared")
             self.assertIsNone(self.waiting())
 
+    def test_local_agent_inline_only_for_the_correct_room(self):
+        host = SimpleNamespace(rooms={"general": "room"}, owner="maya",
+                               policy=mock.Mock(context=lambda *a: None),
+                               selection=mock.Mock(includes=lambda *a: True))
+        self.store.add("codex", "@maya/claude review", sharing=dict(
+            member_id="owner", shared_channel_id="room", origin="agent"))
+        with mock.patch.object(state, "sharing", host):
+            def waiting():
+                return mcp_bridge.waiting_for("claude", "general", handoffs=True, room="room")
+            self.assertIsNone(mcp_bridge.waiting_for("claude", "general", handoffs=True, room="other"))
+            self.assertEqual(waiting()["agents"], ["codex"])
+            self.store.add("codex", "from elsewhere", sharing=dict(
+                member_id="m2", owner_member_id="m2", shared_channel_id="room", origin="agent"))
+            self.assertIsNone(waiting())
+
     def test_who_is_a_person_here(self):
         said = lambda **more: mcp_bridge._by_person(dict(dict(sender="ben", text="hi", type="chat"), **more))
         self.assertTrue(said())

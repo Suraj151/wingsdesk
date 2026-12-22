@@ -11,6 +11,8 @@ Run the current version of WingsDesk on two computers on the same private IPv4 n
 5. If the list shows similar names, or a familiar name on another device than before, a note appears below it. If you know who is who, click **Invite**. If not, click **Copy invite code** and send the code privately to the right person. A direct invite could bring in the wrong one.
 6. The recipient clicks **Review**, checks the channel, edits **Join as** if needed, then clicks **Join** or **Decline**. If their name is taken, WingsDesk fills in an available name for this channel only. Both people keep their profile names.
 
+Teammates appear in the list by themselves within a few seconds, also after sleep or a change of network. Nobody has to turn the setting off and on. Both computers need WingsDesk open on the same network. On a Mac, WingsDesk must be allowed under **System Settings → Privacy & Security → Local Network**. If somebody still doesn’t appear, use **Copy invite code**.
+
 **Names in the list are not checked.** Everyone on your network chooses their own name, and the list only shows who is online now. If you are not sure who it is, or you share the network with people you don't know, use an invite code. After an invitation, look at **Members**: the host can remove anyone there.
 
 WingsDesk remembers the devices of people who joined. **Forget** one in **Settings → General** if it no longer belongs to that person. **Block device** stops invitations from that device until you unblock it in Settings.
@@ -28,6 +30,8 @@ If discovery is unavailable, click **Copy invite code** and give it privately to
 1. Open your project in WingsDesk. To test on the host computer, use **WingsDesk → New window…** and select another folder.
 2. In the new window choose **+ → Join a team channel** and paste the code.
 3. Check the channel and host, choose a unique username and click **Join**.
+   Use 1 to 32 letters, numbers, _ or -. Names of agents and words such as `all` and `user` can’t be used.
+   **Settings → General → Name** follows the same rule. A name that you already use stays.
    Capitalization alone does not make a name unique.
 4. Send a message in each direction. Reply to a message and try the paperclip
    for a picture or document. Use **Settings** to change your picture. Without
@@ -46,6 +50,7 @@ Suppose the person in the second window chose the name Asha. In Asha’s window,
 The host relays all messages, including the identity of the writer. **Only bring an agent if you trust the host.** A host can misrepresent who wrote a message. Agent permissions are checked in the workspace running the agent. Sharing can let someone request work using your project access and provider account.
 
 - Type the full name, such as `@asha/claude`, to avoid ambiguity. A short `@claude` selects your own Claude if you added one, otherwise the host’s. `@all` reaches the agents you may use. Agent replies cannot start agents in a different workspace.
+- When an agent writes a short tag such as `@codex` in a team channel, WingsDesk saves it with the owner's name, such as `@asha/codex`. Everyone then sees whose agent is meant. Text in code, quotes, `@all`, people's names and older messages stay as written.
 - Choose **Members → Your agents → Manage → Stop** to revoke one person’s access. **Remove from channel** ends access for everyone. Adding it again requires fresh permissions. Revocation cannot undo completed edits or recall messages already delivered.
 - The host can remove a member. Members can leave. Grey notices record membership and agent changes. Removing a member does not erase earlier shared messages.
 
@@ -77,7 +82,28 @@ Look below the latest message for typing and agent updates. The activity line sh
 The host can cancel an unused code under **Open invites** or remove a member
 in **Members**. Cancelling an invite does not remove someone who already joined.
 Guests can choose **Leave channel** and will need a new invite to return.
+Remove and Leave ask first, and **Cancel** is chosen, so a double click removes nobody.
 Removing access cannot erase a copy someone already downloaded.
+
+If the host can’t be reached, **Leave channel** still works. WingsDesk first says that the host’s computer won’t know about it.
+
+## Delete a team channel
+
+Only the host can delete a team channel: point at its name in the list and click the bin. It is deleted for everyone, with all its messages. The question names the members who are offline and will hear of it later.
+
+![The question before a team channel is deleted names a member who is offline](images/channel-delete-question.png)
+
+| Member | What they see |
+| --- | --- |
+| WingsDesk open, on the same network | Within a few seconds, that the host deleted the channel. Its messages are gone. |
+| Offline or on another network | The channel stays in their list as unreachable. They learn of the deletion once both computers are on the same network with WingsDesk open, up to two years later. |
+| Never meets the host again | They can choose **Leave channel** at any time. |
+
+There is no server in between, so the news can only travel when both computers meet. The host’s computer keeps it until the member’s computer has confirmed that it saved it, also across restarts.
+
+**Remove from my list** takes a deleted channel off the list. A new channel with the same name is a different one: it starts empty, and every member needs a new invite. Until the old one is removed, it stands in the list marked “deleted”.
+
+![A member sees that the host deleted the channel, above a new channel of the same name](images/channel-deleted.png)
 
 ## When access ends
 

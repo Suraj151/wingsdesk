@@ -4,9 +4,19 @@ Help menu: opens from the header button and by keyboard; About shows version det
 up to date / update available (revision -> latest, steps with copyable commands) / unknown (steps still shown);
 the bottom-right notice appears for an available update, dismisses per version, and comes back for a newer one.
 """
+import base64
 import json
+import os
+from pathlib import Path
 import time
 import overview
+
+
+def picture(call, name):
+    """Kept only if WD_SHOTS names a folder."""
+    if folder := os.environ.get("WD_SHOTS"):
+        data = call('Page.captureScreenshot', format='png')['data']
+        (Path(folder) / f"{name}.png").write_bytes(base64.b64decode(data))
 
 
 def exercise(ws, url):
@@ -50,6 +60,15 @@ def exercise(ws, url):
         const realFetch = window.fetch.bind(window);
         const ok = body => Promise.resolve(new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}}));
         window.fetchCount = 0;
+        const schedule = window.setTimeout.bind(window);
+        const now = Date.now;
+        window.elapsed = 0;
+        Date.now = () => now() + elapsed;
+        window.setTimeout = (fn, delay, ...args) => {
+            if (fn?.name !== 'checkWhenDue') return schedule(fn, delay, ...args);
+            window.tickUpdate = fn;
+            window.nextUpdate = delay;
+        };
         window.fetch = (u, o) => {
             u = String(u);
             if (u.includes('/api/app-info')) return ok(base);
@@ -69,6 +88,12 @@ def exercise(ws, url):
         js("localStorage.removeItem('wingsdesk-dismissed-update')")
         js("deliver({type:'settings',data:{username:'tester'}}); deliver({type:'history',messages:[]}); deliver({type:'history_complete'})")
         assert not js("!!document.querySelector('#update-pill')"), "old update pill should be gone"
+
+        assert js("nextUpdate > 0 && nextUpdate <= 4000 && fetchCount === 0")
+        js("elapsed += 4000; tickUpdate()")
+        wait("fetchCount === 1 && nextUpdate === 3600000")
+        js("elapsed += 3599000; window.dispatchEvent(new Event('focus'))")
+        assert js("fetchCount === 1")
 
         # Menu opens from the header button, closes with Escape, arrow keys move.
         js("document.querySelector('#help-btn').click()")
@@ -114,15 +139,62 @@ def exercise(ws, url):
         assert js("document.querySelector('#update-dialog').open")
         js("document.querySelector('#update-dialog').close()")
 
+        # Update now: only in the app's own window and only for an installed app. Everywhere else the steps stay as text.
+        js("window.pywebview = {api: {update_now: async () => { window.started = (window.started || 0) + 1; return window.answer; }}}")
+        for install in ('git', 'zip'):
+            js(f"fakeUpdate = Object.assign({{}}, fakeUpdate, {{install: '{install}'}}); HelpMenu.openUpdate(true)")
+            wait("!!document.querySelector('#update-dialog .help-steps') && !document.querySelector('#update-dialog .update-now')")
+        js("fakeUpdate = Object.assign({}, fakeUpdate, {install: 'app'}); window.api = pywebview; delete window.pywebview; HelpMenu.openUpdate(true)")
+        wait("!!document.querySelector('#update-dialog .help-steps')")
+        assert not js("!!document.querySelector('#update-dialog .update-now')"), "a browser can't update"
+        js("window.pywebview = api")
+        for theme in ('dark', 'light'):
+            js(f"document.documentElement.dataset.theme = '{theme}'")
+            for answer, said in (('', 'asks you there before'), ('running', 'already running'), ('unsaved', 'Save it'), ('failed', 'terminal command below')):
+                js(f"window.answer = '{answer}'; HelpMenu.openUpdate(true)")
+                wait("!!document.querySelector('#update-dialog .update-now:not(:disabled)')")
+                assert not js("document.querySelector('#update-dialog details').open")
+                before = js("window.started || 0")
+                js("document.querySelector('.update-now').click(); document.querySelector('.update-now')?.click()")
+                wait(f"document.querySelector('#update-dialog').innerText.includes({json.dumps(said)})")
+                assert js("window.started") == before + 1, "two clicks start one update"
+            for wide in ((360, 740), (width, height)):
+                call('Emulation.setDeviceMetricsOverride', width=wide[0], height=wide[1], deviceScaleFactor=1, mobile=wide[0] < 600)
+                assert js("""(() => { const d = document.querySelector('#update-dialog'), r = d.getBoundingClientRect(), b = document.querySelector('.update-now').getBoundingClientRect();
+                    return d.scrollWidth <= d.clientWidth + 1 && b.left >= r.left && b.right <= r.right && b.height >= 32; })()"""), wide
+                picture(call, f"update-{theme}-{wide[0]}")
+        # The result of an update shows itself once, without taking the keyboard, and leaves the message box free.
+        js("""document.querySelector('#update-dialog').close();
+              pywebview.api.update_result = async () => ({ok: true, text: 'Updated to WingsDesk 0.7.0 (9abc123def).\\n\\nStopped: @claude.'});
+              dispatchEvent(new Event('pywebviewready'))""")
+        wait("!!document.querySelector('.update-result.ok')")
+        assert js("""(() => { const r = document.querySelector('.update-result').getBoundingClientRect(), i = document.querySelector('#input').getBoundingClientRect(), n = document.querySelector('#update-notice').getBoundingClientRect();
+            return r.left >= 0 && r.right <= innerWidth && r.bottom <= i.top + 1 && (!n.width || r.bottom <= n.top) && !document.querySelector('.update-result').contains(document.activeElement); })()""")
+        picture(call, f"result-{width}")
+        js("document.querySelector('.update-result .update-notice-close').click()")
+        assert not js("!!document.querySelector('.update-result')")
+        js("delete window.pywebview; delete document.documentElement.dataset.theme; fakeUpdate = Object.assign({}, fakeUpdate, {install: 'git'})")
+
         # Dismissed per version; a newer update notifies again.
         js("document.querySelector('.update-notice-close').click()")
         assert js("document.querySelector('#update-notice').hidden")
-        js("HelpMenu.backgroundCheck()")
+        js("elapsed += 3600000; tickUpdate()")
         js("new Promise(r => setTimeout(r, 50))")
         assert js("document.querySelector('#update-notice').hidden")
         js("fakeUpdate = Object.assign({}, fakeUpdate, {latest: 'def4567'})")
-        js("HelpMenu.backgroundCheck()")
+        js("""window.beforeWake = fetchCount;
+            const input = document.querySelector('#input');
+            input.focus(); input.value = 'unfinished'; input.setSelectionRange(2, 5);
+            Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+            document.dispatchEvent(new Event('visibilitychange'));
+            elapsed += 7200000;
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+            window.dispatchEvent(new Event('focus')); tickUpdate();""")
         wait("!document.querySelector('#update-notice').hidden")
+
+        assert js("fetchCount === beforeWake + 1")
+        assert js("document.activeElement === document.querySelector('#input') && document.activeElement.selectionStart === 2 && document.activeElement.selectionEnd === 5 && document.activeElement.value === 'unfinished'")
 
         # Offline: never claims up to date, still shows manual steps and the project link.
         js("fakeOffline = true")

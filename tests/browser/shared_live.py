@@ -331,6 +331,19 @@ with LiveRoom() as maya, LiveRoom() as ben:
     send(maya, MARKER)
     sees(maya, MARKER)
     sees(ben, MARKER, "e.querySelector('.msg-sender').textContent === 'maya' && !!e.querySelector('.away-badge')")
+    # A joined row has a prefixed id, while the host uses a numeric local id.
+    for actor, emoji, expected in ((ben, "👍", "👍 1"), (maya, "👍", "👍 2"),
+                                   (ben, "😂", "👍 1😂 1"), (ben, "😂", "👍 1"), (maya, "👍", "")):
+        actor.js(f"""{ROWS}.find(e => e.dataset.rawText?.endsWith({json.dumps(MARKER)}))
+            .querySelector('.reaction-options [data-emoji="{emoji}"]').click()""")
+        for page in (maya, ben):
+            sees(page, MARKER, f"(e.querySelector('.reaction-counts')?.textContent || '') === {json.dumps(expected)}")
+        if expected:
+            actor.js(f"{ROWS}.find(e=>e.dataset.rawText?.endsWith({json.dumps(MARKER)})).querySelector('.reaction-counts button').click()")
+            actor.wait("!!document.querySelector('.reaction-people li')", "shared reaction list")
+            actor.js("document.querySelector('.reaction-people li').click(); document.querySelector('.reaction-people button').click()")
+            sees(actor, MARKER, f"e.querySelector('.reaction-counts').textContent === {json.dumps(expected)}")
+    check("member and host see the same reaction counts and removals", True)
     check("older messages stay private", "Before sharing" not in ben.js("document.querySelector('#messages').textContent"))
     ben.wait("!!document.querySelector('#messages .person-avatar img')", "the host's picture", 400)
     ben.js(f"{ROWS}.find(e => e.dataset.rawText?.endsWith({json.dumps(MARKER)})).querySelector('.reply-btn').click()")
@@ -424,8 +437,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
         check(name, woken() == count, woken())
     of = lambda page, who: f"[...{page}.querySelectorAll('.member-row')].find(r => r.querySelector('.member-name')?.textContent === '{who}')"
     ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click()")
-    check("ben is told that the host is trusted", "only if you trust the host" in ben.js("document.querySelector('#members-dialog').innerText"))
-    ben.js("document.querySelector('#members-dialog .member-ask + button').click()")
+    check("ben is told that the host is trusted", "only if you trust the host" in ben.js("document.querySelector('#ask-once').innerText"))
+    ben.js("document.querySelector('#ask-once .review-main').click()")
     ben.wait("!!document.querySelector('#members-dialog [data-manage=codex]')", "ben's agent is in", 400)
     ben.js("document.querySelector('#members-dialog').close()")
     for page in (maya, ben):
@@ -439,7 +452,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.wait(f"!!{theirs}?.querySelector('button')", "maya sees ben's agent", 400)
     # Host removal affects this channel, and restoring the offer grants no access.
     maya.js(f"[...{theirs}.querySelectorAll('button')].find(b => b.textContent === 'Remove').click()")
-    maya.js("document.querySelector('#members-dialog .danger').click()")
+    maya.js("document.querySelector('#ask-once .review-main').click()")
     maya.wait(f"!!{theirs}?.querySelector('.add-agent')", "host can add the removed agent back", 400)
     ben.js("document.querySelector('#members-btn').click()")
     ben.wait("document.querySelector('#members-dialog').innerText.includes('Removed by the host')", "host removal visible", 400)
@@ -490,7 +503,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     sees(ben, "@ben/codex after it was taken back")
     time.sleep(1.5)
     check("taken back: the host can't start it any more", woken() == 2, woken())
-    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [data-manage=codex]').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove from channel').click(); document.querySelector('#members-dialog .danger').click()")
+    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [data-manage=codex]').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove from channel').click(); document.querySelector('#ask-once .review-main').click()")
     ben.wait("!!document.querySelector('#members-dialog .add-agent')", "ben's agent is out", 400)
     ben.js("document.querySelector('#members-dialog').close()")
 
@@ -502,7 +515,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.wait("document.querySelector('#recipients-names').textContent === 'Everyone'", "allowed again", 600)
     maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [data-manage=claude]').click()")
     click("Remove from channel")
-    maya.js("document.querySelector('#members-dialog .danger').click()")
+    maya.js("document.querySelector('#ask-once .review-main').click()")
     maya.wait("!!document.querySelector('#members-dialog .add-agent')", "out of the channel", 400)
     for page in (maya, ben):
         page.wait(f"{ROWS}.some(e => e.classList.contains('system-msg') && e.dataset.channel === activeChannel && /maya removed maya.claude from/.test(e.textContent))", "grey line", 600)
@@ -547,8 +560,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("nothing kept in the guest's page storage", MARKER not in saved and "maya" not in saved, saved)
     found = [str(p) for p in ben.tmp.rglob("*") if p.is_file() and any(w in p.read_bytes() for w in (MARKER.encode(), b"Looks good", b"from-maya"))]
     check("nothing kept in the guest's folders", not found, found)
-    maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [aria-label=\"Remove ben\"]').click(); document.querySelector('#members-dialog .danger').click()")
-    ben.wait("/no longer have access/.test(document.querySelector('#shared-note').innerText) && document.querySelector('#input').disabled", "removed", 600)
+    maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [aria-label=\"Remove ben\"]').click(); document.querySelector('#ask-once .review-main').click()")
+    ben.wait("/Access ended by/.test(document.querySelector('#shared-note').innerText) && document.querySelector('#input').disabled", "removed", 600)
     check("removal clears local pins", ben.js("!Object.keys(Shared.pinned()).length && !Object.keys(localStorage).some(k=>k.startsWith('wingsdesk.pins.'))"))
     ben.js("document.querySelector('#shared-forget').click()")
     ben.wait("activeChannel === 'general'", "gone")
@@ -583,7 +596,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.wait(f"(e => {{ e?.scrollIntoView({{block: 'center', behavior: 'instant'}}); return e?.querySelector('.msg-attachments img')?.naturalWidth === 40; }})({ROWS}.find(e => e.dataset.rawText?.endsWith('from-maya')))", "the picture after the restart", 400)
     check("after the restart everything goes both ways, once", True)
     shots("restarted")
-    ben.js("document.querySelector('#members-btn').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Leave channel').click(); document.querySelector('#members-dialog .danger').click()")
+    ben.js("document.querySelector('#members-btn').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Leave channel').click(); document.querySelector('#ask-once .review-main').click()")
     ben.wait(f"activeChannel === 'general' && !document.querySelector('.channel-tab[data-channel=\"{key}\"]')", "left", 400)
     maya.js("document.querySelector('#members-btn').click()")
     maya.wait("!/ben2/.test(document.querySelector('#members-dialog').innerText)", "gone from the host's members", 600)

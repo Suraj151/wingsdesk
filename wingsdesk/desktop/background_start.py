@@ -5,7 +5,6 @@ line soon has a question, for example to sign in or to trust the folder: then th
 """
 import os
 from pathlib import Path
-import re
 import subprocess
 import time
 
@@ -20,13 +19,13 @@ SLOW = 60     # nothing at all was seen by then: the owner is told, and it goes 
 
 def waits_for_input(provider, screen):
     """Is the agent at its input line, with no menu or question in front?"""
-    from wingsdesk.approvals.requests import parse_prompt
-    lines = [line.strip(" │|") for line in screen.rstrip().splitlines()[-14:]]
-    footer = " ".join(lines[-3:])
-    if parse_prompt(provider, screen) or re.search(r"(?i)\benter to (?:confirm|select|continue|submit)\b|\besc to (?:cancel|exit)\b", footer):
-        return False
-    mark = "›" if provider == "codex" else "❯"
-    return any(line.startswith(mark) and not re.match(mark + r"\s*(?:\d+\.|No\b|Yes\b)", line) for line in lines)
+    from wingsdesk.approvals import requests, terminal_asks
+    return requests.visible_request(provider, screen) in (None, requests.LIMIT_NOTICE) and terminal_asks.ready(provider, screen)
+
+
+def asks(provider, screen):
+    from wingsdesk.approvals import requests
+    return requests.visible_request(provider, screen) not in (None, requests.LIMIT_NOTICE)
 
 
 def screen_of(directory, target):
@@ -46,7 +45,7 @@ class BackgroundStart(QtCore.QObject):
     def __init__(self, ui, provider, command):
         super().__init__()
         self.ui, self.provider, self.seen = ui, provider, None
-        self.told = False
+        self.told = self.asked = False
         self.before = set(live_instances(ui.data_dir))
         self.log = Path(ui.data_dir) / f"{provider}-start.log"
         out = _log(self.log)
@@ -86,12 +85,13 @@ class BackgroundStart(QtCore.QObject):
                 pass
         self.seen = self.seen or now
         try:
-            ready = waits_for_input(self.provider, screen_of(self.ui.data_dir, new))
+            screen = screen_of(self.ui.data_dir, new)
         except (OSError, ValueError, subprocess.SubprocessError):
-            ready = False
-        if ready:
+            screen = ""
+        before, self.asked = self.asked, asks(self.provider, screen)
+        if waits_for_input(self.provider, screen):
             self.finish()
-        elif now - self.seen > READY:
+        elif before and self.asked or now - self.seen > READY:  # seen twice: not a screen that only passes by
             self.finish()
             self.ui.stop_bridge.terminal.emit(new.name)
 

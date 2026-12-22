@@ -23,6 +23,7 @@ window.WorkspaceTree = (() => {
         code: 'M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18',
         fold: 'M5 4h14M5 20h14M8 8l4 4 4-4m-8 8 4-4 4 4',
         submodule: 'M2 5h7l2 2h11v13H2z M16 10l3.5 3.5-3.5 3.5-3.5-3.5z', repo: 'M2 5h7l2 2h11v13H2z M13 12h7v5h-7z',
+        close: 'M5 5l14 14M19 5L5 19',
         new: 'M12 4v16M4 12h16', find: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
     };
     // Fixed local artwork only. File names never become markup or network URLs.
@@ -88,6 +89,16 @@ window.WorkspaceTree = (() => {
         if (text != null) n.textContent = text;
         return n;
     }
+    function gitButton(action, path, title) {
+        const b = el('button', 'wt-git', action === 'stage' ? '+' : '−');
+        b.type = 'button';
+        b.tabIndex = -1;  // the row itself is reached with the keyboard; + and − are also its keys
+        b.dataset.git = action + (path ? '' : '_all');
+        if (path) b.dataset.path = path;
+        b.title = title + (path ? ' ' + path : '');
+        b.setAttribute('aria-label', b.title);
+        return b;
+    }
     function tool(kind, title, action) {
         const b = el('button', 'wt-tool');
         b.type = 'button';
@@ -98,20 +109,26 @@ window.WorkspaceTree = (() => {
         return b;
     }
     const LIMIT = 50000;  // entries of one folder at most: one huge flat folder must not stop the page
-    function mount(element, {key, channel, rights, onOpen, onAction, onSelect, onRepository, load, find, first}) {
+    function mount(element, {key, channel, rights, onOpen, onAction, onSelect, onRepository, load, find, first, git}) {
         instances.get(element)?.destroy();
         const uid = 'wt-' + (++serial);
         const state = memory.get(key) || {expanded: new Set(), split: 50, scroll: [0,0]};
         let root, paths, active = '', unsaved = new Set(), people = new Map();
         let peopleNow = '';
-        let files = [], changed = [], query = '', menu, disposed = false;
+        let files = [], changed = [], totals = null, query = '', menu, disposed = false;
         let repository = '', waiting = false, cut = false;  // whose changed files are listed: a submodule's path, '' for the workspace's own
         let found = null, finding = false, findTimer = 0, findTurn = 0;  // the owner's answer for Find a file
         const lazy = typeof load === 'function';
+        // Git as in VS Code: stage and unstage a file or a whole group, fold the groups, refresh, commit. Only when the window gives `git`.
+        const canGit = typeof git === 'function';
+        let gitOn = false;  // shown only once the owner's app says the repository can take it (setGit)
+        const folded = state.folded || (state.folded = new Set());
+        let gitBusy = false;
         const pane = el('div','wt-pane'), head = el('div','wt-head');
         const search = el('label','wt-search'), input = el('input','wt-find');
         input.type = 'search';
-        input.placeholder = 'Find a file';
+        input.placeholder = 'Find a file by name';
+        input.title = 'Type part of a file name or path. To find text inside files, use Search.';
         input.setAttribute('aria-label', 'Find a file by name or path');
         input.autocomplete = 'off';
         input.spellcheck = false;
@@ -137,8 +154,12 @@ window.WorkspaceTree = (() => {
             box.onkeydown = event => keys(event, part);
             box.onfocus = () => { if (box.matches(':focus-visible')) reveal_(part); };
             box.onclick = event => {
+                const act = event.target.closest('[data-git]');
+                if (act) { event.stopPropagation(); return gitDo(act.dataset.git, act.dataset.path ? [act.dataset.path] : []); }
                 const n = event.target.closest('[data-row]');
                 if (!n) return;
+                const h = part.rows[Number(n.dataset.row)];
+                if (gitOn && h?.heading && h.group) { folded.has(h.group) ? folded.delete(h.group) : folded.add(h.group); return rebuild(); }
                 part.current = Number(n.dataset.row);
                 if (part.rows[part.current]?.folder && event.detail > 1) return;
                 activate(part, event.detail > 1);
@@ -164,6 +185,62 @@ window.WorkspaceTree = (() => {
         title.append(heading, count, back);
         top.append(head, tree.box);
         bottom.append(title, changes.box);
+        let message, commit, again, commitBox;
+        if (canGit) {
+            again = el('button', 'wt-git wt-refresh', '⟳');
+            again.hidden = true;
+            again.type = 'button';
+            again.title = 'Refresh the changed files';
+            again.setAttribute('aria-label', again.title);
+            again.onclick = () => gitDo('refresh', []);
+            title.append(again);
+            const box = commitBox = el('div', 'wt-commit');
+            box.hidden = true;
+            message = el('textarea', 'wt-commit-message');
+            message.rows = 2;
+            message.placeholder = 'Message (Ctrl+Enter to commit)';
+            message.setAttribute('aria-label', 'Commit message');
+            commit = el('button', 'wt-commit-button', 'Commit');
+            commit.type = 'button';
+            commit.onclick = () => gitDo('commit', [], message.value.trim());
+            message.oninput = () => commitState();
+            message.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!commit.disabled) commit.click(); } };
+            box.append(message, commit);
+            title.after(box);
+        }
+        function commitState() {
+            if (!commit) return;
+            const staged = changed.filter(f => f.staged).length;
+            commit.disabled = gitBusy || !staged || !message.value.trim();
+            commit.title = !staged ? 'Stage files first (+)' : !message.value.trim() ? 'Write a commit message first' : `Commit ${staged} staged file${staged === 1 ? '' : 's'}`;
+        }
+        // Clicks are done one after the other, in the order made: a quick second click is never lost.
+        // Waiting clicks are dropped when the list moves to another repository or a click finds the files changed (409):
+        // they were made for a list that is no longer shown.
+        let gitChain = Promise.resolve(), gitTurn = 0;
+        function gitDo(action, paths, text = '') {
+            if (!gitOn) return;
+            if (action === 'commit' && (commit.disabled)) return;
+            const turn = gitTurn, from = repository;
+            gitChain = gitChain.then(() => turn === gitTurn && from === repository ? gitRun(action, paths, text) : undefined);
+            return gitChain;
+        }
+        async function gitRun(action, paths, text) {
+            if (disposed) return;
+            gitBusy = true;
+            pane.classList.add('wt-git-busy');
+            commitState();
+            try {
+                const done = await git(action, paths, text);
+                if (done === false) gitTurn++;
+                // Text typed while the commit was running is kept; only the message that was committed goes.
+                else if (action === 'commit' && message.value.trim() === text) message.value = '';
+            } finally {
+                gitBusy = false;
+                pane.classList.remove('wt-git-busy');
+                commitState();
+            }
+        }
         const split = el('div','wt-split');
         split.tabIndex = 0;
         split.setAttribute('role','separator');
@@ -225,10 +302,11 @@ window.WorkspaceTree = (() => {
         /** Lists the changed files of this repository from now on. The window asks the owner's app for them. */
         function follow(base) {
             if (!lazy || !onRepository || base === repository) return;
+            gitTurn++;
             repository = base;
             waiting = true;
             cut = false;
-            changed = [];
+            changed = []; totals = null;
             changes.box.scrollTop = 0;
             name();
             rebuild();
@@ -242,12 +320,16 @@ window.WorkspaceTree = (() => {
         }
         /** The changed files as rows: what is staged, then what is not. An older app doesn't say which: one list then. */
         function grouped(list) {
-            if (!list.some(f => f.staged || f.unstaged)) return list;
+            const sums = query ? null : totals;  // Git's own numbers, for the owner; a search counts what it finds
+            if (!list.some(f => f.staged || f.unstaged) && !sums?.changed) return list;
             const rows = [];
             for (const [group, label] of [['staged','Staged'], ['unstaged','Unstaged']]) {
-                const part = list.filter(f => f[group]);
-                if (!part.length) continue;
-                rows.push({path:'\u0000' + group, name:`${label} (${part.length})`, note:true, heading:true, level:1, pos:1, size:1});
+                const part = list.filter(f => f[group]), all = Math.max(sums?.[group] ?? 0, part.length), hidden = all - part.length;
+                if (!all) continue;
+                rows.push({path:'\u0000' + group, name:`${label} (${all.toLocaleString()})`, note:true, heading:true, group: gitOn ? group : '', level:1, pos:1, size:1});
+                if (gitOn && folded.has(group)) continue;
+                if (hidden > 0 && !cut) rows.push({path:'\u0000hidden-' + group, note:true, level:1, pos:1, size:1,
+                    name:`${hidden.toLocaleString()} not listed here: ignored by .gitignore, or the name looks like a key or password. Still ${group === 'staged' ? 'staged' : 'changed'}.`});
                 part.forEach((f, i) => rows.push({...f, status:f[group], group, pos:i+1, size:part.length}));
             }
             return rows;
@@ -404,8 +486,14 @@ window.WorkspaceTree = (() => {
             // Every changed file has its mark in the tree above as well, also those that don't fit here.
             replace(changes, cut ? [{path:'\u0000cut', name:`Only the first ${changed.length.toLocaleString()} are listed. The folders above mark every change.`,
                 note:true, level:1, pos:1, size:1}, ...listed] : listed);
-            count.textContent = waiting && !list.length ? '…' : list.length.toLocaleString() + (cut ? '+' : '');
+            commitState();
+            const sums = !query && totals, both = sums ? sums.staged + sums.unstaged - sums.changed : 0;
+            count.textContent = waiting && !list.length ? '…' : (sums ? sums.changed : list.length).toLocaleString() + (cut ? '+' : '');
+            count.title = sums ? `${sums.changed.toLocaleString()} changed file${sums.changed === 1 ? '' : 's'}, as Git counts them: ` +
+                `${sums.staged.toLocaleString()} staged, ${sums.unstaged.toLocaleString()} unstaged` +
+                (both ? `. ${both.toLocaleString()} ${both === 1 ? 'is' : 'are'} in both, with staged and newer unstaged changes` : '') + '.' : '';
         }
+        function part_sig_reset() { tree.sig = changes.sig = null; }
         function replace(part, rows) {
             const same_ = (a, b) => a.path === b?.path && a.group === b?.group, previous = part.rows[part.current];
             // The same rows as shown: nothing is drawn again, so a row under the mouse stays the same element.
@@ -432,8 +520,17 @@ window.WorkspaceTree = (() => {
                 node.setAttribute('aria-live','polite');
                 node.style.top = (i * height) + 'px';
                 node.style.paddingLeft = (flat ? 6 : 4 + Math.min(6,n.level-1)*12 + 16) + 'px';
+                if (n.heading && n.group) {
+                    node.classList.add('wt-group-head');
+                    node.setAttribute('aria-expanded', String(!folded.has(n.group)));
+                    node.append(el('span','wt-arrow',folded.has(n.group) ? '▸' : '▾'));
+                }
                 node.append(el('span','wt-name',n.name));
                 node.title = n.name;
+                if (n.heading && n.group) {
+                    node.append(el('span','wt-space'), gitButton(n.group === 'staged' ? 'unstage' : 'stage', '', n.group === 'staged' ? 'Unstage all' : 'Stage all'));
+                    node.title = (folded.has(n.group) ? 'Show' : 'Hide') + ' ' + n.name;
+                }
                 return node;
             }
             node.id = part.box.id + '-' + i;
@@ -479,6 +576,7 @@ window.WorkspaceTree = (() => {
                 node.append(el('span','wt-status',statuses.get(n.status)));
                 label.push(n.group ? `${n.group}, ${n.status}` : n.status);
             }
+            if (gitOn && n.group) node.append(gitButton(n.group === 'staged' ? 'unstage' : 'stage', n.path, n.group === 'staged' ? 'Unstage' : 'Stage'));
             node.title = n.repo ? `${n.repo === 'submodule' ? 'Submodule' : 'Repository'}: ${n.name}` + (label.length > 2 ? ' · ' + label.slice(2).join(' · ') : '') : label.join(' · ');
             node.setAttribute('aria-label',node.title);
             return node;
@@ -658,6 +756,14 @@ window.WorkspaceTree = (() => {
         const observer = new ResizeObserver(()=>requestAnimationFrame(()=>{ if (!disposed) { paint(tree); paint(changes); } }));
         observer.observe(tree.box); observer.observe(changes.box);
         const api = {update, select, setFolder,
+            /** Stage, unstage and commit are offered: an own workspace whose repository takes them, with its whole list known. */
+            setGit(on) {
+                on = canGit && !!on;
+                if (on === gitOn) return;
+                gitOn = on;
+                again.hidden = commitBox.hidden = !on;
+                part_sig_reset(); rebuild();
+            },
             /** The folders that are open now, with the tag of what is shown: the window asks only for these again. */
             watched() {
                 if (!lazy || !root) return [{folder: ''}];
@@ -667,10 +773,12 @@ window.WorkspaceTree = (() => {
                 return out.slice(0, 200);
             },
             /** `from`: the repository that answered (none from an older app). `busy`: Git is still looking. */
-            setChanged(list, from, busy = false, more = false) {
+            /** `sums`: Git's own {staged, unstaged, changed}, given to the owner only. */
+            setChanged(list, from, busy = false, more = false, sums = null) {
                 if ((from || '') !== repository) { repository = from || ''; name(); }
                 waiting = busy && !list?.length;
                 cut = more;
+                totals = sums && ['staged', 'unstaged', 'changed'].every(k => Number.isInteger(sums[k])) ? sums : null;
                 takeChanged(list); rebuild();
             },
             repository: () => repository,
@@ -718,5 +826,5 @@ window.WorkspaceTree = (() => {
         if (lazy) { start(); if (!rights.read) root.loaded = true; else if (first) setFolder('', first); else request(''); }
         return api;
     }
-    return {mount};
+    return {mount, icon};
 })();

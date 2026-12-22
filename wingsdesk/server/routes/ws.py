@@ -9,7 +9,7 @@ import sys
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from wingsdesk import channel_name
+from wingsdesk import channel_name, usernames
 from wingsdesk.sharing import safe_db
 from wingsdesk.server import channel_agents, channels, refs, state
 from wingsdesk.server.store import reserved_channel
@@ -220,6 +220,17 @@ async def _serve_page(websocket: WebSocket):
                 continue
             if reserved_channel(event.get("channel")):
                 await websocket.send_json({"type": "error", "text": "Use the team channel connection."})
+                continue
+
+            if event.get("type") == "react":
+                from wingsdesk.server import reactions
+                who = state.room_settings.get("username", "user")
+                if "job_id" in event:
+                    _, error = reactions.react_in_job(event.get("job_id"), event.get("id"), who, event.get("emoji"))
+                else:
+                    _, error = reactions.react(event.get("id"), who, event.get("emoji"))
+                if error:
+                    await websocket.send_json({"type": "error", "text": f"The reaction was not saved: {error}."})
                 continue
 
             if event.get("type") == "older_history":
@@ -435,11 +446,14 @@ async def _serve_page(websocket: WebSocket):
                     state.room_settings["title"] = new["title"].strip() or "WingsDesk"
                 apply_room_subtitle(new)
                 if "username" in new and isinstance(new["username"], str):
-                    username = new["username"].strip() or "user"
-                    agents = [n.casefold() for i in (state.registry.get_all().values() if state.registry else ())
+                    username = new["username"].strip()
+                    agents = [n for i in (state.registry.get_all().values() if state.registry else ())
                               for n in (i.get("name"), i.get("label")) if n]
-                    if username.casefold() in agents and username != state.room_settings.get("username"):
-                        await websocket.send_json({"type": "error", "text": f"“{username}” is the name of an agent. Choose another name for yourself."})
+                    # Every other setting sends the name along: only a new one has to follow the rule.
+                    wrong = "" if username in ("", state.room_settings.get("username")) else usernames.refused(username, agents)
+                    username = username or "user"
+                    if wrong:
+                        await websocket.send_json({"type": "error", "text": wrong})
                     elif state.sharing and state.sharing.guest_name_taken(username):
                         await websocket.send_json({"type": "error", "text": "A guest already uses that username."})
                     else:

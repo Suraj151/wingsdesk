@@ -122,6 +122,23 @@ def sign_in(provider):
                      creationflags=flags, start_new_session=os.name != "nt")
 
 
+def login_file(provider):
+    """Where the provider's CLI keeps its login on this computer (its contents are never read)."""
+    home = Path.home()
+    if provider == "claude":
+        return Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / ".credentials.json"
+    return Path(os.environ.get("CODEX_HOME") or home / ".codex") / "auth.json"
+
+
+def login_stamp(provider):
+    """(mtime, size, inode) of the login file, or None without one. One stat(), no reading."""
+    try:
+        st = login_file(provider).stat()
+        return st.st_mtime_ns, st.st_size, st.st_ino
+    except OSError:
+        return None
+
+
 class LoginWatch:
     """Notice a login changed anywhere on this computer (VS Code, a terminal, this app).
 
@@ -143,17 +160,11 @@ class LoginWatch:
 
     @staticmethod
     def _file(provider):
-        home = Path.home()
-        if provider == "claude":
-            return Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / ".credentials.json"
-        return Path(os.environ.get("CODEX_HOME") or home / ".codex") / "auth.json"
+        return login_file(provider)
 
-    def _stamp(self, provider):
-        try:
-            st = self._file(provider).stat()
-            return st.st_mtime_ns, st.st_size, st.st_ino
-        except OSError:
-            return None
+    @staticmethod
+    def _stamp(provider):
+        return login_stamp(provider)
 
     @staticmethod
     def _identity(provider):
@@ -207,7 +218,11 @@ def change_message(provider, kind):
 
 
 def show_accounts(parent):
-    """Modal window. Reads status on open, on Refresh and on return from a sign-in; no polling."""
+    """Modal window. Reads status on open, on Refresh, on return from a sign-in and whenever a login file changes.
+
+    Like the VS Code Accounts menu it follows a sign-in made anywhere (its own terminal, another terminal, VS Code)
+    by itself. While open it costs one stat() per provider a second; the CLI is asked only after a change.
+    """
     from qtpy import QtCore, QtGui, QtWidgets
     from wingsdesk.desktop.theme import Dialog, MessageBox
     plain = QtCore.Qt.TextFormat.PlainText
@@ -238,6 +253,7 @@ def show_accounts(parent):
             self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="accounts")
             self.jobs = {}
             self.signing_in = set()
+            self.shown, self.before = {}, {}
             self.rows = {}
             layout = QtWidgets.QVBoxLayout(self)
             self.scroll = QtWidgets.QScrollArea()
@@ -292,6 +308,14 @@ def show_accounts(parent):
             self.reflow = QtCore.QTimer(self)
             self.reflow.setSingleShot(True)
             self.reflow.timeout.connect(self.fit_content)
+            # Follow login changes made elsewhere. A changed file is read once it has stayed the same for a tick,
+            # so a CLI still writing it is not caught halfway.
+            self.stamps = {p: login_stamp(p) for p in PROVIDERS}
+            self.changed = set()
+            self.watch = QtCore.QTimer(self)
+            self.watch.setInterval(1000)
+            self.watch.timeout.connect(self.follow)
+            self.watch.start()
             self.refresh()
             available = self.screen().availableGeometry()
             self.resize(min(available.width() * 9 // 10, self.fontMetrics().averageCharWidth() * 80),
@@ -343,6 +367,16 @@ def show_accounts(parent):
             self.jobs[provider] = self.pool.submit(fn)
             self.timer.start()
 
+        def follow(self):
+            for provider in PROVIDERS:
+                stamp = login_stamp(provider)
+                if stamp != self.stamps[provider]:
+                    self.stamps[provider] = stamp
+                    self.changed.add(provider)
+                elif provider in self.changed and provider not in self.jobs:
+                    self.changed.discard(provider)
+                    self.start(provider, lambda p=provider: (read_status(p), ""), "Checking…")
+
         def refresh(self):
             for provider in PROVIDERS:
                 self.start(provider, lambda p=provider: (read_status(p), ""), "Checking…")
@@ -367,6 +401,10 @@ def show_accounts(parent):
             if status["account"]:
                 head += " as " + status["account"]
             text.setText("\n".join(line for line in (head, status["detail"], note) if line))
+            # Waiting for a sign-in ends when the window shows another login than before it, wherever it was read.
+            if provider in self.signing_in and (state, status["account"]) != self.before.get(provider):
+                self.signing_in.discard(provider)
+            self.shown[provider] = state, status["account"]
             enter.setText("Switch account…" if state == "in" else "Sign in…")
             enter.setEnabled(state != "missing")
             leave.setEnabled(state == "in")
@@ -398,7 +436,14 @@ def show_accounts(parent):
                                               else "Could not open a terminal.")
                 return
             self.signing_in.add(provider)
-            self.rows[provider][0].setText("Finish signing in in the terminal and browser, then choose Refresh.")
+            self.before[provider] = self.shown.get(provider)
+            # Without a login file (macOS keeps Claude's in the keychain) there is nothing to follow while away:
+            # the window reads again each time it is shown, and Refresh stays there.
+            keychain = sys.platform == "darwin" and login_stamp(provider) is None
+            self.rows[provider][0].setText(
+                "Finish signing in in the terminal and browser, then come back here or choose Refresh."
+                if keychain else
+                "Finish signing in in the terminal and browser. This window shows the new account by itself.")
 
             self.fit_content(grow=True)
 
@@ -420,11 +465,14 @@ def show_accounts(parent):
                 self.reflow.start(0)
             if (event.type() == QtCore.QEvent.Type.ActivationChange and self.isActiveWindow()
                     and getattr(self, "signing_in", None)):
-                self.signing_in.clear()
-                self.refresh()
+                # Coming back can happen before the sign-in has finished (the terminal or browser opening takes
+                # the focus and gives it back). Read again, and keep following the login file until it changes.
+                for provider in list(self.signing_in):
+                    self.start(provider, lambda p=provider: (read_status(p), ""), "Checking…")
 
         def stop(self):
             self.timer.stop()
+            self.watch.stop()
             self.pool.shutdown(wait=False, cancel_futures=True)
 
     dialog = Accounts()

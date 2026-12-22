@@ -46,6 +46,7 @@ PIN = re.compile(r"[0-9a-f]{64}")
 CODE = re.compile(r"WD1_[A-Za-z0-9_-]{60,4000}")
 SENDING, VALID = 60, 900     # seconds: between the steps above, and to answer the invitation
 PEOPLE, WAITING, OUT = 100, 8, 20
+AGAIN, SLEPT = 30, 20        # seconds: between two announcements, and a gap that means that the computer slept
 ASKS, ASK_TIME = 5, 300     # invitations from one address in this many seconds
 REPLY = 16 * 1024
 
@@ -114,17 +115,30 @@ def signed(der, script, signature):
 
 # --- Finding ---
 
-def advertise(service, ips, port, about):
-    from zeroconf import IPVersion, ServiceInfo, Zeroconf
+class Ad:
+    """What tells the network that this person can be found."""
 
-    zc = Zeroconf(interfaces=ips, ip_version=IPVersion.V4Only)
-    try:
-        zc.register_service(ServiceInfo(SERVICE, f"{service}.{SERVICE}", addresses=[socket.inet_aton(ip) for ip in ips],
-                                        port=port, properties=about, server=f"{service}.local."))
-        return zc
-    except Exception:
-        zc.close()
-        raise
+    def __init__(self, service, ips, port, about):
+        from zeroconf import IPVersion, ServiceInfo, Zeroconf
+
+        self.zc = Zeroconf(interfaces=ips, ip_version=IPVersion.V4Only)
+        self.info = ServiceInfo(SERVICE, f"{service}.{SERVICE}", addresses=[socket.inet_aton(ip) for ip in ips],
+                                port=port, properties=about, server=f"{service}.local.")
+        try:
+            self.zc.register_service(self.info)
+        except Exception:
+            self.zc.close()
+            raise
+
+    def again(self):
+        self.zc.update_service(self.info)
+
+    def close(self):
+        self.zc.close()
+
+
+def advertise(service, ips, port, about):
+    return Ad(service, ips, port, about)
 
 
 def browse(finder):
@@ -135,6 +149,7 @@ def browse(finder):
     if not ips:
         return
     changes, looked = deque(maxlen=500), time.monotonic()
+    unanswered = {}  # service -> (when to ask again, the pause after that)
     with Zeroconf(interfaces=ips, ip_version=IPVersion.V4Only) as zc:
         ServiceBrowser(zc, SERVICE, handlers=[lambda zeroconf, service_type, name, state_change: changes.append((name, state_change))])
         while finder.wanted():
@@ -142,16 +157,25 @@ def browse(finder):
                 if network.interfaces() != ips:
                     return      # another network, other people: the finder starts again
                 looked = time.monotonic()
-            if not changes:
-                time.sleep(.2)
-                continue
-            name, change = changes.popleft()
-            if change is ServiceStateChange.Removed:
-                finder.gone(name)
-                continue
+            if changes:
+                name, change = changes.popleft()
+                if change is ServiceStateChange.Removed:
+                    unanswered.pop(name, None)
+                    finder.gone(name)
+                    continue
+                pause = 1
+            else:
+                name, (when, pause) = min(unanswered.items(), key=lambda one: one[1][0], default=(None, (0, 0)))
+                if not name or time.monotonic() < when:
+                    time.sleep(.2)
+                    continue
             info = zc.get_service_info(SERVICE, name, timeout=1500)
             if info:
+                unanswered.pop(name, None)
                 finder.seen(name, info.properties, info.parsed_addresses(), info.port)
+            elif name in unanswered or len(unanswered) < PEOPLE:
+                # Wi-Fi loses such answers. Nobody tells a second time that this person is there, so it is asked again.
+                unanswered[name] = time.monotonic() + pause, min(pause * 2, 15)
 
 
 class Finder:
@@ -351,6 +375,8 @@ class Nearby:
         self.finder = Finder()
         self.incoming, self.outgoing, self.hits = {}, {}, {}
         self.lock = asyncio.Lock()
+        self.settings_lock = asyncio.Lock()
+        self.visibility_request = 0
         self.me = self.server = self.task = self.ad = self.watch = None
         self.hosts, self.shown, self.problem = set(), None, None
         # `open`: one-time codes that are out, code -> channel. After a crash nobody follows them, so they are ended at the next start.
@@ -481,11 +507,22 @@ class Nearby:
             self.watch = asyncio.create_task(self.keep_visible())
 
     async def keep_visible(self):
+        told, last = time.monotonic(), time.time()
         while self.saved["visible"]:
             problem, wait = None, 5
             try:
                 async with self.lock:
+                    if time.time() - last > SLEPT + wait:  # the network has forgotten this computer, and the sockets may be dead
+                        await self.stop()
+                    ad = self.ad
                     await self.ensure()
+                    if self.ad is not ad:
+                        told = time.monotonic()
+                    elif ad and time.monotonic() - told >= AGAIN:
+                        # The first announcement may have been lost: Wi-Fi was not ready, or a Mac was still asking its
+                        # user whether WingsDesk may use the local network.
+                        told = time.monotonic()
+                        await asyncio.to_thread(self.ad.again)
             except SharedError as exc:
                 problem = str(exc)
                 async with self.lock:
@@ -498,6 +535,7 @@ class Nearby:
                 self.problem = problem
                 self.changed()
             self.tidy()
+            last = time.time()
             await asyncio.sleep(wait)
 
     async def ensure(self):
@@ -559,9 +597,19 @@ class Nearby:
             raise SharedError(422, "Invalid request")
         if device and device.strip() and not line(device, 40):
             raise SharedError(422, "Use at most 40 letters, numbers or spaces for the device name.")
+        # A slow first identity must never override a later decision to hide.
+        if visible is not None:
+            self.visibility_request += 1
+        request = self.visibility_request
         if visible:
             self.own_name()
             await self.identity()
+        async with self.settings_lock:
+            if visible is not None and request != self.visibility_request:
+                return self.state()
+            return await self.apply_settings(visible, device)
+
+    async def apply_settings(self, visible, device):
         before = self.saved["visible"], self.saved["device"]
         if device is not None:
             self.saved["device"] = line(device, 40) or ""

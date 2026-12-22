@@ -83,7 +83,7 @@ class Errors(unittest.TestCase):
                 subprocess.run(["tmux", "new-session", "-d", "-s", "wingsdesk-codex", "printf 'Go on? [y/n] '; sleep 30"], check=True)
                 try:
                     until = time.monotonic() + 5
-                    while not (seen := requests.pending(folder / "data", "codex", "codex", single=True)) and time.monotonic() < until:
+                    while not (seen := requests.visible_request("codex", requests.screen(folder / "data", "codex", "codex", single=True))) and time.monotonic() < until:
                         time.sleep(.1)
                 finally:
                     subprocess.run(["tmux", "kill-server"], check=False)
@@ -162,13 +162,15 @@ GPT-6 · room · a long title
             def poll():
                 result = overview.collect({"agents":{"claude":{"command":"claude"}}, "server":{"data_dir":tmp}},
                                           {"claude":{"base":"claude"}}, {"claude":{"available":True}})
-                self.assertNotIn("environment", json.dumps(result))
+                # No words of our own for it: its last lines are shown, but only on this computer's own page.
+                self.assertEqual("environment" in json.dumps(result), result["agents"][0]["state"] == "question")
                 self.assertNotIn("approval", result["agents"][0])
                 return ui.parse_overview(result)
             notifier = ui.Notifier()
             snap = poll()
             self.assertEqual(snap.agents[0].state, "question")
             self.assertEqual(notifier.changes(snap), ["claude needs your answer. Open the terminal."])
+            self.assertNotIn("environment", str(snap))
             self.assertEqual(notifier.terminal_target, "claude")
             self.assertEqual(notifier.changes(poll()), [])
             capture.return_value = MENU + "Done"

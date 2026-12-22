@@ -22,6 +22,7 @@ import wingsdesk.channel_name as channel_name
 import wingsdesk.sharing.network as network
 import wingsdesk.sharing.safe_db as safe_db
 import wingsdesk.sharing.tags as tagging
+import wingsdesk.usernames as usernames
 from wingsdesk.message_limits import MESSAGE_CHARS
 from wingsdesk.team.credentials import CredentialStore
 
@@ -40,11 +41,12 @@ FILE_BYTES = 100 * 1024 * 1024                 # The host sets the normal limit;
 FILE_TIME, TRANSFERS = 600, 4                  # Seconds for one upload; transfers at once for each membership
 PICTURE_BYTES, PICTURE_SIDE = 64 * 1024, 128   # A person's own picture (PNG)
 WAIT, TIMEOUT, RETRY_MAX = 15, 8, 60           # Seconds
+RECEIPT_MAX = 1800
 SURE = 3  # seconds between the first refusal and believing it
 HIGHEST = 2 ** 53 - 1                          # Larger numbers change in JavaScript
 _SECRET = re.compile(r"[A-Za-z0-9_-]{16,128}")
 _TOKEN = re.compile(r"[\x21-\x7e]{16,512}")
-_USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+_USERNAME = usernames.NAME
 _FILE = re.compile(r"[A-Za-z0-9_-]{1,128}(\.[A-Za-z0-9_-]{1,32})?")
 _FORM = re.compile(r"multipart/form-data; ?boundary=[A-Za-z0-9'()+_,./:=?\"-]{1,80}")
 # Only these can be shown in the page. Everything else, also SVG and HTML, is a download.
@@ -175,7 +177,18 @@ def _message(raw, channel):
     files = raw.get("attachments")
     if isinstance(files, list) and (files := [f for f in map(_file, files[:FILES]) if f]):
         message["attachments"] = files
+    if kind != "system" and (reactions := _reactions(raw.get("reactions"))):
+        message["reactions"] = reactions
     return message
+
+
+def _reactions(raw):
+    """{name: emoji} as the host sent it, without what is no name or no emoji; at most 50 people."""
+    from wingsdesk.reactions import reaction_emoji
+    if not isinstance(raw, dict):
+        return {}
+    return {name: emoji for name, emoji in list(raw.items())[:50]
+            if isinstance(name, str) and _line(name) == name and reaction_emoji(emoji)}
 
 
 def _members(raw):
@@ -326,6 +339,8 @@ class Membership:
         self.messages, self.chars = {}, 0  # ID -> message, oldest first
         self.complete = False              # Memory reaches back to the first message
         self.doubt = None                  # When the host first said that this person is not a member
+        self.ended = None                  # "deleted" or "removed", as the host said it for certain
+        self.heard = False                 # The host knows that this computer has saved the end
         self.silent = False                # Since that doubt the host has not answered at all
         self.gone = {}                     # Removed IDs, so a late reply cannot bring one back
         self.wake, self.ready, self.older = asyncio.Event(), asyncio.Event(), asyncio.Lock()
@@ -337,7 +352,7 @@ class Membership:
         self.quick = None      # The loop that takes quick messages, with a host that has them
 
     def public(self):
-        return {**({"problem": "unreachable"} if self.silent else {}),
+        return {**({"problem": "unreachable"} if self.silent else {}), "deleted": self.ended == "deleted",
                 **({"problem":"identity"} if self.link.network and self.link.network.mismatch else {}),
                 **(self.guest.local.public(self) if self.guest.local else {}), "live":self.live_supported,"key": self.key, "channel": self.channel, "owner": self.owner,
                 "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
@@ -345,7 +360,9 @@ class Membership:
 
     def row(self):
         return {"key": self.key, "member_id": self.member_id, "name": self.name, "channel": self.channel,
-                "owner": self.owner, "channel_id": self.channel_id}
+                "owner": self.owner, "channel_id": self.channel_id,
+                # Known by its certificate, so this counts also after a restart, when the host may be gone.
+                **({"ended": self.ended, "heard": self.heard} if self.ended and self.link.network else {})}
 
     # --- reading from the host ---
     async def fetch(self, since, wait=0):
@@ -395,10 +412,13 @@ class Membership:
                 found[r["id"]]["no_trigger"] = True
         for number in (*self.gone, *removed):
             found.pop(number, None)
+        changed = raw.get("reactions")
+        reactions = {int(k): _reactions(v) for k, v in list(changed.items())[:1000]
+                     if isinstance(k, str) and k.isdecimal() and len(k) < 17 and int(k) not in removed} if isinstance(changed, dict) else {}
         return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"letters":_number(raw.get("letters")),"team":_number(raw.get("team")),"quick":raw.get("quick") is True,"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "barred": [n for n in raw["barred"][:MEMBERS*AGENTS] if _line(n)] if isinstance(raw.get("barred"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
                 "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access"),MEMBERS*AGENTS if raw.get("live") is True else AGENTS),
                 "agent_images": raw.get("agent_images") is True, "own_delete": raw.get("own_delete") is True,
-                "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision,
+                "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision, "reactions": reactions,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
                 "end": max(numbers, default=since)}
 
@@ -514,6 +534,13 @@ class Membership:
                 self.chars -= len(old["text"])
         while len(self.gone) > 20000:
             del self.gone[next(iter(self.gone))]
+        reacted = {n: r for n, r in reply.get("reactions", {}).items() if n not in self.gone}
+        for number, reactions in reacted.items():
+            if number in self.messages:
+                if reactions:
+                    self.messages[number]["reactions"] = reactions
+                else:
+                    self.messages[number].pop("reactions", None)
         rows = [m for m in reply["messages"] if self.last is None or m["id"] > self.last]
         self.last = max(self.last or 0, reply["end"])
         self.revision = reply["revision"]
@@ -546,6 +573,9 @@ class Membership:
             await self.guest.send({"type": "shared_removed", "key": self.key, "ids": removed})
         if rows:
             await self.guest.send({"type": "shared_messages", "key": self.key, "messages": rows})
+        if reacted:
+            await self.guest.send({"type": "shared_reactions", "key": self.key,
+                                   "reactions": {str(n): r for n, r in reacted.items()}})
 
     async def send_picture(self):
         """Gives the host this person's picture when it changed. A host without pictures shows letters."""
@@ -582,6 +612,7 @@ class Membership:
             # The credential stays until the person removes the channel: another program that answers on
             # this port for a while must not be able to end a membership.
             self.status = "removed"
+            self.ended = "deleted" if refused.status == 410 else "removed"
             if self.guest.local:
                 self.guest.local.reset(self.key,True)
             self.messages.clear()
@@ -603,7 +634,9 @@ class Membership:
     async def follow(self):
         while True:
             try:
-                return await self.keep_up()
+                if not self.ended:
+                    await self.keep_up()
+                return await self.say_heard()
             except Exception as error:  # A full disk, for example. Without this nobody would ask the host again.
                 log.warning("Team channel starts again: %s", type(error).__name__)
                 await asyncio.sleep(SURE)
@@ -637,6 +670,7 @@ class Membership:
                 self.refused(refused)
                 await self.guest.announce()
                 if self.status == "removed":
+                    await self.guest.save_index()
                     return
                 if self.doubt is not None:
                     await asyncio.sleep(SURE)
@@ -663,6 +697,26 @@ class Membership:
             except asyncio.TimeoutError:
                 pass
             delay = min(delay * 2, RETRY_MAX)
+
+    async def say_heard(self):
+        """The receipt: goes out only once the end is saved here, and again until it arrives, also after a restart.
+        Until then the host's computer keeps answering this one."""
+        delay = 1
+        while not self.heard and self.saved and self.link.network:
+            if await self.guest.save_index():
+                try:
+                    await self.link.call("POST", "/heard", {})
+                    self.heard = True
+                except Refused as refused:  # an older version does not know it
+                    self.heard = refused.status in (401, 403, 404, 405, 410)
+                except Offline:
+                    pass
+                if self.heard:
+                    await self.guest.save_index()
+                    return
+            # If only the answer to the receipt was lost, the host may never answer again. So ever more seldom.
+            await asyncio.sleep(retry_wait(delay, None))
+            delay = min(delay * 2, RECEIPT_MAX)
 
     async def take_quick(self):
         """Messages for editing a file together, on their own line so that nothing else holds them up."""
@@ -711,7 +765,7 @@ class Guest:
     UNREACHABLE = "The person who shares this channel cannot be reached right now. Try again in a moment."
 
     REMOVED = "You are no longer in this channel."
-    USERNAME = "Use 1 to 32 letters, numbers, _ or -. Start with a letter or a number."
+    USERNAME = usernames.RULE
 
     def __init__(self, data_dir, send, *, transport=None, vault=CredentialStore, picture=lambda: None):
         self.data = Path(data_dir).resolve()
@@ -723,7 +777,7 @@ class Guest:
         self.pending_joins = {}
         self.unread = []              # Saved memberships whose credential could not be read this time
         self.change = asyncio.Lock()  # Join, leave, opening and closing happen one at a time.
-        self.writing = asyncio.Lock()
+        self.writing, self.saves = asyncio.Lock(), set()
         self.opened = self.closed = False
 
     def credentials(self, key):
@@ -750,7 +804,9 @@ class Guest:
                     and all(_line(row.get(k)) for k in ("name", "owner")) and _line(row.get("channel"), channel_name.MOST)):
                 seen.add(row["key"])
                 good.append(dict({k: row[k] for k in ("key", "member_id", "name", "channel", "owner")},
-                                 channel_id=_id(row.get("channel_id"))))
+                                 channel_id=_id(row.get("channel_id")),
+                                 **({"ended": row["ended"], "heard": row.get("heard") is True}
+                                    if row.get("ended") in ("deleted", "removed") else {})))
         if not isinstance(rows, list) or len(good) != len(rows) or len(good) > CHANNELS:
             self.keep_damaged(raw)
         return good[:CHANNELS]
@@ -788,12 +844,21 @@ class Guest:
             Path(name).unlink(missing_ok=True)
 
     async def save_index(self):
+        """Whether it worked. A write that has begun ends, also if who asked for it stops: two at once could leave the older list."""
+        task = asyncio.create_task(self._save_index())
+        self.saves.add(task)
+        task.add_done_callback(self.saves.discard)
+        return await asyncio.shield(task)
+
+    async def _save_index(self):
         async with self.writing:
             rows = [m.row() for m in self.all.values() if m.saved] + self.unread
             try:
                 await asyncio.to_thread(self.write_index, rows)
+                return True
             except OSError:
                 log.warning("The list of team channels could not be saved")
+                return False
 
     async def open(self):
         """Returns to saved memberships. Does nothing, and loads no network code, when there are none."""
@@ -818,10 +883,14 @@ class Guest:
                     self.tell_lost(row)
                     continue  # No usable credential: nobody is contacted.
                 link = await asyncio.to_thread(Link, saved["url"], saved["token"], self.transport)
-                self.all[row["key"]] = Membership(self, row["key"], link, row)
+                member = self.all[row["key"]] = Membership(self, row["key"], link, row)
+                if row.get("ended"):
+                    member.ended, member.heard, member.status = row["ended"], row["heard"], "removed"
+                    member.ready.set()
             self.opened = True
             for member in self.all.values():
-                member.start()
+                if not member.heard:
+                    member.start()
 
     @staticmethod
     def tell_lost(row):
@@ -834,8 +903,10 @@ class Guest:
             if self.local:
                 for key in self.all:
                     self.local.reset(key)
-            members, self.all = list(self.all.values()), {}
-            await asyncio.gather(*(m.close() for m in members), return_exceptions=True)
+            await asyncio.gather(*(m.close() for m in self.all.values()), return_exceptions=True)
+            # Only now, when nobody can save any more: the list on the disk would become empty.
+            await asyncio.gather(*self.saves, return_exceptions=True)
+            self.all = {}
 
     # --- what the page asks for ---
     def channels(self):
@@ -972,7 +1043,7 @@ class Guest:
             finally:
                 if member is None:
                     await link.client.aclose()
-            await self.save_index()
+            saved = await self.save_index() and saved
             if selected:
                 self.local.add(member.key,selected)
             member.start()
@@ -987,12 +1058,14 @@ class Guest:
             raise SharedError(502, self.UNREACHABLE)
         return member
 
-    async def end(self, member):
+    async def end(self, member, refused):
         """The host has said for certain that this person is no member any more."""
         await member.stop()
         member.doubt = time.monotonic() - SURE
-        member.refused(Refused(403))
+        member.refused(refused)
         await self.announce()
+        await self.save_index()
+        member.start()  # tells the host that this is known now
 
     async def ended(self, member, url):
         """Removed while this computer was away: asks at the address of a new invite, with the old key. Only the same
@@ -1011,9 +1084,10 @@ class Guest:
         except Refused as refused:
             if refused.status not in (401, 403, 410):
                 return False
+            answer = refused
         finally:
             await link.client.aclose()
-        await self.end(member)
+        await self.end(member, answer)
         return True
 
     async def reconnect(self, key, invite):
@@ -1039,7 +1113,9 @@ class Guest:
                 except Refused as refused:
                     if refused.status not in (401, 403, 410):
                         raise
-                    await self.end(member)
+                    await self.end(member, refused)
+                    if member.ended == "deleted":
+                        raise SharedError(403, f"{member.owner} deleted this channel.") from None
                     raise SharedError(403, f"{member.owner} removed you from this channel. The code is still good: "
                                            "close this, then choose + and Join a team channel.") from None
                 if result.get("channel_id") != member.channel_id:
@@ -1117,6 +1193,31 @@ class Guest:
             raise Offline
         member.wake.set()
         return {"removed": number}
+
+    async def react(self, key, number, emoji):
+        """One reaction of this person on a message of the channel; the same emoji again takes it back."""
+        from wingsdesk.reactions import reaction_emoji
+        member = self.current(key)
+        if member.status != "live" or member.doubt is not None:
+            raise SharedError(409, "Reconnect to the host before reacting.")
+        if not _number(number) or reaction_emoji(emoji) is None:
+            raise SharedError(422, "Choose one emoji.")
+        try:
+            result = await member.link.call("POST", "/react", {"id": number, "emoji": emoji})
+        except Refused as error:
+            if error.status == 404:
+                raise SharedError(409, "The host does not have this message any more, or needs to update WingsDesk.") from error
+            raise SharedError(422, "The channel did not accept this reaction.") from error
+        except Offline:
+            raise SharedError(502, self.UNREACHABLE) from None
+        reactions = _reactions(result.get("reactions"))
+        if number in member.messages:
+            if reactions:
+                member.messages[number]["reactions"] = reactions
+            else:
+                member.messages[number].pop("reactions", None)
+        member.wake.set()
+        return {"reactions": reactions}
 
     async def upload(self, key, content_type, length, chunks):
         """Passes the page's form on to the host unopened, so no part of the file is kept here."""
@@ -1214,6 +1315,7 @@ class Guest:
         async with self.change:
             member = self.get(key)
             await member.stop()
+            reached = True
             try:
                 await member.link.call("POST", "/leave", {})
             except Refused as refused:
@@ -1224,14 +1326,26 @@ class Guest:
                 if not forget and member.status != "removed":
                     member.start()
                     raise SharedError(502, self.UNREACHABLE, unreachable=True) from None
+                reached = False
             if self.local:
                 self.local.reset(key,True)
             del self.all[key]
-            await member.link.client.aclose()
-            await self.save_index()
+            kept = not await self.save_index()
             try:
                 await asyncio.to_thread(self.credentials(key).clear)
+                kept = False    # without its key the list can't bring it back
             except OSError:
                 log.warning("A saved channel membership could not be removed")
+            if kept:
+                self.all[key] = member
+                if not reached:
+                    member.start()
+                    raise SharedError(503, f"{member.owner}’s computer can’t be reached, and this computer could not take the "
+                                           "channel off your list. So nothing has changed. Check the free disk space, then try again.")
+                member.status, member.heard = "removed", True
+                await self.announce()
+                raise SharedError(503, "You are out of this channel, but this computer could not save that, so it stays in "
+                                       "your list. Check the free disk space, then remove it again.")
+            await member.link.client.aclose()
         await self.announce()
         return {"ok": True}

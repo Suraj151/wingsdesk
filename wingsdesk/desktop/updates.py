@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/Suraj151/wingsdesk"
 RELEASE = "main"  # what users install; dev is where development goes on
 BRANCHES = (RELEASE, "dev")
-API = "https://api.github.com/repos/Suraj151/wingsdesk/commits?sha={branch}&per_page=100"
+API = "https://api.github.com/repos/Suraj151/wingsdesk/commits?sha={branch}&per_page=100&page={page}"
 LOCK = threading.Lock()
 _cache = None
 
@@ -49,9 +49,13 @@ def _local():
     installed = paths.profile(ROOT) is not None
     steps = ["Finish active work, close the app and back up the installation folder."]
     if installed:
-        steps = ["Let the agents finish, then choose WingsDesk → Quit WingsDesk….",
+        steps = ["Let the agents finish their work. The update has to stop them, because they use the files it replaces.",
                  "Double-click windows\\Update Desktop.bat in the WingsDesk download." if platform.system() == "Windows"
-                 else "Open a terminal and run wingsdesk update. It downloads and installs the newest version."]
+                 else "Open a terminal and run `wingsdesk update`.",
+                 "It lists what is still running and asks before it stops anything. No, or Enter, changes nothing.",
+                 "After a yes it downloads the newest version, stops the agents, closes WingsDesk, installs and opens WingsDesk again. "
+                 "Your chats, settings and uploads stay.",
+                 "Start your agents again under WingsDesk → Start agent. The update names the ones it stopped."]
     elif git:
         steps.append("Open a terminal in the installation folder. Run git status and save local changes first.")
         if not supported:
@@ -66,8 +70,8 @@ def _local():
                       "Copy its contents into the existing installation folder, replacing app files. "
                       "Keep config.toml, data/ and uploads/. Avoid nesting the extracted folder.",
                       "Rerun setup if dependencies changed."])
-    steps.append("Open WingsDesk again, then stop and start each agent once." if installed else
-                 "Restart any separately managed server, reopen WingsDesk if needed and check Help → About.")
+    if not installed:
+        steps.append("Restart any separately managed server, reopen WingsDesk if needed and check Help → About.")
     return dict(current=_read("VERSION"), install="app" if installed else "git" if git else "zip", revision=revision[:10],
                 branch=branch, python=platform.python_version(), repo=REPO,
                 url=REPO + (f"/tree/{branch}" if git else f"/archive/refs/heads/{branch}.zip"), steps=steps), revision, supported
@@ -77,8 +81,8 @@ def info():
     return _local()[0]
 
 
-def _fetch(branch):
-    req = urllib.request.Request(API.format(branch=branch), headers={"User-Agent": "WingsDesk"})
+def _fetch(branch, page=1):
+    req = urllib.request.Request(API.format(branch=branch, page=page), headers={"User-Agent": "WingsDesk"})
     with urllib.request.urlopen(req, timeout=5) as response:
         return json.loads(response.read(2_000_000))
 
@@ -91,15 +95,35 @@ def _compare(rows, revision):
     head = rows[0]["sha"]
     if not re.fullmatch("[0-9a-f]{40}", head):
         raise ValueError
+    return (head, rows[0]["commit"]["message"].splitlines()[0][:200]) if _contains(by_id, head, revision) else ("", "")
+
+
+def _contains(by_id, head, revision):
     todo, seen = [head], set()
     while todo:
         sha = todo.pop()
         if sha == revision:
-            return head, rows[0]["commit"]["message"].splitlines()[0][:200]
+            return True
         if sha in by_id and sha not in seen:
             seen.add(sha)
             todo.extend(p["sha"] for p in by_id[sha]["parents"])
-    return "", ""
+    return False
+
+
+def release(revision, target=None, pages=5):
+    """For the installer: (newest release or `target`, whether that is certainly not older than `revision`).
+    Goes further back than check(), for an app that wasn't updated for long. Raises OSError without a connection."""
+    by_id, head = {}, target
+    for page in range(1, pages + 1):
+        rows = _fetch(RELEASE, page) if page > 1 else _fetch(RELEASE)
+        by_id.update((row["sha"], row) for row in rows)
+        if not re.fullmatch("[0-9a-f]{40}", head := head or rows[0]["sha"]):
+            raise ValueError("Not a revision")
+        if not revision or _contains(by_id, head, revision):
+            return head, bool(revision)
+        if len(rows) < 100:
+            break
+    return head, False
 
 
 def check(refresh=False):

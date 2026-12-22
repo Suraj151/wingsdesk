@@ -69,7 +69,7 @@ async def snapshot(channel: str):
 @routes.api_route("/{channel}/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
 async def handle(request: Request, channel: str, path: str):
     if not re.fullmatch(
-        r"(?:rules|jobs(?:/reorder|/[0-9]{1,16}(?:/messages(?:/[0-9]{1,16}(?:/resolve)?)?)?)?)", path
+        r"(?:rules|jobs(?:/reorder|/[0-9]{1,16}(?:/messages(?:/[0-9]{1,16}(?:/(?:resolve|react))?)?)?)?)", path
     ):
         raise HTTPException(404, "Unknown channel operation")
     if request.method in ("POST", "PATCH"):

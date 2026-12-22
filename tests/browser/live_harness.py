@@ -146,9 +146,9 @@ class LiveRoom:
         self.server_err = tmp / "server.err"
         return self
 
-    def _start_server(self):
+    def _start_server(self, port=None):
         home, tmp = self.home, self.tmp
-        port, http_port, sse_port = free_port(), free_port(), free_port()
+        port, http_port, sse_port = port or free_port(), free_port(), free_port()
         self.base = f"http://127.0.0.1:{port}"
         self.mcp_url = f"http://127.0.0.1:{http_port}/mcp"
         env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off", HOME=str(home))
@@ -174,12 +174,15 @@ class LiveRoom:
             raise TimeoutError("Temporary desktop server did not become ready")
         return key
 
-    def restart_server(self):
-        """Fresh process and origin, same temporary data and home."""
+    def restart_server(self, between=None, same_address=False):
+        """Fresh process and origin, same temporary data and home. `between` runs while it is stopped.
+        `same_address`: as in the app, where the page keeps what it saved in the browser."""
         self.call("Page.navigate", url="about:blank")
         self.server.terminate()
         self.server.wait(timeout=10)
-        key = self._start_server()
+        if between:
+            between()
+        key = self._start_server(int(self.base.rsplit(":", 1)[1]) if same_address else None)
         self.call("Network.setExtraHTTPHeaders", headers={"x-wingsdesk-desktop": key})
 
     def __exit__(self, *exc):

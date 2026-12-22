@@ -20,6 +20,8 @@ import uvicorn
 from wingsdesk.sharing import network
 from wingsdesk.sharing.safe_db import make_tables
 
+TELL = 730 * 86400  # seconds that a member who is away can still hear that a channel was deleted: people are gone for a year
+
 log = logging.getLogger(__name__)
 
 
@@ -167,6 +169,8 @@ class Lan:
         return bool(
             self.task and time.monotonic() < self.until
             or self.host.one("SELECT 1 FROM lan_members LIMIT 1")
+            # Members who were away when the owner deleted their channel or removed them: they are told when they are back.
+            or self.host.one("SELECT 1 FROM ended WHERE lan AND NOT told AND at>? LIMIT 1", time.time() - TELL)
             or self.host.one(
                 "SELECT 1 FROM lan_invites JOIN invites USING(hash) WHERE uses>0 AND expires>? LIMIT 1",
                 time.time(),

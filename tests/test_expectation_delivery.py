@@ -28,8 +28,7 @@ class ExpectationDelivery(unittest.TestCase):
         stop = threading.Event()
 
         def fetch(port, token, channel, job):
-            return dict(epoch=7, rules=["Respect privacy"], refresh_interval=0,
-                        **responses[len(prompts)])
+            return dict(epoch=7, rules=["Respect privacy"], refresh_interval=0) | responses[len(prompts)]
 
         with patch.object(wrapper, "_fetch_active_rules", side_effect=fetch) as calls, \
                 patch.object(wrapper, "_fetch_role", return_value=""), \
@@ -93,3 +92,44 @@ class ExpectationDelivery(unittest.TestCase):
         self.assertIn("one two three", first)
         self.assertNotIn("bad", second)
         self.assertIn("Discard expectations", second)
+
+    def test_reminders_count_each_channel_separately(self):
+        private = dict(task={"agent":"codex"}, refresh_interval=5)
+        shared = dict(task={"agent":"a/codex"}, room="room", shared_rules=["Read only"], refresh_interval=1)
+        prompts = self.watch([dict(channel=c, prompt="question") for c in ["one","two"] * 6],
+                             [private, shared] * 6)
+        self.assertEqual([i+1 for i,p in enumerate(prompts[::2]) if "Respect privacy" in p], [1,5])
+        self.assertIn("Reapply #one rules", prompts[2])
+        self.assertTrue(all("Read only" in p for p in prompts[1::2]))
+
+    def test_private_shared_job_and_same_room_rule_changes(self):
+        task = dict(agent="maya/codex", host="maya", skills=["PRIVATE"])
+        team = dict(task=task, room="team", shared_rules=["No deployment"])
+        entries = [dict(channel="alpha", prompt=f"question {i}") for i in range(5)]
+        entries[3]["job_id"] = 9
+        first, second, changed, job, local = self.watch(entries, [
+            team, team, dict(team, shared_rules=["No shell"]), team,
+            dict(task={"agent":"codex", "skills":["PRIVATE"]})])
+        self.assertIn("maya/codex", first)
+        self.assertIn("Reply only here", first)
+        self.assertIn("No deployment", first)
+        self.assertIn("Rules v7 unchanged", second)
+        self.assertNotIn("No deployment", second)
+        self.assertIn("No shell", changed)
+        self.assertIn("job_id=9", job)
+        self.assertIn("No deployment", job)
+        for i, prompt in enumerate((first, second, changed, job)):
+            self.assertNotIn("PRIVATE", prompt)
+            self.assertIn(f"question {i}", prompt)
+        self.assertIn("Private.", local)
+        self.assertIn("PRIVATE", local)
+        self.assertIn("Discard the previous", local)
+
+    def test_focused_decisions_preserve_quotes_without_repeated_index(self):
+        for i in range(12):
+            self.decide(i+1, "Keep the sidebar visible", "sidebar layout")
+        self.decide(13, "Save backups", "installer copies")
+        text = self.store.brief("general", "adjust sidebar", focused=True)
+        self.assertEqual(text.count("Keep the sidebar visible"), 1)
+        self.assertNotIn("installer", text)
+        self.assertIn("chat_expect", text)

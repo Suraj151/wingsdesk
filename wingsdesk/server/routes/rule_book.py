@@ -14,6 +14,7 @@ from wingsdesk.server.routes import shared
 from wingsdesk.server.routes.channel_work import execute
 from wingsdesk.server.routes.sharing import guard, owner_window
 from wingsdesk.server.store import reserved_channel
+from wingsdesk.sharing.work import Actor
 from wingsdesk.team.service import Body
 
 routes = APIRouter(prefix="/api/rules/book", dependencies=[Depends(guard), Depends(owner_window)])
@@ -151,6 +152,20 @@ async def put(rule, places):
     # Saved also when one channel could not be reached, so that nothing is sent there twice.
     private = None if places.all else [c for c in wanted if c not in known]
     return existing_or_gone(state.rules.place(rule["id"], private, teams)), problems
+
+
+def to_shared(host, channel, room):
+    """A private channel became a shared one: the rules its owner gave this channel go along, so its members can read them.
+    An active rule is active there at once, any other waits for approval. Rules for all channels stay private."""
+    work, owner = host.work(room), Actor("owner", host.owner)
+    for rule in [dict(r) for r in state.rules.list_all() if channel in (r.get("channels") or ()) and r["status"] != "archived"]:
+        teams = dict(rule.get("teams", {}))
+        if channel not in teams:
+            # An earlier try was interrupted before the number was kept: the copy is there already.
+            copy = next((r for r in work.rules.list_all() if r["status"] != "archived" and r["text"] == rule["text"]), None) or \
+                work.shared_rule(channel, owner, dict(action="add" if rule["status"] == "active" else "propose", text=rule["text"], reason=rule.get("reason", "")))
+            teams[channel] = copy["id"]
+        state.rules.place(rule["id"], [c for c in rule["channels"] if c != channel], teams)
 
 
 def existing_or_gone(rule):

@@ -20,7 +20,7 @@
 
     /** The box a file is written in: the code editor, used like a text box. If it can't be loaded, a plain text box. */
     let editors = null;
-    const loadEditor = () => editors ||= import('/static/code-editor.js?v=8').catch(() => { editors = null; return null; });
+    const loadEditor = () => editors ||= import('/static/code-editor.js?v=10').catch(() => { editors = null; return null; });
     function textBox(Editor, path, text, locked) {
         if (!Editor) {
             const box = el('textarea', 'workspace-text');
@@ -76,8 +76,16 @@
             const before = grants();
             data = got;
             channel = mine;
-            if (grants() !== before) window.Tags?.forget();
+            farAsked.set(mine, (farAsked.get(mine) || 0) + 1);  // an older question about it no longer counts
+            const waiting = waitsIn(got);
+            if (waiting.length) far.set(mine, waiting); else far.delete(mine);  // shown once another channel is open
+            if (grants() !== before) {
+                window.Tags?.forget();
+                window.SideLists?.accessChanged?.();
+            }
             WorkspaceWindow.current()?.refresh();
+            bar();
+            return got;
         } catch (e) {
             if (mine !== activeChannel || turn !== turns) return;
             if (channel !== mine) data = { workspaces: [] };
@@ -89,7 +97,7 @@
     const closed = () => document.getElementById('changes-panel').classList.contains('hidden');
     /** Several changes at once are one look. */
     function came(which, wait = 250) {
-        if (which !== activeChannel) { if (!closed()) window.Workspaces?.far(); return; }     // its card may be in the list
+        if (which !== activeChannel) { if (!closed()) window.Workspaces?.far(); farSoon(which); return; }     // its card may be in the list
         clearTimeout(soon);
         soon = setTimeout(() => { if (which === activeChannel) { if (closed()) Tags.load(which); changed(which); } }, wait);
     }
@@ -97,6 +105,53 @@
         if (which !== activeChannel) return;
         if (!closed()) await Workspaces.refresh();  // loads as well
         else await load();
+    }
+
+    // --- The other channels: who waits for this person there. Shown in every channel until answered ---
+
+    const far = new Map(), farAsked = new Map(), farWaits = new Map();  // channel -> what waits | the newest question | a timer
+    const isShared = name => !!name && window.Shared?.status(name) !== 'removed' && !!(window.Shared?.is(name) || window.Shared?.host(name));
+    const sharedNames = () => [...(window.channelList || []), ...(window.Shared?.keys() || [])].filter(isShared);
+    const waitsIn = got => got.workspaces.flatMap(w => [
+        ...w.asks.map(a => ({ key: `ask ${w.id} ${a.member} ${a.at}`, title: `${a.name} wants to use your workspace ${w.name}`, words: a.note || 'You choose what is allowed.' })),
+        ...w.requests.map(r => ({ key: `change ${w.id} ${r.id}`, title: `${r.name} suggests a change to ${w.name}`, words: r.note || count(r.files) }))]);
+    function farSoon(name, wait = 250) {
+        clearTimeout(farWaits.get(name));
+        farWaits.set(name, setTimeout(() => { farWaits.delete(name); lookFar(name); }, wait));
+    }
+    async function lookFar(name) {
+        if (name === activeChannel) return;
+        if (!isShared(name)) return keepFar(name, []);
+        const turn = (farAsked.get(name) || 0) + 1;
+        farAsked.set(name, turn);
+        try {
+            const got = await ask('?channel=' + encodeURIComponent(name));
+            if (farAsked.get(name) === turn) keepFar(name, waitsIn(got));
+        } catch (e) {
+            if (farAsked.get(name) === turn && e.status === 429) farSoon(name, 3000);  // too many requests this minute
+        }
+    }
+    function keepFar(name, list) {
+        const known = new Set((far.get(name) || []).map(w => w.key)), fresh = list.some(w => !known.has(w.key));
+        if (list.length) far.set(name, list); else far.delete(name);
+        if (fresh && window.soundEnabled && !document.hasFocus()) window.playNotificationSound?.('');
+        bar();
+        window.updateNeeds?.();
+    }
+    /** What waits in a channel that isn't open, in words: for its mark in the list. */
+    const waits = name => (far.get(name) || []).map(w => w.title);
+    const farLines = () => [...far].filter(([name]) => name !== activeChannel).flatMap(([name, list]) => list.map(w => {
+        const words = el('div', 'agent-request-words'), label = '#' + (window.Shared?.label(name) ?? name);
+        words.append(el('strong', '', `${w.title} in ${label}`), note(w.words));
+        return [words, button(`Open ${label}`, () => window.switchChannel(name), 'review-main')];
+    }));
+    /** A page learns a little after its start which channels are shared, and some come later. */
+    let farKnown = new Set();
+    function followFar() {
+        const now = new Set(sharedNames());
+        for (const name of now) if (!farKnown.has(name) && name !== activeChannel) farSoon(name);
+        for (const name of farKnown) if (!now.has(name)) keepFar(name, []);
+        farKnown = now;
     }
 
     const nameOf = rights => {
@@ -118,7 +173,7 @@
     function bar() {
         const box = document.getElementById('workspace-asks'), lines = [];
         // The same questions stay as they are: a click on a button that is just being replaced would be lost.
-        const now = JSON.stringify([channel, data.workspaces.filter(w => w.asks.length || w.requests.length || w.answers.length)]);
+        const now = JSON.stringify([channel, data.workspaces.filter(w => w.asks.length || w.requests.length || w.answers.length), [...far].filter(([name]) => name !== activeChannel)]);
         if (now === shown) return window.SideLists?.draw();
         shown = now;
         for (const w of data.workspaces) {
@@ -141,8 +196,10 @@
             const seen = button('OK', e => act(e, () => ask('/seen', { channel, ref: a.ref })), a.again ? 'review-plain' : 'review-main');
             lines.push([words, ...(a.again ? [button('Edit again', e => act(e, () => editAgain(w, a)), 'review-main')] : []), seen]);
         }
+        const others = farLines();
+        lines.push(...others);
         box.replaceChildren(...lines.map(parts => { const line = el('div', 'agent-request'); line.append(...parts); return line; }));
-        box.dataset.answers = data.workspaces.some(w => w.asks.length || w.requests.length) ? '' : 'only';
+        box.dataset.answers = others.length || data.workspaces.some(w => w.asks.length || w.requests.length) ? '' : 'only';
         box.hidden = !lines.length;
         window.SideLists?.draw();
     }
@@ -165,9 +222,9 @@
             out.push(row);
         }
         for (const c of w.copies) {
-            const row = line(`${c.name}/${w.name}`, { waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} said no.`, moved: `${c.name} chose another folder and has to allow it again.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
+            const row = line(`${c.name}/${w.name}`, { waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} denied access.`, moved: `${c.name} changed the folder. Ask for access to the new folder.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
             if (c.state === 'allowed' && c.rights?.read) row.append(button('Open files', () => files(w, c), 'review-main'));
-            if (['none', 'declined', 'moved'].includes(c.state)) row.append(button('Ask to use', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
+            if (['none', 'declined', 'moved'].includes(c.state)) row.append(button('Ask for access', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
             out.push(row);
         }
         return out;
@@ -393,9 +450,10 @@
     /** The other members' copies, for the left panel: whose it is, and in small letters how far this person is with it. */
     const holders = id => channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || [];
     const copies = id => (channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || []).map(c => ({
-        owner: c.name, member: c.member, note: { waiting: `Waiting for ${c.name}`, declined: `${c.name} said no`, moved: 'Folder changed: ask again', allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask to use' }));
+        owner: c.name, member: c.member, note: { waiting: `Waiting for ${c.name}`, declined: `${c.name} denied access`, moved: 'Folder changed. Ask for access', allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask for access' }));
     /** After a start the page learns a little later which channels are shared. */
     function follow() {
+        followFar();
         if (asked === `${activeChannel}|${!!shared()}`) return;
         if (window.Shared?.status(activeChannel) === 'removed') {
             window.Tags?.known(activeChannel, []);
@@ -410,8 +468,9 @@
         if (first) { first = false; return; }
         asked = '';
         came(activeChannel, 0);
+        for (const name of sharedNames()) if (name !== activeChannel) farSoon(name);
     }
-    window.WorkspaceUse = { own, enter, fileOf, fromLine, load, rows, changed, waiting, holders, copies, follow, refresh };
+    window.WorkspaceUse = { own, enter, fileOf, fromLine, load, rows, changed, waiting, waits, holders, copies, follow, refresh };
     Hub.on('workspace_access', e => came(e.channel));
     Hub.on('workspaces', e => came(e.channel));  // changed in this or another window of this person
     Hub.on('channel_work', e => { if (shared()) came(e.channel, closed() ? 1000 : 250); });  // also with the page closed: the left list shows them

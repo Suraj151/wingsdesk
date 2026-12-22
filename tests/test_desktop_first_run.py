@@ -89,6 +89,14 @@ class ApprovalOfferTests(unittest.TestCase):
         from wingsdesk.desktop import first_run as desktop_first_run
         self.assertFalse(desktop_first_run.offer_approvals(no_launch=True))
 
+    @patch.dict(os.environ, WINGSDESK_UPDATING="1")
+    def test_update_never_waits_for_approval_setup(self):
+        from wingsdesk.approvals import setup as desktop_setup
+        with patch.object(desktop_setup, "available", return_value=True), patch.object(
+                desktop_setup, "MARKER", Path("/nonexistent/marker")):
+            self.assertFalse(setup.offer_approvals())
+
+    @patch.dict(os.environ, WINGSDESK_UPDATING="")
     def test_offered_once_on_capable_desktop(self):
         from unittest import mock
         from wingsdesk.desktop import first_run as desktop_first_run

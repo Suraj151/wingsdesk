@@ -14,6 +14,10 @@ from wingsdesk.server.work_store import Store, read_json, safe_db
 # log stay on disk but are left out of every read, so they neither clutter the
 # page nor fill the last-N window an agent reads.
 _HIDDEN_TYPES = frozenset({"leave"})
+REACTABLE = frozenset({"chat", "decision"})  # people's and agents' messages; never system lines
+
+
+from wingsdesk.reactions import reaction_emoji  # noqa: E402  one rule for the log, the host and the members
 
 
 def member_agent(message):
@@ -201,6 +205,39 @@ class MessageStore(Store):
         with self._lock:
             self._rewrite_jsonl()
 
+    def react(self, msg_id: int, who: str, emoji: str):
+        """WhatsApp rule: one reaction per person; the same again takes it back, another one replaces it.
+        Returns (the message's reactions, None) or (None, why not)."""
+        emoji = reaction_emoji(emoji)
+        if emoji is None or not who:
+            return None, "not an emoji"
+        with self._lock:
+            msg = next((m for m in self._messages if m["id"] == msg_id), None)
+            if msg is None or msg.get("type") not in REACTABLE:
+                return None, "message not found"
+            reactions = dict(msg.get("reactions") or {})
+            if not emoji or reactions.get(who) == emoji:
+                if who not in reactions:
+                    return reactions, None
+                reactions.pop(who)
+            else:
+                reactions.pop(who, None)  # a new choice goes to the end, as WhatsApp lists the latest last
+                reactions[who] = emoji
+            before = msg.get("reactions")
+            if reactions:
+                msg["reactions"] = reactions
+            else:
+                msg.pop("reactions", None)
+            try:
+                self._rewrite_jsonl()
+            except Exception:
+                if before is None:
+                    msg.pop("reactions", None)
+                else:
+                    msg["reactions"] = before
+                raise
+            return reactions, None
+
     def get_by_id(self, msg_id: int) -> dict | None:
         with self._lock:
             for m in self._messages:
@@ -331,6 +368,16 @@ class MessageStore(Store):
                     self._rewrite_jsonl()
                     return dict(m)
             return None
+
+    def update_metadata(self, changes: dict) -> list[dict]:
+        """{message ID: its new metadata}. The log is written once, however many they are."""
+        with self._lock:
+            found = [m for m in self._messages if m["id"] in changes]
+            for m in found:
+                m["metadata"] = changes[m["id"]]
+            if found:
+                self._rewrite_jsonl()
+            return [dict(m) for m in found]
 
     def _rewrite_jsonl(self):
         self.search_epoch += 1

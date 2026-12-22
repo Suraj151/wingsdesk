@@ -40,7 +40,7 @@ with SkillsRoom() as room:
         order=js(r"""[...document.querySelectorAll('#channel-sidebar .side-fold')].filter(b=>b.checkVisibility()).map(b=>[b.textContent.trim().split(/\s/)[0],b.getBoundingClientRect().top])""")
         print('folded',folded,order,flush=True)
         names=[n for n,y in order]
-        results.append(names[names.index('Sessions'):names.index('Jobs')+1]==['Sessions','Skills','Jobs'])
+        results.append(names == ['Channels', 'Workspaces', 'Jobs', 'Skills', 'Sessions'])
         assert [y for n,y in order]==sorted(y for n,y in order)
     d.click('#side-rail-toggle')
     js("document.querySelector('#input').focus()")

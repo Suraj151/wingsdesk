@@ -2,6 +2,8 @@
 background, and a list is sent without marks while Git is still busy (`pending`). A repository inside the workspace (a Git
 submodule, or a copy cloned into it) is asked by itself, for the open folder only."""
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as Late
+from itertools import islice
+import hashlib
 import os
 import threading
 import time
@@ -64,6 +66,8 @@ class Found(dict):
     def __init__(self):
         super().__init__()
         self.sides = {}
+        self.stamps = {}
+        self.index_changes = ""
 
 
 def read(root, base, pathspec, expand=False):
@@ -99,11 +103,29 @@ def read(root, base, pathspec, expand=False):
             found.sides[path] = sides(xy)
             if status:
                 found[path] = status
+    if expand:
+        # A read-only status command may refresh index stat data. Compare the
+        # actual staged paths, modes and object IDs, even for an initial commit.
+        if any(x for x, _ in found.sides.values()):
+            staged, truncated = _git(cwd, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames",
+                                     "--ignore-submodules=none", "-z", seconds=SECONDS)
+            found.clipped |= truncated
+            found.index_changes = hashlib.sha256(staged).hexdigest()
+        # Capture the version shown, even when a second edit leaves XY unchanged.
+        for path in islice(found.sides, LIMIT):
+            try:
+                st = os.lstat(os.path.join(root, path))
+                found.stamps[path] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            except OSError:
+                found.stamps[path] = None
     return found
 
 
 class Result:
     def __init__(self, found):
+        self.git = found is not None
+        self.index_changes = getattr(found, "index_changes", "")
+        self.stamps = getattr(found, "stamps", {})
         self.clipped = getattr(found, "clipped", False)
         self.found = found or {}
         self.sides = getattr(found, "sides", {})

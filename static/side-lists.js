@@ -36,12 +36,17 @@
                 const id = String(w.id), copies = window.WorkspaceUse?.copies(id) || [], mine = w.linked || !copies.length;
                 const row = { id, act: () => Workspaces.open(w.id) }, on = open('changes-panel') && Workspaces.current() === id, seen = member => window.WorkspaceWindow?.shows(id, member);
                 const go = member => () => window.WorkspaceUse?.enter(id, member);  // its files, or else its card
-                return [...(mine ? [{ ...row, go: go('me'), name: w.name, on: on || seen('me'), shown: seen('me'), ...(window.WorkspaceUse?.waiting(id) ? { note: 'Needs you', hot: true } : {}) }] : []),
+                const hot = !!window.WorkspaceUse?.waiting(id);
+                const note = [hot && 'Needs you', terminals(window.WorkspaceTerminal?.shellCount(activeChannel, id) || 0)].filter(Boolean).join(' · ');
+                return [...(mine ? [{ ...row, go: go('me'), name: w.name, on: on || seen('me'), shown: seen('me'), note, hot }] : []),
                     ...copies.map((c, i) => ({ ...row, go: go(c.member), name: `${c.owner}/${w.name}`, tag: w.name, note: c.note, on: on && !mine && !i || seen(c.member), shown: seen(c.member) }))];
             }).sort((a, b) => !!b.hot - !!a.hot),
             tag: () => true,
         },
     };
+
+    /** Shells still connected, whether their panel is shown or hidden (as VS Code keeps them). */
+    function terminals(n) { return n ? (n > 1 ? `${n} terminals running` : 'Terminal running') : ''; }
 
     /** The number is seen. The words are heard, and shown on pointing: both don't fit beside "Workspaces". */
     function counted(count, said) {
@@ -127,5 +132,10 @@
         if (kind === 'job') { if (board.openId) jobsBack(); if (!document.querySelector('#jobs-list .job-create-form')) showCreateJob(); }
         else Workspaces.create();
     }
-    window.SideLists = { counted, draw: soon, add };
+    // Background windows may not get an animation frame until after they are shown again.
+    function accessChanged() {
+        if (document.hidden && !pressed) draw('workspace');
+        else soon();
+    }
+    window.SideLists = { counted, draw: soon, add, accessChanged };
 })();

@@ -20,6 +20,8 @@ def shape(raw):
             found.append(dict(type=r["type"], id=r["id"], name=name or r["label"], label=r["label"]))
             if r["type"] == "workspace" and isinstance(r.get("file"), str) and re.fullmatch("[0-9a-f]{24}", r["file"]) and isinstance(r.get("owner"), str) and 0 < len(r["owner"]) <= 64:
                 found[-1].update(file=r["file"], owner=r["owner"])  # the discussion of one of its files, without the file's name
+                if isinstance(r.get("thread"), str) and re.fullmatch("[0-9a-f]{24}", r["thread"]):
+                    found[-1]["thread"] = r["thread"]  # which message in it
             if r["type"] == "job" and r.get("start") is True:  # the message asks an agent to work on it
                 found[-1]["start"] = True
     return found

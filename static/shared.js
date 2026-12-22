@@ -39,6 +39,8 @@
         const c = joined.get(name);
         return c ? c.owner : hosted.has(name) ? username : null;
     }
+    /** Members of an own channel who can't hear at once that it is deleted. */
+    const absent = name => (hosted.get(name)?.members || []).filter(m => m.role !== 'owner' && window.People?.away(name, m.member_id)).map(m => m.name);
     /** This person's name in a shared channel. Null in other channels. */
     const me = (name = activeChannel) => joined.get(name)?.me.name ?? (hosted.has(name) ? username : null);
 
@@ -308,8 +310,8 @@
                 while (views.get(key) === v && joined.has(key) && control.isConnected &&
                        (dialog ? dialog.open && activeChannel === key : pinState(id))) {
                     if (hasMessage(id)) {
-                        dialog?.close();
-                        switchChannel(key);
+                        if (await dialog?.close() === false) return;
+                        if (!dialog?.stays) switchChannel(key);  // it would close a window that stays beside the chat
                         if (activeChannel === key) scrollToMessage(id, true);
                         return;
                     }
@@ -342,7 +344,17 @@
             reply_to: Number.isSafeInteger(m.reply_to) ? `${key}-${m.reply_to}` : null,
             metadata: Array.isArray(m.refs) ? { refs: m.refs } : undefined,
             attachments: (Array.isArray(m.attachments) ? m.attachments : []).map(f => file(key, f)),
+            reactions: m.kind !== 'system' && m.reactions && typeof m.reactions === 'object' ? { ...m.reactions } : undefined,
         };
+    }
+
+    // One reaction of mine on a message of a joined channel; the same emoji again takes it back.
+    async function react(rowId, emoji) {
+        const at = String(rowId).lastIndexOf('-'), key = String(rowId).slice(0, at), id = Number(String(rowId).slice(at + 1));
+        if (at < 1 || !Number.isSafeInteger(id) || !joined.has(key)) return null;
+        const result = await ask('POST', `${base(key)}/react`, { id, emoji });
+        window.MessageReactions?.update(`${key}-${id}`, result?.reactions || {});
+        return result?.reactions || {};
     }
 
     function add(key, m, options) {
@@ -419,9 +431,24 @@
             if (!v.loaded || !have.length) v.more = page.more;
             v.loaded = true;
             v.error = '';
+            ReadMarks.came(key, newsIds(channel, page.messages), page.messages.map(m => m.id), true);
             if (v.welcome) welcome(key);
             if (key === activeChannel) {
                 fillVisibleHistory();
+                // Live notifications can span several pages before the first open.
+                const target = unreadTarget;
+                if (target?.channel === key) {
+                    while (v.more && unreadTarget === target && key === activeChannel && !hasMessage(target.id)) {
+                        const first = rows(key).find(row => row.dataset.id);
+                        if (!first || number(first.dataset.id) <= number(target.id)) break;
+                        await previousPage(key, v, first);
+                        if (views.get(key) !== v || rows(key).find(row => row.dataset.id) === first) break;
+                    }
+                    if (key !== activeChannel || unreadTarget !== target) return;
+                    if (showFirstUnread(key)) return;
+                    unreadTarget = null;
+                    autoScroll = true;
+                }
                 if (autoScroll) scrollToBottom(true);
             }
         } catch (error) {
@@ -462,16 +489,27 @@
         $('messages').append(row);
     }
 
+    const isNews = (channel, m) => m.kind !== 'system' && (m.member_id !== channel.me.member_id || m.kind === 'agent');
+    const newsIds = (channel, messages) => messages.filter(m => isNews(channel, m)).map(m => m.id);
+    const counted = new Set();
+    /** What came while this page was closed. An opened channel reads its messages anyway (load). */
+    async function count(key) {
+        counted.add(key);
+        try {
+            const { messages } = await ask('GET', `/api/shared/${key}/messages?limit=${PAGE}`);
+            if (joined.has(key)) ReadMarks.came(key, newsIds(joined.get(key), messages), messages.map(m => m.id), true);
+        } catch { counted.delete(key); }  // asked again with the next change of the list
+    }
+
     function receive({ key, messages }) {
         const channel = joined.get(key);
         if (!channel || !Array.isArray(messages)) return;
-        const v = view(key), others = messages.filter(m => m.kind !== 'system' && (m.member_id !== channel.me.member_id || m.kind === 'agent'));
+        const v = view(key), others = messages.filter(m => isNews(channel, m));
         if (others.length && soundEnabled && !document.hasFocus()) playNotificationSound('');
         if (v.loaded || v.loading) {
             for (const m of messages) add(key, m);
         } else if (key !== activeChannel && others.length) {
-            channelUnread[key] = (channelUnread[key] || 0) + others.length;  // read from the host when opened
-            renderChannelTabs();
+            ReadMarks.came(key, others.map(m => m.id), messages.map(m => m.id));  // read from the host when opened
         }
     }
 
@@ -498,8 +536,8 @@
         const next = new Map(), old = new Map([...joined.keys()].map(key => [key, offers(key)]));
         for (const c of Array.isArray(list) ? list : []) if (is(c.key) && c.me && Array.isArray(c.members)) next.set(c.key, c);
         for (const [key, old] of joined) {
-            if (!next.has(key)) { forget(key); delete channelUnread[key]; }
-            else if (next.get(key).status === 'removed' && old.status !== 'removed') forget(key);
+            if (!next.has(key)) { forget(key); counted.delete(key); ReadMarks.forget(key); }
+            else if (next.get(key).status === 'removed' && old.status !== 'removed') { forget(key); ReadMarks.forget(key); }
         }
         joined.clear();
         for (const [key, c] of next) {
@@ -512,6 +550,7 @@
         renameOwners();
         if (is(activeChannel) && !joined.has(activeChannel)) switchChannel('general');
         else if (joined.has(activeChannel) && !view(activeChannel).loaded) load(activeChannel);
+        for (const [key, c] of joined) if (c.status === 'live' && key !== activeChannel && !view(key).loaded && !counted.has(key)) count(key);
         renderChannelTabs();
         render();
     }
@@ -574,6 +613,7 @@
     /** At every connection: what was missed while disconnected is read again. */
     async function refresh() {
         nearby?.refresh();
+        counted.clear();
         refreshHosted();
         try {
             const seen = news, { channels } = await ask('GET', '/api/shared');
@@ -593,14 +633,15 @@
     /** The host's own timeline: the point from which people who join can read. */
     function shareLines() {
         if (historyLoading) return void setTimeout(shareLines, 300);
-        const lines = new Map([...document.querySelectorAll('.shared-from')].map(e => [e.dataset.channel, e]));
+        const lines = new Map([...messageParts('.shared-from')].map(e => [e.dataset.channel, e]));
         for (const [name, line] of lines) if (!hosted.has(name)) line.remove();
         for (const [name, info] of hosted) {
             if (!Number.isFinite(info.shared_from)) continue;
-            const messages = rows(name).filter(e => e.dataset.id);
+            const messages = rows(name).filter(e => e.dataset.id), older = undrawnMessages.get(name)?.at(-1);
+            if (older && !messages.length) continue;  // nothing of this channel is drawn yet: it comes when it is opened
             const at = messages.find(e => Number(e.dataset.id) >= info.shared_from);
             // Without an earlier message on the page the start may lie further back: no line then.
-            if (at && at === messages[0] && !lines.has(name)) continue;
+            if (at && at === messages[0] && !lines.has(name) && !(older?.id < info.shared_from)) continue;
             const line = lines.get(name) || el('div', 'shared-from');
             if (!line.firstChild) line.append(html(ICON), el('span', '', 'Shared from here'));
             line.dataset.channel = name;
@@ -615,7 +656,7 @@
 
     function tooltip(name) {
         const c = joined.get(name), h = hosted.get(name);
-        if (c) return `#${c.channel} · ${c.status === 'removed' ? 'You no longer have access' : 'Hosted by ' + c.owner}`;
+        if (c) return `#${c.channel} · ${c.deleted ? `Deleted by ${c.owner}` : c.status === 'removed' ? `Access ended by ${c.owner}` : 'Hosted by ' + c.owner}`;
         if (!h) return '#' + name;
         const others = h.members.length - 1;
         return `#${name} · Shared by you with ${others === 1 ? '1 person' : others + ' people'}`;
@@ -626,6 +667,9 @@
         row.title = tooltip(name);
         // Two channels can have the same name, such as everyone's #general: then the host's name tells them apart.
         const c = joined.get(name);
+        // First what is most important: the row is narrow and cuts the end off.
+        // Beside the name, not in it: a long name is cut, and this must stay readable.
+        if (ended(name)) row.firstElementChild.after(el('span', 'tab-host', '· ' + ended(name)));
         if (c && [...channelList, ...[...joined.values()].filter(x => x !== c).map(x => x.channel)].includes(c.channel)) {
             row.firstElementChild.append(el('span', 'tab-host', ' · ' + c.owner));
         }
@@ -687,7 +731,8 @@
         $('shared-renew').hidden = closed?.kind !== 'identity';
         const text = closed?.kind === 'identity' ? `Nobody can connect to your team channels: the security file ${closed.file} is damaged. If you have a copy, put it back and they connect again by themselves.`
             : closed ? `Nobody can connect to your team channels: another program uses port ${closed.port} of this computer. Close that program and they connect again by themselves.`
-            : !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it. To come back, ask ${c.owner} for a new invite code.`
+            : !c ? '' : c.deleted ? `${c.owner} deleted this channel, with all its messages. A new channel with the same name is a different one: ask ${c.owner} for an invite code.`
+            : removed ? `Access ended by ${c.owner}. You can’t read or write in this channel any more. To come back, ask ${c.owner} for a new invite code.`
             : stranger ? `Another computer answered instead of ${possessive(c.owner)}. Nothing was sent to it. If ${c.owner} has a new computer or installed WingsDesk again, ask for a new invite code. Then click + beside Channels and join a team channel with it.`
             : c.unsure && long ? `${possessive(c.owner)} computer said that you are no member of this channel, and now it can’t be reached to ask again. So the messages stay hidden. Ask ${c.owner} whether you are still in it. If not, leave the channel here.`
             : c.unsure && c.problem === 'unreachable' ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… The messages are hidden until it has confirmed that you are still a member.`
@@ -776,15 +821,18 @@
 
     // --- Drafts: the text box belongs to the open channel, so nothing written for one goes to another ---
 
-    const inBox = () => ({ text: $('input').value, files: pendingAttachments, reply: replyingTo });
-    function toBox({ text, files, reply }) {
+    const inBox = () => ({ text: $('input').value, files: pendingAttachments, reply: replyingTo, place: textPlace($('input')) });
+    function toBox({ text, files, reply, place }) {
         const input = $('input');
         pendingAttachments = files;
         renderAttachments();
         if (reply) { replyingTo = reply; renderReplyPreview(); } else if (replyingTo) cancelReply();
-        if (input.value === text) return;
-        input.value = text;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (input.value !== text) {
+            input.value = text;
+            putTextPlace(input, place, false);  // before the box is told: the @ menu looks at the cursor
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        putTextPlace(input, place);  // after it has its height
     }
     function swapDraft(name) {
         const from = draftOf, next = drafts.get(name);
@@ -1062,7 +1110,7 @@
         let saved = '';
         try { saved = localStorage.getItem(NAME_KEY) || ''; } catch (_) { /* storage blocked */ }
         const invite = el('input'), name = nameField(saved || username);
-        const card = el('div', 'shared-card'), inviteError = problem(), nameError = problem(), later = el('div');
+        const card = el('div', 'shared-card'), inviteError = problem(), nameError = problem(), later = el('div'), what = el('ul', 'help-muted join-what');
         invite.placeholder = 'Paste the code here';
         later.hidden = true;
         let shown = '', turn = 0, checking = 0, timer, nameTimer;
@@ -1083,6 +1131,11 @@
                 if (mine !== turn || !d.isConnected) return;
                 inviteError.textContent = '';
                 card.replaceChildren(el('strong', '', '# ' + found.channel), el('span', '', 'Hosted by ' + found.owner));
+                what.replaceChildren(...[
+                    `This code lets you in at once. The channel runs on ${found.owner}’s computer and works while WingsDesk is open there.`,
+                    `You will see its messages since it was shared, its jobs and rules, and the names of its workspaces. To open files in one, choose Ask for access beside it; ${found.owner} decides.`,
+                    'The others see your username, what you write here and the agents you add. They don’t see your own channels, files or workspaces.',
+                ].map(line => el('li', '', line)));
                 go.textContent = 'Join #' + found.channel;
                 later.hidden = false;
                 name.focus();
@@ -1120,7 +1173,7 @@
                 const agents = pick ? { agents: pick.chosen() } : {};
                 let saved;
                 ({ channel, saved } = await ask('POST', '/api/shared/join', { invite: shown, name: mine, ...agents }));
-                if (saved === false) showToast(`You joined, but this computer can’t remember it: other people can write to your settings folder. After you close WingsDesk you need a new invite.`, 'error');
+                if (saved === false) showToast(NOT_SAVED, 'error');
             } catch (e) {
                 if (e.data?.reason === 'identity') {
                     later.hidden = true;
@@ -1162,7 +1215,7 @@
             pick.box.append(el('p', 'help-muted trust-host', TRUST));
             last.before(pick.box);
         }, () => {});
-        later.append(card, field('Username', name), nameError, el('p', 'help-muted', 'This is how people tag you in this channel, with an @ in front.'), last);
+        later.append(card, what, field('Username', name), nameError, el('p', 'help-muted', 'This is how people tag you in this channel, with an @ in front.'), last);
         body.append(field('Invite code', invite), inviteError, later);
         nearby?.offerVisibility(d, body, saveProfileName);
         invite.focus();
@@ -1176,24 +1229,18 @@
         find.placeholder = 'Find a member';
         find.setAttribute('aria-label', 'Find a member');
         find.oninput = draw;
-        let confirming = null, opened = null;  // what asks "Remove?", and the agent whose people are shown
+        let opened = null;  // the agent whose people are shown
 
         const post = (path, data, then = '') => async () => {
             await ask('POST', base(name) + path, data);
-            confirming = null;
             await readAgain(name);
             if (then) list.querySelector(then)?.focus();
         };
-        /** A button which first asks. */
-        function remove(key, text, spoken, question, yesText, act, cls = '', yesCls = 'danger') {
-            if (confirming !== key) {
-                const first = button(text, () => { confirming = key; draw(); list.querySelector('.member-ask + button').focus(); }, cls);
-                first.setAttribute('aria-label', spoken);
-                return [first];
-            }
-            const yes = button(yesText, () => during(yes, act, error), yesCls);
-            yes.setAttribute('aria-label', `Yes, ${spoken[0].toLowerCase()}${spoken.slice(1)}`);
-            return [el('span', 'member-ask', question), yes, button('Cancel', () => { confirming = null; draw(); })];
+        /** A button which first asks, as Delete channel does: a double click must not answer the question. */
+        function asking(text, spoken, question, about, act, cls = '') {
+            const first = button(text, () => askOnce(question, [about], text.split(' ')[0], () => during(first, act, error)), cls);
+            first.setAttribute('aria-label', spoken);
+            return first;
         }
         function line(m, detail) {
             const row = el('div', 'member-row'), words = el('div', 'member-words');
@@ -1212,22 +1259,22 @@
             if (gone && !users.length) {  // such as a second session of an earlier day: nothing to manage, only to remove
                 const row = line({ name: a.name, label: who, agent: true });
                 row.classList.add('member-gone');
-                row.append(...remove('agent:' + a.name, 'Remove', `Remove ${who} from this channel`, `Remove ${who} from #${name}?`, 'Remove',
+                row.append(asking('Remove', `Remove ${who} from this channel`, `Remove ${who} from #${label(name)}?`, '',
                     post('/agents/drop', { agent: a.name }, '.add-agent')));
                 return [row];
             }
             const row = line({ name: a.name, label: who, agent: true }, !users.length ? 'Only you can use it' : users.length === 1 ? '1 person can use it' : `${users.length} people can use it`);
             row.classList.toggle('member-gone', gone);
             const open = opened === a.name;
-            const manage = button(open ? 'Close' : 'Manage', () => { opened = open ? null : a.name; confirming = null; draw(); list.querySelector(`[data-manage="${CSS.escape(a.name)}"]`)?.focus(); });
+            const manage = button(open ? 'Close' : 'Manage', () => { opened = open ? null : a.name; draw(); list.querySelector(`[data-manage="${CSS.escape(a.name)}"]`)?.focus(); });
             manage.dataset.manage = a.name;
             manage.setAttribute('aria-expanded', String(open));
             manage.setAttribute('aria-label', `${open ? 'Close' : 'Manage'} ${who}`);
             row.append(manage);
-            const drop = remove('agent:' + a.name, open ? 'Remove from channel' : 'Remove', `Remove ${who} from this channel`,
-                `Remove ${who} from #${name}? ${users.length ? dropped : 'Nobody'} can ask it anything here.`, 'Remove', post('/agents/drop', { agent: a.name }, '.add-agent'));
+            const drop = asking(open ? 'Remove from channel' : 'Remove', `Remove ${who} from this channel`, `Remove ${who} from #${label(name)}?`,
+                `${users.length ? dropped : 'Nobody'} can ask it anything here.`, post('/agents/drop', { agent: a.name }, '.add-agent'));
             if (!open) {
-                row.append(...drop);
+                row.append(drop);
                 return [row];
             }
             const box = el('div', 'agent-users');
@@ -1241,14 +1288,14 @@
                 box.append(each);
             }
             const last = el('div', 'member-row');
-            last.append(...drop);
+            last.append(drop);
             box.append(last);
             return [row, box];
         }
         function addAgent(a) {
             const who = agentName(a.name, name), row = line({ name: a.name, label: who, agent: true }, 'Not in this channel');
             const act = post('/agents/add', { agent: a.name }, `[data-manage="${CSS.escape(a.name)}"]`);
-            if (c) row.append(...remove('add:' + a.name, 'Add', `Add ${who} to this channel`, TRUST, 'Add', act, 'add-agent', 'primary'));
+            if (c) row.append(asking('Add', `Add ${who} to this channel`, `Add ${who} to #${label(name)}?`, TRUST, act, 'add-agent'));
             else {
                 const add = button('Add', () => during(add, act, error), 'add-agent');
                 add.setAttribute('aria-label', `Add ${who} to this channel`);
@@ -1261,15 +1308,14 @@
             const uses = m.you ? [] : access().filter(a => a.member_id === m.id).map(a => a.agent_name || a.agent);
             const row = line(m, [m.you && 'You', m.host && 'Host', uses.length && `Can use ${uses.join(', ')}`].filter(Boolean).join(' · '));
             if (c || !m.external) return [row];
-            row.append(...remove(m.id, 'Remove', `Remove ${m.name}`, `Remove ${m.name}? Open invites stop working too.`, 'Remove', post('/revoke', { member_id: m.id })));
+            row.append(asking('Remove', `Remove ${m.name}`, `Remove ${m.name} from #${name}?`, `${m.name} can no longer read or write here. Open invites stop working too.`, post('/revoke', { member_id: m.id })));
             return [row];
         }
         function agent(m) {
             const row = line(m);
             if (m.access) {
                 row.append(...accessButtons(name, m, error));
-                if (!c && m.access.id) row.append(...remove('guest:' + m.access.id, 'Remove',
-                    'Remove ' + m.label, 'Remove ' + m.label + ' from #' + name + '?', 'Remove',
+                if (!c && m.access.id) row.append(asking('Remove', 'Remove ' + m.label, 'Remove ' + m.label + ' from #' + name + '?', '',
                     post('/member-agents/drop', {agent_id: m.access.id})));
             }
             return [row];
@@ -1291,12 +1337,11 @@
             row.dataset.channelAgent = a.name;
             async function change() {
                 await setPrivateAgent(name, a.name, !added);
-                confirming = null;
                 draw();
                 list.querySelector('[data-channel-agent="' + CSS.escape(a.name) + '"] button')?.focus();
             }
-            if (added) row.append(...remove('private:' + a.name, 'Remove', 'Remove @' + a.name + ' from this channel',
-                'Remove @' + a.name + ' from #' + name + '? It stays available in other channels.', 'Remove', change));
+            if (added) row.append(asking('Remove', 'Remove @' + a.name + ' from this channel',
+                'Remove @' + a.name + ' from #' + name + '?', 'It stays available in other channels.', change));
             else {
                 const add = button('Add', () => during(add, change, error), 'add-agent');
                 add.setAttribute('aria-label', 'Add @' + a.name + ' to this channel');
@@ -1308,7 +1353,8 @@
         function draw() {
             if (joined.get(name)?.status === 'removed') {
                 find.hidden = true;
-                list.replaceChildren(el('p', 'help-muted', 'You no longer have access to this channel. Ask the host for a new invite.'));
+                const c = joined.get(name);
+                list.replaceChildren(el('p', 'help-muted', c.deleted ? `${c.owner} deleted this channel.` : `Access ended by ${c.owner}. Ask ${c.owner} for a new invite code.`));
                 return;
             }
             const all = members(name), wanted = find.value.trim().toLowerCase(), mine = shared(name)?.agents;
@@ -1343,12 +1389,12 @@
             list.scrollTop = scroll;
         }
         draw();
-        if (c) leaveButtons(foot, c, error, d);
+        if (c) foot.append(button('Leave channel', () => leave(name)));
         else if (canHost && name === 'general') {
             body.append(el('p', 'help-lead', '#general stays private to you and your agents. To work with other people, click + beside Channels and make a new team channel.'));
         } else if (canInvite(name)) foot.append(button('Invite people', () => { d.close(); invitePeople(); }, 'primary'));
         body.append(find, list, error, foot);
-        d.redraw = () => { if (confirming === null) draw(); };
+        d.redraw = draw;
     }
 
     const TRUST = 'The host passes on all messages here, including who wrote them. Add an agent only if you trust the host.';
@@ -1390,36 +1436,30 @@
         return a.state === 'declined' ? [badge('Not allowed', 'declined'), go] : [go];
     }
 
-    /** `back`: what Cancel does instead of showing "Leave channel" again; then the question comes at once. */
-    function leaveButtons(foot, c, error, d, back) {
-        const confirm = (text, question, forgetIt) => {
-            const yes = button(text, () => during(yes, async () => {
-                try {
-                    await ask('POST', `/api/shared/${c.key}/leave`, forgetIt ? { forget: true } : {});
-                } catch (e) {
-                    if (!e.data?.unreachable) throw e;
-                    return confirm('Leave anyway', `${possessive(c.owner)} computer can’t be reached, so it won’t know that you left.`, true);
-                }
-                d.close();
-                setJoined([...joined.values()].filter(x => x.key !== c.key));
-                showToast(`You left #${c.channel}.`);
-            }, error), 'danger');
-            foot.replaceChildren(el('span', 'member-ask', question), yes, button('Cancel', back || start));
-            yes.focus();
-        };
-        const asking = () => confirm('Leave', `Leave #${c.channel}? You need a new invite to come back.`);
-        const start = () => foot.replaceChildren(button('Leave channel', asking));
-        (back ? asking : start)();
-    }
-
-    /** Leave a channel someone else hosts, from outside its members list (the All channels page): same question, same request. */
+    /** Leave a channel someone else hosts: from its Members, or from the All channels page. */
     function leave(name) {
         const c = joined.get(name);
         if (!c) return false;
-        const { d, body } = dialog('leave-dialog', `Leave #${label(name)}`), error = problem(), foot = actions();
-        body.append(error, foot);
-        leaveButtons(foot, c, error, d, () => d.close());
+        const go = async forgetIt => {
+            try {
+                await Busy.wait('Leaving…', ask('POST', `/api/shared/${c.key}/leave`, forgetIt ? { forget: true } : {}));
+            } catch (e) {
+                if (!e.data?.unreachable) return showToast(e.message, 'error');
+                return askOnce(`Leave #${c.channel} anyway?`, [`${possessive(c.owner)} computer can’t be reached, so it won’t know that you left.`], 'Leave anyway', () => go(true));
+            }
+            $('members-dialog')?.close();
+            setJoined([...joined.values()].filter(x => x.key !== c.key));
+            showToast(`You left #${c.channel}.`);
+        };
+        askOnce(`Leave #${c.channel}?`, ['You need a new invite to come back.'], 'Leave', () => go());
         return true;
+    }
+    /** What a channel that ended is called in lists: "deleted", "ended", or nothing while it is there. */
+    const ended = name => { const c = joined.get(name); return c?.status !== 'removed' ? '' : c.deleted ? 'deleted' : 'ended'; };
+    /** Takes a channel that ended off this person's list. */
+    async function offTheList(key) {
+        try { await ask('POST', `/api/shared/${key}/leave`, { forget: true }); } catch (e) { return showToast(e.message, 'error'); }
+        setJoined([...joined.values()].filter(c => c.key !== key));
     }
     /** How many people are in a team channel, you included; null when it is not one. Read-only. */
     function memberCount(name) {
@@ -1439,7 +1479,7 @@
         const name = el('input'), error = problem(), pick = chooseAgents();
         name.maxLength = CHANNEL_NAME_MOST;
         name.placeholder = 'channel-name';
-        name.oninput = () => { name.value = name.value.toLowerCase().replace(/[^a-z0-9-]/g, ''); };
+        name.oninput = () => Channels.cleanName(name);
         const go = button('Create and invite', () => during(go, async () => {
             const wanted = name.value;
             if (!channelNameFits(wanted)) throw new Error('Start the channel name with a letter or number.');
@@ -1455,6 +1495,8 @@
         body.append(field('Channel name', name), el('p', 'help-muted', `Up to ${CHANNEL_NAME_MOST} small letters, numbers or hyphens.`), pick.box, error, actions(go));
         name.focus();
     }
+
+    const NOT_SAVED = 'You joined, but this computer can’t save the channel. Check the free disk space, and that only you can write to your settings folder. If that doesn’t help, you need a new invite after closing WingsDesk.';
 
     /** Shown only to the host, who alone can open the firewall of this computer. */
     function firewallHelp(box, port, network) {
@@ -1555,9 +1597,9 @@
         fresh();
         limits.append(words, ' ', change);
         if (!hosted.has(name)) {
-            body.append(el('p', 'help-lead', `People you invite will see messages in #${name} from the first invitation on, also if they join later. They won’t see older messages or your other channels.`));
+            body.append(el('p', 'help-lead', `People you invite will see messages in #${name} from the first invitation on, also if they join later. They also see its jobs and rules, and the names of its workspaces. They won’t see older messages or your other channels.`));
         }
-        else body.append(el('p', 'help-lead', `Who joins #${name} now can read what was written here since you started sharing. That includes what agents answered about files in a workspace.`));
+        else body.append(el('p', 'help-lead', `Who joins #${name} now can read what was written here since you started sharing, and its jobs and rules. That includes what agents answered about files in a workspace.`));
         if (pick) body.append(pick.box);
         if (me) body.append(field('Your username', me), el('p', 'help-muted', 'People tag you with it. It is your name everywhere in WingsDesk; you can change it in Settings.'));
         const help = el('details', 'invite-help'), steps = el('div');
@@ -1596,7 +1638,7 @@
     const nearby = window.createNearby?.({ask, el, button, dialog, field, actions, problem, during,
         chooseAgents, nameField, refreshHosted, trust: TRUST,
         joined({channel, saved}) {
-            if (saved === false) showToast('You joined, but this computer cannot save the channel. You will need a new invitation after closing WingsDesk.', 'error');
+            if (saved === false) showToast(NOT_SAVED, 'error');
             view(channel.key).welcome = true;
             if (!joined.has(channel.key)) setJoined([...joined.values(), channel]);
             switchChannel(channel.key);
@@ -1620,11 +1662,9 @@
         $('invite-btn').onclick = () => invitePeople();
         $('shared-reconnect').onclick = reconnect;
         $('shared-renew').onclick = renewIdentity;
-        $('shared-forget').onclick = async () => {
-            const key = activeChannel;
-            if (joined.get(key)?.status !== 'removed') return openMembers();  // its Leave channel asks first
-            try { await ask('POST', `/api/shared/${key}/leave`, { forget: true }); } catch (e) { return showToast(e.message, 'error'); }
-            setJoined([...joined.values()].filter(c => c.key !== key));
+        $('shared-forget').onclick = () => {
+            if (joined.get(activeChannel)?.status !== 'removed') return openMembers();  // its Leave channel asks first
+            offTheList(activeChannel);
         };
         $('timeline').addEventListener('scroll', loadOlder, { passive: true });
 
@@ -1633,9 +1673,13 @@
         Hub.on('shared_channels', e => { news++; canJoin = true; menuNews?.(); setJoined(e.channels); $('members-dialog')?.redraw?.(); });
         Hub.on('sharing_changed', async () => { await refreshHosted(); $('members-dialog')?.redraw?.(); });
         Hub.on('shared_messages', receive);
+        Hub.on('shared_reactions', ({ key, reactions }) => {
+            for (const [id, r] of Object.entries(reactions || {})) window.MessageReactions?.update(`${key}-${Number(id)}`, r || {});
+        });
         Hub.on('shared_removed', ({ key, ids }) => {
             for (const id of ids || []) {
                 const full = key + '-' + Number(id);
+                ReadMarks.gone([id], key);
                 const row = messageRow(full);
                 if (row) {
                     for (const img of row.querySelectorAll('img[data-file]')) forgetPictures(img.dataset.file);
@@ -1664,7 +1708,7 @@
             if (is(name)) {
                 closeSchedulePopover();
                 if (known && !view(name).loaded) load(name);
-            } else if (hosted.has(name)) refreshHosted();
+            } else if (hosted.has(name)) { refreshHosted(); shareLines(); }
             render();
         });
         // People join and leave without an event on the host's own page.
@@ -1673,5 +1717,5 @@
     }
 
     const pinState = id => pins.get(id.slice(0, id.lastIndexOf('-')))?.get(String(number(id)));
-    window.Shared = { leave, memberCount, notAsked, openSearchHit, openPin, pin, pinState, pinned, removeOwn, nearby, addHint, canInvite, canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, say, post, refresh, search, addMenu, init };
+    window.Shared = { absent, leave, offTheList, ended, shareLines, memberCount, notAsked, openSearchHit, openPin, pin, pinState, pinned, removeOwn, nearby, addHint, canInvite, canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, say, post, refresh, search, addMenu, react, init };
 })();

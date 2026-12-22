@@ -188,15 +188,16 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
             app.told += event["events"]
             for e in app.editors:
                 if e.doc == event["doc"] and not e.take([u for u in event["events"] if u["t"] == "update"]):
-                    # Retry transient transport failures like the browser editor.
-                    for attempt in range(4):
+                    # Retry transient transport failures like the browser editor, which never gives up: a quarter of
+                    # all messages is lost here, so four lost answers in a row do happen.
+                    for attempt in range(12):
                         try:
                             await e.pull()
                             break
                         except HTTPException as exc:
-                            if exc.status_code not in (429, 504) or attempt == 3:
+                            if exc.status_code not in (429, 504) or attempt == 11:
                                 raise
-                            await asyncio.sleep(.35 * 2**attempt)
+                            await asyncio.sleep(.35 * 2**min(attempt, 3))
         app = Live(self.gate if me == "owner" else None, lambda channel: ("r", me, self.people), linked, send, announce)
         app.editors, app.told = [], []
         return app
@@ -413,6 +414,27 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await two.open("mixed.txt"))["write"])
         await asyncio.sleep(1.5)
         self.assertEqual((self.file.parent / "mixed.txt").read_bytes(), b"one\r\ntwo\n")
+
+    async def test_feedback_reactions(self):
+        one, two = Editor(self.maya, "mayamaya"), Editor(self.ben, "benbenben")
+        await one.open()
+        await two.open()
+        key = (await one.ask("feedback", do="add", text="Why?", version=0))["id"]
+        await two.ask("feedback", do="reply", id=key, text="Because.")
+        react = dict(do="react", id=key, emoji="👍")
+        await two.ask("feedback", **react, who="maya")
+        await one.ask("feedback", **react)
+        await one.ask("feedback", **react, answer=0)
+        await one.ask("feedback", **react, answer=0)
+        await two.ask("feedback", **react, answer=0)
+        await two.ask("feedback", **dict(react, emoji="😂"), answer=0)
+        for bad in (dict(answer=-1), dict(answer=1), dict(answer=False), dict(emoji="no")):
+            with self.assertRaises(ChangesError):
+                await two.ask("feedback", **dict(react, **bad))
+        await two.ask("leave")
+        item, = (await two.open())["feedback"]
+        self.assertEqual(item["reactions"], {"maya":"👍", "ben":"👍"})
+        self.assertEqual(item["answers"][0]["reactions"], {"ben":"😂"})
 
     async def test_feedback_on_a_line_is_kept_and_answered(self):
         one, two = Editor(self.maya, "mayamaya"), Editor(self.ben, "benbenben")

@@ -45,8 +45,22 @@ with LiveRoom() as room:
         field.focus();
     })()""")
     desk.wait("!!q('.msg-tag')", "reference rendered")
+    js("""q('.ff-message .reaction-options button').click();
+        q('.ff-message + .ff-message .reaction-options button').click()""")
+    assert js("JSON.stringify(sent)") == '[{"do":"react","id":1,"emoji":"👍"},{"do":"react","id":1,"emoji":"👍","answer":0}]'
+    js("sent.length=0;api.update([{...item,reactions:{Ben:'👍',Maya:'👍'}},second])")
+    assert js("q('.ff-message .reaction-counts button').textContent") == "👍 2"
+    js("q('.ff-message .reaction-counts button').click()")
+    assert js("document.querySelectorAll('.reaction-people li').length") == 2
+    js("q('.reaction-people button').click()")
+    assert js("sent.length") == 0
+    js("api.update([item,second]);field.focus()")
     if os.getenv("DISCUSSION_SHOT"):
         Path(os.environ["DISCUSSION_SHOT"]).write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
+    desk.click(".file-feedback > form .emoji-toggle")
+    desk.click('.emoji-results button[title="grin"]')
+    assert js("field.value==='😀' && !sent.length && document.activeElement===field")
+    js("field.select()")
     desk.type("@Ma")
     assert js("q('.file-feedback > form .ff-menu').children.length===2")
     js("press('ArrowDown');press('Enter')")

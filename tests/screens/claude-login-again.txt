@@ -1,0 +1,25 @@
+ ▐▛███▛█   Claude Code v2.1.353
+ ▝▝   ▝▝   ~/proj
+
+❯ call mcp__talk__chat_send {"message":"hi"}
+
+  Did not run 1 call (ctrl+o to expand)
+  ⎿  talk - chat_send (MCP)(message: "hi")
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ /login
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Login
+
+  CLAUDE_CODE_OAUTH_TOKEN is set in your environment. This session will switch to your new credentials after logging
+  in, but if that variable is set in your shell profile or a Claude Code settings file, new `claude` sessions will
+  keep using the old token until you remove it there.
+
+  Select login method:
+
+  ❯ 1. Claude account with subscription · Individual, Team, or Enterprise
+    2. Anthropic Console account · API usage billing
+    3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI
+
+  esc to cancel

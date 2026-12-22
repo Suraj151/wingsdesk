@@ -243,6 +243,7 @@ with LiveRoom() as room:
     settled(room)
     room.js(errors)
     check("the width survives a reload", room.js("document.querySelector('#channel-sidebar').offsetWidth") == 400)
+    soon(room, f"document.querySelector('{ROW}[data-channel=thoughts] .channel-sidebar-row-unread')?.textContent === '1'", "and so does the unread count")
 
     # --- the top bar ---
     room.js("setChannelSidebarMode('top')")
@@ -294,7 +295,7 @@ with LiveRoom() as room:
     # --- a phone ---
     room.resize(375, 740)
     time.sleep(.3)
-    click(room, TAB, "# thoughts", at=.3)
+    click(room, TAB + "[data-channel=thoughts]", at=.3)
     buttons()
     click(room, TAB + ".active .ch-edit-btn")
     fits(room, ".channel-inline-create, .channel-inline-create button", "the rename box fits a phone")

@@ -14,6 +14,8 @@ import zipfile
 NAME = "vosk-model-small-en-us-0.15"
 SHA = "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"
 ARCHIVE = Path(__file__).resolve().parents[2] / ".tools" / "voice" / (NAME + ".zip")
+# 0.3.45 was never built for macOS; 0.3.44 is the newest one there, for Intel and Apple processors.
+PACKAGE = "vosk==0.3.44" if sys.platform == "darwin" else "vosk==0.3.45"
 MAX_BYTES = 16000 * 2 * 60
 _lock = threading.Lock()
 _model = None
@@ -32,7 +34,7 @@ def verified(path):
 
 
 def install():
-    subprocess.run([sys.executable, "-m", "pip", "install", "vosk==0.3.45"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", PACKAGE], check=True)
     if not verified(ARCHIVE):
         ARCHIVE.parent.mkdir(parents=True, exist_ok=True)
         url = "https://alphacephei.com/vosk/models/" + ARCHIVE.name

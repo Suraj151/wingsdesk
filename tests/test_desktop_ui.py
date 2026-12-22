@@ -484,7 +484,7 @@ class ApiTests(unittest.TestCase):
 
     def test_api_surface_is_minimal(self):
         public = sorted(n for n in dir(du.DesktopApi) if not n.startswith("_"))
-        self.assertEqual(public, ["appearance_changed", "choose_workspace_folder", "notifications", "open_in_editor", "open_terminal", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "start_agent_menu", "status", "workspace_paths"])
+        self.assertEqual(public, ["appearance_changed", "choose_workspace_folder", "notifications", "open_in_editor", "open_terminal", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "start_agent_menu", "status", "update_now", "update_result", "workspace_paths"])
 
 
 if __name__ == "__main__":

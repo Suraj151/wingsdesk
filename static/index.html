@@ -4,31 +4,31 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WingsDesk</title>
-    <link rel="stylesheet" href="/static/style.css?v=306">
-    <link rel="stylesheet" href="/static/sessions.css?v=242">
-    <link rel="stylesheet" href="/static/jobs.css?v=244">
+    <link rel="stylesheet" href="/static/style.css?v=317">
+    <link rel="stylesheet" href="/static/sessions.css?v=245">
+    <link rel="stylesheet" href="/static/jobs.css?v=247">
     <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
-    <link rel="stylesheet" href="/static/overview.css?v=31">
+    <link rel="stylesheet" href="/static/overview.css?v=34">
     <link rel="stylesheet" href="/static/agent-tools.css?v=1">
     <link rel="stylesheet" href="/static/desktop.css?v=16">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=4">
     <link rel="stylesheet" href="/static/activity.css?v=4">
     <link rel="stylesheet" href="/static/expectations.css?v=1">
-    <link rel="stylesheet" href="/static/help.css?v=3">
+    <link rel="stylesheet" href="/static/help.css?v=4">
     <link rel="stylesheet" href="/static/recipients.css?v=7">
     <script src="/static/desktop.js?v=10"></script>
     <link rel="stylesheet" href="/static/changes.css?v=11">
-    <link rel="stylesheet" href="/static/reviews.css?v=16">
-    <link rel="stylesheet" href="/static/live.css?v=2">
+    <link rel="stylesheet" href="/static/reviews.css?v=18">
+    <link rel="stylesheet" href="/static/live.css?v=5">
     <link rel="stylesheet" href="/static/workspace-tree.css?v=7">
-    <link rel="stylesheet" href="/static/workspace-window.css?v=7">
+    <link rel="stylesheet" href="/static/workspace-window.css?v=19">
     <link rel="stylesheet" href="/static/save-decision.css?v=1">
     <link rel="stylesheet" href="/static/nearby.css?v=2">
-    <link rel="stylesheet" href="/static/shared.css?v=13">
-    <link rel="stylesheet" href="/static/find.css?v=2">
+    <link rel="stylesheet" href="/static/shared.css?v=17">
+    <link rel="stylesheet" href="/static/find.css?v=3">
     <link rel="stylesheet" href="/static/search.css?v=8">
-    <link rel="stylesheet" href="/static/composer.css?v=10">
+    <link rel="stylesheet" href="/static/composer.css?v=11">
     <link rel="stylesheet" href="/static/left-rail.css?v=9">
 </head>
 <body>
@@ -74,32 +74,34 @@
         <div id="app-body">
             <aside id="channel-sidebar" class="hidden">
                 <button type="button" id="side-rail-toggle" aria-controls="channel-sidebar" aria-expanded="true" aria-label="Fold the left panel to icons (Ctrl+B)" title="Fold the left panel to icons (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11M11 6l-2 2 2 2"/></svg><span class="tool-name">Fold panel</span></button>
+                <div id="side-scroll">
                 <div class="channel-sidebar-header">
                     <button type="button" class="side-fold" aria-expanded="true" aria-controls="channel-sidebar-list">Channels</button>
                     <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="Shared.addMenu(event)" title="New channel, or join a team" aria-label="New channel, or join a team" aria-haspopup="menu">+</button>
                 </div>
                 <div id="channel-sidebar-list"></div>
                 <button type="button" id="side-all-channels" class="side-more" onclick="AllChannels.open()" aria-haspopup="dialog" aria-expanded="false">All channels</button>
-                <div class="channel-sidebar-header" id="session-dock">
-                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="session-dock-list">Sessions <span id="session-dock-count"></span></button>
-                    <button type="button" class="channel-sidebar-header-add" id="session-new" onclick="showSessionLauncher()" title="New session: agents work on one goal step by step" aria-label="New session">+</button>
-                </div>
-                <div id="session-dock-list"></div>
-                <div class="channel-sidebar-header side-head" id="side-head-skill">
-                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-skill">Skills <span class="side-count" id="side-skill-count"></span></button>
-                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('skill')" title="New skill" aria-label="New skill">+</button>
-                </div>
-                <div class="side-list" id="side-skill"></div>
-                <div class="channel-sidebar-header side-head" id="side-head-job">
-                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-job">Jobs <span class="side-count" id="side-job-count"></span></button>
-                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('job')" title="New job" aria-label="New job">+</button>
-                </div>
-                <div class="side-list" id="side-job"></div>
                 <div class="channel-sidebar-header side-head" id="side-head-workspace">
                     <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-workspace">Workspaces <span class="side-count" id="side-workspace-count"></span></button>
                     <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('workspace')" title="New workspace" aria-label="New workspace">+</button>
                 </div>
                 <div class="side-list" id="side-workspace"></div>
+                <div class="channel-sidebar-header side-head" id="side-head-job">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-job">Jobs <span class="side-count" id="side-job-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('job')" title="New job" aria-label="New job">+</button>
+                </div>
+                <div class="side-list" id="side-job"></div>
+                <div class="channel-sidebar-header side-head" id="side-head-skill">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-skill">Skills <span class="side-count" id="side-skill-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('skill')" title="New skill" aria-label="New skill">+</button>
+                </div>
+                <div class="side-list" id="side-skill"></div>
+                <div class="channel-sidebar-header" id="session-dock">
+                    <button type="button" class="side-fold" aria-expanded="true" aria-controls="session-dock-list">Sessions <span id="session-dock-count"></span></button>
+                    <button type="button" class="channel-sidebar-header-add" id="session-new" onclick="showSessionLauncher()" title="New session: agents work on one goal step by step" aria-label="New session">+</button>
+                </div>
+                <div id="session-dock-list"></div>
+                </div>
                 <div id="side-foot"></div>
                 <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
             </aside>
@@ -193,8 +195,8 @@
                 <label for="setting-rules-refresh">Remind agents of the rules</label>
                 <select id="setting-rules-refresh" title="How often agents get the rules again">
                     <option value="0">Only when a rule changes</option>
-                    <option value="1" selected>Every message</option>
-                    <option value="5">Every 5 messages</option>
+                    <option value="1">Every message</option>
+                    <option value="5" selected>Every 5 messages</option>
                     <option value="10">Every 10 messages</option>
                     <option value="20">Every 20 messages</option>
                     <option value="50">Every 50 messages</option>
@@ -492,7 +494,7 @@
                         <label id="jobs-all"><input type="checkbox" onchange="setAllJobs(this.checked)"> All channels</label>
                         <button class="jobs-create-btn" onclick="showCreateJob()">+ New job</button>
                     </div>
-                    <div id="jobs-guide">Click a job to open it. Drag it to change the order or to move it to another section.</div>
+                    <div id="jobs-guide">Click a job to open it.</div>
                     <p class="work-problem" role="status" hidden></p>
                     <div id="jobs-list"></div>
                 </div>
@@ -561,57 +563,60 @@
     <script src="/static/store.js?v=225"></script>
     <script src="/static/ask-once.js?v=1"></script>
     <script src="/static/card-send.js?v=4"></script>
-    <script src="/static/session-setup.js?v=17"></script>
+    <script src="/static/session-setup.js?v=20"></script>
     <script src="/static/sessions.js?v=241"></script>
     <script src="/static/attachments.js?v=11"></script>
     <script src="/static/channel-data.js?v=1"></script>
-    <script src="/static/jobs.js?v=265"></script>
+    <script src="/static/jobs.js?v=275"></script>
     <script src="/static/job-copy.js?v=3"></script>
     <script src="/static/drag-line.js?v=2"></script>
-    <script src="/static/channels.js?v=266"></script>
-    <script src="/static/all-channels.js?v=4"></script>
+    <script src="/static/read-marks.js?v=3"></script>
+    <script src="/static/channels.js?v=270"></script>
+    <script src="/static/all-channels.js?v=5"></script>
     <script src="/static/left-rail.js?v=3"></script>
     <script src="/static/channel-picker.js?v=1"></script>
     <script src="/static/skills-page.js?v=3"></script>
     <script src="/static/expectations.js?v=1"></script>
     <script src="/static/rules-panel.js?v=253"></script>
     <script src="/static/activity.js?v=6"></script>
-    <script src="/static/help.js?v=8"></script>
+    <script src="/static/help.js?v=11"></script>
     <script src="/static/agent-commands.js?v=8"></script>
     <script src="/static/voice.js?v=2"></script>
     <script src="/static/changes.js?v=23"></script>
     <script src="/static/suggestions.js?v=3"></script>
-    <script src="/static/tags.js?v=17"></script>
-    <script src="/static/workspaces.js?v=20"></script>
-    <script src="/static/side-lists.js?v=17"></script>
+    <script src="/static/tags.js?v=18"></script>
+    <script src="/static/workspaces.js?v=21"></script>
+    <script src="/static/side-lists.js?v=20"></script>
     <script src="/static/code-colors.js?v=3"></script>
     <script src="/static/reviews.js?v=13"></script>
     <script src="/static/review-share.js?v=3"></script>
-    <script src="/static/live-people.js?v=2"></script>
-    <script src="/static/file-feedback.js?v=4"></script>
-    <script src="/static/workspace-tree.js?v=11"></script>
-    <script src="/static/workspace-window.js?v=14"></script>
-    <script src="/static/workspace-use.js?v=20"></script>
+    <script src="/static/live-people.js?v=3"></script>
+    <script src="/static/emoji.js?v=1"></script>
+    <script src="/static/file-feedback.js?v=8"></script>
+    <script src="/static/workspace-tree.js?v=16"></script>
+    <script src="/static/workspace-terminal.js?v=8"></script>
+    <script src="/static/workspace-window.js?v=25"></script>
+    <script src="/static/workspace-use.js?v=23"></script>
     <script src="/static/team-work.js?v=8"></script>
     <script src="/static/workspace-lines.js?v=2"></script>
-    <script src="/static/people.js?v=4"></script>
+    <script src="/static/people.js?v=5"></script>
     <script src="/static/nearby.js?v=4"></script>
-    <script src="/static/shared.js?v=34"></script>
+    <script src="/static/shared.js?v=43"></script>
     <script src="/static/channel-work.js?v=4"></script>
-    <script src="/static/first-steps.js?v=9"></script>
-    <script src="/static/recipients.js?v=12"></script>
+    <script src="/static/first-steps.js?v=10"></script>
+    <script src="/static/recipients.js?v=13"></script>
     <script src="/static/schedule-edit.js?v=4"></script>
     <script src="/static/save-decision.js?v=3"></script>
-    <script src="/static/chat.js?v=367"></script>
+    <script src="/static/chat.js?v=376"></script>
     <script src="/static/markdown-preview.js?v=2"></script>
-    <script src="/static/composer.js?v=2"></script>
+    <script src="/static/composer.js?v=3"></script>
     <script src="/static/editor-links.js?v=2"></script>
     <script src="/static/find-bar.js?v=3"></script>
     <script src="/static/find-lists.js?v=1"></script>
     <script src="/static/search.js?v=16"></script>
-    <script src="/static/settings-dialog.js?v=14"></script>
-    <script src="/static/overview.js?v=65"></script>
-    <script src="/static/add-agent.js?v=4"></script>
+    <script src="/static/settings-dialog.js?v=16"></script>
+    <script src="/static/overview.js?v=68"></script>
+    <script src="/static/add-agent.js?v=5"></script>
     <script src="/static/agent-tools.js?v=4"></script>
 </body>
 </html>

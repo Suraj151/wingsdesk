@@ -24,6 +24,7 @@ class BackgroundStart(unittest.TestCase):
     def test_input_line(self):
         from wingsdesk.desktop.background_start import waits_for_input as ready
         self.assertTrue(ready("claude", CLAUDE))
+        self.assertTrue(ready("claude", "── Task (Branch) ─\n❯\n────────\nauto mode on"))
         self.assertTrue(ready("codex", CODEX))
         for provider, screen in (
                 ("claude", ""), ("codex", "Starting…"),

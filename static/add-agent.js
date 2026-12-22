@@ -173,7 +173,7 @@
 
     // --- The agents that this computer has ---
     const known = el('section', 'add-agent-known'), knownList = el('div', 'add-agent-rows');
-    known.append(el('h3', '', 'Agents for the command line'), el('p', 'ov-help', 'These work on your project: they can read and change files there.'), knownList);
+    known.append(el('h3', '', 'Agents for the command line'), el('p', 'ov-help', 'These work on your project: they can read and change files there. You start them outside this page, as each line says.'), knownList);
     const leave = button('← Back to agents', 'review-plain', back);
     box.append(leave, el('div', 'add-agent-columns'));
     box.lastChild.append(form, known);
@@ -186,7 +186,7 @@
             const head = el('div', 'add-agent-head');
             head.append(el('strong', '', a.label), state);
             words.append(head);
-            const how = a.how || (a.menu ? 'In WingsDesk’s own window: WingsDesk → Start agent.' : '');
+            const how = a.how || (a.menu ? 'In the menu at the top of WingsDesk’s own window: WingsDesk → Start agent.' : '');
             if (how) words.append(el('p', '', how));
             row.append(words);
             return row;

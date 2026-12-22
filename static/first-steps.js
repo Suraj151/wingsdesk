@@ -9,6 +9,7 @@
         return e;
     };
     const name = n => window.agentConfig?.[n]?.label || n;
+    const nameless = () => username.toLowerCase() === 'user';
     const guide = () => { const at = document.body.classList.contains('channels-in-sidebar') ? 'at the bottom left' : 'at the top right'; return [
         'Start an agent from the WingsDesk menu at the top.',
         'Type @ to mention an agent or a team member.',
@@ -17,13 +18,14 @@
         'Workspaces show your project folders and file changes.',
         'Rules tell your agents how to work. Open Rules ' + at + ' to add one.',
         'Check Approvals ' + at + ' for permission requests.',
+        ...(nameless() ? ['Your messages go out as “user”. Open Settings ' + at + ' to enter your name.'] : []),
     ]; };
 
     function draw() {
         turn();
         const box = $('empty-chat');
         if (!box || box.hidden || window.Shared?.is(activeChannel)) return;
-        const invite = !!window.Shared?.canInvite(), key = [activeChannel, invite, document.body.classList.contains('channels-in-sidebar')].join(' ');
+        const invite = !!window.Shared?.canInvite(), key = [activeChannel, invite, document.body.classList.contains('channels-in-sidebar'), nameless()].join(' ');
         if (box._key === key && box.querySelector('.first-steps')) return;
         box._key = key;
         const list = el('ul', 'first-steps');

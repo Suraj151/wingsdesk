@@ -54,8 +54,11 @@ class RuleDelivery(unittest.TestCase):
         self.assertIn('#keep', prompts[0])
         self.assertNotIn('obsolete', prompts[0])
 
-    def test_default_every_trigger(self):
-        self.assertEqual(self.exercise(None, [True, True]), ([True, True], [1, 2]))
+    def test_default_every_fifth_trigger(self):
+        self.assertEqual(self.exercise(None, [True] * 6), ([True, False, False, False, True, False], [1, 5]))
+
+    def test_explicit_every_trigger(self):
+        self.assertEqual(self.exercise(1, [True, True]), ([True, True], [1, 2]))
 
     def test_no_success_before_confirmed_delivery(self):
         self.assertEqual(self.exercise(0, [False, OSError(), True, True]), ([True, True, True, False], [3]))

@@ -25,7 +25,7 @@ from wingsdesk.server.router import Router
 from wingsdesk.server.routes import (
     agent_tools, channel_work,
     agents, ask, cards, desktop, expectations, history, job_copy, jobs, local_models, messages, nearby, overview, profile, room, rules, schedules, sessions, shared,
-    sharing, skills, uploads, team_work, workspace_live, workspace_use, ws)
+    sharing, skills, uploads, team_work, workspace_live, workspace_terminal, workspace_use, ws)
 from wingsdesk.server.routes.channel_agents import routes as channel_agents_routes
 from wingsdesk.server.routes.rule_book import routes as rule_book_routes
 from wingsdesk.server.rules import RuleStore
@@ -35,7 +35,7 @@ from wingsdesk.server.security import _install_security_middleware, _overview_lo
 from wingsdesk.server.session_engine import SessionEngine
 from wingsdesk.server.session_setup import mark_deleted
 from wingsdesk.server.session_store import SessionStore
-from wingsdesk.server.settings import _load_settings
+from wingsdesk.server.settings import _load_settings, replies_in_a_row
 from wingsdesk.server.store import MessageStore
 from wingsdesk.server.summaries import SummaryStore
 from wingsdesk.team import bridge as team_bridge
@@ -64,6 +64,7 @@ team_bridge.install(app, _overview_local, lambda: (state.registry.get_all(), sta
 app.include_router(overview.routes)
 app.include_router(agent_tools.routes)
 app.include_router(workspace_live.routes)
+app.include_router(workspace_terminal.routes)
 app.include_router(workspace_use.routes)
 app.include_router(team_work.routes)
 app.include_router(nearby.routes)
@@ -204,6 +205,6 @@ def configure(cfg: dict, session_token: str = ""):
     mark_deleted()  # results of versions that did not say that their channel is gone
 
     # The saved loop guard, or what the configuration says: Settings shows the number that counts.
-    state.router.max_hops = state.room_settings.setdefault("max_agent_hops", max_hops)
+    state.router.max_hops = replies_in_a_row(max_hops)
 
     background.start(data_dir)

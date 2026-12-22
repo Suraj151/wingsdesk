@@ -123,6 +123,14 @@
         about.body.replaceChildren(...body);
     }
 
+    /** The end of the Guide: where the rest is written. Without an answer the Guide simply has no such line. */
+    async function docsLink(box) {
+        let info;
+        try { info = await getJSON('/api/app-info'); } catch (_) { return; }
+        const a = link('Open the documentation', info.url && info.url + '#detailed-feature-docs');
+        if (a) box.append(a);
+    }
+
     // --- Updates ---
     function updateBody(d) {
         const out = [];
@@ -136,9 +144,16 @@
         } else if (d.state === 'update_available' || d.available) {
             out.push(el('p', 'help-state available', 'Update available: ' + fromTo(d)));
             if (d.notes) out.push(el('p', 'help-notes', String(d.notes)));
-            out.push(el('h3', null, 'How to update (' + (INSTALL[d.install] || 'your install') + ')'));
-            out.push(steps(d.steps));
-            out.push(el('p', 'help-muted', 'Your chat history, settings and uploads (config.toml, data/ and uploads/) are kept. Restart WingsDesk after updating.'));
+            const now = d.install === 'app' && updateNow();
+            if (now) {
+                const other = el('details');
+                other.append(el('summary', null, 'Update in a terminal instead'), steps(d.steps));
+                out.push(...now, other);
+            } else {
+                out.push(el('h3', null, 'How to update (' + (INSTALL[d.install] || 'your install') + ')'));
+                out.push(steps(d.steps));
+            }
+            if (d.install !== 'app') out.push(el('p', 'help-muted', 'Your chat history, settings and uploads (config.toml, data/ and uploads/) are kept. Restart WingsDesk after updating.'));
         } else {
             out.push(el('p', 'help-state current', "You're up to date" + (d.current ? ' (' + d.current + (d.revision ? ' · ' + d.revision : '') + ')' : '') + '.'));
             if (d.steps?.length) {
@@ -157,6 +172,44 @@
         if (page) actions.append(page);
         out.push(actions);
         return out;
+    }
+    // Only the owner's own window has this call. It opens a native window that asks before it stops anything.
+    function updateNow() {
+        if (!window.pywebview?.api?.update_now) return null;
+        const button = el('button', 'update-now', 'Update now');
+        const said = el('p', 'help-muted');
+        button.type = 'button';
+        said.setAttribute('role', 'status');
+        button.onclick = async () => {
+            button.disabled = true;
+            said.textContent = 'Opening the update window…';
+            let answer;
+            try { answer = await window.pywebview.api.update_now(); } catch (_) { answer = 'failed'; }
+            said.textContent = {
+                '': 'The update window is open. It asks you there before it stops or closes anything.',
+                running: 'An update is already running. Look for its window.',
+                unsaved: 'A file in the workspace is not saved yet. Save it, then choose Update now again.',
+            }[answer] ?? 'The update window did not open. Use the terminal command below instead.';
+            setTimeout(() => { button.disabled = false; }, 3000);
+        };
+        return [el('p', null, 'Update now shows which agents are still working and asks before it stops them. Then it downloads and '
+            + 'installs the new version and opens WingsDesk again, usually within a few minutes. '
+            + 'Your chats, settings and uploads stay.'), button, said];
+    }
+    // After an update: the update window has closed WingsDesk and opened this version. It says once how it went.
+    async function showResult() {
+        const result = await window.pywebview?.api?.update_result?.();
+        if (!result) return;
+        const card = el('div', 'update-notice update-result' + (result.ok ? ' ok' : ''));
+        card.setAttribute('role', 'status');
+        const text = el('div', 'update-notice-text');
+        text.append(el('strong', null, result.ok ? 'WingsDesk is updated' : 'The update did not work'), el('span', null, result.text));
+        const x = el('button', 'update-notice-close', '×');
+        x.type = 'button';
+        x.setAttribute('aria-label', 'Close');
+        x.onclick = () => card.remove();
+        card.append(text, x);
+        document.body.append(card);
     }
     async function openUpdate(refresh) {
         closeMenu();
@@ -257,11 +310,29 @@
         notice.setAttribute('role', 'status');
         notice.hidden = true;
         document.body.append(notice);
-        // Check once, after the chat has loaded, without delaying startup.
-        setTimeout(backgroundCheck, 4000);
+        if (window.pywebview?.api) showResult();
+        else window.addEventListener('pywebviewready', showResult, { once: true });
+        // A suspended window may miss the timer. Use one deadline for all wake events.
+        const hour = 60 * 60 * 1000;
+        let due = Date.now() + 4000;
+        let timer = setTimeout(checkWhenDue, 4000);
+        function checkWhenDue() {
+            clearTimeout(timer);
+            const now = Date.now();
+            if (now >= due || due - now > hour) {
+                due = now + hour;
+                backgroundCheck();
+            }
+            timer = setTimeout(checkWhenDue, due - now);
+        }
+        window.addEventListener('focus', checkWhenDue);
+        window.addEventListener('pageshow', checkWhenDue);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) checkWhenDue();
+        });
     }
 
-    window.HelpMenu = { openAbout, openUpdate, backgroundCheck, toggle };
+    window.HelpMenu = { docsLink, openAbout, openUpdate, backgroundCheck, toggle };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
 })();

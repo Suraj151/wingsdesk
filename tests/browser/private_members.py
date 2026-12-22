@@ -17,7 +17,7 @@ with LiveRoom() as room:
     def remove(name):
         row = '[data-channel-agent="' + name + '"]'
         desk.click(row + ' button')
-        desk.click(row + ' .member-ask + button')
+        desk.click('#ask-once .review-main')
         wait(f"!Shared.isIn('{name}')", "removed " + name)
 
     remove('codex')

@@ -1,6 +1,7 @@
 """A workspace needs a name and a folder that this person uses only once. Change tracking starts when asked."""
 import asyncio
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -114,7 +115,6 @@ class Create(unittest.TestCase):
         self.assertFalse((self.base / "a" / ".git").exists())
 
     def test_an_older_database_gets_the_new_column(self):
-        import sqlite3
         self.data.mkdir()
         db = sqlite3.connect(self.data / "workspaces.sqlite3")
         db.execute("CREATE TABLE links(token TEXT PRIMARY KEY, scope TEXT, workspace TEXT, folder TEXT, UNIQUE(scope,workspace))")
@@ -122,6 +122,44 @@ class Create(unittest.TestCase):
         db.close()
         self.assertTrue(self.create("general", "shop", self.folder("a"))["linked"])
         self.assertTrue(self.create("general", "blog", self.folder("b"))["linked"])
+
+    def shared(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE workspace_names(id TEXT PRIMARY KEY, scope TEXT, name TEXT COLLATE NOCASE, UNIQUE(scope,name))")
+        return db
+
+    def links(self):
+        with workspaces.closing(workspaces.database(self.data)) as db:
+            return {token: (scope, folder) for token, scope, folder in db.execute("SELECT token,scope,folder FROM links")}
+
+    def test_a_channel_that_becomes_shared_keeps_its_workspaces(self):
+        made = self.create("other", "shop", self.folder("a"))
+        stays = self.create("general", "blog", self.folder("b"))
+        db = self.shared()
+        self.assertTrue(workspaces.to_shared(self.config, db, "other", "r1"))
+        self.assertEqual(db.execute("SELECT * FROM workspace_names").fetchall(), [(made["id"], "r1", "shop")])
+        self.assertEqual(self.links(), {made["link_id"]: ("host:r1", str(self.base / "a")), stays["link_id"]: ("local:general", str(self.base / "b"))})
+        self.assertEqual(workspaces.root(self.config, made["link_id"]), self.base / "a")
+        self.assertEqual(workspaces.local(self.config, "other"), [])
+        self.assertFalse(workspaces.to_shared(self.config, db, "other", "r1"), "a second time there is nothing to do")
+
+    def test_an_interrupted_move_is_finished_at_the_next_start(self):
+        made = self.create("other", "shop", self.folder("a"))
+        db = self.shared()
+        db.execute("INSERT INTO workspace_names VALUES(?,?,?)", (made["id"], "r1", "shop"))  # the first step was done
+        workspaces.decorate(self.data, "host:r1", [dict(id=made["id"], name="shop")])  # and the list was opened
+        self.assertEqual(len(self.links()), 2)
+        workspaces.to_shared(self.config, db, "other", "r1")
+        self.assertEqual(self.links(), {made["link_id"]: ("host:r1", str(self.base / "a"))})
+        self.assertEqual(db.execute("SELECT count(*) FROM workspace_names").fetchone()[0], 1)
+
+    def test_a_member_made_one_with_the_same_name_meanwhile(self):
+        made = self.create("other", "Shop", self.folder("a"))
+        db = self.shared()
+        db.execute("INSERT INTO workspace_names VALUES(?,?,?)", ("b" * 32, "r1", "shop"))
+        workspaces.to_shared(self.config, db, "other", "r1")
+        self.assertEqual(dict(db.execute("SELECT id,name FROM workspace_names")), {"b" * 32: "shop", made["id"]: "Shop-2"})
 
 
 if __name__ == "__main__":
