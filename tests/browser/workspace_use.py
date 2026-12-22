@@ -184,7 +184,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     side = "[...document.querySelectorAll('#side-workspace .side-name')].map(e => e.innerText.replace(/\\s+/g, ' '))"
     check("ben's panel is closed", ben.js("document.querySelector('#changes-panel').classList.contains('hidden')"))
     maya.js("WorkspaceUse.load()")  # what choosing the folder in the app does
-    ben.wait(f"{side}.join() === 'maya/shop Ask to use'", "ben's left panel shows maya's workspace by itself", 600)
+    ben.wait(f"{side}.join() === 'maya/shop Ask for access'", "ben's left panel shows maya's workspace by itself", 600)
     maya.wait(f"{side}.join() === 'shop'", "maya sees her own name for it")
 
     def tagged(what):
@@ -221,16 +221,24 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.js("window.pywebview = {api: {choose_workspace_folder: async () => window.__pick}}; Workspaces.refresh()")
     ben.js("new Promise(r => setTimeout(r, 600))")
     words = ben.js(f"[...{card}.querySelectorAll('button')].map(b => [b.textContent, b.classList.contains('review-main')])")
-    check("Ask to use is the only thing to do on the card", words == [["×", False], ["Ask to use", True]], words)
+    check("Ask for access is the only thing to do on the card", words == [["×", False], ["Ask for access", True]], words)
     words = ben.js(card + ".innerText")
-    check("and no words about folders or files", words.split("\n")[-2:] == ["maya/shop", "Ask to use"] and "older" not in words, words)
+    check("and no words about folders or files", words.split("\n")[-2:] == ["maya/shop", "Ask for access"] and "older" not in words, words)
     shot(ben, "ask-first")
     check("never where it is", str(shop) not in ben.js("document.documentElement.innerHTML") + json.dumps(api(ben, f"workspace-use?channel={key}")))
     base = {"channel": key, "workspace": made["id"], "owner": "owner"}
+
+    def local_actions_denied(role):
+        check(f"{role} cannot use the owner's terminal or Git",
+              not ben.js(f"!!{WINDOW}.querySelector('.workspace-terminal-button, .wt-git, .wt-commit')"))
+        for action in ("stage_all", "commit"):
+            result = api(ben, "workspace-use/live/git", dict(base, action=action, message="test"))
+            check(f"{role} Git {action} denied by server", result["status"] == 403, result)
+
     no = api(ben, "workspace-use/read", {**base, "path": "README.md"})
     check("nothing can be read before maya allows it", no["status"] >= 400 and "Shop" not in json.dumps(no), no)
     shot(ben, "ask")
-    click(ben, "Ask to use", "document.querySelector('#workspace-list')")
+    click(ben, "Ask for access", "document.querySelector('#workspace-list')")
     says(ben, "#workspace-list", "Waiting for maya to give permission.", "ben waits")
     check("while waiting there is nothing to click on it", [b for b in ben.js(f"[...{card}.querySelectorAll('button')].map(b => b.textContent)") if b != "×"] == [])
     shot(ben, "waiting")
@@ -566,7 +574,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     tagged("may edit")
     ask = lambda **a: asyncio.run(tool(ben.mcp_url, agents["ben"][1], dict(workspace="maya/shop", channel=key, **a)))
     check("an agent that is not in the channel gets nothing", "Error" in ask(action="files"))
-    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#members-dialog .member-ask + button').click()")
+    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#ask-once .review-main').click()")
     ben.wait("!!document.querySelector('#members-dialog [data-manage=codex]')", "ben's agent is in", 400)
     ben.js("document.querySelector('#members-dialog').close()")
     time.sleep(1)
@@ -618,6 +626,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     files_ready(ben)
     open_file(ben, "README.md")
     wait_text(ben, "The shop\n", "ben sees the text before")
+    local_actions_denied("Edit")
     check("who may edit writes in it", not file_locked(ben) and not ben.js(f"!!{OPENED}.querySelector('.workspace-suggest')"))
     def take_back():
         got = api(maya, "workspace-use/review", {"channel": "launch", "workspace": made["id"], "member": ben_id})["body"]
@@ -710,6 +719,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     time.sleep(1.5)
     check("a double click opens one window", ben.js("document.querySelectorAll('.workspace-window').length") == 1)
     files_ready(ben, 4)
+    local_actions_denied("Full access")
     check("the new files are listed", {"win.txt", "mixed.txt", evil} <= find_files(ben, "").keys(), find_files(ben, ""))
     open_file(ben, evil)
     wait_text(ben, "<script>window.__hit=1</script>\n", "a file with code in its name")
@@ -787,7 +797,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.wait(f"{menu} === 'Ask maya for permission first. Then the files are listed here.'", "the open list is gone with the permission", 600)
     type_("")
     ben.js("Changes.toggle(true)")
-    says(ben, "#workspace-list", "maya said no", "ben is told", 600)
+    says(ben, "#workspace-list", "maya denied access", "ben is told", 600)
     tagged("declined")
     check("and nothing can be read any more", api(ben, "workspace-use/read", {**base, "path": "README.md"})["status"] >= 400)
 
@@ -878,7 +888,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.wait(f"!{side}.some(t => t.includes('myproject'))", "removed for both", 600)
     maya.js("Workspaces.show()")
     says(maya, "#workspace-list", "ben/shop", "maya sees ben's copy", 600)
-    click(maya, "Ask to use", "document.querySelector('#workspace-list')")
+    click(maya, "Ask for access", "document.querySelector('#workspace-list')")
     allow(ben, "maya", "Edit")
     click(ben, "Allow", "document.querySelector('.review-share')")
     says(maya, "#workspace-list", "Edit", "maya may edit", 600)

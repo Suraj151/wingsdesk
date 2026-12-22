@@ -54,6 +54,15 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.guest = await self.enterAsyncContext(httpx.AsyncClient(base_url=url, trust_env=False))
         return secret
 
+    async def test_the_first_invite_takes_the_workspaces_along(self):
+        from wingsdesk.server import workspaces
+        folder = self.home / "project"
+        folder.mkdir()
+        made = await workspaces.create("one", "shop", workspaces.pick(workspaces.directory(state.config), folder)["pick"])
+        await self.join(await self.invite())
+        row, = await workspaces.entries("one")
+        self.assertEqual((row["id"], row["name"], row["link_id"], row["linked"]), (made["id"], "shop", made["link_id"], True))
+
     async def join(self, code, name="Sam"):
         res = await self.guest.post("join", json={"invite": code, "name": name})
         res.raise_for_status()
@@ -144,10 +153,11 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
                 mcp_bridge,"_authenticated_instance",return_value=inst):
             answer = await asyncio.to_thread(mcp_bridge._member_tool,None,key)
             self.assertTrue(json.loads(answer)[-1]["allowed"])
-            self.assertIn("Sent to",await asyncio.to_thread(mcp_bridge._member_tool,None,key,text="@all agent reply"))
+            self.assertIn("Sent to",await asyncio.to_thread(mcp_bridge._member_tool,None,key,text="@all agent reply @bot"))
         await until(lambda:any(a["kind"]=="agent" for a in m.messages.values()))
         calls.assert_awaited_once()
         self.assertEqual(list(m.messages.values())[-1]["owner"],"Asha")
+        self.assertEqual(list(m.messages.values())[-1]["text"], "@all agent reply @Asha/bot")
         from wingsdesk.sharing.live import Live
         progress = Mock(rows={"bot":dict(channel=key,activity="waiting:approval",since=time.time())})
         feed = Live(local,lambda:host,progress)
@@ -360,16 +370,19 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ask.mark({"channel": "one"}, "Maya", "@sam/claude hi"), {"asked": []})
         with patch.multiple(mcp_bridge, store=self.store, registry=None, router=router,
                             room_settings=self.settings):
-            for text in ("@sam/codex hello", "@MAYA/codex hello"):
+            for text in ("@sam/codex hello", "@MAYA/codex hello", "@codex hello", "`@codex`", "@missing hello"):
+                trigger.reset_mock()
                 result = mcp_bridge.chat_send("claude", text, channel="one")
                 self.assertIn("Sent", result)
                 msg = self.store.get_recent(1)[0]
-                self.assertEqual(msg["text"], text)
+                expected = "@Maya/codex hello" if text == "@codex hello" else text
+                self.assertEqual(msg["text"], expected)
                 await dispatch._handle_new_message(msg)
-                if text.startswith("@sam"):
+                if expected.lower().startswith("@maya/codex"):
+                    trigger.assert_awaited_once()
+                    self.assertEqual(trigger.await_args.args, ("codex",))
+                else:
                     trigger.assert_not_awaited()
-        trigger.assert_awaited_once()
-        self.assertEqual(trigger.await_args.args, ("codex",))
 
     async def test_permission_dispatch(self):
         await self.access_setup()
@@ -960,7 +973,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         state.sharing.delete("renamed")
         old = self.guest
         await self.invite("renamed")
-        self.assertEqual((await old.get("sync")).status_code,403)
+        self.assertEqual((await old.get("sync")).status_code,410)  # deleted; the new one of this name is another channel
 
     async def test_avatars(self):
         import struct

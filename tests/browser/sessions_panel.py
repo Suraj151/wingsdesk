@@ -116,6 +116,7 @@ def running(desk, claude, codex):
     check("the chat shows the goal as text", HTML in desk.text("#messages .session-banner-start") and desk.text("#messages .session-banner-phase").endswith("Step: Question"))
     launcher(desk)
     choose(desk, "Planning")
+    desk.fill("#session-goal-input", "Plan it")
     desk.click((MODAL + " button", "Start session"))
     warning(desk, "already")
     desk.click(".session-x")
@@ -273,6 +274,7 @@ def drafts(desk, claude, codex):
 
     # --- Running a draft ---
     desk.click((buttons, "Run"))
+    desk.fill("#session-goal-input", "A story")
     for answer, words in START_ERRORS:
         fail(desk, "/sessions/start", answer)
         desk.click(".session-start-btn")
@@ -280,6 +282,7 @@ def drafts(desk, claude, codex):
     desk.net(None)
     check("a draft is cast first", "Short story" in desk.text("#session-title") and len(casts(desk)) == 2)
     check("session setup in the middle", desk.js("!!document.querySelector('#app-main > #session-launcher-modal[open]:not(:modal)')"))
+    desk.fill("#session-goal-input", "")  # with words in it, Escape asks first
     desk.key("Escape")
     desk.wait("!document.querySelector('#session-launcher-modal[open]')", "Escape returns to the draft")
     desk.click((buttons, "Run"))
@@ -321,6 +324,7 @@ def custom(desk, claude):
     check("quotes in a template stay text", desk.js(attributes) == 0, desk.js(f"document.querySelector('{MODAL}').innerHTML.slice(-2500)"))
     choose(desk, "Tricky" + QUOTES)
     check("also while casting", desk.js(attributes) == 0 and [r for r, _ in casts(desk)] == ["r" + QUOTES, "two"], casts(desk))
+    desk.fill("#session-goal-input", "Try it")
     desk.click((MODAL + " button", "Start session"))
     desk.wait(f"document.querySelector('{BAR}').checkVisibility()", "it runs all the same")
     check("with its real roles", set(active(desk)["cast"]) == {"r" + QUOTES, "two"})
@@ -396,6 +400,7 @@ def phone(desk):
     check("the launcher fits a phone", not desk.fits(everything) and desk.js(f"(d => d.scrollWidth <= d.clientWidth)(document.querySelector('{MODAL}'))"), desk.fits(everything))
     choose(desk, "Debate")
     check("so does the cast", not desk.fits(everything) and desk.js(f"(d => d.scrollWidth <= d.clientWidth)(document.querySelector('{MODAL}'))"), desk.fits(everything))
+    desk.fill("#session-goal-input", "Decide")
     desk.click((MODAL + " button", "Start session"))
     desk.wait(f"document.querySelector('{BAR}').checkVisibility()", "started from a phone")
     desk.click("#session-end-btn")

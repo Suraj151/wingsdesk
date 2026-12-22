@@ -15,6 +15,10 @@ def _launcher(root, python):
     return HEADER + f"""set -eu
 app={shlex.quote(str(root))}
 python={shlex.quote(str(python))}
+if [ ! -d "$app" ] && [ -d "$app.previous" ]; then  # an update was cut off right here
+    mv "$app.previous" "$app"
+    if [ -d "$app.new/.tools" ]; then mv "$app.new/.tools" "$app/.tools"; fi
+fi
 if [ ! -x "$python" ] || [ ! -f "$app/desktop.py" ]; then
     echo 'WingsDesk is incomplete. Run the desktop installer again.' >&2
     exit 1
@@ -22,7 +26,7 @@ fi
 cd "$app"
 case "${{1-}}" in
     open|start) shift ;;
-    update) exec "$python" "$app/install_desktop.py" --download ;;
+    update) shift; exec "$python" "$app/install_desktop.py" --download "$@" ;;
     uninstall) exec "$python" "$app/uninstall_desktop.py" ;;
     status|stop|claude|codex) exec "$python" -m wingsdesk.desktop.terminal_command "$1" ;;
 esac
@@ -89,17 +93,9 @@ def _archive(path, body):
 
 def running(data):
     """Probe the desktop lock without starting or focusing another window."""
-    import fcntl
+    from wingsdesk.desktop.install_app import held
 
-    lock = data / ".desktop/instance.lock"
-    try:
-        with lock.open("rb") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except FileNotFoundError:
-        return False
-    except BlockingIOError:
-        return True
-    return False
+    return held(Path(data), ".desktop/instance.lock")
 
 
 def manage(action, data):

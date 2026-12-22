@@ -163,7 +163,7 @@ class ExpectationStore(Store):
     def report_of(row, request):
         return next((x for x in row["reports"] if x["request"] == request), None)
 
-    def brief(self, channel, text, most=BRIEF):
+    def brief(self, channel, text, most=BRIEF, *, focused=False):
         """The lasting decisions for the start of work, as one line, or "". Those that share words with the request come
         with the person's words. Of the others only when they apply: the agent sees that one fits, also without a shared word."""
         rows = self.lasting(channel)
@@ -175,6 +175,20 @@ class ExpectationStore(Store):
             when = asked & terms(r["when"])
             return len(when) * 2 + len((asked & terms(r["words"])) - when)
         rows.sort(key=lambda r: (fit(r), r["channel"] == channel, r["id"]), reverse=True)
+        if focused and asked:
+            # Keep the owner's wording. The full list remains available on demand.
+            selected = []
+            seen = set()
+            for row in rows:
+                if not fit(row) or row["words"] in seen:
+                    continue
+                line = f"[{row['id']}] {row['when']}{' (must stay)' if row['kind'] == 'keep' else ''}: “{row['words']}”"
+                if sum(map(len, selected)) + len(line) + 100 <= most:
+                    selected.append(line)
+                    seen.add(row["words"])
+                if len(selected) == 5:
+                    break
+            return ("Owner decisions: " + " ".join(selected) + " " if selected else "") + "Other decisions if needed: chat_expect(action='list')."
         head = "OWNER'S EARLIER DECISIONS (their words; apply each one that fits this work):"
         out, used, rest = [], len(head), []
         room = most - 90  # for the count at the end

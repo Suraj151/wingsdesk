@@ -184,7 +184,7 @@ with LiveRoom() as room:
     expect("an empty name is put back", seen(desk, "document.querySelector('#setting-username').value === 'user'"))
     desk.fill("#setting-username", "<b>Zoë</b>")
     desk.key("Tab")
-    wait("username === '<b>Zoë</b>'", "the new name")
+    wait("[...document.querySelectorAll('.toast')].some(t => /Use 1 to 32 letters/.test(t.textContent))", "why this name can't be used")
     expect("a name is never read as HTML", not js("!!document.querySelector('#sender-label b, #members-btn b')"))
     # Somebody who is really called Claude, or tries what happens.
     agent, token = room.register("claude")

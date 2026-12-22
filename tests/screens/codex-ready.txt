@@ -1,0 +1,7 @@
+  >_ OpenAI Codex (v0.179.0-alpha.5.1)
+     ~/proj
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra default · ~/proj
+  ← for agents · ? for shortcuts

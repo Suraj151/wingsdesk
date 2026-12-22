@@ -29,7 +29,7 @@ KEY = "a" * 32
 JSON = {"content-type": "application/json"}
 # A valid body for each route, so that only the missing rights can be the reason for a refusal.
 BODIES = {"/messages": dict(text="x", client_id="x"), "/live": dict(typing=True, agents=[]), "/offers": dict(agents=[]),
-          "/answers": dict(request="x", allow=True), "/work": dict(method="GET", path="/jobs"), "/quick": dict(to=["owner"])}
+          "/answers": dict(request="x", allow=True), "/work": dict(method="GET", path="/jobs"), "/quick": dict(to=["owner"]), "/react": dict(id=1, emoji="👍")}
 OPEN = {"/preview", "/name", "/join"}  # These need an invite instead of a membership.
 
 
@@ -141,7 +141,7 @@ class Members(Room):
         self.sam, self.ben = await self.member(self.code, "Sam"), await self.member(self.code, "Ben")
         self.two = await self.member(await self.invite("two"), "Tom")
 
-    async def refused_everywhere(self, token, status=403):
+    async def refused_everywhere(self, token, status=403, ended=False):
         guest = await self.client()
         if token is not None:
             guest.headers["Authorization"] = token
@@ -150,7 +150,9 @@ class Members(Room):
             path = path.format(number=1, file_id="x", agent_id="x", member_id="owner")
             body = {"files": {"file": ("a.txt", b"a")}} if path == "/upload" else {"json": BODIES[path]} if path in BODIES else {}
             res = await guest.request(method, path, **body)
-            self.assertEqual(res.status_code, status, (method, path, token, res.text))
+            # Who was a member may confirm that they know of the end. That says and changes nothing else.
+            expected = 200 if ended and path == "/heard" else status
+            self.assertEqual(res.status_code, expected, (method, path, token, res.text))
             count += 1
         self.assertGreaterEqual(count, 12)
 
@@ -179,7 +181,7 @@ class Members(Room):
         first, second, other = await asyncio.wait_for(asyncio.gather(*polls), 3)
         self.assertEqual([first.status_code, second.status_code, other.status_code], [403, 403, 200])
         self.assertNotIn("Sam", [m["name"] for m in other.json()["members"]])
-        await self.refused_everywhere("Bearer " + self.sam.token)
+        await self.refused_everywhere("Bearer " + self.sam.token, ended=True)
         self.assertFalse(any(a["id"] == offer for a in (await self.ben.get("sync")).json()["agent_access"]))
         self.assertFalse(state.sharing.policy.permissions)
         self.assertEqual((await self.sam.post("join", json={"invite": self.code, "name": "Sam"})).status_code, 410)
@@ -189,7 +191,7 @@ class Members(Room):
         poll = asyncio.create_task(self.ben.get("sync", params=dict(since=2**40, revision=(await self.ben.get("sync")).json()["revision"], wait=20)))
         await asyncio.sleep(.2)
         state.sharing.delete("one")
-        self.assertEqual((await asyncio.wait_for(poll, 3)).status_code, 403)
+        self.assertEqual((await asyncio.wait_for(poll, 3)).status_code, 410)
 
     async def test_an_upload_that_began_before_the_removal_is_not_kept(self):
         client = Client(state.sharing.port, self.sam.token)

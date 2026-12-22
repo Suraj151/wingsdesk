@@ -366,7 +366,7 @@ class Gate:
             more = ("f:" if not last.get("folder") else "d:") + last["path"]
         return dict(base, rows=shown, more=more)
 
-    def changed(self, link, member, known="", limit=((), ()), repo=""):
+    def changed(self, link, member, known="", limit=((), ()), repo="", *, force=False, verify=False):
         """Every changed file Git knows of in one repository, for the list under the tree: {tag, repo_path, repo_kind, files, cut,
         pending} or {tag, same}. `repo`: any folder; the repository that holds it answers (a submodule for itself), the workspace's
         own one if that folder is gone or not shared. Rows are {path, status, staged?, unstaged?}, with a status for what is staged
@@ -380,7 +380,13 @@ class Gate:
             fresh = git_state(tree.root / base)
         except (OSError, subprocess.SubprocessError):
             fresh = None
-        result, busy = self.marks.get(str(tree.root), base, ".", fresh, expand=True)
+        if force:
+            self.marks.forget(tree.root)
+        if verify:
+            result = workspace_status.Result(workspace_status.read(str(tree.root), base, ".", True))
+            busy = False
+        else:
+            result, busy = self.marks.get(str(tree.root), base, ".", fresh, expand=True)
         rows, cut = [], False
         if result:
             cut = result.clipped
@@ -410,10 +416,20 @@ class Gate:
             folders = [r["path"] for r in rows if r.get("folder")]
             denied = workspace_files.ignored(tree.root, folders) if folders else set()
             rows = [r for r in rows if r["path"] not in denied]
-        tag = version(json.dumps([base, rows, cut, busy]))
+        # Git's own numbers, as `git status` gives them, for the owner only: what is hidden here (ignore rules, names that look
+        # like keys, links) is counted but never named. Members get only what they may see.
+        totals = None
+        if result and member is None:
+            totals = dict(staged=sum(1 for s, _ in result.sides.values() if s), unstaged=sum(1 for _, u in result.sides.values() if u),
+                          changed=len(result.sides))
+        local = member is None and bool(result and result.git and fresh and not busy)
+        # git_state includes index timestamps for cache invalidation. For a
+        # click only the actual staged diff and HEAD must match the list.
+        state = [link, str(tree.root), tree.node, fresh[0], result.index_changes, result.stamps] if local else None
+        tag = version(json.dumps([base, rows, cut, busy, state, totals]))
         if known == tag:
             return dict(tag=tag, same=True)
-        return dict(tag=tag, repo_path=base, repo_kind=repo_kind, files=rows, cut=cut, **({"pending": True} if busy else {}))
+        return dict(tag=tag, repo_path=base, repo_kind=repo_kind, files=rows, cut=cut, **({"totals": totals} if totals else {}), **({"git": True} if local else {}), **({"pending": True} if busy else {}))
 
     @staticmethod
     def repository(tree, folder):

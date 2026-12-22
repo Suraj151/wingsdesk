@@ -111,7 +111,7 @@ def exercise(h, root, maya, ben):
     module = root / MODULE
     title, back = f"{h.WINDOW}.querySelector('.wt-heading-name').textContent", f"{h.WINDOW}.querySelector('.wt-back')"
     groups = f"""JSON.stringify([...{h.WINDOW}.querySelectorAll('[role=tree]')[1].querySelectorAll('.wt-row')].map(r =>
-        r.classList.contains('wt-heading') ? r.textContent : [r.dataset.group, r.dataset.path, r.dataset.status].join(' ')))"""
+        r.classList.contains('wt-heading') ? r.querySelector('.wt-name').textContent : [r.dataset.group, r.dataset.path, r.dataset.status].join(' ')))"""
     (module / 'src/main.c').write_text('int answer = 42; // staged\n')
     subprocess.run(['git', '-C', str(module), 'add', '.'], check=True)
     (module / 'src/main.c').write_text('int answer = 42; // staged, and more\n')
@@ -143,7 +143,7 @@ def exercise(h, root, maya, ben):
         if page is maya:
             page.js(f"{row('apps')}.scrollIntoView()")
             h.shot(page, "large")  # docs/images/workspace-large.png
-        h.click(page, "Search", h.WINDOW)
+        page.js(f"{h.WINDOW}.querySelector('.workspace-search-toggle').click()")
         page.js(f"(() => {{ const i = {h.WINDOW}.querySelector('.workspace-search input'); i.value = 'answer = 42'; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
         page.wait(f"[...{h.WINDOW}.querySelectorAll('.workspace-hit strong')].some(s => s.textContent === '{MODULE}/src/main.c')", "text search finds a line in the submodule", 400)
         assert not page.js(f"[...{h.WINDOW}.querySelectorAll('.workspace-hit strong')].some(s => /node_modules|private-build|linked/.test(s.textContent))")
@@ -187,14 +187,14 @@ def exercise(h, root, maya, ben):
         page.wait(found, "files to include with **", 400)
         search(include='apps/**', exclude='*.c')
         page.wait(f"{said}.startsWith('Nothing found')", "exclude wins over include", 400)
-        h.click(page, "Files", h.WINDOW)
-        h.click(page, "Search", h.WINDOW)
+        page.js(f"{h.WINDOW}.querySelector('.workspace-search-toggle').click()")
+        page.js(f"{h.WINDOW}.querySelector('.workspace-search-toggle').click()")
         assert pressed('word') == 'true' and page.js(f"{box}.querySelector('.workspace-find-extra label:nth-child(2) input').value") == '*.c', "kept while the window is open"
         page.js(f"{box}.querySelector('[data-switch=word]').click()")
         search('answer = 42', include='', exclude='')
         page.wait(found, "back to a plain search", 400)
         print('Workspace search: Aa, ab, .*, Alt+C/W/R, bad regex, files to include and exclude work')
-        h.click(page, "Files", h.WINDOW)
+        page.js(f"{h.WINDOW}.querySelector('.workspace-search-toggle').click()")
     bad = [m for p in pages for m in getattr(p, "errors", [])]
     assert not bad, bad
     print('Submodule icon, folder dot and text search work for both')

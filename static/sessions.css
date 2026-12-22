@@ -443,7 +443,7 @@
 
 /* Sessions in the left panel: under the channels, both fold (session-setup.js). */
 .side-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm); }
-.side-fold::before { content: ""; width: 5px; height: 5px; margin: 0 3px 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .12s; }
+.side-fold::before { content: ""; flex: none; width: 5px; height: 5px; margin: 0 3px 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .12s; }
 .side-fold[aria-expanded="true"]::before { transform: rotate(45deg); }
 .side-fold:hover { color: var(--text-strong); }
 #channel-sidebar-list[hidden], #session-dock-list[hidden], .side-list[hidden] { display: none; }
@@ -541,7 +541,10 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 /* Every open list keeps one full row. When even that is too much, the panel scrolls above its fixed last buttons. */
 /* An open list keeps up to three full rows (fewer when it has fewer), so no list is cut to a row and a half; when the
    lists together need more than the window has, the whole panel scrolls instead (Settings stays below, sticky). */
-.side-list { --side-row: max(32px, calc(var(--fs-main) * 2.9)); --side-under: calc(var(--fs-main) * 2); }
+/* The promised rows are as tall as the real ones: a row with a state line below its name (jobs) is taller than a name
+   alone (skills, workspaces). A guess taller than the rows left an empty gap under a short list. */
+.side-list { --side-row: calc(var(--fs-main) * 1.45 + 10px); --side-under: calc(var(--fs-main) * 2); }
+.side-list:has(.side-name small) { --side-row: max(32px, calc(var(--fs-main) * 2.9)); }
 .side-list:has(.side-item) { min-height: calc(var(--side-row) + var(--side-under)); }
 .side-list:has(.side-item + .side-item) { min-height: calc(var(--side-row) * 2 + var(--side-under)); }
 /* A low window promises two, so that the last group stays in sight. Free space is used all the same. */
@@ -551,8 +554,11 @@ body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { displa
 #channel-sidebar-list { min-height: calc(var(--fs-main) * 2.7); }
 /* The channels stay where they are while the lists below them fill: a click never lands on what moved there. */
 body:not(.side-folded) #channel-sidebar-list { flex-shrink: 0; max-height: max(145px, 18vh); }
-#channel-sidebar { overflow: hidden auto; scroll-padding: 34px 0 150px; }  /* what has the keyboard is not under the fixed top row or the foot */
-#channel-sidebar > #side-foot { position: sticky; bottom: 0; z-index: 1; background: var(--bg-header); }
+/* Only the sections scroll, in their own area between the Fold button and the last buttons (Rules, Approvals,
+   Agents, Settings). Those stay below it in their own row, so no section can ever lie hidden behind them. */
+#side-scroll { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden auto; scroll-padding-block: 4px; overscroll-behavior: contain; }
+#channel-sidebar > #side-foot { flex: none; background: var(--bg-header); }
+#side-scroll.scrolls + #side-foot { box-shadow: 0 -6px 8px -6px rgba(0, 0, 0, .45); }
 @media (max-height: 680px) {  /* a low window: closer together, so that Settings stays in sight */
     #channel-sidebar .channel-sidebar-header { padding-block: 4px 2px; }
     #channel-sidebar :is(.side-head, #session-dock) { margin-top: 2px; }

@@ -36,6 +36,22 @@ def name(value):
     return value
 
 
+def prompt_names(db, scope):
+    """Read only a few public labels. No folder lookups or changes to links."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_names'").fetchone():
+        return []
+    return [r[0] for r in db.execute(
+        "SELECT name FROM workspace_names WHERE scope=? ORDER BY name LIMIT 4", (scope,))]
+
+
+def local_prompt_names(config, channel):
+    path = directory(config) / "workspaces.sqlite3"
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+        return prompt_names(db, channel)
+
+
 def catalog(db, scope, new=None):
     """Only these two fields cross the LAN. Host and private catalogs use separate databases."""
     db.execute("""CREATE TABLE IF NOT EXISTS workspace_names(
@@ -316,6 +332,34 @@ def rename_channel(config, old, new):
         catalog(db, old)
         db.execute("UPDATE OR IGNORE workspace_names SET scope=? WHERE scope=?", (new, old))
         db.execute("UPDATE OR IGNORE links SET scope=? WHERE scope=?", ("local:" + new, "local:" + old))
+
+
+def to_shared(config, shared, channel, room):
+    """A private channel became a shared one: its workspaces go along, with their IDs, folders and permissions. Members
+    see the names only. `shared`: the database of the shared channels. The private entries go last, so after an
+    interruption the next start does the rest."""
+    with closing(database(directory(config))) as db:
+        rows = catalog(db, channel)
+        if not rows:
+            return False
+        with shared:
+            for row in rows:
+                if shared.execute("SELECT 1 FROM workspace_names WHERE id=?", (row["id"],)).fetchone():
+                    continue
+                used = {n.casefold() for n, in shared.execute("SELECT name FROM workspace_names WHERE scope=?", (room,))}
+                label, number = row["name"], 2
+                while label.casefold() in used:  # a member has made one with this name already: both stay
+                    label, number = f"{row['name'][:36]}-{number}", number + 1
+                shared.execute("INSERT INTO workspace_names VALUES(?,?,?)", (row["id"], room, label))
+        with db:
+            for row in rows:
+                old = db.execute("SELECT token FROM links WHERE scope=? AND workspace=?", ("local:" + channel, row["id"])).fetchone()
+                if old:
+                    # The list was opened between the two steps: that link has no folder yet.
+                    db.execute("DELETE FROM links WHERE scope=? AND workspace=? AND folder IS NULL", ("host:" + room, row["id"]))
+                    db.execute("UPDATE OR IGNORE links SET scope=? WHERE token=?", ("host:" + room, old[0]))
+                db.execute("DELETE FROM workspace_names WHERE id=? AND scope=?", (row["id"], channel))
+    return True
 
 
 def delete_channel(config, name):

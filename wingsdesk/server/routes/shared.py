@@ -211,6 +211,11 @@ async def remove_shared_message(request: Request, key: str, number: int):
     return await _answer(request, lambda g: g.remove_message(key, number))
 
 
+@routes.post("/api/shared/{key}/react")
+async def react_shared_message(request: Request, key: str):
+    return await _answer(request, lambda g, number, emoji: g.react(key, number, emoji), "id", "emoji")
+
+
 @routes.post("/api/shared/{key}/upload")
 async def upload_shared_file(request: Request, key: str):
     # The form is not opened here: the server's form reader would put larger files in a temporary file.

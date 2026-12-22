@@ -1,0 +1,12 @@
+  >_ OpenAI Codex (v0.179.0-alpha.5.1)
+     ~/proj
+
+› hello there
+
+■ unexpected status 401 Unauthorized: OAuth token has expired. Please obtain a new token or refresh your existing
+token., url: http://127.0.0.1:18911/v1/responses
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra default · ~/proj · hello there
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

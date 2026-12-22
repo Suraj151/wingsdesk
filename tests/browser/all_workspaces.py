@@ -105,11 +105,41 @@ def main():
         check("the left list still has only those of the open channel", names == ["board"], names)
         check("another channel's card has nothing that would act here", desk.js(CARDS + ".at(-1).querySelectorAll('button, input').length") in (1, 2) and not desk.js("!!document.querySelector('.workspace-other .workspace-x, .workspace-other .workspace-ask')"))
 
-        for size in ((375, 720), (1920, 1000)):
+        for size in ((375, 720), (820, 760), (1526, 900), (1920, 1000)):
             room.resize(*size)
             check(f"nothing is cut off at {size[0]}", desk.js("[...document.querySelectorAll('#workspace-list .workspace, #workspace-list .workspace *')].every(e => e.getBoundingClientRect().right <= innerWidth + 1)"))
+            layout = desk.js("""(() => {
+                const list = document.querySelector('#workspace-list');
+                const boxes = [...list.querySelectorAll(':scope > .workspace')].map(c => c.getBoundingClientRect());
+                const width = list.clientWidth - 24;
+                return [boxes.filter(b => b.top === boxes[0].top).length, width,
+                        list.scrollWidth <= list.clientWidth, boxes.length];
+            })()""")
+            columns, width, fits, count = layout
+            expected = min(count, max(1, (width + 10) // 290))
+            check(f"cards use the panel width at {size[0]}", fits and columns == expected, layout)
+            check("channel order is stable", cards()[0] == ["board", "#testchannel"])
             shot(f"all-workspaces-{size[0]}")
         room.resize(1280, 800)
+
+        # Stress the actual panel width independently of window width (split view).
+        check("a long name wraps and repeated resizing keeps all cards reachable", desk.js("""(() => {
+            const list = document.querySelector('#workspace-list'), title = list.querySelector('.workspace h3');
+            const name = title.textContent, style = list.style.width;
+            try {
+                title.textContent = 'workspace'.repeat(12);
+                for (let i = 0; i < 100; ++i) {
+                    list.style.width = (260 + (i * 137) % 740) + 'px';
+                    const cards = [...list.querySelectorAll(':scope > .workspace')];
+                    if (list.scrollWidth > list.clientWidth || cards.length !== 3 ||
+                        cards.some(c => c.scrollWidth > c.clientWidth || !c.offsetHeight)) return false;
+                }
+                return true;
+            } finally {
+                title.textContent = name;
+                list.style.width = style;
+            }
+        })()"""))
 
         # What is done with a card happens in its own channel.
         on("third", "Open in #empty")

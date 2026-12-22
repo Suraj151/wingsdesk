@@ -70,7 +70,12 @@
         const labels = new Map();
         const cards = workspaces.map(w => {
             const id = String(w.id), card = el('section', 'workspace' + (id === chosen ? ' active' : ''));
-            const change = () => run(async () => { const got = await native(); if (got) await Busy.wait('Updating workspace…', ask('PUT', `/${encodeURIComponent(id)}/link`, { folder: got.pick })); });
+            const change = () => run(async () => {
+                const got = await native();
+                if (!got) return;
+                await Busy.wait('Updating workspace…', ask('PUT', `/${encodeURIComponent(id)}/link`, { folder: got.pick }));
+                window.WorkspaceTerminal?.forget(mine, id);
+            });
             card.setAttribute('aria-label', `Workspace ${w.name}`);
             card.dataset.id = id;
             const head = el('div', 'workspace-head');
@@ -110,7 +115,7 @@
                 if (w.link_id && !window.Shared?.is(mine)) labels.set(w.link_id, where);
                 foot.append(where);
                 if (native) foot.append(button('Change folder…', change));
-                foot.append(button('Unlink', () => run(async () => { await Busy.wait('Updating workspace…', ask('DELETE', `/${encodeURIComponent(id)}/link`)); if (id === chosen) { chosen = null; Changes.workspace(null); } })));
+                foot.append(button('Unlink', () => run(async () => { await Busy.wait('Updating workspace…', ask('DELETE', `/${encodeURIComponent(id)}/link`)); window.WorkspaceTerminal?.forget(mine, id); if (id === chosen) { chosen = null; Changes.workspace(null); } })));
                 foot.append(manage(w, run));
                 more.prepend(el('summary', '', 'More'));
                 more.append(foot);
@@ -218,7 +223,9 @@
     function removal(w, run, card) {
         const x = button('×', () => {
             const yes = button('Remove', () => run(async () => {
+                const origin = channel;
                 await Busy.wait('Updating workspace…', ask('DELETE', `/${encodeURIComponent(w.id)}`));
+                window.WorkspaceTerminal?.forget(origin, w.id);
                 if (String(w.id) === chosen) { chosen = null; Changes.workspace(null); }
             }), 'review-main');
             const sure = el('div', 'workspace-row workspace-removal'), back = () => { sure.remove(); x.disabled = false; x.focus(); }, keep = button('Keep', back);

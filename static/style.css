@@ -125,13 +125,20 @@ body {
     overflow: hidden;
 }
 
+/* Prefer color glyphs for emoji even when the text font includes outline faces. */
+@font-face {
+    font-family: WingsEmoji;
+    src: local('Apple Color Emoji'), local('Segoe UI Emoji'), local('Noto Color Emoji');
+    unicode-range: U+1F300-1FAFF, U+2764, U+270C, U+2728, U+2705, U+274C, U+2615, U+26A1, U+2B50;
+}
+
 body, body.font-sans {
-    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family: WingsEmoji, 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
     font-size: var(--fs-main);
 }
 
 body.font-mono {
-    font-family: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    font-family: WingsEmoji, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
 }
 
 /* Coloured text: the accent and agent colours are picked for fills, so as text they are mixed
@@ -940,13 +947,13 @@ main#timeline {
 @media (hover: none) {
     .msg-actions { opacity: 1; pointer-events: auto; }
 }
-@container chat-messages (width > 560px) {
+@container chat-messages (width > 600px) {
     .chat-bubble .bubble-header { padding-right: 24px; flex-wrap: wrap; }
     .chat-bubble:has(.convert-job-pill) .bubble-header { padding-right: 112px; }
     .message.other .chat-bubble { min-width: 380px; }
     .message.self .chat-bubble { min-width: 260px; }
 }
-@container chat-messages (max-width: 560px) {
+@container chat-messages (max-width: 600px) {
     /* Put the tools below the text so the avatar and actions don't squeeze the message. */
     .message:has(> .chat-bubble + .msg-actions) {
         display: grid;
@@ -1741,10 +1748,14 @@ dialog { overflow-wrap: break-word; }
     flex-shrink: 0;
 }
 
+/* Over the end of the row, so that the name has the whole width while the mouse is elsewhere. */
 .channel-sidebar-row-actions {
+    position: absolute;
+    right: 4px;
     display: flex;
     gap: 2px;
-    flex-shrink: 0;
+    border-radius: var(--radius-sm);
+    background: var(--bg-header);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.12s;
@@ -1785,7 +1796,7 @@ dialog { overflow-wrap: break-word; }
 }
 
 /* Every dividing line lights up as a thin line. The part that can be taken hold of stays wider. */
-:is(.channel-sidebar-grip, #page-grip, .workspace-grip, .workspace-tree-divider):is(:hover, :focus-visible, .dragging) {
+:is(.channel-sidebar-grip, #page-grip, .workspace-grip, .workspace-tree-divider, .workspace-terminal-line):is(:hover, :focus-visible, .dragging) {
     background-image: linear-gradient(var(--accent), var(--accent));
     background-position: var(--line-at, center);
     background-size: var(--line-size, 3px 100%);
@@ -1958,12 +1969,6 @@ body.channels-in-sidebar #channel-bar {
 
 .jobs-group-header.empty-group { opacity: 1; }
 
-.jobs-group-header.drop-target {
-    background: rgba(109, 138, 235, 0.12);
-    border-bottom-color: var(--accent);
-    color: var(--accent-text) !important;
-    opacity: 1;
-}
 
 .rules-group-items,
 .jobs-group-items {
@@ -1984,6 +1989,16 @@ body.channels-in-sidebar #channel-bar {
 .collapsed > .rules-group-items-inner,
 .collapsed > .jobs-group-items-inner { visibility: hidden; }  /* the keyboard doesn't go through what is closed */
 
+/* Rules as cards in a grid, in the same order as before (left to right, then the next row); one column in a narrow pane.
+   The whole rule text always shows: it wraps, it is never cut. */
+#rules-list > .rules-group-items { max-width: none; }
+.rules-group-items-inner {
+    display: grid; align-content: start; gap: 10px; padding: 10px 14px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+.rules-group-items-inner > .rule-card { margin: 0; }
+.collapsed > .rules-group-items-inner { padding-block: 0; }  /* a folded group takes no height */
+
 .jobs-group-items .job-card:last-child { border-bottom: none; }
 
 #rules-guide, #jobs-guide {
@@ -1993,7 +2008,6 @@ body.channels-in-sidebar #channel-bar {
     line-height: 1.5;
     border-bottom: 1px solid var(--border);
 }
-.job-grip { cursor: grab; color: var(--text-dim); }
 .rule-controls, .job-controls {
     display: flex;
     flex-wrap: wrap;
@@ -2608,7 +2622,8 @@ body.channels-in-sidebar #channel-bar {
     transform: translateX(-50%) scale(1.1);
     box-shadow: 0 4px 12px rgba(0,0,0,0.4);
 }
-#scroll-anchor.hidden { display: none; }
+/* A full-page reader makes chat inert. Split readers keep chat active. */
+#scroll-anchor.hidden, #scroll-anchor[inert] { display: none; }
 
 .unread-badge {
     position: absolute;
@@ -4088,6 +4103,7 @@ body.chat-empty #clear-chat-btn { display: none; }  /* nothing to clear */
     line-height: 1;
 }
 .hg-modal-close:hover { color: var(--text, #b8b8c8); }
+.hg-docs { min-height: 1.5em; margin: 0; padding: 12px 20px; border-top: 1px solid var(--border); }  /* the link comes a moment later: nothing moves */
 .hg-module {
     padding: 14px 16px;
     border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.06));
@@ -4630,7 +4646,7 @@ body :is(.channel-sidebar-header, .side-more, .session-dock-none, .session-dock-
 /* One Rules entry travels with Approvals between the sidebar and the compact toolbar. */
 #side-foot #rules-badge { position: static; margin-left: auto; }
 .header-right #rules-badge { position: static; }  /* beside the word, not over it */
-.header-right #rules-toggle { display: inline-flex; align-items: center; gap: 4px; background: transparent; color: var(--text); border: 0; cursor: pointer; }
+.header-right #rules-toggle { display: inline-flex; align-items: center; gap: 4px; }
 .header-right #rules-toggle svg { display: none; }
 .rule-filters, .rule-tags, .channel-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .rule-filters { padding: 8px 14px; max-width: 870px; }
@@ -4667,3 +4683,73 @@ body :is(.channel-sidebar-header, .side-more, .session-dock-none, .session-dock-
 /* The agent pills left the top bar (owner, 2026-12-21): state shows under the message box,
    name and colour are in each agent's window (Agents). The element stays for scripts that read it. */
 #agent-status, #channel-head #agent-status { display: none !important; }
+
+/* Keep quick reactions with the message controls, outside the text. */
+.msg-actions:has(.reaction-options) {
+    width: 142px; flex-wrap: wrap; justify-content: space-around;
+}
+.reaction-options {
+    display: flex; flex-basis: 100%; justify-content: center;
+    border-top: 1px solid var(--border);
+}
+.thread-reactable > .reaction-options { justify-content: flex-end; opacity: 0; pointer-events: none; }
+.thread-reactable:is(:hover,:focus-within) > .reaction-options { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+    .thread-reactable > .reaction-options { opacity: 1; pointer-events: auto; }
+}
+.thread-reactable > .reaction-options button { padding: 2px; min-width: 26px; }
+.thread-reactable > .reaction-options button,
+.msg-actions .reaction-options button {
+    color: var(--text-strong);
+    font: 18px WingsEmoji, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+    border: 0; background: transparent; cursor: pointer;
+}
+.msg-actions .reaction-options button::before { display: none; }
+.reaction-counts {
+    display: flex; justify-content: flex-end; gap: 4px; flex-wrap: wrap; margin-top: 6px;
+}
+.reaction-counts button {
+    padding: 2px 7px; min-height: 26px; cursor: pointer; font-family: inherit; font-size: 14px;
+    color: var(--text-strong); background: var(--bg-header);
+    border: 1px solid var(--border-strong); border-radius: 20px;
+}
+:is(.reaction-options, .reaction-counts) button:is(.my-reaction, [aria-pressed=true], :hover, :focus-visible) {
+    background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent);
+}
+@container chat-messages (max-width: 600px) {
+    #messages .message:has(> .msg-actions .reaction-options) .chat-bubble { padding-bottom: 75px; }
+}
+@container chat-messages (max-width: 380px) {
+    #messages .message:has(> .msg-actions .reaction-options) .chat-bubble { padding-bottom: 102px; }
+    .message:has(> .msg-actions .reaction-options) .convert-job-pill { bottom: 72px; }
+}
+@media (hover: none) {
+    .message .convert-job-pill { opacity: 1; }
+}
+
+/* Keep the message geometry stable until the pointer leaves or focus returns. */
+.message.reaction-saved > .msg-actions,
+.thread-reactable.reaction-saved > .reaction-options {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.reaction-people {
+    position: fixed; inset: auto; margin: 0; box-sizing: border-box;
+    width: min(310px, 100vw - 16px); padding: 0; overflow: auto;
+    color: var(--text-strong); background: var(--bg-header); border: 1px solid var(--border-strong);
+    border-radius: 14px; box-shadow: 0 8px 28px #0004; font-size: 14px; text-align: left;
+}
+.reaction-people > div, .reaction-people li {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px;
+}
+.reaction-people button {
+    color: inherit; background: transparent; border: 1px solid transparent; border-radius: 16px;
+    padding: 4px 9px; cursor: pointer; font: inherit; white-space: nowrap;
+}
+.reaction-people > div button { font-size: 19px; line-height: 1; }
+.reaction-people button:is(:hover, [aria-pressed=true]) { border-color: var(--accent); background: var(--accent-soft); }
+.reaction-people nav { display: flex; gap: 5px; overflow-x: auto; padding: 0 12px 10px; }
+.reaction-people ul { list-style: none; padding: 5px 0; margin: 0; border-top: 1px solid var(--border); max-height: 230px; overflow: auto; }
+.reaction-people bdi { overflow-wrap: anywhere; }
+.reaction-people li span { font-size: 20px; }

@@ -1,0 +1,23 @@
+  >_ OpenAI Codex (v0.179.0-alpha.5.1)
+     ~/proj
+
+› call mcp__demo__/chat_send {"message":"hi"}
+
+• Fine.
+
+  Worked for <1s • 22:00
+
+› call mcp__demo/chat_send {"message":"hi"}
+
+    ▸ Calling demo.chat_send
+
+  Field 1/1
+  Allow the demo MCP server to run tool "chat_send"?
+
+  message: hi
+
+  › 1. Allow                   Run the tool and continue
+    2. Allow for this session  Run the tool and remember this choice for this session
+    3. Always allow            Run the tool and remember this choice for future tool calls
+    4. Cancel                  Cancel this tool call
+  enter to submit | esc to cancel

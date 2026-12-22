@@ -16,7 +16,9 @@ Ubuntu 22.04 and 24.04 have been tested. The macOS and Windows installers still 
 
 #### Update an existing installation
 
-See [Update](../README.md#update). An update replaces only `~/.wingsdesk/app`. The version before stays in `~/.wingsdesk/app.previous` until the next update.
+See [Update](../README.md#update). An update replaces only `~/.wingsdesk/app`. The version before stays in `~/.wingsdesk/app.previous` until the next update. If the new version can't be set up, that one is put back.
+
+**Why agents have to be stopped:** a running agent loads parts of the program only when it needs them. After an update these parts belong to another version, and the agent can end in the middle of its work. So the update lists the agents, windows and chat servers that run from this installation and asks before it stops them. Another copy of WingsDesk on the same computer is left alone.
 
 #### Codex sandbox on Ubuntu 24.04
 
@@ -310,7 +312,7 @@ WingsDesk has two branches:
 | `main` | Releases. Only tested versions arrive here. | Everybody. The [README](../README.md#1-download) installs from `main`, with Git or as a ZIP. |
 | `dev` | Development. New work arrives here first and can change any day. | People who help build or test WingsDesk. |
 
-An installation stays on the branch it came from. The update check looks at that branch only: a `dev` clone stays on `dev` and never switches to `main` by itself. A ZIP comes from `main`. To go back to releases, download from `main` again and install it.
+An installation stays on the branch it came from. The update check looks at that branch only: a `dev` clone stays on `dev` and never switches to `main` by itself. A ZIP comes from `main`. `wingsdesk update` and **Update now** always install `main`. If your version is not part of it, such as one installed from a `dev` clone, they say so and ask before they replace it. To go back to releases, download from `main` again and install it.
 
 ## Large projects
 
@@ -446,9 +448,11 @@ When an agent resumes a previous session, it reads its chat history and tries to
 ### Notifications
 Per-agent notification sounds play when a message arrives while the chat window is unfocused — so you hear when an agent responds while you're in another tab. Pick from 7 built-in sounds (or "None") per agent in Settings. Sounds are silent during history load, for join/leave events, and for your own messages.
 
+Unread counts stay after a reload, a restart and an absence, also in team channels. Each computer remembers how far you have read every channel. Read a channel in one window, and its count goes in your other windows too. After the update that brought this, everything that was already there counts as read. A count covers the messages that are loaded at the start (**Settings → Chat & history → History**; the newest 100 in a team channel).
+
 Unread indicators keep you oriented across the UI — channel tabs show unread counts when new messages arrive, the scroll-to-bottom arrow displays an unread badge when you're scrolled up, and the rules panel badge shows unseen proposals awaiting review.
 
-Help → About shows the installed version and revision. On startup, the server checks recent commits on GitHub in the background, on the branch the installation came from: main, where releases are published (what the README installs), or dev, where development goes on (a dev clone stays on dev and gets dev updates). Other branches are not checked. A bottom-right notice links to installation-specific instructions when an update is verified. Results are cached for 30 minutes. Help → Check for updates requests a fresh check. Offline, unrecognized and older builds with no matching revision can show an unknown result. The check sends no chat data or local file paths and never runs an update.
+Help → About shows the installed version and revision. When the window loads and once an hour afterwards, WingsDesk checks recent commits on GitHub in the background, on the branch the installation came from: main, where releases are published (what the README installs), or dev, where development goes on (a dev clone stays on dev and gets dev updates). Other branches are not checked. A bottom-right notice links to installation-specific instructions when an update is verified. Returning to the window catches up on a missed check. Dismissing the notice hides it until a newer version appears. Results are cached for 30 minutes. Help → Check for updates requests a fresh check. Offline, unrecognized and older builds with no matching revision can show an unknown result. The check sends no chat data or local file paths and never starts an update by itself. In an installed app the notice leads to **Update now**, a button in the WingsDesk window on this computer. Members of a team channel and other web pages can't use it. In a terminal, every program that runs under your user name can start `wingsdesk update`, agents with full access included. It opens a small window of its own that asks first, shows the progress while WingsDesk is closed and writes `~/.wingsdesk/data/.desktop/update.log`. A Git clone or an extracted ZIP shows the steps as text instead.
 
 ### Pinned messages
 

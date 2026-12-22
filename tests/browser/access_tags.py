@@ -163,7 +163,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
             for page in (maya, ben):
                 page.wait("document.querySelector('#messages .msg-tag')?.title === 'Workspace: shop'", "workspace tag on both sides", 400)
             check("tag received with original ID", maya.js("document.querySelector('#messages .msg-tag').closest('.message').tagRefs[0].id") == made["id"])
-    says(ben, side, "Ask to use", "visible before access")
+    says(ben, side, "Ask for access", "visible before access")
     tag("before access")
     base = {"channel":key,"workspace":made["id"],"owner":"owner"}
     check("ask",api(ben,"workspace-use/ask",base)["status"]==200)
@@ -214,7 +214,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     wait_text(ben, "Shop\n", "the file")
     check("editable", not file_locked(ben))
     click(maya,"Remove access","document.querySelector('#workspace-list')")
-    says(ben,side,"maya said no","revoked")
+    says(ben,side,"maya denied access","revoked")
     ben.wait(f"!{WINDOW}", "stale editor closed after revocation", 600)
     tag("revoked")
     check("revoked read denied",api(ben,"workspace-use/read",{**base,"path":"README.md"})["status"]>=400)

@@ -90,7 +90,7 @@ class Channels(Case):
         key = channel["key"]
         self.assertRegex(key, r"^shared-[0-9a-f]{16}$")
         self.assertIn(channel["status"], ("connecting", "live"))  # not "offline": nothing has failed
-        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_tags", "agent_access", "status", "live", "unsure"})
+        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_tags", "agent_access", "status", "live", "unsure", "deleted"})
         self.assertEqual([m["text"] for m in (await self.guest.history(key, None, 100))["messages"]], ["Welcome"])
         sent = (await self.guest.post(key, "Hello <b>all</b>", "c1"))["message"]
         self.assertEqual((sent["sender"], sent["text"]), ("Ravi", "Hello <b>all</b>"))
@@ -686,7 +686,7 @@ class Server(Case):
                                    base_url="http://127.0.0.1:8300", headers={"x-session-token": "page"})
         self.addAsyncCleanup(remote.aclose)
         calls = [(m, r.path) for r in self.shared.routes.routes for m in r.methods]
-        self.assertEqual(len(calls), 19)
+        self.assertEqual(len(calls), 20)
         for method, path in calls:
             path = path.replace("{number}", "1")
             for client, headers in ((self.client, {"x-session-token": "no"}), (self.client, {"origin": "http://evil.example"}),
@@ -726,7 +726,7 @@ class Names(unittest.TestCase):
         tree = ast.parse((ROOT / "wingsdesk/sharing/guest.py").read_text("utf-8"))
         found = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         found |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.safe_db", "wingsdesk.sharing.tags", "wingsdesk.channel_name", "wingsdesk.message_limits"})
+        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.safe_db", "wingsdesk.sharing.tags", "wingsdesk.channel_name", "wingsdesk.message_limits", "wingsdesk.reactions", "wingsdesk.usernames"})
         for part in ("sharing/tags", "sharing/safe_db", "channel_name"):
             text = (ROOT / f"wingsdesk/{part}.py").read_text("utf-8")
             self.assertNotIn("import wingsdesk", text)

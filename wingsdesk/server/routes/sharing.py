@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 
 from fastapi import APIRouter, UploadFile, Form, Depends, HTTPException, Request, Response
-from wingsdesk.server import state, gate
+from wingsdesk.server import state, gate, workspaces
 from wingsdesk.server.broadcast import _broadcast
 from pydantic import StrictBool
 from wingsdesk.team.service import Body
@@ -32,8 +32,8 @@ async def startup():
     if (directory / "channel-sharing.sqlite3").exists():
         try:
             host = current(create=True)
+            await host.lan.start()  # also when only members who were away still have to hear that their channel is gone
             if host.rooms:
-                await host.lan.start()
                 await host.start()
         except HTTPException:
             logging.getLogger(__name__).warning("Team channels offline: listener unavailable")
@@ -82,6 +82,10 @@ def current(*, create=False):
         def work_changed(channel, version):
             asyncio.create_task(_broadcast(json.dumps(dict(type="channel_work", channel=channel, version=version))))
         host.work_changed = work_changed
+        def reaction_came(channel, number, reactions):
+            data = json.dumps({"type": "reaction", "id": number, "channel": channel, "reactions": reactions})
+            loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_broadcast(data)))
+        host.reaction_came = reaction_came
         from wingsdesk.server.routes import workspace_use
         host.policy.served = workspace_use.served
         host.letter_came = workspace_use.letters
@@ -89,6 +93,22 @@ def current(*, create=False):
         host.quick_came = workspace_live.came
         from wingsdesk.server.routes import team_work
         host.team_changed = team_work.changed
+        def told(messages):
+            for msg in messages:
+                asyncio.create_task(_broadcast(json.dumps({"type": "edit", "message": msg})))
+        def became_shared(channel, room):
+            from wingsdesk.server import job_move
+            from wingsdesk.server.routes import rule_book
+            for what, take in (("workspaces", lambda: workspaces.to_shared(state.config, host.db, channel, room)),
+                               ("rules", lambda: state.rules and rule_book.to_shared(host, channel, room)),
+                               ("jobs", lambda: state.jobs and told(job_move.to_shared(host, channel, room)))):
+                try:
+                    take()
+                except Exception:  # nothing is lost: the next start tries again
+                    logging.getLogger(__name__).exception("The %s of a channel did not go along", what)
+        host.became_shared = became_shared
+        for channel, room in list(host.rooms.items()):
+            became_shared(channel, room)
         state.sharing = host
     return state.sharing
 

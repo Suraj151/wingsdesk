@@ -1,6 +1,6 @@
 /* The shared search, filter and sort part (static/find-bar.js). Uses the theme's colours only, so every theme fits. */
 .find-bar { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; color: var(--text); }
-.find-bar :focus-visible { outline: 2px solid var(--accent-text, var(--accent)); outline-offset: 1px; }
+.find-bar :focus-visible:not(input, select) { outline: 2px solid var(--accent-text, var(--accent)); outline-offset: 1px; }
 .find-bar button { cursor: pointer; font: inherit; color: inherit; }
 .find-bar button:disabled { cursor: not-allowed; opacity: .55; }
 
@@ -10,13 +10,13 @@
     background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 6px; cursor: text;
 }
 .fb-box:focus-within { border-color: var(--accent-text, var(--accent)); }
-/* As in VS Code the whole box shows the keyboard, not the text field inside it. */
-.fb-box:has(.fb-text:focus-visible) { outline: 2px solid var(--accent-text, var(--accent)); outline-offset: 1px; }
+/* The field border carries focus even inside dialogs with their own focus rings. */
+.find-bar :is(.fb-text, .fb-facet-find, .fb-range input, select):focus { outline: 0 !important; }
+.find-bar :is(.fb-facet-find, .fb-range input, select):focus { border-color: var(--accent-text, var(--accent)); }
 .fb-box.fb-invalid { border-color: var(--error-color); }
 .find-bar .fb-text {
     flex: 1 1 auto; min-width: 0; padding: 6px 8px; border: 0; outline: 0; background: transparent; color: inherit; font: inherit;
 }
-#local-search .find-bar .fb-text:focus-visible, .find-bar .fb-text:focus-visible { outline: 0; }
 .fb-switches { display: flex; gap: 2px; flex: none; }
 .find-bar .fb-switch {
     min-width: 24px; height: 24px; padding: 0 4px; border: 1px solid transparent; border-radius: 4px; background: transparent;

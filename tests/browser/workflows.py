@@ -1187,7 +1187,7 @@ def _(w):
     with connect(w.room.base.replace("http", "ws") + "/ws?token=" + u.js("SESSION_TOKEN"), max_size=None) as other:
         other.send(json.dumps({"type": "update_settings", "data": {"username": "noor", "font": "serif"}}))
         u.wait("document.querySelector('#sender-label').textContent === 'noor' && document.body.classList.contains('font-serif')", "name and font follow")
-        other.send(json.dumps({"type": "update_settings", "data": {"username": "user", "font": "sans"}}))
+        other.send(json.dumps({"type": "update_settings", "data": {"username": "", "font": "sans"}}))
         u.wait("document.querySelector('#sender-label').textContent === 'user'", "and back")
 
 

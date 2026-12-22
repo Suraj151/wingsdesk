@@ -172,7 +172,7 @@ def failed_dialog(failed):
                   ((RETRY, "Try again"), (KEEP, "Keep running in background"), (CANCEL, "Cancel")))
 
 
-def decide(flow, ask, *, unsaved=False, owns_server=False, others=lambda names: (), rounds=20):
+def decide(flow, ask, *, unsaved=False, owns_server=False, others=lambda names: (), rounds=20, hosting_agreed=False):
     """Returns QUIT (all chosen sessions stopped), KEEP or CANCEL. `ask(Dialog)` returns a button key; anything
     unexpected (a closed dialog, an error) counts as Cancel. `others(names)`: lines about agents this app did not
     start (they are never stopped here); any line makes Quit ask."""
@@ -191,7 +191,7 @@ def decide(flow, ask, *, unsaved=False, owns_server=False, others=lambda names: 
 
     checks, hosting = flow.assess()
     extra = outside(checks)
-    force, ask_first = False, unsaved or hosting or bool(extra)
+    force, ask_first = False, unsaved or hosting and not hosting_agreed or bool(extra)
     for _ in range(rounds):
         if not force and (ask_first or any(c.state != "idle" for c in checks)):
             answer = choose(agent_dialog(checks, hosting=hosting, unsaved=unsaved, owns_server=owns_server,
@@ -212,7 +212,7 @@ def decide(flow, ask, *, unsaved=False, owns_server=False, others=lambda names: 
         if result.changed:
             checks, hosting = flow.assess()
             extra = outside(checks)
-            force, ask_first = False, unsaved or hosting or bool(extra)
+            force, ask_first = False, unsaved or hosting and not hosting_agreed or bool(extra)
             continue
         return QUIT
     return CANCEL

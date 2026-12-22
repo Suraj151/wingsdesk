@@ -55,6 +55,9 @@ async def api_send(request: Request):
     if not channel_agents.allowed(channel, sender):
         return JSONResponse({"error": "This agent is not in this channel."}, status_code=403)
     sharing = dict(origin="agent", shared_channel_id=room, member_id="owner") if room else None
+    if room:
+        from wingsdesk.sharing.mentions import agent_text
+        text = agent_text(state.sharing, room, "owner", text)
     msg = store.add(sender, text, channel=channel, sharing=sharing)
     return JSONResponse(msg)
 

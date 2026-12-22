@@ -2,7 +2,7 @@
 // Opened from the row under the channel list, from the Channels icon of the folded rail (left-rail.js),
 // or from "All" in the top bar when the channels are there (always at phone width, 760 px or less).
 // Thousands of channels stay fast: at most PAGE more cards are drawn each time the end of the list comes into view.
-// Stable selectors for tests: .channel-card[data-channel], buttons [data-action="open|rename|delete|leave"], .channel-card-members.
+// Stable selectors for tests: .channel-card[data-channel], buttons [data-action="open|rename|delete|leave|forget"], .channel-card-members.
 (function () {
     'use strict';
     const PAGE = 100;
@@ -84,10 +84,11 @@
             u.title = u.ariaLabel = `${unread} unread`;
             top.append(u);
         }
-        const kind = team(name) ? (window.Shared.is(name) ? `Team channel, hosted by ${window.Shared.host(name)}` : 'Team channel, you host it') : 'Private';
+        const ended = window.Shared?.ended(name);
+        const kind = ended ? `Team channel of ${window.Shared.host(name)}, ${ended}` : team(name) ? (window.Shared.is(name) ? `Team channel, hosted by ${window.Shared.host(name)}` : 'Team channel, you host it') : 'Private';
         const facts = el('div', 'channel-card-facts');
         facts.append(el('span', 'channel-card-kind' + (team(name) ? ' team' : ''), kind));
-        const people = team(name) ? window.Shared.memberCount?.(name) : null;
+        const people = team(name) && !ended ? window.Shared.memberCount?.(name) : null;
         if (people != null) facts.append(el('span', 'channel-card-members', people === 1 ? '1 member' : `${people} members`));
         facts.append(el('span', 'channel-card-when', last ? `Last message ${last.when || '#' + last.id}` : 'No messages loaded'));
         const acts = el('div', 'channel-card-actions');
@@ -96,7 +97,8 @@
             acts.append(action('Rename', 'rename', () => { page.renaming = name; renameBox(c, name); }),
                 action('Delete', 'delete', () => window.deleteChannel(name), true));
         }
-        if (window.Shared?.is(name) && window.Shared.leave) acts.append(action('Leave', 'leave', () => window.Shared.leave(name), true));
+        if (ended) acts.append(action('Remove from my list', 'forget', () => window.Shared.offTheList(name)));
+        else if (window.Shared?.is(name) && window.Shared.leave) acts.append(action('Leave', 'leave', () => window.Shared.leave(name), true));
         c.append(top, facts, acts);
         if (page.renaming === name) renameBox(c, name);
         return c;

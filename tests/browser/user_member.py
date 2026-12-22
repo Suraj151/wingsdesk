@@ -78,11 +78,13 @@ def private_things(maya):
     """Everything here is maya's alone. The channel "launch" is an ordinary one that she shares later."""
     room = maya.room
     for name in ("launch", "PRIVATE-salaries".lower()):
+        # The rules and jobs go along when a channel is shared; everything of the other channel stays here.
+        mark = "SHARED" if name == "launch" else "PRIVATE"
         maya.js(f"ws.send(JSON.stringify({{type: 'channel_create', name: '{name}'}}))")
         maya.wait(f"channelList.includes('{name}')", name)
         maya.js(f"ws.send(JSON.stringify({{type: 'message', text: 'PRIVATE-talk in {name}', sender: username, channel: '{name}', attachments: []}}))")
-        maya.api("jobs", "POST", dict(channel=name, title=f"PRIVATE-job in {name}", body="PRIVATE-body"))
-        rule = maya.api("rules", "POST", dict(action="propose", channel=name, text=f"PRIVATE-rule in {name}"))
+        maya.api("jobs", "POST", dict(channel=name, title=f"{mark}-job in {name}", body=f"{mark}-body"))
+        rule = maya.api("rules", "POST", dict(action="propose", channel=name, text=f"{mark}-rule in {name}"))
         maya.api("rules", "POST", dict(action="activate", id=rule["id"]))
     maya.wait("[...document.querySelectorAll('.message')].filter(m => /PRIVATE-talk/.test(m.dataset.rawText || '')).length === 2", "said")
     maya.api("workspaces?channel=private-salaries", "POST", dict(name="private-books"))
@@ -131,6 +133,8 @@ def leaks(maya, ben, key, when):
         check(f"nothing private in {where} {when}", not found, found[:2])
     files = [str(p.relative_to(ben.room.tmp)) for p in (ben.room.tmp / "data").rglob("*") if p.is_file() and any(w in p.read_bytes() for w in (b"PRIVATE", b"private-salaries", home.encode()))]
     check(f"nothing private in the files of ben's app {when}", not files, files)
+    check(f"the channel's own rule came along {when}", "SHARED-rule in launch" in said[f"channel-work/{key}/rules"], said[f"channel-work/{key}/rules"][:300])
+    check(f"the channel's own job came along {when}", "SHARED-job in launch" in said[f"channel-work/{key}/jobs"], said[f"channel-work/{key}/jobs"][:300])
 
 
 def nothing_allowed(maya, ben, key, shop):
@@ -231,7 +235,7 @@ def both_edit(maya, ben, key):
     time.sleep(1.5)
     shot(ben, "conflict-title")
     check("stale job title available to copy", ben.js("document.querySelector('.job-title-input')?.value") == "Plan the party at home")
-    now = json.loads(ask(maya, "channel-work/launch/jobs")[1])[0]["title"]
+    now = next(j["title"] for j in json.loads(ask(maya, "channel-work/launch/jobs")[1]) if j["title"].startswith("Plan the party"))
     told = before + ben.js("document.querySelector('#jobs-panel').innerText + __asked + [...document.querySelectorAll('.toast, dialog[open]')].map(e => e.innerText)")
     check("a title that maya changed meanwhile is not replaced without a word", now == "Plan the party in May" and "changed" in told, now)
 
@@ -306,17 +310,17 @@ def removed(maya, ben, key):
     maya.js("closePages()")
     maya.click("#members-btn")
     maya.click('#members-dialog [aria-label="Remove ben"]')
-    maya.click("#members-dialog .danger")
-    ben.wait("document.querySelector('#shared-note').textContent.includes('no longer have access')", "ben's app knows", LONG)
+    maya.click("#ask-once .review-main")
+    ben.wait("document.querySelector('#shared-note').textContent.includes('Access ended by')", "ben's app knows", LONG)
     time.sleep(.5)
-    check("Members says access ended", "no longer have access" in ben.text("#members-dialog"))
+    check("Members says access ended", "Access ended by" in ben.text("#members-dialog"))
     shot(ben, "removed")
     told = "[...document.querySelectorAll('dialog[open], .toast, #jobs-panel, #shared-note, #connection-notice')].filter(e => e.checkVisibility({visibilityProperty: true, opacityProperty: true})).map(e => e.innerText).join(' | ')"
     said = ben.js(told)
     check("the open Members window does not pretend that a search found nobody", "Nobody by that name" not in said, said)
     ben.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
     said = ben.js(told)
-    check("the open Jobs page says that ben was removed", "no longer have access" in said or "removed" in said, said)
+    check("the open Jobs page says that ben was removed", any(w in said for w in ("Access ended by", "no longer have access", "removed")), said)
     check("the job he was writing is not lost without a word", "removed" in said or "no longer" in said or ben.js("document.querySelector('.job-create-title')?.value") == "My half job", said)
     check("removed members see no invitation to create a job", ben.js("!document.querySelector('.jobs-create-btn').checkVisibility() && !document.querySelector('#jobs-list .sb-ghost-card') && !document.querySelector('#side-head-job .channel-sidebar-header-add').checkVisibility()"))
     shot(ben, "removed-jobs")
@@ -331,7 +335,7 @@ def removed(maya, ben, key):
         shot(ben, "create-removed")
     ben.js("closePages()")
     said = ben.text("#shared-note")
-    check("the chat says what happened and how to come back", "maya removed you" in said and "invite" in said, said)
+    check("the chat says what happened and how to come back", "Access ended by maya" in said and "invite" in said, said)
     shot(ben, "removed-chat")
     left = "[document.querySelector('#side-job').innerText, document.querySelector('#side-workspace').innerText, document.querySelector('#messages').innerText].join('|')"
     soon(ben, f"!/Plan the party|maya.shop|hello from maya/.test({left})", "nothing of the channel is left on the page", left, 200)

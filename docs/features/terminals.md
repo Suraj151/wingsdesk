@@ -13,6 +13,16 @@ Claude and Codex work in the background on Linux and macOS. No terminal window o
 
 ![Test agent terminal tabs in the desktop window](../images/terminal-example.png)
 
+The **Accounts** window shows the new account by itself once a sign-in finishes, whether you signed in from that window, another terminal or VS Code. If you come back before finishing, it shows the account that is still signed in and keeps watching. On macOS, where Claude keeps its login in the keychain, it reads again each time you return to it, and **Refresh** is always there.
+
+You can review a Claude account change from **Agents** or **Approvals**. Both views share one review in the window. After you send a choice, the button stays disabled for that prompt. If the prompt persists, check Claude’s terminal for confirmation. Cancelling lets you review again.
+
+![Account choice sent with the review button disabled](../images/account-review.png)
+
+After switching Claude accounts, you may see **(Branch)** above an empty terminal input. That label needs no reply. If Claude asks you to sign in or choose an option, open its terminal and read the prompt.
+
+![Chat stays clear of terminal alerts when Claude is ready after an account switch](../images/account-ready.png)
+
 ## Limits and details
 
 The activity bar displays short labels. It keeps drafts, command contents and file paths out of those labels. Only your local keyboard can type through the desktop terminal window.

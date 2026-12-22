@@ -246,6 +246,9 @@ def main():
     parser.add_argument("--here", action="store_true", help="For development: use this folder itself, with its own data")
     parser.add_argument("--fresh", action="store_true", help="Start empty without asking. An earlier installation stays as it is")
     parser.add_argument("--download", action="store_true", help="Update: fetch the newest version from GitHub and install it")
+    parser.add_argument("--yes", action="store_true", help="Update: agree in advance to stop running agents and to replace the "
+                                                           "installed version, also by one that can't be proven newer. For scripts")
+    parser.add_argument("--window", action="store_true", help=argparse.SUPPRESS)  # the Update now button: ask and report in a window
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         parser.error("Use Python 3.11 or newer")
@@ -313,7 +316,7 @@ def main():
             sys.exit(f"Could not install the wingsdesk command. Check ~/.local/bin and rerun the installer. {error}")
     if sys.platform.startswith("linux") and (cache := shutil.which("update-desktop-database")):
         subprocess.run([cache, str(installed.parent)], check=False)
-    if not args.no_launch and not args.shortcut_only:
+    if not args.no_launch and not args.shortcut_only and not os.environ.get("WINGSDESK_KEEP_CLOSED"):
         binary = python.with_name("pythonw.exe") if os.name == "nt" else python
         flags = ["--user-services"] if args.user_services else []
         subprocess.Popen([str(binary), str(ROOT / "desktop.py"), *flags], cwd=ROOT,

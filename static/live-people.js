@@ -28,11 +28,12 @@ window.LivePeople = (() => {
             if (!byMember.has(id) || p.writing) byMember.set(id, p);
         }
         const list = [...byMember.values()];
+        if (list.length - limit > 9) limit = Math.max(1, limit - 1);  // a two-digit count needs the room of one face
         const nodes = list.slice(0, limit).map(p => face(p, channel));
         if (list.length > limit) {
             const more = document.createElement('span');
             more.className = 'live-face live-extra';
-            more.textContent = '+' + (list.length - limit);
+            more.textContent = list.length - limit > 99 ? '99+' : '+' + (list.length - limit);
             more.title = list.slice(limit).map(p => p.name).join(', ');
             nodes.push(more);
         }

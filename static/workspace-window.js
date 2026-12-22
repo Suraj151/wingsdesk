@@ -14,18 +14,27 @@
     const lineAt = (text, position) => text.slice(0, position).split('\n').length;
     const startOf = (text, line) => { let at = 0; while (--line > 0) { const next = text.indexOf('\n', at); if (next < 0) break; at = next + 1; } return at; };
     let current = null;
+    const sent = new Map();  // suggestions sent from this page, to be read again: channel, workspace, owner and path -> {text, at}
 
     /** `w`: {id, name}. `c`: whose copy: {member, name, rights, own}. `kit`: what workspace-use.js shares. */
     async function open(w, c, kit, { path = '', line = 0, draft = null, view = '' } = {}) {
         if (current && current.is(activeChannel, w.id, c.member)) return path ? current.show(path, line, view) : current.start();
         const origin = activeChannel, key = `${origin}|${w.id}|${c.member}`, kept = remembered('wingsdesk-workspace-window')[key] || {};
+        // What this window keeps for the next time it opens, as VS Code does: open files and the search.
+        const store = patch => {
+            const all = remembered('wingsdesk-workspace-window'), names = Object.keys(all);
+            all[key] = { ...all[key], ...patch };
+            if (names.length > 30) delete all[names.find(n => n !== key)];
+            try { localStorage.setItem('wingsdesk-workspace-window', JSON.stringify(all)); } catch { /* this session only */ }
+        };
+        let saveSearch = () => {}, searchNow = () => {};
         const live = (op, data) => kit.ask('/live/' + op, { channel: origin, ...data });
         // One folder at a time, as the tree has them open; and the list of changed files once, with its tag.
         // `repo`: the repository whose changed files are listed, a submodule or '' for the workspace's own.
         let repo = '';
-        const look = (folders, changes = '') => {
+        const look = (folders, changes = '', force = false) => {
             const asked = repo;
-            return live('files', { workspace: w.id, owner: c.member, folders, changes, repo }).then(r => {
+            return live('files', { workspace: w.id, owner: c.member, folders, changes, repo, ...(force && { force: true }) }).then(r => {
                 if (asked !== repo) delete r.changed;  // the person went to another submodule meanwhile
                 return r;
             });
@@ -37,7 +46,14 @@
         const lazy = Array.isArray(got.folders);
         let all = lazy ? [] : got.files, tag = lazy ? '' : got.tag, changesTag = '', first = lazy ? got.folders[0] : null;
         let shown = '', narrow = false, rights = got.rights, crowd = got.people || {}, allowed = got.members || [], active = null, closed = false;
-        let refused = false;
+        let refused = false, lostReason = '', checkingAccess;
+        // Several open tabs can lose access together. Refresh the sidebar once for all of them.
+        function lostCopy() {
+            if (origin !== activeChannel) return Promise.resolve(null);
+            return checkingAccess ??= WorkspaceUse.load().then(info => origin === activeChannel
+                ? info?.workspaces.find(item => item.id === w.id)?.copies.find(item => item.member === c.member) : null)
+                .finally(() => { checkingAccess = null; });
+        }
         const tabs = new Map(), Editor = await kit.loadEditor();
         const whole = c.own ? w.name : `${c.name}/${w.name}`, suggests = () => rights.review === 'before';
 
@@ -54,18 +70,38 @@
         x.setAttribute('aria-label', 'Close');
         crowdBox.hidden = true;
         corner.append(faces, chat, x, crowdBox);
-        const modes = el('div', 'workspace-views workspace-modes'), treeBox = el('div', 'workspace-tree-box'), searchBox = el('div', 'workspace-search');
-        const filesMode = button('Files', () => mode(false)), searchMode = button('Search', () => mode(true));
-        searchMode.title = 'Search in all files (Ctrl+Shift+F)';
-        modes.append(filesMode, searchMode);
-        side.append(words, modes, treeBox, searchBox);
-        const bar = el('div', 'workspace-tabs'), stage = el('div', 'workspace-stage'), empty = el('p', 'review-empty', (lazy ? first?.rows?.length : all.length) ? 'Select a file.' : 'No files here yet.');
+        const treeBox = el('div', 'workspace-tree-box'), searchBox = el('div', 'workspace-search');
+        const searchMode = button('', () => {
+            const open = searchBox.hidden;
+            mode(open);
+            if (!open) tree.focusFind();
+        }, 'workspace-search-toggle');
+        searchBox.id = 'workspace-text-search';
+        searchMode.setAttribute('aria-controls', searchBox.id);
+        searchBox.addEventListener('keydown', e => {
+            if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+            e.preventDefault();
+            e.stopPropagation();
+            mode(false);
+            tree.focusFind();
+        });
+        words.append(searchMode);
+        side.append(words, treeBox, searchBox);
+        const bar = el('div', 'workspace-tabs'), stage = el('div', 'workspace-stage'), empty = el('section', 'workspace-intro');
+        empty.setAttribute('aria-labelledby', 'workspace-tools-title');
+        const tips = el('ul', 'first-steps');
+        const gitTip = el('li', '', 'In Changed files, use + to stage a file, then Commit to save staged changes.');
+        const heading = el('h2', '', 'Workspace tools');
+        heading.id = 'workspace-tools-title';
+        empty.append(heading, tips);
         bar.setAttribute('role', 'tablist');
         bar.setAttribute('aria-label', 'Open files');
         stage.append(empty);
         const top = el('div', 'workspace-top');
         top.append(bar, corner);
         main.append(top, stage);
+        // A shell in the workspace's folder, only for the person's own workspace on this computer (the server checks it again).
+        const shell = c.own ? window.WorkspaceTerminal?.attach({ main, corner, where: { channel: origin, workspace: w.id, owner: 'me' }, name: w.name, link: w.link_id, folder: w.folder }) : null;
         const divider = el('div', 'workspace-tree-divider');
         body.append(side, divider, main);
         divider.tabIndex = 0;
@@ -150,7 +186,27 @@
             return g;
         }
 
+        function guide() {
+            const rows = [
+                el('li', '', 'Filter the file list by typing part of a file name or path.'),
+                el('li', '', 'Use the search icon beside the workspace name to find text across the workspace. Close search with ×.'),
+            ];
+            if (rights.modify) rows.push(el('li', '', suggests()
+                ? 'Choose Suggest a change to send your edits to the owner for review.'
+                : 'Edit text files together in real time. Changes are saved as you type.'));
+            rows.push(el('li', '', 'Open Discussion to comment on a file or reply to a teammate.'));
+            if (!c.gone) rows.push(el('li', '', 'Select lines and choose Ask an agent to add them to your Chat draft.'));
+            if (shell) rows.push(el('li', '', 'Use Terminal to run commands in this folder on Linux or macOS.'));
+            tips.replaceChildren(...rows);
+        }
+        function showGit(changed) {
+            const available = c.own && changed?.git && !changed.pending && !changed.cut;
+            tree?.setGit?.(available);
+            if (!available) gitTip.remove();
+            else if (!gitTip.parentNode) tips.append(gitTip);
+        }
         function access() {
+            guide();
             may.textContent = c.own ? 'Yours' : kit.nameOf(rights);
             may.title = kit.sentence('You', whole, rights, c);
         }
@@ -164,9 +220,14 @@
         function mode(searching) {
             treeBox.hidden = searching;
             searchBox.hidden = !searching;
-            filesMode.setAttribute('aria-pressed', String(!searching));
-            searchMode.setAttribute('aria-pressed', String(searching));
+            searchMode.setAttribute('aria-expanded', String(searching));
+            searchMode.replaceChildren(WorkspaceTree.icon(searching ? 'close' : 'find'));
+            const label = searching ? 'Close search' : 'Search text across workspace';
+            searchMode.setAttribute('aria-label', label);
+            searchMode.setAttribute('aria-keyshortcuts', searching ? 'Control+P' : 'Control+Shift+F');
+            searchMode.title = label + (searching ? ' (Ctrl+P)' : ' (Ctrl+Shift+F)');
             if (searching) searchBox.querySelector('input').select();
+            saveSearch();
         }
 
         // --- The files ---
@@ -178,19 +239,30 @@
             const page = folder => look([folder], changesTag).then(r => { take(r); return r.folders[0]; });
             tree = WorkspaceTree.mount(treeBox, { key, channel: origin, rights, onOpen: (path, how = {}) => show(path, 0, how.keep, how.changed), onAction: action,
                 onRepository: base => { repo = base; changesTag = ''; refresh(); },
+                // Git from the changed files, only in one's own workspace on this computer (the owner's app checks again).
+                ...(c.own && lazy ? { git: async (action, paths, message) => {
+                    try {
+                        if (action !== 'refresh') await live('git', { workspace: w.id, owner: c.member, repo, action, paths, message, state: changesTag });
+                        return true;
+                    } catch (e) { showToast(e.message, 'error'); return false; }
+                    finally { changesTag = ''; try { take(await look(tree.watched(), '', action === 'refresh')); } catch (e) { showToast(e.message, 'error'); } }
+                } } : {}),
                 onSelect: path => { if (typeof window.Changes?.scope === 'function') try { window.Changes.scope(w.id, path); } catch { /* the Changes panel decides itself */ } },
                 ...(lazy ? { first, load: (folder, after) => page({ folder, after }), find: words => live('files', { workspace: w.id, owner: c.member, find: words }) } : {}) });
-            if (lazy && first) tree.setChanged(got.changed?.files || [], got.changed?.repo_path, got.changed?.pending, got.changed?.cut);
+            if (lazy && first) tree.setChanged(got.changed?.files || [], got.changed?.repo_path, got.changed?.pending, got.changed?.cut, got.changed?.totals);
+            if (lazy && first) showGit(got.changed);
             else changesTag = '';  // a new tree: the changed files once more
             first = null;
         };
+        access();
         plant();
         /** What every answer brings besides the folders: who is here, and the changed files. */
         function take(r) {
             if (r.changed && !r.changed.same) {
                 changesTag = r.changed.tag;
                 repo = r.changed.repo_path || '';  // the workspace's own, if the submodule is gone or not shared any more
-                tree?.setChanged(r.changed.files || [], repo, r.changed.pending, r.changed.cut);
+                tree?.setChanged(r.changed.files || [], repo, r.changed.pending, r.changed.cut, r.changed.totals);
+                showGit(r.changed);
             }
             if (r.changed?.pending || r.folders?.some(f => f.pending)) soon(1500);  // Git is still busy: its marks come a little later
         }
@@ -211,10 +283,12 @@
                 return;
             }
             if (closed) return;
+            active?.answers?.();  // messages missed without a connection
             crowd = got.people || {};
             allowed = got.members || [];
             const other = refused || JSON.stringify(rights) !== JSON.stringify(got.rights);
             refused = false;
+            lostReason = '';
             if (lazy) {
                 if (other) {
                     rights = got.rights;
@@ -286,6 +360,20 @@
             if (there) t.editor?.goTo?.(there.head);
         }
 
+        /** To a message in the chat. The files stay open beside it; where there is no room for both, they are closed, after a question if text waits. */
+        async function toChat(r, control) {
+            const leave = { get open() { return !closed; }, stays: true, async close() {
+                if (innerWidth <= 900) return close();
+                beside(true);
+                for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);  // the chat has its width now: the rows stay where they are
+            } };
+            if (window.Shared?.is(origin)) return Shared.openSearchHit(origin, r.id, leave, control);
+            if (!hasMessage(r.id)) await Busy.run(control, 'Opening message…', () => loadHistoryHit(origin, r.id, leave));
+            if (closed || origin !== activeChannel) return;
+            if (!hasMessage(r.id)) return showToast('This message is no longer available.', 'error');
+            if (await leave.close() !== false) requestAnimationFrame(() => scrollToMessage(r.id, true));
+        }
+
         // --- Search in all files ---
         (() => {
             // The box looks like the shared search (static/find-bar.js, find.css): Aa, ab and .* inside it, "…" for files to include and exclude.
@@ -320,7 +408,7 @@
             const field = (text, hint) => {
                 const label = el('label', 'fb-note', text), input = el('input', 'fb-facet-find');
                 Object.assign(input, { type: 'text', placeholder: hint, maxLength: 1000, autocomplete: 'off', spellcheck: false });
-                input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 300); };
+                input.oninput = () => { saveSearch(); clearTimeout(timer); timer = setTimeout(run, 300); };
                 label.append(input);
                 extra.append(label);
                 return input;
@@ -330,6 +418,7 @@
                 if (name === 'regex' && regexOff) return;
                 opts[name] = !opts[name];
                 switches[name].setAttribute('aria-pressed', String(opts[name]));
+                saveSearch();
                 run();
             }
             function noRegex() {
@@ -378,10 +467,21 @@
                     return group;
                 }));
             };
-            find.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 300); };
+            find.oninput = () => { saveSearch(); clearTimeout(timer); timer = setTimeout(run, 300); };
             form.onsubmit = e => { e.preventDefault(); run(); };
             form.append(top, extra);
             searchBox.append(form, say, list);
+            // The search as it was left: its words, Aa ab .*, the files to include or exclude.
+            const was = kept.search;
+            if (was) {
+                find.value = String(was.words || '');
+                for (const name of Object.keys(opts)) { opts[name] = !!was[name]; switches[name].setAttribute('aria-pressed', String(opts[name])); }
+                include.value = String(was.include || '');
+                exclude.value = String(was.exclude || '');
+                if (include.value || exclude.value) { extra.hidden = false; more.setAttribute('aria-expanded', 'true'); }
+            }
+            saveSearch = () => store({ search: { words: find.value, ...opts, include: include.value, exclude: exclude.value, open: !searchBox.hidden } });
+            searchNow = run;
         })();
 
         // --- New, renamed and deleted files ---
@@ -493,17 +593,14 @@
                 return one;
             }));
             bar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-            const all = remembered('wingsdesk-workspace-window'), names = Object.keys(all);
-            all[key] = { tabs: [...tabs.values()].filter(t => !t.preview).map(t => t.path).slice(-12), active: active?.path || '' };
-            if (names.length > 30) delete all[names.find(n => n !== key)];
-            localStorage.setItem('wingsdesk-workspace-window', JSON.stringify(all));
+            store({ tabs: [...tabs.values()].filter(t => !t.preview).map(t => t.path).slice(-12), active: active?.path || '' });
         }
 
         /** One open file. */
         function tab(path) {
             const box = el('div', 'workspace-file'), tools = el('div', 'workspace-views'), state = el('span', 'workspace-state'), place = el('div', 'workspace-place'), view = el('div', 'workspace-view'), aside = el('div', 'workspace-aside');
             const client = crypto.randomUUID(), queue = [];
-            let doc = '', editor = null, field = null, opened = null, note = null, feedback = null, items = [], hand = null, write = false, which = 'File', beat = 0, dead = false, over = false, opening = false, problem = '', reading = 0, seen = new Set();
+            let doc = '', editor = null, field = null, opened = null, note = null, feedback = null, items = [], hand = null, write = false, which = 'File', beat = 0, dead = false, over = false, opening = false, problem = '', reading = 0, seen = new Set(), replies = [], replied = 0;
             state.setAttribute('role', 'status');
             view.hidden = aside.hidden = true;
             box.dataset.path = path;
@@ -587,7 +684,7 @@
                         onReset: (text, version, why) => { const kept = editor.reset(text, version); if (kept != null) left(kept, why); },
                         onGone: again,
                         onRefused: (error, kept) => { editor.reset(kept.base, editor.version()); left(kept, error.message); },
-                        onError: () => tell('Not connected. Your text stays here and is sent again.', true),
+                        onError: () => tell('Not connected. Keep this window open: new text is not saved until the connection is back.', true),
                         onFeedback: id => { t.view('Discussion'); feedback?.focus(id); },
                     } });
                 } else {  // the editor could not be loaded: a plain box to read in
@@ -603,6 +700,9 @@
                 t.rights();
                 if (problem) tell(`Not saved: ${problem}`, true);
             }
+            t.canWrite = () => !!editor && write && !suggests();
+            /** The file has the text that was suggested. */
+            const taken = () => { const mine = opened && sent.get(key + '|' + path); return !!mine && mine.text === (editor?.getText() ?? opened.text).replace(/\r\n/g, '\n'); };
             /** What this person may do here, said in the line of the file. */
             t.rights = () => {
                 if (hand || !editor && !field) return;
@@ -613,6 +713,17 @@
                     const b = button('Suggest a change', () => suggest(), 'review-main workspace-suggest');
                     tools.insertBefore(b, state);
                 }
+                tools.querySelector('.workspace-mine')?.remove();
+                if (taken()) sent.delete(key + '|' + path);
+                const mine = suggests() && opened && sent.get(key + '|' + path);
+                if (mine) tools.insertBefore(button(`Your suggestion of ${mine.at}`, () => {
+                    const box = kit.dialog(`${path}, as you suggested it at ${mine.at}`, d), text = kit.textBox(Editor, path, mine.text, true), foot = el('div', 'review-share-row');
+                    box.classList.add('workspace-sent');
+                    foot.append(el('span', 'review-words', `${c.name} has it. The file changes when ${c.name} accepts it.`), button('Close', () => box.close()));
+                    box.append(text, foot);
+                    box.addEventListener('close', () => text.done());
+                    box.showModal();
+                }, 'review-plain workspace-mine'), state);
                 tell(can ? 'Saved' : rights.modify && !suggests() ? 'This file mixes two kinds of line ends and can only be read here. Ask your agent to change it.' : suggests() && rights.modify ? '' : 'Read only');
             };
 
@@ -621,7 +732,7 @@
             function came(events) {
                 for (const e of events) {
                     if (dead) return;
-                    if (e.t === 'update') { editor?.receive([e]); if (hand && e.client !== client) hand.older(); }
+                    if (e.t === 'update') { editor?.receive([e]); if (hand && e.client !== client) hand.older(); else if (taken()) t.rights(); }
                     else if (e.t === 'saved') {
                         if (e.version < saved) continue;
                         // A periodic pull can repeat the same acknowledgement before the first edit.
@@ -638,6 +749,7 @@
                     else if (e.t === 'write') { if (write !== e.write) { write = e.write; t.rights(); soon(); } }
                     else if (e.t === 'people' && e.people) { t.people = e.people; editor?.setPeople?.(e.people); people(); }
                     else if (e.t === 'feedback' && e.items) {
+                        if (!items.length && e.items.length) t.answers(0);
                         items = e.items;
                         editor?.setFeedback?.(items);
                         feedback?.update(items);
@@ -656,7 +768,7 @@
                 for (let wait = 500; !dead && !closed; wait = Math.min(wait * 2, 8000)) {
                     try { opened = await live('open', { workspace: w.id, owner: c.member, path, client }); break; } catch (e) {
                         if (e.status === 403 || e.status === 404) { opening = false; return ended(e.message); }
-                        tell('Not connected. Your text stays here and is sent again.', true);
+                        tell('Not connected. Keep this window open: new text is not saved until the connection is back.', true);
                         await new Promise(r => setTimeout(r, wait));
                     }
                 }
@@ -688,6 +800,49 @@
                 }, 'review-plain workspace-restore'));
                 say.append(button('Copy my text', () => copyChatContent(text).then(() => showToast('Copied.', 'success'), () => showToast('Copying is not possible here.', 'error'))),
                     button('Leave it', dismiss));
+                if (over && !c.own) {
+                    const notice = say.querySelector('span');
+                    const explain = reason => { notice.textContent = reason + ' Your edits were not saved. Copy your text before closing.'; };
+                    explain('You no longer have access to this file.');
+                    const currentCopy = async () => {
+                        const info = await kit.ask('?channel=' + encodeURIComponent(origin));
+                        return info.workspaces.find(item => item.id === w.id)?.copies.find(item => item.member === c.member);
+                    };
+                    const request = button('Ask for access', async () => {
+                        request.disabled = true;
+                        try {
+                            const copy = await currentCopy();
+                            if (closed || dead || !say.isConnected) return;
+                            if (copy?.state === 'waiting') request.textContent = 'Waiting for approval';
+                            else if (['none', 'declined', 'moved'].includes(copy?.state)) {
+                                await kit.ask('/ask', { channel: origin, workspace: w.id, owner: c.member });
+                                request.textContent = 'Waiting for approval';
+                            } else {
+                                request.remove();
+                                showToast('Check the current folder and permissions in Workspaces.', 'info');
+                            }
+                        } catch (error) {
+                            request.disabled = false;
+                            showToast(error.message, 'error');
+                        }
+                    });
+                    say.append(request);
+                    lostCopy().then(copy => {
+                        if (closed || dead || !say.isConnected || request.disabled || !over) return;
+                        if (copy?.state === 'declined' || copy?.state === 'moved') {
+                            lostReason = copy.state === 'declined' ? 'Access denied by owner' : 'Folder changed';
+                            may.title = may.textContent = lostReason;
+                            tell(lostReason, true);
+                            explain(copy.state === 'declined' ? 'The owner denied access to this workspace.' :
+                                'The owner changed the folder. Ask for access to the new folder.');
+                        } else if (copy?.state === 'waiting') {
+                            request.disabled = true;
+                            request.textContent = 'Waiting for approval';
+                        } else if (copy?.state === 'allowed') {
+                            explain(why || 'This file is unavailable.');
+                        }
+                    }).catch(() => {}); // Keep the neutral notice if the owner is offline.
+                }
                 tools.after(say);
                 if (state.textContent === 'Saved') tell('Unsaved text', true);
             }
@@ -761,22 +916,21 @@
                 if (name === 'Changes') changes();
                 if (name === 'Versions') versions();
                 if (name === 'Discussion') {
-                    feedback ||= FileFeedback.open(aside, { items, editor, path, channel: origin, mentions, onDraft: dot,
+                    feedback ||= FileFeedback.open(aside, { items, editor, path, channel: origin, mentions, onDraft: dot, replies: inChat, toChat,
                         // The owner's app decides it, this only shows it.
                         mayClose: i => !!opened?.own || i.member === opened?.me && i.who === (window.Shared?.me(origin) || username),
                         send: data => send('feedback', data).then(r => {
                         if (r.gone) throw new Error('The file was opened again. Please send it once more.');
-                        if (data.text && !r.stale) call(data.text).catch(e => showToast(`Your message is there, but the people in it were not told: ${e.message}`, 'error'));
+                        if (data.text && !r.stale) call(data.text, data.id || r.id).catch(e => showToast(`Your message is there, but the people in it were not told: ${e.message}`, 'error'));
                         return r;
                     }) });
                     feedback.update(items);
-                    items.forEach(i => seen.add(i.id + i.answers.length));
                     dot();
                 }
                 if (name === 'File') (editor || field)?.focus();
             };
             /** Who is named with @ gets a message in the channel. It says neither the name of the file nor what was written. */
-            async function call(text) {
+            async function call(text, thread) {
                 const low = text.toLowerCase(), names = mentions().map(m => m.name).filter(n => {
                     for (let at = low.indexOf('@' + n.toLowerCase()); at >= 0; at = low.indexOf('@' + n.toLowerCase(), at + 1))
                         if (!/[\w@]/.test(low[at - 1] || '') && !/[\w\/-]/.test(low[at + n.length + 1] || '')) return true;
@@ -786,13 +940,35 @@
                     .filter(n => !names.some(x => x.toLowerCase() === n.toLowerCase()));
                 if (missed.length) showToast(`${missed.map(n => '@' + n).join(', ')} ${missed.length === 1 ? 'gets' : 'get'} no message: only people who may open this file, and agents you may ask, can be called here.`, 'info');
                 if (!names.length) return;
-                const tag = { type: 'workspace', id: w.id, name: w.name, label: Tags.word(w.name) || 'workspace', file: opened.mark, owner: c.own ? window.Shared?.me(origin) || username : c.name };
+                const tag = { type: 'workspace', id: w.id, name: w.name, label: Tags.word(w.name) || 'workspace', file: opened.mark, owner: c.own ? window.Shared?.me(origin) || username : c.name, ...(thread && { thread }) };
                 await window.Shared.say(origin, `${names.map(n => '@' + n).join(' ')} please look at the discussion of a file in #${tag.label}.`, [tag]);
             }
+            /** Agents that were called from here and answered in the chat: read from its messages again whenever some come or go. */
+            t.answers = (wait = 300, deleted = []) => {
+                if (deleted.length) replies = replies.filter(r => !deleted.includes(r.id) && !deleted.includes(r.call));
+                clearTimeout(replied);
+                replied = setTimeout(async () => {
+                    if (dead || over || !items.length || !opened?.mark) return;
+                    const mark = opened.mark;
+                    let got;
+                    // Older messages than the app keeps are asked for once; what is known of them stays.
+                    try { got = await live('answers', { mark, since: t.old === mark ? 0 : items[0].at }); } catch { return; }
+                    if (dead || over) return;
+                    replies = [...(t.old === mark ? replies.filter(r => r.call < got.first) : []), ...got.answers].filter((r, i, all) => all.findIndex(x => x.id === r.id && x.call === r.call) === i);
+                    t.old = mark;
+                    feedback?.update(items);
+                    dot();
+                }, wait);
+            };
+            /** Without what an agent only wrote in the chat because it had answered here. */
+            const inChat = () => replies.filter(r => r.reply || !items.some(i => (!r.thread || i.id === r.thread) &&
+                i.answers.some(a => a.agent === r.agent && a.member === r.member && a.at >= r.asked && a.at <= r.at)));
             /** A dot for feedback that was not looked at yet. */
             function dot() {
-                if (which === 'Discussion') items.forEach(i => seen.add(i.id + i.answers.length));
-                const open = items.filter(i => !i.done), fresh = open.some(i => !seen.has(i.id + i.answers.length));
+                const said = inChat(), stamp = i => i.id + (i.answers.length + said.filter(r => r.thread === i.id).length);
+                const open = items.filter(i => !i.done), loose = said.filter(r => !items.some(i => i.id === r.thread));
+                if (which === 'Discussion') { items.forEach(i => seen.add(stamp(i))); loose.forEach(r => seen.add(r.id)); }
+                const fresh = open.some(i => !seen.has(stamp(i))) || loose.some(r => !seen.has(r.id));
                 if (!views.Discussion) return;
                 views.Discussion.textContent = open.length ? `Discussion ${open.length}` : 'Discussion';
                 if (feedback?.hasDraft()) views.Discussion.textContent += ' · Draft';
@@ -876,6 +1052,7 @@
                         const r = await Busy.run(ok, `Sending to ${c.name}…`, () => change([{ path, op: made ? 'create' : 'modify', version, text: windows ? field.value.replace(/\n/g, '\r\n') : field.value, expected_review: asked }], note.value));
                         if (!r) return;
                         said(r, 'It is written.');
+                        if (r.status !== 'applied' && !made) sent.set(key + '|' + path, { text: field.value, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
                         if (draft?.ref) { kit.ask('/seen', { channel: origin, ref: draft.ref }).catch(() => {}); draft = null; }
                         back();
                     } catch (e) { wrong.textContent = e.message; }
@@ -915,6 +1092,7 @@
                 dead = true;
                 clearInterval(beat);
                 clearTimeout(reading);
+                clearTimeout(replied);
                 if (doc) send('leave').catch(() => {});
                 feedback?.destroy();
                 view.querySelector('.workspace-version')?.shown?.destroy();
@@ -953,7 +1131,7 @@
                 } catch (e) {
                     if (dead || hand || pulling !== doc || opening) return;
                     if (e.status === 403) ended(e.message);
-                    else tell('Not connected. Your text stays here and is sent again.', true);
+                    else tell('Not connected. Keep this window open: new text is not saved until the connection is back.', true);
                 }
             };
             return t;
@@ -971,6 +1149,8 @@
         let timer = 0;
         const soon = (wait = 250) => { clearTimeout(timer); timer = setTimeout(refresh, wait); };
         const onLive = e => { for (const t of tabs.values()) if (t.doc() === e.doc || !t.doc()) if (t.doc()) t.came(e.events); };
+        const news = { message: e => e.data?.channel === origin, shared_messages: e => e.key === origin, delete: () => !window.Shared?.is(origin), clear: () => !window.Shared?.is(origin), shared_removed: e => e.key === origin };
+        const onNews = Object.entries(news).map(([type, here]) => [type, e => { if (here(e)) for (const t of tabs.values()) t.answers(300, e.ids); }]);
         const onAccess = e => { if (e.channel === origin) soon(); };
         const onFocus = () => { soon(); active?.pull?.(); };
         const every = setInterval(() => { if (!document.hidden) refresh(); }, 10000);
@@ -978,7 +1158,7 @@
             if (hasUnsaved()) {
                 refused = true;  // the full list again when the permission is back
                 tag = changesTag = '';
-                may.textContent = why;
+                may.title = may.textContent = lostReason || why;
                 if (lazy) { rights = { ...rights, read: false }; plant(); } else tree.update({ files: [], changed: [], rights: {} });
                 for (const t of tabs.values()) if (t.doc()) t.ended(why);
                 return;
@@ -1005,11 +1185,13 @@
             clearTimeout(timer);
             Hub.off('live_file', onLive);
             Hub.off('workspace_access', onAccess);
+            for (const [type, act] of onNews) Hub.off(type, act);
             removeEventListener('focus', onFocus);
             removeEventListener('beforeunload', beforeUnload);
             current = null;
             window.SideLists?.draw();
             for (const t of [...tabs.values()]) t.end();
+            shell?.destroy();
             size.disconnect();
             tree.destroy();
             d.close();
@@ -1020,9 +1202,8 @@
             const k = e.key.toLowerCase();
             if (k === 'p' && !e.shiftKey) { e.preventDefault(); mode(false); tree.focusFind(); }
             else if (k === 'f' && e.shiftKey) { e.preventDefault(); mode(true); }
-            else if (k === 's' && !e.shiftKey) { e.preventDefault(); if (active) showToast(active.box.querySelector('.workspace-note') ? 'Not sent yet. The button below sends it.' : 'Saved by itself while you type.', 'info'); }
+            else if (k === 's' && !e.shiftKey) { e.preventDefault(); if (active) showToast(active.box.querySelector('.workspace-note') ? 'Not sent yet. The button below sends it.' : active.canWrite?.() ? 'Saved by itself while you type.' : active.box.querySelector('.workspace-suggest') ? 'You can’t change this file directly. Click Suggest a change.' : 'You can only read this file. Nothing is saved.', 'info'); }
         });
-        access();
         mode(false);
         if (!openReader(d)) { tree.destroy(); clearInterval(every); return; }
         // The chat gets exactly what the window leaves free.
@@ -1038,6 +1219,7 @@
         beside(false);
         Hub.on('live_file', onLive);
         Hub.on('workspace_access', onAccess);
+        for (const [type, act] of onNews) Hub.on(type, act);
         addEventListener('focus', onFocus);
         addEventListener('beforeunload', beforeUnload);
         current = { hasUnsaved, is: (a, b, m) => a === origin && String(b) === String(w.id) && m === c.member, show: (path, line, view) => show(path, line, true).then(t => { if (view) t?.view?.(view); }), refresh, close, finish,
@@ -1056,7 +1238,8 @@
             strip();
             if (tabs.has(kept.active)) await show(kept.active, 0, true);
         }
-        if (!active) tree.focusFind();
+        if (kept.search?.open && !draft && !path) { mode(true); searchNow(); }  // the search was open when the window closed
+        else if (!active) tree.focusFind();
         return current;
     }
     window.WorkspaceWindow = { open, current: () => current, shows: (id, member) => !!current?.is(activeChannel, id, member) };

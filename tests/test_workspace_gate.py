@@ -344,6 +344,14 @@ class GateTests(unittest.TestCase):
             changed = self.g.changed(*self.a)["files"]
             self.assertEqual({f["path"]: f["status"] for f in changed}, {"app.py": "modified", "gone.txt": "deleted", "note.txt": "modified", "new folder/आशा.txt": "added"})
             self.assertFalse(any(f.get("folder") for f in changed))
+            # A member gets only what they may see, never Git's totals; the owner gets Git's own numbers, the hidden .env counted.
+            self.assertNotIn("totals", self.g.changed(*self.a))
+            self.assertEqual(self.g.changed(self.link, None)["totals"], {"staged": 0, "unstaged": 5, "changed": 5})
+            git("add", "app.py", "gone.txt"); git("add", "-f", ".env")
+            self.file.write_text("after twice\n")
+            self.assertEqual(self.g.changed(self.link, None)["totals"], {"staged": 3, "unstaged": 3, "changed": 5})
+            git("reset", "-q")
+            self.file.write_text("after\n")
         diff = self.g.compare(*self.a, "app.py")["diff"]
         self.assertIn("-before\n+after\n", diff)
         self.assertIn("+hello", self.g.compare(*self.a, "new folder/आशा.txt")["diff"])

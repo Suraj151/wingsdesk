@@ -105,37 +105,14 @@
 
 .job-card:hover { background: var(--bg-msg-hover); }
 
-.jobs-group-items.job-reorder-active .job-card {
-    transition: opacity var(--sb-motion-fast) ease, box-shadow 0.18s ease;
+/* Jobs as cards in a grid, in their order (left to right, then the next row); one column in a narrow pane. */
+.jobs-group-items-inner {
+    display: grid; align-content: start; gap: 10px; padding: 10px 14px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
 }
-
-.job-card.reorder-dragging {
-    opacity: 0.35;
-    transform: scale(0.97);
-    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.3);
-}
-
-.job-card.reorder-target-before::before,
-.job-card.reorder-target-after::after {
-    content: '';
-    position: absolute;
-    left: 8px;
-    right: 8px;
-    height: 3px;
-    border-radius: 3px;
-    background: var(--accent);
-    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
-    pointer-events: none;
-    z-index: 2;
-}
-
-.job-card.reorder-target-before::before {
-    top: -4px;
-}
-
-.job-card.reorder-target-after::after {
-    bottom: -5px;
-}
+.collapsed > .jobs-group-items-inner { padding-block: 0; }
+#jobs-list > .jobs-group-items { max-width: none; }
+.jobs-group-items-inner > .job-card { border: 1px solid var(--border); border-radius: var(--radius-lg); min-width: 0; }
 
 .job-card-header {
     display: flex;
@@ -215,10 +192,9 @@
 .job-trash-btn:focus-visible { opacity: 1; }
 .job-trash-btn:hover { opacity: 1 !important; color: color-mix(in srgb, var(--danger) 75%, var(--text-strong)); background: var(--danger-soft); }
 
-/* --- Archive drag-to-trash --- */
+/* --- Archive selection --- */
 
 .archive-selectable {
-    cursor: grab;
     user-select: none;
     -webkit-user-select: none;
     transform-origin: center;
@@ -229,55 +205,15 @@
     -webkit-user-select: none;
 }
 
-.archive-selectable:active {
-    cursor: grabbing;
-}
-
-.archive-selectable.archive-holding {
-    transform: translateY(-2px) scale(1.012);
-    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.28);
-    background: color-mix(in srgb, var(--bg-msg-hover) 80%, var(--white-03));
-    z-index: 2;
-}
-
 .archive-selectable.archive-selected {
     outline: 1.5px solid color-mix(in srgb, var(--danger) 50%, transparent);
     background: color-mix(in srgb, var(--danger) 6%, transparent);
-}
-
-.archive-selectable.archive-dragging {
-    opacity: 0.42;
-    transform: translateY(0) scale(0.985);
-    filter: saturate(0.85);
 }
 
 .archive-selectable.archive-removing {
     opacity: 0;
     transform: scale(0.96);
     transition: transform 0.18s ease, opacity 0.18s ease;
-}
-
-.jobs-group-items.archive-drag-active .archive-selectable:not(.archive-dragging) {
-    opacity: 0.82;
-}
-
-.archive-drag-ghost {
-    position: fixed;
-    top: -9999px;
-    left: -9999px;
-    pointer-events: none;
-    border-radius: 10px;
-    border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
-    background: color-mix(in srgb, var(--bg-msg-hover) 86%, color-mix(in srgb, var(--danger) 8%, transparent));
-    box-shadow: 0 14px 28px rgba(0, 0, 0, 0.36);
-    transform: rotate(-1.2deg) scale(1.01);
-    z-index: 9999;
-}
-
-body.archive-no-select,
-body.archive-no-select * {
-    user-select: none !important;
-    -webkit-user-select: none !important;
 }
 
 .archive-trash-zone {
@@ -287,10 +223,12 @@ body.archive-no-select * {
     gap: 8px;
     padding: 10px;
     margin: 6px 0 2px;
-    border: 2px dashed color-mix(in srgb, var(--danger) 20%, transparent);
+    border: 1px solid var(--border);
+    background: transparent;
+    grid-column: 1 / -1;
     border-radius: var(--radius-lg);
-    color: color-mix(in srgb, var(--danger) 75%, var(--text-strong));
-    font-size: 0.72rem;
+    color: var(--text-dim);
+    font-size: inherit;
     opacity: 0;
     max-height: 0;
     overflow: hidden;
@@ -312,18 +250,12 @@ body.archive-no-select * {
     background: color-mix(in srgb, var(--danger) 6%, transparent);
 }
 
-.archive-trash-zone.has-selection:hover,
-.archive-trash-zone.hover,
-.archive-trash-zone.drop-ready {
+.archive-trash-zone.has-selection:hover {
     border-color: color-mix(in srgb, var(--danger) 75%, var(--text-strong));
     color: color-mix(in srgb, var(--danger) 75%, var(--text-strong));
     background: color-mix(in srgb, var(--danger) 12%, transparent);
     transform: translateY(0) scale(1.01);
     filter: drop-shadow(0 0 6px color-mix(in srgb, var(--danger) 25%, transparent));
-}
-
-.archive-trash-zone.drop-ready {
-    animation: archive-trash-pulse 1s ease-in-out infinite;
 }
 
 .archive-trash-zone.chomping {
@@ -333,11 +265,6 @@ body.archive-no-select * {
 .archive-trash-hint {
     letter-spacing: 0.02em;
     transition: color 0.15s;
-}
-
-@keyframes archive-trash-pulse {
-    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 0%, transparent); }
-    50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--danger) 9%, transparent); }
 }
 
 .job-card-meta {
@@ -354,6 +281,7 @@ body.archive-no-select * {
 
 /* --- Ghost cards (Empty state onboarding) --- */
 
+.job-create-form ~ .sb-ghost-card { display: none; }  /* the form it leads to is open */
 .sb-ghost-card {
     opacity: var(--sb-ghost-opacity);
     border: var(--sb-card-border-width) dashed var(--border);

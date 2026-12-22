@@ -1,0 +1,71 @@
+"""Resolve agent shorthand at the sender's shared-channel boundary."""
+import re
+
+from fastapi import HTTPException
+from wingsdesk.message_limits import MESSAGE_CHARS
+
+# Preserve examples, links and quotations. Only complete, standalone tags count.
+_TOKEN = re.compile(
+    r"(?P<literal>`+[^`\n]*`+|(?:https?://|www\.)\S+|\[[^\[\]\n]*\]\([^\n)]*\)|\\@[\w/-]+)"
+    r"|(?<![\w./@-])@(?P<tag>[\w-]+(?:/[\w-]+)*)(?![\w/-])", re.I)
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _map(text, replace):
+    fence = None
+    for line in text.splitlines(keepends=True):
+        marker = _FENCE.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
+                fence = None
+        elif marker:
+            fence = marker[1]
+        elif not line.lstrip().startswith(">"):
+            yield _TOKEN.sub(replace, line)
+            continue
+        yield line
+
+
+def agent_text(host, room, member, text):
+    """Only qualify an exact agent of the authenticated writer's own account."""
+    if len(text) > MESSAGE_CHARS:
+        raise HTTPException(422, "Shorten the shared message and try again.")
+    if "@" not in text:
+        return text
+    if member == "owner":
+        owner = host.owner
+        names = host.selection.names(room)
+    else:
+        owner = host.one("SELECT name FROM members WHERE id=? AND room=?", member, room)
+        if not owner:
+            return text
+        owner = owner[0]
+        names = [r[0] for r in host.db.execute("SELECT name FROM offers WHERE member=?", (member,))]
+    if not re.fullmatch(r"[\w-]+", owner):
+        return text
+    local = {name.lower(): name for name in names if name.lower() not in ("all", "both")}
+
+    def expand(match):
+        name = local.get((match["tag"] or "").lower())
+        return f"@{owner}/{name}" if name else match[0]
+
+    result = "".join(_map(text, expand))
+    if len(result) > MESSAGE_CHARS:
+        raise HTTPException(422, "The full agent names make this message too long. Shorten it and try again.")
+    return result
+
+
+def routing_tags(text):
+    """Extract only actionable tags, keeping literal examples out of agent handoffs."""
+    tags = []
+
+    def collect(match):
+        # Unresolved shorthand is never a request to expand a local agent family.
+        tag = match["tag"]
+        if tag and ("/" in tag or tag.lower() in ("all", "both")):
+            tags.append(match[0])
+        return match[0]
+
+    for _ in _map(text, collect):
+        pass
+    return " ".join(tags)

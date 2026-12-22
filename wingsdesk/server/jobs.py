@@ -3,7 +3,7 @@
 import json
 import math
 import time
-from wingsdesk.server.work_store import EditConflict, Store
+from wingsdesk.server.work_store import EditConflict, Store, read_json, write_json
 import uuid
 
 
@@ -20,11 +20,16 @@ class JobStore(Store):
         self._jobs: list[dict] = []
         self.search_epoch = 0
         self._last_ready = 0.0
+        # Jobs that went into another list: old number -> {room, id}. A number in here is never given again.
+        self._moved_path = self._path.with_name(self._path.stem + "-moved.json")
+        self.moved = {int(k): v for k, v in (read_json(self._moved_path, "links to moved jobs", lambda d: isinstance(d, dict)
+                      and all(k.isdigit() and isinstance(v, dict) for k, v in d.items())) or {}).items()}
+        self._next_id = max(self.moved, default=0) + 1
         self._load()
 
     def _load(self, *, recover=False):
         if recover:
-            self._next_id = 1
+            self._next_id = max(self.moved, default=0) + 1
             self._jobs = []
         try:
             raw = json.loads(self._path.read_text("utf-8"))
@@ -32,7 +37,7 @@ class JobStore(Store):
             if isinstance(raw, list):
                 self._jobs = raw
                 if self._jobs:
-                    self._next_id = max(a["id"] for a in self._jobs) + 1
+                    self._next_id = max(self._next_id, max(a["id"] for a in self._jobs) + 1)
                     self._last_ready = max(self._last_ready, max(map(_report_time, self._jobs)))
                     if self._ensure_sort_orders_locked() and not recover:
                         self._save()
@@ -250,18 +255,76 @@ class JobStore(Store):
 
     def delete_channel(self, name: str):
         """Its jobs move to #general as they are, where they can still be read, finished or deleted."""
+        self._to_general(lambda a: a.get("channel") == name, f"#{name} was deleted. This job moved here.")
+
+    def stay(self, job_id, text):
+        """Its channel became a shared one, and this job stays private."""
+        self._to_general(lambda a: a["id"] == job_id, text)
+
+    def _to_general(self, which, text):
         with self._lock:
-            moved = [a for a in self._jobs if a.get("channel") == name]
+            moved = [a for a in self._jobs if which(a)]
             for a in moved:
                 a["channel"] = "general"
                 a["messages"].append(dict(id=len(a["messages"]), uid=str(uuid.uuid4()), sender="system", type="system", attachments=[],
-                                          text=f"#{name} was deleted. This job moved here.",
+                                          text=text,
                                           time=time.strftime("%H:%M:%S"), timestamp=time.time()))
             if moved:
                 self._save()
             moved = [dict(a) for a in moved]
         for a in moved:
             self._fire("update", a)
+
+    # --- A private channel becomes a shared one (job_move.py) ---
+
+    def number(self, uid):
+        with self._lock:
+            return next((a["id"] for a in self._jobs if uid and a.get("uid") == uid), None)
+
+    def adopt(self, job):
+        """Takes a job of another list as it is, with its number if that is free. One that is here already only gets the
+        messages it doesn't have. Returns its number here."""
+        with self._lock:
+            here = next((a for a in self._jobs if a.get("uid") == job["uid"]), None)
+            if here:
+                known = {m.get("uid") for m in here["messages"]}
+                new = [m for m in job["messages"] if m["uid"] not in known]
+                if job["updated_at"] > here["updated_at"]:
+                    here.update({k: v for k, v in job.items() if k not in ("id", "messages")})
+                elif not new:
+                    return here["id"]
+                here["messages"] += [dict(m, id=len(here["messages"]) + n) for n, m in enumerate(new)]
+            else:
+                here = dict(job)
+                if here["id"] in self.moved or any(a["id"] == here["id"] for a in self._jobs):
+                    here["id"] = self._next_id
+                self._next_id = max(self._next_id, here["id"] + 1)
+                self._jobs.append(here)
+            self._save()
+            return here["id"]
+
+    def reserve(self, number, place=None):
+        """An older message can lead to this number: it is never given to another job."""
+        with self._lock:
+            self._reserve(number, place)
+
+    def _reserve(self, number, place):
+        moved = {**self.moved, number: place or {}}
+        write_json(self._moved_path, moved)
+        self.moved = moved
+        self._next_id = max(self._next_id, number + 1)
+
+    def hand_over(self, job, room, number, channel):
+        """The other list has it now, as `number`. False: somebody changed it since `job` was read."""
+        job_id = job["id"]
+        with self._lock:
+            if job not in self._jobs:
+                return False
+            self._reserve(job_id, dict(room=room, id=number))
+            self._jobs = [a for a in self._jobs if a["id"] != job_id]
+            self._save()
+        self._fire("moved", dict(id=job_id, channel=channel, number=number))
+        return True
 
     def update_title(self, job_id: int, title: str) -> dict | None:
         return self.update_fields(job_id, title=title)
@@ -323,6 +386,42 @@ class JobStore(Store):
             msg["resolved"] = resolution
             self._save()
             return dict(msg)
+
+    def react(self, job_id, index, who, emoji):
+        """The same WhatsApp rule as in channels (store.MessageStore.react), for a message of a job thread."""
+        from wingsdesk.server.store import REACTABLE, reaction_emoji
+        emoji = reaction_emoji(emoji)
+        if emoji is None or not who:
+            return None, "not an emoji"
+        with self._lock:
+            job = next((j for j in self._jobs if j["id"] == job_id), None)
+            if not job or type(index) is not int or not 0 <= index < len(job["messages"]):
+                return None, "message not found"
+            msg = job["messages"][index]
+            if msg.get("deleted") or msg.get("type", "chat") not in REACTABLE:
+                return None, "message not found"
+            before = msg.get("reactions")
+            reactions = dict(before or {})
+            if not emoji or reactions.get(who) == emoji:
+                if who not in reactions:
+                    return reactions, None
+                reactions.pop(who)
+            else:
+                reactions.pop(who, None)
+                reactions[who] = emoji
+            if reactions:
+                msg["reactions"] = reactions
+            else:
+                msg.pop("reactions", None)
+            try:
+                self._save()
+            except Exception:
+                if before is None:
+                    msg.pop("reactions", None)
+                else:
+                    msg["reactions"] = before
+                raise
+            return reactions, None
 
     def delete_message(self, job_id: int, msg_id: int) -> dict | None:
         """Soft-delete a message from a job conversation by message id."""

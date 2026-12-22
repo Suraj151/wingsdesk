@@ -16,7 +16,8 @@ Security model
   program too, so running in-process is not a trust boundary.
 - The JavaScript API answers only while the window shows the server's own origin.
   It exposes agent names, states, model ids and counts. It never returns command
-  text, paths, tokens or approval details, and it cannot start programs.
+  text, paths, tokens or approval details. The only program it starts is the update of WingsDesk itself,
+  which asks in a native window of its own.
 - The session token is read from the local server page and used only for
   /api/overview on 127.0.0.1. It is never written to disk or logged.
 """
@@ -95,6 +96,7 @@ class Agent:
     model_choice: bool = False
     account_choice: bool = False
     permission_mode: str | None = None
+    asks: str = ""  # what its terminal asks, in our own words: "asks whether it may trust this folder."
 
     def line(self) -> str:
         model = f" ({self.model})" if self.model else ""
@@ -148,8 +150,9 @@ def parse_overview(payload) -> Snapshot:
         state = state if state in _STATES else "unknown"
         model = str(row.get("model") or "")
         model = model if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]{1,80}", model) else ""
+        asks = row.get("asks") if state in ("question", "signin") and isinstance(row.get("asks"), str) else ""
         agents.append(Agent(name, label, state, model, row.get("model_choice") is True,
-                            row.get("account_choice") is True, permission_mode(row)))
+                            row.get("account_choice") is True, permission_mode(row), asks[:160]))
     ready = payload.get("ready_jobs") if isinstance(payload, dict) else None
     jobs = frozenset(tuple(r) for r in ready if isinstance(r, list) and len(r) == 2
                      and all(type(v) in (int, float) for v in r)) if isinstance(ready, list) else frozenset()
@@ -225,14 +228,15 @@ class Notifier:
         self.quiet = False
         self.target = None
         self.terminal_target = None
-        self._seen: set[tuple[str, str]] = set()
+        self._seen: set[tuple[str, str, str]] = set()
         self.report_cursor = None
         self._jobs = None  # unknown until the first answer: what was ready before is in the list, not announced again
 
     def changes(self, snap: Snapshot) -> list[str]:
         if not snap.ok:
             return []
-        now = {(a.name, "account" if a.account_choice else "choice" if a.model_choice else a.state) for a in snap.agents
+        # The next question of the same agent is news too: first the folder, then the hooks.
+        now = {(a.name, "account" if a.account_choice else "choice" if a.model_choice else a.state, a.asks) for a in snap.agents
                if a.state == "approval" or a.state in _ALERTS}
         fresh = now - self._seen
         self._seen = now
@@ -261,12 +265,12 @@ class Notifier:
             self.target = min(fresh)[0]
             return [f"{len(fresh)} agents need attention. Open Agents to review." + suffix]
         messages = []
-        for name, kind in sorted(fresh):
+        for name, kind, asks in sorted(fresh):
             self.target = name
             label = by[name].label
-            if kind == "question":
+            if kind == "question" or asks:
                 self.terminal_target = name
-                messages.append(f"{label} needs your answer. Open the terminal.")
+                messages.append(f"{label} {asks or 'needs your answer.'} Open the terminal.")
             elif kind in _ALERTS:
                 messages.append(f"{label} · {_ALERTS[kind]}. Check the terminal.")
             elif kind == "account":
@@ -486,6 +490,22 @@ class DesktopApi:
     def request_switch(self, name):
         return self._request_agent(name, switch=True)
 
+    def update_now(self):
+        """The owner's click on Update now. "" if the update window opens: it asks before it stops or replaces anything."""
+        if not self._trusted() or getattr(getattr(self._ui, "room_server", None), "guest", False):
+            return "unavailable"
+        if self._ui.unsaved():
+            return "unsaved"
+        from wingsdesk.desktop import update_window
+        return update_window.start(self._ui)
+
+    def update_result(self):
+        """What the update window has to say to the version that it opened. Only once."""
+        if not self._trusted():
+            return None
+        from wingsdesk.desktop import update_window
+        return update_window.take_result(self._ui.data_dir)
+
     def request_stop(self, name):
         return self._request_agent(name, switch=False)
 
@@ -583,7 +603,7 @@ class _Tray:
         elif self._notice_target:
             name, self._notice_target = self._notice_target, None
             terminal, self._terminal_target = self._terminal_target, None
-            if terminal == name and not any(a.name == name and a.state == "question"
+            if terminal == name and not any(a.name == name and (a.state == "question" or a.asks)
                                             for a in self._ui.snapshot.agents):
                 return
             if not any(a.name == name for a in self._ui.snapshot.agents):
@@ -776,8 +796,9 @@ class DesktopUi:
         except Exception:
             pass
 
-    def confirm_quit(self, *, only_if_needed=False):
-        """Ask, then quit. `only_if_needed`: without the question when no text would be lost."""
+    def confirm_quit(self, hosting_agreed=False, *, only_if_needed=False):
+        """Ask, then quit. `only_if_needed`: without the question when no text would be lost.
+        `hosting_agreed`: the owner has just said yes to disconnecting teammates, in the question of an update."""
         if getattr(self, "server_busy", False) or self._asking.is_set():   # one dialog at a time
             return
         self._asking.set()
@@ -787,7 +808,7 @@ class DesktopUi:
                 from wingsdesk.desktop import quit_flow
                 flow = self._quit_flow or quit_flow.QuitFlow(self.data_dir, self.client)
                 answer = quit_flow.decide(flow, self._ask_quit, unsaved=self.unsaved(), owns_server=self.owns_server,
-                                          others=self._other_agents)
+                                          others=self._other_agents, hosting_agreed=hosting_agreed)
                 if answer == quit_flow.QUIT:
                     self.quit()
                 elif answer == quit_flow.KEEP:

@@ -268,7 +268,7 @@
         text.className = 'ask-text';
         text.textContent = line._asked.length ? `Asked ${line._asked.map(label).join(', ')}`
             : later.length ? `Waits for ${later.map(label).join(', ')}`
-            : left.length ? 'No agent was asked' : 'No agent was asked. None is running.';
+            : left.length ? 'No agent was asked' : 'No agent was asked. None is running. Open Agents to start one.';
         const buttons = left.map(name => askButton(line, `Ask ${label(name)}`, { agents: [name] }));
         if (left.length > 1) buttons.push(askButton(line, 'Ask all', { all: true }));
         line.replaceChildren(text, ...buttons);

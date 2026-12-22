@@ -5,6 +5,7 @@ replaces app/ and nothing else. Used by installer.py, before anything of the des
 standard library here.
 """
 import contextlib
+import hashlib
 import http.client
 import os
 from pathlib import Path
@@ -24,6 +25,8 @@ OWN = {".git", ".tools", ".venv", "venv", "data", "uploads", "backups", "config.
 MESSAGES = ("wingsdesk_log.jsonl", "agentchattr_log.jsonl", "room_log.jsonl")
 
 NOTE = ".wingsdesk-program"
+UPDATING = ".updating"  # beside app/: from the moment the program is replaced until the new one has passed its check
+UPDATE_LOCK = ".update.lock"  # in data/: one update at a time, from a terminal or from the window
 
 
 class InstallError(RuntimeError):
@@ -99,15 +102,48 @@ def _recover(home):
     app, new, previous = (home / name for name in ("app", "app.new", "app.previous"))
     if not app.exists() and previous.is_dir():
         previous.rename(app)
-    if app.is_dir() and not (app / ".tools").exists() and (new / ".tools").is_dir():
-        (new / ".tools").rename(app / ".tools")
+    for other in (new, previous):
+        if app.is_dir() and not (app / ".tools").exists() and (other / ".tools").is_dir():
+            (other / ".tools").rename(app / ".tools")
     if new.exists():
         shutil.rmtree(new)
 
 
 def copy_program(source, home):
     """Replace home/app in one step. The version before stays in app.previous until the next update."""
-    app, new, previous = (home / name for name in ("app", "app.new", "app.previous"))
+    stage(source, home)
+    return swap(home)
+
+
+def _revision(source):
+    """What this copy of the program is. Changes that are in no commit are no known version."""
+    if not (source / ".git").exists():
+        return None
+    revision = _git(source, "rev-parse", "HEAD")
+    if revision and _git(source, "status", "--porcelain", "--untracked-files=no") != b"":
+        revision = revision.strip() + b" with local changes\n"
+    return revision
+
+
+def fingerprint(folder):
+    """What the program's files hold: their paths and contents, so two copies can be compared without their history.
+    The installer's own notes are not part of it. None if a file can't be read."""
+    digest = hashlib.sha256()
+    try:
+        for name in sorted(program_files(folder), key=lambda n: n.as_posix()):
+            if name.as_posix() in (NOTE, "BUILD_COMMIT"):
+                continue
+            with open(folder / name, "rb") as file:
+                digest.update(name.as_posix().encode("utf-8", "surrogateescape") + b"\0")
+                digest.update(hashlib.file_digest(file, "sha256").digest())
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def stage(source, home):
+    """Copy and check the new version beside the one in use, which can go on working meanwhile."""
+    app, new = home / "app", home / "app.new"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     _check_ours(home)
     _recover(home)
@@ -117,8 +153,7 @@ def copy_program(source, home):
         for name in program_files(source):
             (new / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / name, new / name)
-        revision = _git(source, "rev-parse", "HEAD") if (source / ".git").exists() else None
-        if revision:
+        if revision := _revision(source):
             (new / "BUILD_COMMIT").write_bytes(revision)
         for name in ("run.py", "wrapper.py", "desktop.py", "install_desktop.py", "VERSION", "config.toml"):
             if not (new / name).is_file():
@@ -127,17 +162,70 @@ def copy_program(source, home):
         shutil.rmtree(new, ignore_errors=True)
         raise InstallError(f"The program could not be copied to {app}: {exc.strerror or exc}. Is there enough free disk space? "
                            "Nothing was changed.") from exc
-    except InstallError:
+    except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
-    if app.exists():
-        if previous.exists():
-            shutil.rmtree(previous)
-        if (app / ".tools").is_dir():
-            (app / ".tools").rename(new / ".tools")
-        app.rename(previous)
-    new.rename(app)
+
+
+def swap(home):
+    """The staged version becomes the one in use. If that fails, the version from before is still there."""
+    app, new, previous = (home / name for name in ("app", "app.new", "app.previous"))
+    if hasattr(os, "sync"):
+        os.sync()  # a power cut must not leave a program of empty files
+    try:
+        if app.exists():
+            if previous.exists():
+                shutil.rmtree(previous)
+            if (app / ".tools").is_dir():
+                (app / ".tools").rename(new / ".tools")
+            app.rename(previous)
+        new.rename(app)
+    except BaseException as exc:
+        _recover(home)
+        if isinstance(exc, OSError):
+            raise InstallError(f"The program in {app} could not be replaced: {exc.strerror or exc}. "
+                               "Nothing was changed.") from exc
+        raise
     return app
+
+
+def roll_back(home):
+    """Undo swap(): the version from before is in use again, with the tools."""
+    app, new, previous = (home / name for name in ("app", "app.new", "app.previous"))
+    if not previous.is_dir():
+        return False
+    if app.is_dir():
+        if new.exists():
+            shutil.rmtree(new)
+        app.rename(new)
+    _recover(home)
+    return True
+
+
+def starts(app):
+    """Does this version find everything it needs? Opens nothing."""
+    python = app / ".tools/desktop-qt" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    try:
+        return subprocess.run([str(python), str(app / "desktop.py"), "--check"], cwd=app, capture_output=True, timeout=120).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def settle(app):
+    """At a start: was an update cut off, for example by a power cut? Then the version that is complete is used.
+    True if that is the one from before, so this start has to begin again with its files."""
+    home = paths.profile(app)
+    if not home or not (home / UPDATING).is_file():
+        return False
+    with former_name.only_server(home / "data", wait=0, name=UPDATE_LOCK) as alone:
+        if alone is False:
+            return False  # it is still going on and looks after everything itself
+        back = not starts(app)
+        if back and (os.name == "nt" or not roll_back(home)):  # Windows can't move the Python that is running
+            raise InstallError("An update of WingsDesk was cut off before it was finished. Your chats and settings are safe. "
+                               "Download WingsDesk again and run its installer to finish it.")
+        (home / UPDATING).unlink(missing_ok=True)
+        return back
 
 
 def fresh_profile(source, home):
@@ -157,10 +245,14 @@ def fresh_profile(source, home):
 
 def in_use(home):
     """Is the app from this folder open?"""
-    data = home / "data"
-    if not data.is_dir():
+    return held(home / "data")
+
+
+def held(data, name=".server.lock"):
+    """Does a running program hold this lock? Leaves nothing behind."""
+    if not (data / name).is_file():
         return False
-    with former_name.only_server(data, wait=0) as alone:
+    with former_name.only_server(data, wait=0, name=name) as alone:
         return alone is False
 
 
@@ -233,6 +325,10 @@ def install(source, home=None, agree=lambda old: True):
 
 def main(source, args):
     """Install the files, then go on with the installed program: its own Python environment, the shortcut, the first start."""
+    home = Path(paths.profile(source) or default_home()).resolve()  # an installed app updates itself, not another one
+    if paths.profile(home / "app") and (home / "app" / NOTE).is_file():
+        from wingsdesk.desktop import update_flow
+        return update_flow.main(home, source, args)
     try:
         with newest() if args.download else contextlib.nullcontext(source) as files:
             app = install(files, agree=lambda old: agree_empty(old, args))
@@ -242,5 +338,11 @@ def main(source, args):
         print("Nothing was changed.")
         return 0
     print(f"The program is in {app}. You can delete the download.", flush=True)
-    flags = [flag for flag in sys.argv[1:] if flag not in ("--fresh", "--download")]
-    return subprocess.run([sys.executable, str(app / "install_desktop.py"), *flags], cwd=app).returncode
+    return finish(app).returncode
+
+
+def finish(app, **options):
+    """The rest of the installation is done by the installed version itself."""
+    env = dict(os.environ, WINGSDESK_UPDATING="1") if (app.parent / UPDATING).is_file() else None
+    flags = [flag for flag in sys.argv[1:] if flag not in ("--fresh", "--download", "--yes", "--window")]
+    return subprocess.run([sys.executable, str(app / "install_desktop.py"), *flags], cwd=app, env=env, **options)

@@ -2,6 +2,7 @@
 
 import asyncio
 import dataclasses
+import errno
 import socket
 import tempfile
 import unittest
@@ -12,9 +13,11 @@ from fastapi import HTTPException
 
 from wingsdesk.server.store import MessageStore
 from wingsdesk.sharing import network
-from wingsdesk.sharing.guest import Guest, SharedError, Link, Refused, parse_invite
+from wingsdesk.sharing.guest import Guest, SharedError, Link, Offline, Refused, parse_invite
 from wingsdesk.sharing.host import Host, InviteOptions
 from wingsdesk.sharing.lan import identity
+
+from tests.test_channel_delete_ways import Vault
 
 
 class Channels(unittest.IsolatedAsyncioTestCase):
@@ -139,10 +142,207 @@ class Channels(unittest.IsolatedAsyncioTestCase):
             async with self.host.lan.lock:  # what the monitor does every five seconds
                 if not self.host.lan.needed():
                     await self.host.lan.stop()
-            while bob.status != "removed":
+            while not bob.heard:  # its receipt has arrived
                 await asyncio.sleep(.02)
+        self.assertEqual(bob.status, "removed")
         self.host.lan.until = 0
         self.assertFalse(self.host.lan.needed(), "after that it closes")
+
+    async def joined(self, name="Bob", channel="alpha"):
+        member = self.guest.get((await self.guest.join(await self.invite(channel), name))["channel"]["key"])
+        await self.until(lambda: member.status == "live")
+        return member
+
+    async def until(self, found):
+        async with asyncio.timeout(15):
+            while not found():
+                await asyncio.sleep(.02)
+
+    async def look(self):
+        """What the monitor does every five seconds."""
+        async with self.host.lan.lock:
+            if not self.host.lan.needed():
+                await self.host.lan.stop()
+
+    async def test_members_hear_that_the_only_channel_was_deleted(self):
+        bob = await self.joined()
+        self.host.delete("alpha")
+        await self.look()
+        await self.until(lambda: bob.status == "removed")
+        self.assertEqual((bob.ended, bob.public()["deleted"], len(bob.messages)), ("deleted", True, 0))
+        await self.until(lambda: bob.heard)
+        self.host.lan.until = 0
+        self.assertFalse(self.host.lan.needed(), "everyone knows it, so the port closes")
+
+    async def test_a_member_who_was_away_hears_it_after_both_restarted(self):
+        bob = await self.joined()
+        await self.guest.close()
+        self.host.delete("alpha")
+        self.host.lan.until = 0
+        self.assertTrue(self.host.lan.needed(), "Bob does not know it yet")
+        await self.host.close()
+        self.host = Host(self.home, MessageStore(str(self.home / "log")), dict(channels=["beta"], username="Alice"), set)
+        self.addAsyncCleanup(self.host.close)
+        await self.host.lan.start()
+        for days, heard in ((400, True), (331, False)):
+            with self.subTest(days=days):
+                with self.host.db:
+                    self.host.db.execute("UPDATE ended SET told=0, at=at-?", (days * 86400,))
+                self.assertEqual(self.host.lan.needed(), heard)
+        with self.host.db:
+            self.host.db.execute("UPDATE ended SET at=at+731*86400")
+        bob.guest.closed = False
+        bob.link = Link(bob.link.url, bob.link._token)
+        self.addAsyncCleanup(bob.link.client.aclose)
+        bob.status, bob.last = "connecting", None
+        bob.start()
+        self.addAsyncCleanup(bob.stop)
+        await self.until(lambda: bob.status == "removed")
+        self.assertEqual(bob.ended, "deleted")
+
+    async def test_a_removed_member_who_was_away_is_not_told_deleted(self):
+        bob = await self.joined()
+        await bob.stop()
+        self.host.revoke("alpha", bob.member_id, cancel_invites=True)
+        self.host.lan.until = 0
+        await self.look()
+        bob.start()
+        await self.until(lambda: bob.status == "removed")
+        self.assertEqual((bob.ended, bob.public()["deleted"]), ("removed", False))
+
+    async def test_who_left_by_themselves_is_not_waited_for(self):
+        bob = await self.joined()
+        await self.guest.leave(bob.key)
+        self.host.lan.until = 0
+        self.assertFalse(self.host.lan.needed())
+        cy = await self.joined("Cy")
+        await cy.stop()
+        self.host.delete("alpha")
+        with self.assertRaises(Refused):
+            await cy.link.call("POST", "/leave", {})
+        self.host.lan.until = 0
+        self.assertFalse(self.host.lan.needed(), "taken off the list, so there is nothing left to tell")
+
+    async def test_a_new_channel_of_the_same_name_is_another_one(self):
+        old = await self.joined()
+        await old.stop()
+        self.host.delete("alpha")
+        new = await self.joined()
+        old.start()
+        await self.until(lambda: old.status == "removed")
+        self.assertEqual((old.ended, new.status, new.ended), ("deleted", "live", None))
+        self.assertNotEqual(old.channel_id, new.channel_id)
+        self.assertEqual(old.channel, new.channel)
+        await self.until(lambda: {row["key"]: row.get("ended") for row in self.guest.read_index()} == {old.key: "deleted", new.key: None})
+
+    async def reopened(self):
+        """The member closes WingsDesk and opens it again."""
+        await self.guest.close()
+        self.guest = Guest(self.home / "guest", AsyncMock(), vault=Vault)
+        self.addAsyncCleanup(self.guest.close)
+        await self.guest.open()
+        return self.guest
+
+    async def test_closing_while_the_list_is_saved_does_not_empty_it(self):
+        bob = await self.joined()
+        await self.guest.writing.acquire()     # a slow disk
+        saving = asyncio.create_task(self.guest.save_index())
+        await asyncio.sleep(.02)
+        closing = asyncio.create_task(self.guest.close())
+        await asyncio.sleep(.1)
+        self.guest.writing.release()
+        await asyncio.gather(saving, closing)
+        self.assertEqual([row["key"] for row in self.guest.read_index()], [bob.key])
+
+    async def test_a_full_disk_is_told(self):
+        self.guest.vault = Vault
+        full = patch.object(self.guest, "write_index", side_effect=OSError(errno.ENOSPC, "No space"))
+        with full:
+            answer = await self.guest.join(await self.invite(), "Bob")
+        self.assertFalse(answer["saved"], "the person must know that it may be gone after closing")
+        key = answer["channel"]["key"]
+        self.assertTrue(await self.guest.save_index(), "there is space again")
+        self.assertIn(key, (await self.reopened()).all)
+        with patch.object(self.guest, "write_index", side_effect=OSError(errno.ENOSPC, "No space")), \
+                patch.object(Vault, "clear", side_effect=OSError(errno.EROFS, "Read only")):
+            with self.assertRaises(SharedError) as told:
+                await self.guest.leave(key)
+        self.assertIn("disk space", str(told.exception))
+        self.assertEqual((self.guest.get(key).status, self.host.member_names("alpha")), ("removed", {}))
+        await self.guest.leave(key)     # the second try, with space
+        self.assertNotIn(key, (await self.reopened()).all)
+
+    async def test_the_answer_to_the_receipt_is_lost(self):
+        """The host has saved the receipt, but nobody hears that: both close at that moment, and the host gets a new address."""
+        self.guest.vault = Vault
+        bob = await self.joined()
+        call, lost = Link.call, asyncio.Event()
+
+        async def cut(link, method, route, *more, **options):
+            answer = await call(link, method, route, *more, **options)
+            if route == "/heard":
+                lost.set()
+                raise Offline
+            return answer
+        with patch.object(Link, "call", cut):
+            self.host.delete("alpha")
+            await asyncio.wait_for(lost.wait(), 15)
+            await self.guest.close()
+        self.assertEqual(self.host.one("SELECT told FROM ended")[0], 1)
+        self.assertEqual([(r["ended"], r["heard"]) for r in self.guest.read_index()], [("deleted", False)])
+        await self.host.close()
+        self.ips[:] = ["127.0.0.2"]
+        self.host = Host(self.home, MessageStore(str(self.home / "log")), dict(channels=["alpha", "beta"], username="Alice"), set)
+        self.addAsyncCleanup(self.host.close)
+        await self.host.lan.start()
+        self.assertFalse(self.host.lan.needed(), "it waits for nobody, so its port stays closed")
+        with patch("wingsdesk.sharing.guest.retry_wait", return_value=.05):
+            again = (await self.reopened()).get(bob.key)
+            await asyncio.sleep(.3)
+            self.assertEqual((again.status, again.ended, again.heard), ("removed", "deleted", False))
+            await self.joined("Cy", "beta")     # another channel opens the port, at the new address
+            with patch.object(network, "discover", return_value=[self.host.lan.route]):
+                await self.until(lambda: again.heard)
+        await asyncio.wait_for(again.task, 5)   # it stops asking
+        self.assertEqual(again.ended, "deleted")
+        self.assertTrue(self.guest.read_index()[0]["heard"], "and never again, also after a restart")
+
+    async def test_leaving_without_the_host_and_without_space_changes_nothing(self):
+        self.guest.vault = Vault
+        bob = await self.joined()
+        offline = patch.object(bob.link, "call", side_effect=Offline)
+        with offline, patch.object(self.guest, "write_index", side_effect=OSError(errno.ENOSPC, "No space")), \
+                patch.object(Vault, "clear", side_effect=OSError(errno.EROFS, "Read only")):
+            with self.assertRaises(SharedError) as told:
+                await self.guest.leave(bob.key, forget=True)
+            self.assertIn("nothing has changed", str(told.exception))
+        await self.until(lambda: self.guest.get(bob.key).status == "live")
+        self.assertEqual(self.host.member_names("alpha"), {bob.member_id: "Bob"})
+        again = (await self.reopened()).get(bob.key)
+        await self.until(lambda: again.status == "live")
+
+    async def test_the_receipt_goes_out_after_saving_and_until_it_arrives(self):
+        self.guest.vault = Vault
+        bob = await self.joined()
+        told = lambda: self.host.one("SELECT told FROM ended")[0]
+        with patch.object(self.guest, "write_index", side_effect=OSError(errno.ENOSPC, "No space")) as tried:
+            self.host.delete("alpha")
+            await self.until(lambda: bob.ended and tried.call_count > 2)
+            self.assertFalse(told() or bob.heard)
+            await self.guest.close()
+        # Nothing was saved, so after opening again it asks from the start.
+        again = (await self.reopened()).get(bob.key)
+        await self.until(lambda: again.heard and told())
+        self.assertEqual(again.ended, "deleted")
+
+    async def test_an_unknown_key_learns_nothing(self):
+        await self.joined()
+        other = Link(self.guest.all[next(iter(self.guest.all))].link.url, "x" * 43)
+        self.addAsyncCleanup(other.client.aclose)
+        self.host.delete("alpha")
+        with self.assertRaises(Refused) as answer:
+            await other.call("GET", "/sync")
+        self.assertEqual(answer.exception.status, 403)
 
     async def test_route_change(self):
         invite = await self.invite()
@@ -289,4 +489,7 @@ class Closing(unittest.IsolatedAsyncioTestCase):
         host.lan.routes = ()
         io = httpx.ASGITransport(app=guest_app(host, Mock()), client=("192.168.1.5", 5000))
         async with httpx.AsyncClient(transport=io, base_url="https://192.168.1.4:8311") as client:
+            self.assertEqual((await client.get("/sync")).status_code, 503)
+            # The address has just changed and an old connection still asks: they are not removed either.
+            host.lan.routes = (network.Direct("192.168.1.9", 8311),)
             self.assertEqual((await client.get("/sync")).status_code, 503)

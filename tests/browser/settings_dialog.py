@@ -68,6 +68,25 @@ def exercise(ws, url):
         assert js("document.querySelector('#setting-username').value") == 'tester'
         assert not js(visible + "('#appearance-theme')")
 
+        # Every moved control keeps its original value and belongs to just one panel.
+        for category, controls in (("agents", ["setting-hops", "setting-default-recipients"]),
+                                   ("rules", ["setting-rules-refresh"])):
+            tab = "sd-tab-" + category
+            assert js(f"document.getElementById('{tab}') !== null"), tab
+            js(f"document.getElementById('{tab}').click(); document.getElementById('{tab}').focus()")
+            for control in controls:
+                assert js(f"document.querySelectorAll('#{control}').length") == 1, control
+                assert js(f"document.querySelector('#sd-panel-{category} #{control}') !== null"), control
+            assert js(visible + f"('#{controls[0]}')")
+            key('Home', 'Home', 36)
+            assert js("document.activeElement.id") == 'sd-tab-general'
+            assert not js(visible + f"('#{controls[0]}')")
+        find('remind agents')
+        assert js(visible + "('#setting-rules-refresh')")
+        assert not js(visible + "('#setting-hops')")
+        assert js("document.querySelector('#setting-rules-refresh').value") == '15'
+        find('')
+
         # Switch categories by click and by arrow keys.
         js("document.querySelector('#sd-tab-appearance').click()")
         assert js(visible + "('#appearance-theme')") and not js(visible + "('#setting-username')")
@@ -143,7 +162,13 @@ def exercise(ws, url):
                 return Response.json({});
             }""")
         status('draft', 'rules')
-        js("document.querySelector('#rules-toggle').click()")
+        js("document.querySelector('#settings-toggle').click()")
+        wait("document.querySelector('#settings-dialog').open")
+        js("document.querySelector('#sd-tab-rules').click()")
+        assert js(visible + "('#sd-panel-rules .sd-btn')")
+        js("document.querySelector('#sd-panel-rules .sd-btn').click()")
+        wait("!document.querySelector('#settings-dialog').open")
+        wait("!document.querySelector('#rules-panel').classList.contains('hidden')")
         wait("document.querySelector('.rule-controls button')?.getClientRects().length > 0")
         assert js("document.querySelector('.rules-remind-btn').disabled")
         first('Activate')

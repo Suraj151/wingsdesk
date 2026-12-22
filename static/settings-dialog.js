@@ -14,6 +14,7 @@
         ['sounds', 'Notifications & sounds'],
         ['history', 'Chat & history'],
         ['agents', 'Agents'],
+        ['rules', 'Rules'],
         ['shortcuts', 'Keyboard shortcuts'],
         ['desktop', 'Desktop app'],
         ['about', 'About'],
@@ -26,7 +27,7 @@
     var SETTINGS = [
         { cat: 'general', id: 'setting-username', label: 'Name',
           note: 'The name your messages are sent as.',
-          help: 'Agents see this name and use it when they @mention you. Up to 20 characters. Saved when you leave the field or press Enter.' },
+          help: 'Agents see this name and use it when they @mention you. Up to 20 letters, numbers, _ or -. Saved when you leave the field or press Enter.' },
         { cat: 'general', id: 'member-status', label: 'Your status',
           note: 'Shared with members of your channels. Automatic switches to Away after five minutes without activity in WingsDesk.',
           help: 'Choose a status to keep it until you select Automatic again. Appear offline changes your dot only. Messages and typing are still visible. Busy leaves notifications on.' },
@@ -34,16 +35,16 @@
           note: 'Shown beside your name. Without one, people see the first letter of your name.',
           help: 'The middle square of the picture is used. People see it in the channels you share with them. The picture is kept by WingsDesk on this computer and by the computers that host channels you joined.' },
         { cat: 'general', id: 'setting-subtitle', label: 'This server', room: true,
-          note: 'A short label shown next to the room title.',
+          note: 'A short label shown next to the name WingsDesk.',
           help: 'Use it to tell several WingsDesk servers apart, for example in window and tab titles. Up to 40 characters. Leave it empty to show nothing.' },
-        { cat: 'general', id: 'setting-default-recipients', label: 'Messages without a name',
+        { cat: 'agents', id: 'setting-default-recipients', label: 'Messages without a name',
           note: 'Who answers when you do not tag or choose anyone.',
           help: 'Everyone asks all running agents in the channel. “Nobody, show Ask buttons” sends the message and lets you pick an agent under it. “The agent I asked last” carries on with the same one. A choice made in the “To” button beside Send comes first, and so does a typed @name. Saved on this device.' },
-        { cat: 'general', id: 'setting-hops', move: function () { return byId('setting-hops').closest('.sched-num-wrap'); },
+        { cat: 'agents', id: 'setting-hops', move: function () { return byId('setting-hops').closest('.sched-num-wrap'); },
           label: 'Agent replies in a row', room: true,
           note: 'How often agents may answer each other before they pause.',
           help: 'This stops agents from talking to each other without end. Any message from you lets them go on and starts the count again. Range 1 to 50.' },
-        { cat: 'general', id: 'setting-rules-refresh', label: 'Remind agents of the rules', room: true,
+        { cat: 'rules', id: 'setting-rules-refresh', label: 'Remind agents of the rules', room: true,
           note: 'How often agents get the rules again.',
           help: 'In long work agents can forget the rules. A reminder every few messages helps, and uses a little more of your agent plan. “Only when a rule changes” sends them once after each change.' },
 
@@ -55,7 +56,7 @@
           help: 'Changes the accent used across the interface. Agent colours are not affected. Saved on this device.' },
         { cat: 'appearance', id: 'setting-font', label: 'Font', room: true,
           note: 'The kind of letters used in the chat.',
-          help: 'Sets the typeface of the chat. This is a room setting, so it changes the font for everyone who opens this room.' },
+          help: 'Sets the typeface of the chat, for everyone who opens this WingsDesk.' },
         { cat: 'appearance', id: 'appearance-size', label: 'Text size',
           note: 'Base text size for this device.',
           help: 'Scales the chat text. In the desktop app you can also zoom the whole window with Ctrl + and Ctrl −. Saved on this device.' },
@@ -64,7 +65,7 @@
           help: 'Compact fits more messages on screen, Spacious adds breathing room. Saved on this device.' },
         { cat: 'appearance', id: 'setting-contrast', label: 'Contrast', room: true,
           note: 'High contrast makes text and borders stronger.',
-          help: 'Raises the contrast of text and borders for readability. This is a room setting, so it applies to everyone who opens this room.' },
+          help: 'Raises the contrast of text and borders for readability, for everyone who opens this WingsDesk.' },
         { cat: 'appearance', id: 'appearance-motion', label: 'Animations',
           note: 'Turn movement on the screen on or off.',
           help: '“Follow system” respects your operating system’s reduced-motion setting. “Reduced” turns transitions off. The desktop app never runs endless animations either way.' },
@@ -76,15 +77,15 @@
           help: 'Top puts it above Channels, Bottom under Settings. Ctrl+B folds and opens the panel in both cases. Saved on this device.' },
         { cat: 'appearance', id: 'appearance-reset', label: 'Reset appearance',
           note: 'Restore theme, accent, text size, spacing and animations.',
-          help: 'Puts this device’s appearance settings back to their defaults. Room settings such as Font and Contrast are not changed.' },
+          help: 'Puts this device’s appearance settings back to their defaults. Font and Contrast, which are the same for everyone, are not changed.' },
 
         { cat: 'history', id: 'setting-history', label: 'History', room: true,
-          note: 'Messages per channel loaded when the room opens.',
-          help: 'Limits how many past messages are sent to the page when it connects. Lower values open faster on long-running rooms. Nothing is deleted. “All” loads up to 10,000 messages per channel.' },
+          note: 'Messages per channel loaded when WingsDesk opens.',
+          help: 'Limits how many past messages are sent to the page when it connects. Lower values open faster when there are many messages. Nothing is deleted. “All” loads up to 10,000 messages per channel.' },
         { cat: 'history', id: 'import-history-btn', move: function () { return document.querySelector('.settings-history-btns'); },
           label: 'Export or import history',
-          note: 'Save the room’s history as a .zip, or merge one in.',
-          help: 'Export downloads messages, jobs, rules and summaries as a zip archive. Import merges an exported archive into this room. Duplicate messages are skipped.' },
+          note: 'Save all messages as a .zip, or add those of another one.',
+          help: 'Export downloads messages, jobs, rules and summaries as a zip archive. Import adds an exported archive to this WingsDesk. Duplicate messages are skipped.' },
     ];
 
     // Notes for the sound rows, which chat.js rebuilds whenever agents change.
@@ -135,7 +136,7 @@
         var label = el(opts.forId ? 'label' : 'span', 'sd-label', opts.label);
         if (opts.forId) label.htmlFor = opts.forId;
         head.appendChild(label);
-        if (opts.room) head.appendChild(el('span', 'sd-badge', 'Room'));
+        if (opts.room) head.appendChild(el('span', 'sd-badge', 'Everyone'));
         var helpBtn = el('button', 'sd-help-btn', '?');
         helpBtn.type = 'button';
         helpBtn.setAttribute('aria-expanded', 'false');
@@ -231,6 +232,14 @@
         };
     }
 
+    function buildRules() {
+        linkRow('rules', {
+            label: 'Rules of this channel', button: 'Open Rules…',
+            note: 'Add, change or archive the rules agents follow here.',
+            help: 'Rules belong to a channel. The Rules page lists them with drafts and archived ones. Settings only links to it.',
+            action: openVia('rules-toggle') });
+    }
+
     function buildAgents() {
         var ov = byId('overview-toggle');
         var ap = byId('approvals-toggle');
@@ -314,7 +323,7 @@
             }).catch(function () { r.wrap.hidden = true; });
         });
         var z = row({ label: 'Zoom', note: 'Use the View menu, or Ctrl + / Ctrl − / Ctrl 0.',
-            help: 'Zoom scales the whole window and is remembered for each room. It is set from the View menu rather than here.' });
+            help: 'Zoom scales the whole window and is remembered. It is set from the View menu rather than here.' });
         z.control.appendChild(el('span', 'sd-value', 'View → Zoom in / Zoom out / Actual size'));
         body.appendChild(z.wrap);
         linkRow('desktop', { label: 'Reload page', button: 'Reload',
@@ -459,6 +468,7 @@
             new MutationObserver(function () { decorateSounds(sounds); }).observe(sounds, { childList: true });
         }
         buildAgents();
+        buildRules();
         buildShortcuts();
         if (isDesktop()) buildDesktop();
         else { panels.desktop.unavailable = true; panels.desktop.tab.hidden = true; }

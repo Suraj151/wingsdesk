@@ -69,6 +69,16 @@ def _load_settings():
     channel_agents.clean()
 
 
+def replies_in_a_row(configured):
+    """How often agents may answer each other before they pause. Until December 2026 the configuration came with 4, and that
+    was saved without anyone choosing it. Such a 4 becomes 100 once; a 4 chosen after that stays."""
+    kept = state.room_settings
+    if configured == 4 and "hops_default" not in kept and _settings_path().exists() and kept.get("max_agent_hops", 4) == 4:
+        kept["max_agent_hops"] = 100
+    kept["hops_default"] = 100
+    return kept.setdefault("max_agent_hops", configured)
+
+
 def _save_settings():
     write_json(_settings_path(), state.room_settings, indent=2)
 

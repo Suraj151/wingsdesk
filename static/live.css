@@ -5,11 +5,21 @@
     font: 600 12px/1 system-ui; }
 .live-face.live-writing { border-color: var(--accent-text); }
 .live-extra { background: var(--bg-input); color: var(--text-strong); }
+/* A count wider than the circle ("+10", "+98") becomes a pill instead of being cut. */
+.live-face.live-extra { width: auto; min-width: 26px; padding: 0 4px; border-radius: 13px; }
 .live-face .person-avatar::after {
     width: clamp(5px, 32%, 7px); height: clamp(5px, 32%, 7px);
     border-width: 1px; right: -1px; bottom: -1px;
 }
+/* Whole-pixel lines keep the reader anchored when edits above scroll by one line. */
+.workspace-text.code .cm-editor { line-height: round(nearest, 1.6em, 1px); }
+/* Two overlapping faces and the extra count occupy 45px. Keep text still as people move. */
+/* Each column only while it has something to show: no gap when nobody else is here and there are no comments. */
+.cm-gutter.live-lines, .cm-gutter.live-comments { width: 0; min-width: 0; overflow: hidden; }
+.live-with-people .cm-gutter.live-lines { width: 45px; }
+.live-with-comments .cm-gutter.live-comments { width: 15px; }
 .cm-gutter.live-lines .live-face { width: 17px; height: 17px; font-size: 10px; border-width: 1px; }
+.cm-gutter.live-lines .live-face.live-extra { width: auto; min-width: 17px; padding: 0 3px; border-radius: 9px; }
 .cm-gutter.live-lines .live-people { padding-right: 2px; }
 .live-thread-dot { display: inline-block; border-radius: 50% 50% 50% 0; width: 9px; height: 9px;
     margin: 0 3px; background: var(--accent-text); cursor: pointer; }
@@ -37,6 +47,8 @@
 .file-feedback > .ff-form { padding:10px; border-top:1px solid var(--border); }
 .ff-form .ff-chip { flex-basis:100%; text-align:left; }
 .ff-message { padding-left:34px; position:relative; min-height:26px; margin:0 0 7px; }
+.ff-note { display:flex; flex-wrap:wrap; gap:0 8px; align-items:center; color:var(--text-muted); font-size:12px; }
+.ff-note button { background:transparent; border:none; padding:2px 0; color:var(--accent-text); font-size:12px; text-decoration:underline; }
 .ff-message .ff-avatar { position:absolute; left:0; top:0; }
 .ff-message + .ff-message { margin-left:28px; padding-left:40px; }
 .ff-message + .ff-message .ff-avatar { left:6px; }

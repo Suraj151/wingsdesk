@@ -568,6 +568,17 @@ def exercise(ws, url):
         evaluate("document.querySelector('#overview-list .ov-account-review').click()")
         wait_for("window.reviewTarget === 'claude' && document.querySelector('#overview-list').innerText.includes('Left in terminal')")
         assert evaluate("!!document.querySelector('#ov-terminal-list .ov-account-review')")
+        # Both surfaces share one native review even across a forced refresh.
+        evaluate("""window.reviews=0; window.pywebview.api.review_account=()=>{
+            window.reviews++; return new Promise(resolve=>window.finishReview=resolve)
+        }; document.querySelector('#ov-terminal-list .ov-account-review').click();
+        AgentsPanel.refresh(true)""")
+        wait_for("!!window.finishReview && document.querySelectorAll('.ov-account-review:disabled').length===2")
+        evaluate("document.querySelector('#overview-list .ov-account-review').click()")
+        assert evaluate("window.reviews") == 1
+        evaluate("window.finishReview('sent')")
+        wait_for("document.querySelector('#overview-list').innerText.includes('Choice sent')")
+        assert evaluate("document.querySelectorAll('.ov-account-review:disabled').length") == 2
         evaluate("delete window.pywebview")
         # Only the selected agent's card is rendered: the header opens on the agent needing attention (Claude);
         # pick the agent with settings to keep its dropdown focused while readings change.

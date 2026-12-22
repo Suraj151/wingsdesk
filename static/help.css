@@ -54,6 +54,20 @@
     color: var(--text-muted); font-size: 13px;
 }
 .update-notice[hidden] { display: none; }
+.update-notice.update-result { bottom: 88px; align-items: flex-start; max-height: 60vh; overflow-y: auto; }
+.update-notice.update-result span { white-space: pre-line; overflow-wrap: anywhere; }
+.update-notice.update-result.ok { border-color: var(--success); }
+.update-notice.update-result.ok strong { color: var(--success); }
+#update-notice:not([hidden]) ~ .update-result { bottom: 164px; }
+@media (max-width: 600px) { .update-notice.update-result.update-result { top: 64px; bottom: auto; } }  /* the message box can be high there */
+.update-now {
+    display: block; margin: 12px 0 4px; padding: 9px 18px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer;
+    background: var(--accent); color: var(--text-on-accent);
+}
+.update-now:hover:not(:disabled) { filter: brightness(1.1); }
+.update-now:disabled { opacity: .6; cursor: default; }
+.help-body details { margin: 12px 0; }
+.help-body summary { cursor: pointer; }
 .update-notice-text { display: flex; flex-direction: column; min-width: 0; }
 .update-notice-text strong { color: var(--warning); }
 .update-notice-how {

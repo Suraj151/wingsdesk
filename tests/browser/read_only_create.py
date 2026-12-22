@@ -147,7 +147,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     base = {"channel": key, "workspace": made["id"], "owner": "owner"}
     no = api(ben, "workspace-use/read", {**base, "path": "README.md"})
     check("nothing can be read before maya allows it", no["status"] >= 400 and "Shop" not in json.dumps(no), no)
-    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#members-dialog .member-ask + button').click()")
+    ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#ask-once .review-main').click()")
     ben.wait("!!document.querySelector('#members-dialog [data-manage=codex]')", "ben's agent is in", 400)
     ben.js("document.querySelector('#members-dialog').close()")
     time.sleep(1)
@@ -155,7 +155,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
         return asyncio.run(tool(ben.mcp_url, agents["ben"][1], dict(channel=key, action=action, **kwargs)))
     check("agent cannot read before approval", "Error" in request("read", workspace="maya/shop", path="README.md"))
 
-    click(ben, "Ask to use", "document.querySelector('#workspace-list')")
+    click(ben, "Ask for access", "document.querySelector('#workspace-list')")
     says(ben, "#workspace-list", "Waiting for maya", "ben waits")
     allow(maya, "ben", "Read only")
     check("one sentence says what it means", "ben can read files in shop. Nothing can be changed." in maya.js("document.querySelector('.workspace-say').innerText"), maya.js("document.querySelector('.workspace-say').innerText"))

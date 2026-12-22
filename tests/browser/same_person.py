@@ -22,7 +22,7 @@ PEOPLE = r"""(() => {
   }
   return out; })()"""
 OLD = "maya"
-NEW = "Rosa Lindqvist"
+NEW = "RosaLindqvist"
 WORDS = """(words => { const out = []; for (const e of document.querySelectorAll('#sender-label, .member-name, .msg-sender, .ov-row, .status-pill, #channel-head-by, #members-dialog, #channel-sidebar-list'))
     if (e.checkVisibility() && new RegExp('\\\\b' + words + '\\\\b').test(e.innerText)) out.push((e.id || e.className) + ': ' + e.innerText.trim().slice(0, 60)); return out; })"""
 

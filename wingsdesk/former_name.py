@@ -265,13 +265,14 @@ def _move_conversations(old, new, home):
 
 
 @contextlib.contextmanager
-def only_server(data, wait=5):
+def only_server(data, wait=5, name=".server.lock"):
     """Yields whether this is the only server of this data folder. Held for as long as the server runs.
+    Another `name`: the same for another program, such as an update.
     None: this disk has no locks, so nobody can tell."""
     data = Path(data)
     data.mkdir(parents=True, exist_ok=True)
     until = time.monotonic() + wait
-    with (data / ".server.lock").open("a+b") as file:
+    with (data / name).open("a+b") as file:
         while True:
             try:
                 if os.name == "nt":

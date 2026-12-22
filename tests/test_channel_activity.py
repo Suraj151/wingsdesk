@@ -103,7 +103,7 @@ class ChannelActivity(unittest.IsolatedAsyncioTestCase):
     async def test_same_provider_cost(self):
         from wingsdesk.agents import overview
         rows = {f"agent{i}": {"base":"codex","registered_at":444} for i in range(60)}
-        with patch("wingsdesk.agents.overview.read",return_value={}) as read, patch("wingsdesk.agents.overview.approvals.pending",return_value=None):
+        with patch("wingsdesk.agents.overview.read",return_value={}) as read, patch("wingsdesk.agents.overview.approvals.screen",return_value=""):
             out = overview.collect({"agents":{"codex":{"command":"codex"}}},rows,{})
             self.assertEqual(len(out["agents"]),60)
             self.assertEqual(out["agents"][0]["registered_at"],444)

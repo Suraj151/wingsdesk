@@ -1,3 +1,12 @@
+/** Where somebody was in a text field: the selection and how far it was scrolled. A field forgets both when its text is set. */
+window.textPlace = field => ({ length: field.value.length, start: field.selectionStart, end: field.selectionEnd, way: field.selectionDirection, top: field.scrollTop });
+/** Goes back there. Without a place, or with another text by now, to the end, where writing goes on. */
+window.putTextPlace = (field, place, scroll = true) => {
+    const same = place?.length === field.value.length;
+    if (same) field.setSelectionRange(place.start, place.end, place.way); else field.setSelectionRange(field.value.length, field.value.length);
+    if (scroll) field.scrollTop = same ? place.top : field.scrollHeight;
+};
+
 // Keep the native editor, undo stack and existing input/draft listeners.
 (() => {
     const editor = document.getElementById('input');

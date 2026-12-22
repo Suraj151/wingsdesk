@@ -1,0 +1,26 @@
+  >_ OpenAI Codex (v0.179.0-alpha.5.1)
+     ~/proj
+
+› call demo/chat_send {"message":"hi"}
+
+• Fine.
+
+  Worked for <1s • 21:59
+
+› call exec_command {"cmd":"touch /etc/x","sandbox_permissions":"require_escalated","justification":"Do you want to
+  allow this?"}
+
+✗ You canceled the request to run touch /etc/x
+    ▸ Ran touch /etc/x (exit 1)
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+› limit
+
+■ You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/
+usage to purchase more credits or try again at 11:59 PM.
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra default · ~/proj · call demo/chat_send {"message":"hi"}
+  ← for agents · ? for shortcuts

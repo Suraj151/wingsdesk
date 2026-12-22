@@ -44,8 +44,8 @@ with LiveRoom(1280, 800) as room:
     desk.js("[...document.querySelectorAll('#members-dialog button')].find(b => /^Add/.test(b.textContent)).click()")
     desk.wait(f"{TAGS}.split(',').filter(Boolean).length === 1", "one is added in Members")
     desk.js("[...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove').click()")
-    desk.wait(f"{TAGS} === '' || !!document.querySelector('#members-dialog .danger')", "removed")
-    desk.js("document.querySelector('#members-dialog .danger')?.click()")
+    desk.wait(f"{TAGS} === '' || !!document.querySelector('#ask-once .review-main')", "removed")
+    desk.js("document.querySelector('#ask-once .review-main')?.click()")
     same("alone", [], "removed in Members")
     desk.key("Escape")
 

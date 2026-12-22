@@ -51,7 +51,7 @@ def join(host, peer, agent):
     for page in (host, peer):
         page.js("document.querySelector('#changes-toggle').click()")
     peer.wait("document.querySelector('#workspace-list').innerText.includes('maya/shop')", "teammate workspace", 600)
-    peer.click(("#workspace-list button", "Ask to use"))
+    peer.click(("#workspace-list button", "Ask for access"))
     host.wait("document.querySelector('#workspace-asks').textContent.includes('ben wants')", "request", 600)
     host.js("showChat()")
     host.click(("#workspace-asks button", "Choose access…"))

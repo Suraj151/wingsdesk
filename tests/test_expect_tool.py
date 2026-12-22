@@ -32,7 +32,7 @@ class ExpectTool(unittest.TestCase):
         self.enterContext(patch.multiple(state, room_settings=self.settings, sharing=sharing, expectations=self.points))
         self.enterContext(patch.multiple(
             bridge, room_settings=self.settings, store=self.store, registry=None, router=Router(["claude", "codex"], default_mention="none"),
-            _work_context={}, _asked_about={}, _presence={}, _cursors={}, _last_read_job_id={}, _last_read_channel={}, _empty_read_count={},
+            _work_context={}, _open_reminders={}, _asked_about={}, _presence={}, _cursors={}, _last_read_job_id={}, _last_read_channel={}, _empty_read_count={},
             mentions=MentionWatch(), on_read=None, _save_cursors=lambda: None))
         self.enterContext(patch.object(bridge, "_authenticated_instance", side_effect=lambda ctx: self.inst))
         self.m = self.store.add("maya", f"@all {ASK}")["id"]
@@ -59,6 +59,15 @@ class ExpectTool(unittest.TestCase):
         listed = self.call("list", message_id=self.m)
         self.assertIn("delivered, checked by codex", listed)
         self.assertIn(ASK, bridge.expected("codex", "general"))
+
+    def test_open_points_only_when_changed_or_restarted(self):
+        self.add()
+        send = lambda: bridge.chat_send("claude", "Checking", [], channel="general")
+        self.assertIn("Open points", send())
+        self.assertNotIn("Open points", send())
+        self.inst["epoch"] += 1
+        self.assertIn("Open points", send())
+        self.assertNotIn("Open points", send())
 
     def test_only_words_of_a_person_here(self):
         agent = self.store.add("codex", ASK)["id"]

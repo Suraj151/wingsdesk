@@ -88,7 +88,7 @@ with LiveRoom(1440, 900) as one, LiveRoom(1440, 900) as two:
     maya.js("WorkspaceUse.load()")
     ben.shows("workspace", "maya/shop", "ben sees the workspace", 600)
     ben.click("#side-workspace .side-item .side-name")
-    ben.click(("button", "Ask to use"))
+    ben.click(("button", "Ask for access"))
     maya.wait("document.querySelector('#workspace-asks').innerText.includes('ben wants')", "maya is asked", 600)
     maya.click(("#workspace-asks button", "Choose access…"))
     maya.js("[...document.querySelectorAll('.review-share label')].find(l => l.innerText.startsWith('Full access')).id = 'full'")

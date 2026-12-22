@@ -1,9 +1,9 @@
-#overview-toggle, #approvals-toggle, #agent-overview button, #agent-overview select, #approvals-dialog button {
+#overview-toggle, #approvals-toggle, #rules-toggle, #agent-overview button, #agent-overview select, #approvals-dialog button {
     background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong);
     border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer;
 }
-#overview-toggle, #approvals-toggle { font-size: 13px; flex: none; }
-#overview-toggle:hover, #approvals-toggle:hover, #agent-overview button:hover, #approvals-dialog button:hover { background: var(--accent); color: var(--text-on-accent); }
+#overview-toggle, #approvals-toggle, #rules-toggle { font-size: 13px; flex: none; }
+#overview-toggle:hover, #approvals-toggle:hover, #rules-toggle:hover, #agent-overview button:hover, #approvals-dialog button:hover { background: var(--accent); color: var(--text-on-accent); }
 #approvals-toggle.ov-pending { background: var(--warning); color: var(--bg-header); border-color: var(--warning); font-weight: 600; }
 /* Not paired: a quiet dot. A waiting request (ov-pending) is the strong signal. */
 #approvals-toggle.ov-unpaired:not(.ov-pending)::after { content: ""; display: inline-block; flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--warning); }
@@ -69,7 +69,7 @@
 .ov-agent summary { cursor: pointer; }
 .ov-help { margin: 16px 0 0; }
 @media (max-width: 620px) {
-    #overview-toggle, #approvals-toggle { font-size: 12px; padding: 5px; }
+    #overview-toggle, #approvals-toggle, #rules-toggle { font-size: 12px; padding: 5px; }
 }
 
 .ov-alert:not([hidden]) {
@@ -78,6 +78,8 @@
     max-height: 24vh; overflow-y: auto; flex-shrink: 0;
 }
 .ov-agent .ov-alert { margin-top: 12px; }
+.ov-account-review { display: block; margin-block: 8px; }
+.ov-account-review:disabled { opacity: .65; cursor: default; }
 .ov-alert p { margin: 6px 0 0; color: var(--text); font-size: 12px; }
 
 #approvals-dialog .tool-body > #ov-panel { flex: 1 0 240px; width: 100cqw; margin: 0 calc(50% - 50cqw) -20px; border: 0; background: var(--bg); }
@@ -220,3 +222,6 @@ form.add-agent-form { width: auto; max-width: 520px; }
 .ov-look .color-swatch:focus-visible, .ov-look-custom:focus-visible {outline:2px solid var(--accent, var(--text));outline-offset:2px}
 .ov-look-custom {width:30px;height:24px;padding:0;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer}
 .ov-look-note:empty {display:none}
+.ov-lines { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: var(--bg-subtle); color: var(--text); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#terminal-questions > div + div { margin-top: 6px; }
+#terminal-questions .ov-lines { background: var(--bg-input, transparent); border: 1px solid var(--border); }

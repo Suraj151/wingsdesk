@@ -102,6 +102,9 @@ class Router:
             if ch["paused"]:
                 return []
             # Only route if explicit @mention
+            if owner:
+                from wingsdesk.sharing.mentions import routing_tags
+                text = routing_tags(text)
             mentions = self.parse_mentions(text, owner)
             if not mentions:
                 return []

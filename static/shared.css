@@ -5,7 +5,7 @@
     display: flex; align-items: center; gap: 8px; flex: none; box-sizing: border-box; height: 38px; padding: 0 12px;
     background: var(--bg-header); border-top: 1px solid var(--border); font-size: 13px; color: var(--text);
 }
-#channel-head-name { font-weight: 600; color: var(--text-strong); flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#channel-head-name { font-size: calc(var(--fs-main) + 1px); font-weight: 600;  /* one step above the text size you chose: the page's heading */ color: var(--text-strong); flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #channel-head-icon { margin-left: -6px; display: flex; }
 #channel-head-icon[hidden] { display: none; }
 #channel-head-by { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
@@ -71,7 +71,7 @@
 .msg-owner { margin-right: -6px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bubble-header .msg-sender { overflow-wrap: anywhere; }
 
-.tab-host { font-weight: 400; }
+.tab-host { flex: none; font-weight: 400; }
 .shared-from { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; font-size: 12px; font-weight: 600; color: var(--accent-text); }
 .shared-from::before, .shared-from::after { content: ''; flex: 1; height: 1px; background: var(--accent); }
 .shared-from .shared-icon { margin: 0; }
@@ -130,6 +130,8 @@ body.membership-unsure :is(#messages, #jobs-panel, #rules-panel, #pins-panel, #c
 .shared-dialog input::placeholder { color: var(--text-dim); opacity: 1; }
 .shared-card { display: flex; flex-direction: column; gap: 2px; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-input); }
 .shared-card strong { font-size: 16px; }
+.join-what { margin: 0 0 12px; padding-left: 18px; }
+.join-what li + li { margin-top: 6px; }
 .shared-error { margin: 6px 0; color: color-mix(in srgb, var(--error-color) 80%, var(--text-strong)); }
 .shared-error:empty { display: none; }
 .shared-dialog .help-muted { margin: 4px 0 0; }

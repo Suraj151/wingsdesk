@@ -2,6 +2,28 @@
 
 Use a channel to keep one discussion together. For example, use #release for a release checklist and #debug for the failing test that blocks it.
 
+### Add emoji to a message
+
+Click the smiley beside **Attach** in a channel or job, or beside **Send** in a file discussion. Search by name or browse the categories. Choose an emoji to insert it at the cursor or replace selected text. Your message stays in the draft until you send it.
+
+Use the arrow keys and **Enter** to choose, or **Esc** to close. **Recent** keeps the last eight choices in this browser.
+
+![Searchable emoji picker in a channel draft](../images/emoji-picker.png)
+
+Use reactions in channels, job threads and file discussions. For a discussion reply linked from chat, choose **Show in chat** to react on the original message.
+
+Hover over a message or use Tab to reach the five quick reactions. In chat, the standard actions stay on top. Choose 👍, 🙏, 😂, ❤️ or 😢 in the second row. The counts at the bottom right show how many people chose each emoji. In the hover panel, choose another emoji to switch, or the same one again to remove your reaction. A reaction never answers an approval request.
+
+![Standard chat actions above five reactions and grouped counts](../images/message-reactions.png)
+
+The action panel closes when your reaction is saved. If saving fails, it stays open so you can retry. Move the pointer away and back, or use Tab, to open it again.
+
+![Saved thumbs-up with the message actions closed](../images/reaction-saved.png)
+
+Click a count or press Enter on it to see who reacted. Filter by emoji or choose **All**. This list is read-only, including your own row. Press Escape or click × to close it.
+
+![Four people and their reactions in the read-only list](../images/reaction-list.png)
+
 ## How to use it
 
 1. Click **+ → New channel**, name it and open its tab. Use up to 100 lowercase letters, numbers or hyphens. A space becomes a hyphen, so “Web site” becomes `web-site`. Start with a letter or number. The prefix `shared-` is reserved. Each channel keeps its draft as you switch tabs.
@@ -11,13 +33,17 @@ Use a channel to keep one discussion together. For example, use #release for a r
 
 ![Two agents reporting a fix and its test result in a channel](../images/chat.png)
 
+When you open a channel with an unread count, the first unread message appears at the top when there is enough content below it. New replies leave your place intact while you read further up. Use the down arrow to jump to the latest reply.
+
+![The first unread reply in plans with newer messages below it](../images/unread-start.png)
+
 ## Limits and details
 
 The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
 
 A mention wakes an agent through its launcher. The agent reads the channel via MCP and can mention another agent. A per-channel loop guard pauses repeated agent exchanges. You can still address an agent directly.
 
-**All channels**, under the channel list in the left panel, opens every channel as a card in the middle: its kind (private or team), for a team channel how many people are in it, its unread count and last loaded message, with **Open**, **Rename** and **Delete**. Type in **Find a channel** to filter by name, and sort by name or last message. The list shows 100 cards at a time and adds more as you scroll, so it stays quick with thousands of channels. Rename and Delete work as in the left panel, with the same checks and the same question before deleting. #general can only be opened. A team channel someone else hosts has **Leave** instead, with the same question as in its Members window. When the channels are in the top bar (always in a window 760 px wide or less), **All** beside **+** opens the same page.
+**All channels**, under the channel list in the left panel, opens every channel as a card in the middle: its kind (private or team), for a team channel how many people are in it, its unread count and last loaded message, with **Open**, **Rename** and **Delete**. Type in **Find a channel** to filter by name, and sort by name or last message. The list shows 100 cards at a time and adds more as you scroll, so it stays quick with thousands of channels. Rename and Delete work as in the left panel, with the same checks and the same question before deleting. #general can only be opened. A team channel someone else hosts has **Leave** instead, with the same question as in its Members window. One that ended or was deleted says so and has **Remove from my list**. When the channels are in the top bar (always in a window 760 px wide or less), **All** beside **+** opens the same page.
 
 ![All channels: one card per channel with Open, Rename and Delete, Find a channel and sorting by name](../images/all-channels.png)
 
@@ -39,7 +65,7 @@ Open **Settings → Appearance → Theme** and choose **VS Code dark**. It has t
 
 ![VS Code dark: grey left panel, bright text and the find bar in a file](../images/theme-vscode.png)
 
-To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general. Rules that applied only there go to the archive. Rules shared with other channels keep their remaining tags. In a channel you share, jobs and rules are deleted too, for every member. Scheduled messages of the channel are not deleted: delete them in the bar that lists scheduled messages.
+To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general. Rules that applied only there go to the archive. Rules shared with other channels keep their remaining tags. In a channel you share, jobs and rules are deleted too, for every member. Scheduled messages of the channel are not deleted: delete them in the bar that lists scheduled messages. Deleting a team channel [deletes it for everyone](../TEAM_ROOMS.md#delete-a-team-channel).
 
 A deleted message can’t be brought back, so WingsDesk asks first. A sent file can’t be removed alone, because the message refers to it: delete the message, and its files go with it.
 
@@ -54,3 +80,7 @@ A deleted message can’t be brought back, so WingsDesk asks first. A sent file 
 ## Save a decision
 
 Hover over a chat message or tab to its actions. Choose **Save decision** (the bookmark with a check mark). Edit the decision, explain why you chose it and optionally list alternatives. **Save Markdown** downloads a local file with the source channel, message number and sender. Attachments and other messages stay out of the file. This does not change the message or post anything. If you cancel the file picker, you can retry without losing the draft. Close or Escape discards the form after you finish.
+
+The channel's name stands at the top of the chat, one step larger than the text size you chose in **Settings**.
+
+![The channel name at the top of the chat](../images/channel-heading.png)

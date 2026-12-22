@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-from wingsdesk.desktop import deps
+from wingsdesk.desktop import APP_ID, deps
 
 
 TOOLS_MISSING = 3  # exit code: everything is fine, the tools are installed when WingsDesk is opened
@@ -49,7 +49,7 @@ CHAT_ACCESS_TEXT = ("Let agents read and post in this chat without asking each t
 
 def offer_approvals(no_launch=False):
     """Offer in-app approvals only interactively, on a capable Linux desktop, once."""
-    if no_launch:
+    if no_launch or os.environ.get("WINGSDESK_UPDATING"):  # an update must not wait for a question that was answered before
         return False
     try:
         from wingsdesk.approvals import setup as desktop_setup
@@ -88,7 +88,7 @@ def main():
                 self.failed = str(exc) or type(exc).__name__
                 self.ready = False
 
-    app = QApplication([])
+    app = QApplication([APP_ID])
     from wingsdesk.desktop.ui import widen_dialogs
     widen_dialogs(app)
     worker = Worker()

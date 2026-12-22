@@ -510,7 +510,13 @@ class HostedChannel(SharedChannel):
             if path == "rules":
                 return self.rules.list_all()
             if path == "active":
-                return dict(self.rules.active_list(), room=self.room)
+                from wingsdesk.server import workspaces
+                team = sorted({f"{self.host.owner}/{a['name']}" for a in self.host.policy.added(self.room).values()})[:6]
+                team.extend(f"{owner}/{name}" for owner, name in self.host.db.execute(
+                    "SELECT DISTINCT m.name,o.name FROM offers o JOIN members m ON o.member=m.id "
+                    "WHERE m.room=? ORDER BY m.name,o.name LIMIT ?", (self.room, 6 - len(team))))
+                return dict(self.rules.active_list(), room=self.room, team=team,
+                            workspace_names=workspaces.prompt_names(self.host.db, self.room))
             match = re.fullmatch(r"jobs/([0-9]{1,16})(/messages)?", path)
             if match:
                 if actor.agent:
@@ -543,7 +549,7 @@ class HostedChannel(SharedChannel):
             rows = self.jobs.reorder(field(data, "status", 12, True), ids)
             result = dict(ok=True, updated=len(rows))
         else:
-            match = re.fullmatch(r"jobs/([0-9]{1,16})(?:/messages(?:/([0-9]{1,16})(/resolve)?)?)?", path)
+            match = re.fullmatch(r"jobs/([0-9]{1,16})(?:/messages(?:/([0-9]{1,16})(/resolve|/react)?)?)?", path)
             if not match:
                 raise HTTPException(404, "Unknown job")
             jid = int(match[1])
@@ -579,7 +585,9 @@ class HostedChannel(SharedChannel):
                 if kind not in ("chat", "suggestion", "proposal"):
                     raise HTTPException(422, "Invalid message type")
                 outcome = ""
-                if agent:  # the same words as in a job of one's own
+                if agent:
+                    from wingsdesk.sharing.mentions import agent_text
+                    text = agent_text(self.host, self.room, actor.id, text)
                     word = re.match(r"\[(suggestion|done|close)\]\s*", text, re.I)
                     if word:
                         text, word = text[word.end():].strip(), word[1].lower()
@@ -628,7 +636,12 @@ class HostedChannel(SharedChannel):
                         raise HTTPException(403, "Only the author or host can delete a message")
                     result = exists(self.jobs.delete_message(jid, idx))
                     self.host.files.purge("room=? AND uid=?", (self.room, "job:" + msg["uid"]))
-                elif method == "POST" and match[3]:
+                elif method == "POST" and match[3] == "/react":
+                    reactions, error = self.jobs.react(jid, idx, actor.name, data.get("emoji"))
+                    if error:
+                        raise HTTPException(422 if error == "not an emoji" else 404, error)
+                    result = dict(reactions=reactions)
+                elif method == "POST" and match[3] == "/resolve":
                     resolution = data.get("resolution", "dismissed")
                     if resolution not in ("accepted", "dismissed"):
                         raise HTTPException(422, "Invalid resolution")

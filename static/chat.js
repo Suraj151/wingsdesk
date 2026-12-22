@@ -338,12 +338,18 @@ function safeHtml(html) {
     return root.innerHTML;
 }
 
+/** A name after @. Someone who chose a name with a space before the name rule keeps it: then all of it belongs to the tag. */
+function tagPattern() {
+    const spaced = [username, ...(window.Shared?.people() || [])].filter(n => /[^\w-]/.test(n)).sort((a, b) => b.length - a.length);
+    return '@(' + spaced.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?!\\w)|').join('') + '\\w[\\w-]*(?:/\\w[\\w-]*)?)';
+}
+
 // @mentions, web addresses and file paths in the text, built as elements rather than as HTML.
 function decorateText(root) {
     const windows = '[A-Z]:[\\\\/][\\w\\-.\\\\ /]+';
     const unix = '(?<![\\w/:])/(?:Users|home|tmp|opt|var|etc|usr)/[\\w\\-./ ]+';
     const pattern = new RegExp('(https?://[^\\s<>"\')\\]]+)|((?<![\\w/])' + windows
-        + (serverPlatform !== 'win32' ? '|' + unix : '') + ')|@(\\w[\\w-]*(?:/\\w[\\w-]*)?)', 'g');
+        + (serverPlatform !== 'win32' ? '|' + unix : '') + ')|' + tagPattern(), 'g');
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
@@ -609,6 +615,7 @@ function drawOlder(channel, from) {
     if (deleteMode) addDeleteCircles([...fragment.querySelectorAll('.message[data-id]')], [...fragment.querySelectorAll('.job-group')]);
     parked.prepend(fragment);
     allShownIn = null;
+    window.Shared?.shareLines();
 }
 
 function isActiveRow(el) {
@@ -859,6 +866,7 @@ function finishHistory() {
     pendingLiveEvents = [];
     for (const event of events) handleServerEvent(event);
     redrawPins();
+    if (showFirstUnread(activeChannel)) return;
     if (autoScroll) scrollToBottom(true);
     else maybeRevealOnScroll(document.getElementById('timeline'));
 }
@@ -901,7 +909,7 @@ function handleServerEvent(event) {
         return;
     }
     if (historyLoading && !showingLiveDuringHistory
-            && (['edit', 'message_update', 'asked', 'delete', 'clear', 'channel_renamed', 'agent_renamed'].includes(event.type)
+            && (['edit', 'message_update', 'reaction', 'asked', 'delete', 'clear', 'channel_renamed', 'agent_renamed'].includes(event.type)
                 || event.type === 'settings' && pendingLiveEvents.some(e => e.type === 'channel_renamed'))) {  // the new list comes after the new name
         pendingLiveEvents.push(event);
         return;
@@ -935,13 +943,23 @@ function handleServerEvent(event) {
         historyReceived = true;
         giveBack();
         if (!firstHistory) forgetDeleted();
+        window.ReadMarks.history(pendingHistory);
         if (firstHistory && !parked.firstChild) splitHistory();
         scheduleHistoryRender();
         return;
     }
     // Emit through Hub for modules to subscribe (PR 1 seam)
     Hub.emit(event.type, event);
-    if (event.type === 'message_update') {
+    if (event.type === 'reaction') {
+        if (event.job_id == null) MessageReactions.update(event.id, event.reactions);
+        else if (Number.isInteger(event.job_id) && Number.isInteger(event.id)) {
+            const row = document.querySelector(`#jobs-conv-messages [data-local-job="${event.job_id}"][data-msg-id="${event.id}"]`);
+            if (row) {
+                MessageReactions.render(row, event.reactions);
+                MessageReactions.confirm(row);
+            }
+        }
+    } else if (event.type === 'message_update') {
         // Re-render an updated message in-place (e.g. decision card resolved)
         const updated = event.message;
         if (updated && updated.id != null && !changeUndrawn(updated)) {
@@ -1103,6 +1121,7 @@ function handleServerEvent(event) {
             channelList = [...channelList];
             channelList[channelIndex] = event.new_name;
         }
+        window.ReadMarks.renamed(event.old_name, event.new_name);
         if (channelUnread[event.old_name] !== undefined) {
             channelUnread[event.new_name] = channelUnread[event.old_name];
             delete channelUnread[event.old_name];
@@ -1167,6 +1186,7 @@ function handleServerEvent(event) {
         const _clearDbgBefore = _clearDbgList ? _clearDbgList.children.length : -1;
         console.log('CLEAR_DEBUG clear event received, channel=' + (event.channel || 'ALL'), 'jobs-panel-children-before=' + _clearDbgBefore);
         const clearChannel = event.channel || null;
+        for (const name of clearChannel ? [clearChannel] : channelList) window.ReadMarks.read(name);
         if (clearChannel) {
             // Per-channel clear: remove only messages from that channel
             const toRemove = [];
@@ -1200,6 +1220,7 @@ function handleServerEvent(event) {
         showToast(String(event.text || 'That did not work. Try again.'), 'error');
     } else if (event.type === 'reload') {
         // Server requests full page reload (e.g. after import). The page that imports waits for its answer first.
+        window.ReadMarks.imported();
         if (importing) importing = 'reload';
         else location.reload();
     }
@@ -1413,6 +1434,208 @@ function dayFloatRefresh() {
 
 // --- Messages ---
 
+// Reactions are independent of message text, decision cards and unread counters.
+window.MessageReactions = (() => {
+    const choices = new Map([['👍', 'OK'], ['🙏', 'Thanks'], ['😂', 'Funny'], ['❤️', 'Great'], ['😢', 'Sad']]);
+    function button(emoji, people, own) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.emoji = emoji;
+        b.textContent = emoji;
+        const label = choices.get(emoji) || emoji;
+        b.title = people ? label + ' · ' + people.join(', ') : label;
+        b.setAttribute('aria-pressed', String(own));
+        b.setAttribute('aria-label', (own ? 'Remove reaction ' : 'React with ') + b.title);
+        if (people) {
+            b.append(' ' + people.length);
+            b.title = 'View reactions';
+            b.setAttribute('aria-label', 'View reactions · ' + label + ' ' + people.length);
+            b.setAttribute('aria-haspopup', 'dialog');
+            b.removeAttribute('aria-pressed');
+            b.classList.toggle('my-reaction', own);
+        }
+        return b;
+    }
+    function showPeople(row, trigger, counts) {
+        const popup = document.createElement('div');
+        popup.className = 'reaction-people';
+        popup.popover = 'auto';
+        popup.setAttribute('role', 'dialog');
+        popup.setAttribute('aria-label', 'Reactions');
+        popup.innerHTML = '<div><strong></strong><button type="button" aria-label="Close reactions">×</button></div><nav aria-label="Filter reactions"></nav><ul></ul>';
+        const close = popup.querySelector('button');
+        const filters = popup.querySelector('nav');
+        const people = popup.querySelector('ul');
+        const total = [...counts.values()].reduce((sum, names) => sum + names.length, 0);
+        popup.querySelector('strong').textContent = total + (total === 1 ? ' reaction' : ' reactions');
+        const me = window.Shared?.me(row.dataset.channel) || username;
+        function filter(value) {
+            for (const tab of filters.children) tab.setAttribute('aria-pressed', String(tab.dataset.filter === value));
+            people.replaceChildren();
+            for (const [emoji, names] of counts) {
+                if (value && value !== emoji) continue;
+                for (const name of names) {
+                    const entry = document.createElement('li');
+                    const icon = document.createElement('span');
+                    icon.textContent = emoji;
+                    const title = document.createElement('bdi');
+                    title.textContent = name === me ? 'You' : name;
+                    entry.append(title, icon);
+                    people.append(entry);
+                }
+            }
+        }
+        function tab(value, label) {
+            const t = document.createElement('button');
+            t.type = 'button';
+            t.dataset.filter = value;
+            t.textContent = label;
+            t.onclick = () => filter(value);
+            filters.append(t);
+        }
+        if (counts.size > 1) tab('', 'All ' + total);
+        for (const [emoji, names] of counts) tab(emoji, emoji + ' ' + names.length);
+        filter(counts.size > 1 ? '' : trigger.dataset.emoji);
+        trigger.parentElement.after(popup);
+        popup.onclick = e => e.stopPropagation();
+        popup.onkeydown = e => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            e.stopPropagation();
+            close.click();
+        };
+        close.onclick = () => { popup.hidePopover(); trigger.focus({preventScroll:true}); };
+        popup.addEventListener('toggle', () => {
+            if (!popup.matches(':popover-open')) popup.remove();
+        });
+        popup.showPopover();
+        const rect = trigger.getBoundingClientRect();
+        popup.style.left = Math.max(8, Math.min(innerWidth - popup.offsetWidth - 8, rect.right - popup.offsetWidth)) + 'px';
+        const above = rect.top > innerHeight - rect.bottom;
+        popup.style.maxHeight = Math.max(80, (above ? rect.top : innerHeight - rect.bottom) - 14) + 'px';
+        popup.style.top = (above ? rect.top - popup.offsetHeight - 6 : rect.bottom + 6) + 'px';
+        filters.firstChild.focus({preventScroll:true});
+    }
+    function mine(row) {
+        const name = window.Shared?.me(row.dataset.channel) || username;
+        return row._reactions?.[name];
+    }
+    function dismiss(row) {
+        if (!row?.isConnected) return;
+        const panel = row.querySelector(':scope > .msg-actions, :scope > .reaction-options');
+        if (!panel) return;
+        if (panel.contains(document.activeElement)) document.activeElement.blur();
+        if (!row.matches(':hover') && !matchMedia('(hover: none)').matches) return;
+        row.classList.add('reaction-saved');
+        const reopen = () => {
+            row.classList.remove('reaction-saved');
+            row.removeEventListener('pointerleave', reopen);
+            row.removeEventListener('focusin', reopen);
+            row.removeEventListener('pointerdown', reopen);
+        };
+        row.addEventListener('pointerleave', reopen);
+        row.addEventListener('focusin', reopen);
+        row.addEventListener('pointerdown', reopen);
+    }
+    function tools(row) {
+        const bar = document.createElement('div');
+        bar.className = 'reaction-options';
+        bar.setAttribute('role', 'group');
+        bar.setAttribute('aria-label', 'React to message');
+        const own = mine(row);
+        for (const emoji of choices.keys()) bar.append(button(emoji, null, own === emoji));
+        (row.querySelector(':scope > .msg-actions') || row).append(bar);
+    }
+    function attach(row, reactions, send) {
+        row.classList.add('thread-reactable');
+        tools(row);
+        if (reactions) render(row, reactions);
+        row.addEventListener('click', async e => {
+            const b = e.target.closest('.reaction-options button');
+            if (!b) return;
+            e.stopPropagation();
+            const savedRow = await send(b.dataset.emoji);
+            if (savedRow) dismiss(savedRow);
+        });
+    }
+    function render(row, reactions) {
+        const bubble = row.classList.contains('thread-reactable') ? row : row.querySelector(':scope > .chat-bubble');
+        if (!bubble) return;
+        row._reactions = reactions;
+        const own = mine(row);
+        for (const b of row.querySelectorAll('.reaction-options button')) {
+            const active = b.dataset.emoji === own;
+            b.setAttribute('aria-pressed', String(active));
+            b.setAttribute('aria-label', (active ? 'Remove reaction ' : 'React with ') + b.title);
+        }
+        const counts = new Map();
+        for (const [name, emoji] of Object.entries(reactions || {})) {
+            if (typeof emoji !== 'string' || !emoji || emoji.length > 32) continue;
+            if (!counts.has(emoji)) counts.set(emoji, []);
+            counts.get(emoji).push(name);
+        }
+        bubble.querySelector(':scope > .reaction-people')?.remove();
+        const old = bubble.querySelector(':scope > .reaction-counts');
+        const focused = old?.contains(document.activeElement) && document.activeElement.dataset.emoji;
+        old?.remove();
+        const list = document.createElement('div');
+        if (counts.size) {
+            list.className = 'reaction-counts';
+            list.onclick = e => {
+                const trigger = e.target.closest('button');
+                if (!trigger) return;
+                e.stopPropagation();
+                showPeople(row, trigger, counts);
+            };
+            for (const [emoji, people] of counts) list.append(button(emoji, people, own === emoji));
+            bubble.append(list);
+        }
+        if (focused) {
+            const next = [...list.children].find(b => b.dataset.emoji === focused);
+            (next || row.querySelector('.reaction-options button'))?.focus({preventScroll:true});
+        }
+    }
+    function confirm(row) {
+        if (row._pendingReaction && mine(row) === row._pendingReaction.expected) {
+            delete row._pendingReaction;
+            dismiss(row);
+        }
+    }
+    function update(id, reactions) {
+        const pending = undrawnById.get(String(id));
+        if (pending) pending.reactions = reactions;
+        const row = drawnRow(id);
+        if (!row) return;
+        render(row, reactions);
+        confirm(row);
+        if (autoScroll && row.isConnected && row.dataset.channel === activeChannel) scrollToBottom(true);
+    }
+    document.getElementById('messages').addEventListener('click', async event => {
+        const b = event.target.closest('.reaction-options button');
+        if (!b) return;
+        event.stopPropagation();
+        const row = b.closest('.message');
+        const {channel, id} = row.dataset;
+        const emoji = b.dataset.emoji;
+        try {
+            if (window.Shared?.is(channel)) {
+                if (await Shared.react(id, emoji)) dismiss(row);
+            } else if (/^\d+$/.test(id)) sendLocal(row, {id:Number(id), emoji});
+        } catch {
+            showToast('Could not update this reaction. Try again.', 'error');
+        }
+    });
+    function sendLocal(row, payload) {
+        if (ws?.readyState !== WebSocket.OPEN) {
+            showToast('Reconnect to react to this message.', 'error');
+            return;
+        }
+        row._pendingReaction = {expected: mine(row) === payload.emoji ? undefined : payload.emoji};
+        ws.send(JSON.stringify({type:'react', ...payload}));
+    }
+    return {tools, render, update, attach, sendLocal, confirm};
+})();
+
 const messageState = msg => `${msg.type}|${JSON.stringify(msg.metadata ?? null)}`;
 
 // History keeps searchable text and reply targets. Build its controls only when the row is shown.
@@ -1437,6 +1660,7 @@ function addMessageTools(el, inJoined) {
             actions.append(remove);
         }
     }
+    if (el._canReact) MessageReactions.tools(el);
     el._pendingTools = false;
 }
 
@@ -1444,6 +1668,8 @@ function appendMessage(msg, options = {}) {
     // History replay and a live delivery can contain the same saved message.
     const prior = drawnRow(msg.id);
     if (prior) {
+        if (options.history && prior._canReact && (msg.reactions || prior._reactions))
+            MessageReactions.render(prior, msg.reactions);
         const card = prior.querySelector('.decision-choices');
         if (card && msg.type === 'decision' && msg.metadata?.resolved)
             showAnswer(card, msg.metadata.chosen, msg.metadata.custom);
@@ -1609,6 +1835,8 @@ function appendMessage(msg, options = {}) {
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
         el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}</div>`;
+        el._canReact = !msg.type || msg.type === 'chat' || msg.type === 'decision';
+        if (el._canReact && msg.reactions) MessageReactions.render(el, msg.reactions);
         if (options.parked) el._pendingTools = true;
         else addMessageTools(el, inJoined);
         if (!who) window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
@@ -1626,12 +1854,11 @@ function appendMessage(msg, options = {}) {
     }
 
     // Hide messages from other channels
+    // What is unread: not joins and leaves, and what the history brings is counted as a whole.
+    if (!options.history && msg.id != null && msg.type !== 'join' && msg.type !== 'leave') window.ReadMarks.came(msgChannel, [msg.id]);
     if (msgChannel !== activeChannel) {
         el.style.display = 'none';
-        // Track unread for background channels (skip joins/leaves and initial history load)
         if (!options.history && soundEnabled && msg.type !== 'join' && msg.type !== 'leave') {
-            channelUnread[msgChannel] = (channelUnread[msgChannel] || 0) + 1;
-            updateUnread(msgChannel);
             // Play soft pluck for cross-channel chat messages from others (only when focused)
             if (document.hasFocus() && msg.type === 'chat' && msg.sender && msg.sender.toLowerCase() !== username.toLowerCase()) {
                 playCrossChannelSound();
@@ -1803,7 +2030,7 @@ function applyAgentConfig(data) {
 
 /** Everything outside the message itself that its look depends on. */
 function drawnWith(sender, text) {
-    const names = (text || '').match(/@\w[\w-]*(?:\/\w[\w-]*)?/g) || [];
+    const names = (text || '').includes('@') && text.match(new RegExp(tagPattern(), 'g')) || [];
     return [serverPlatform, getColor(sender), ...names.map(n => mentionColor(n.slice(1)))].join();
 }
 
@@ -2608,20 +2835,22 @@ let terminalQuestions = new Map();
 document.addEventListener('agents-overview', event => {
     const box = document.getElementById('terminal-questions');
     if (!box) return;
-    const waiting = event.detail.filter(a => a.state === 'question' || a.error);
-    const next = new Map(waiting.map(a => [a.name, JSON.stringify([a.label, a.state, a.error, window.AgentsPanel?.terminalRoute(a)])]));
+    const panel = window.AgentsPanel;
+    const waiting = event.detail.filter(a => a.state !== 'offline' && panel?.needs(a));
+    const next = new Map(waiting.map(a => [a.name, JSON.stringify([a.label, panel.needs(a), a.lines, panel.terminalRoute(a)])]));
     if (next.size === terminalQuestions.size && [...next].every(([n, key]) => terminalQuestions.get(n) === key)) return;
     terminalQuestions = next;
     box.replaceChildren();
     for (const agent of waiting) {
         const row = document.createElement('div');
-        row.textContent = (agent.label || agent.name) + (agent.state === 'question'
-            ? ' needs your answer in the terminal. ' : ' stopped with an error: ' + agent.error + ' ');
-        if (window.AgentsPanel) row.append(window.AgentsPanel.terminalControl(agent));
+        row.textContent = (agent.label || agent.name) + ' ' + panel.needs(agent) + ' ';
+        if (agent.lines) row.append(panel.lastLines(agent, 4));
+        row.append(panel.terminalControl(agent));
         box.append(row);
     }
     box.hidden = !next.size;
     updateUnreadNotice(lastUnreadStatus);
+    if (next.size && autoScroll) scrollToBottom();
 });
 
 /** One line per agent that has not read the owner's mention in the open channel yet. */
@@ -2739,7 +2968,7 @@ function forgetChannel(name) {
     }
     redrawPins();
     delete lastMessageDates[name];
-    delete channelUnread[name];
+    window.ReadMarks.forget(name);
     Hub.emit('channel_deleted', { name });
 }
 
@@ -2818,7 +3047,7 @@ function saveSettings() {
         ws.send(JSON.stringify({
             type: 'update_settings',
             data: {
-                username: newUsername || 'user',
+                username: newUsername,  // empty: back to the name everyone starts with
                 subtitle: newSubtitle,
                 font: newFont,
                 max_agent_hops: Number.isNaN(parseInt(newHops)) ? 100 : parseInt(newHops),
@@ -3298,8 +3527,10 @@ function setupInput() {
         const grew = input.value.length >= fitLength;
         fitLength = input.value.length;
         if (grew && input.style.height === fitHeight && input.scrollHeight === fitScroll) return;
+        const top = input.scrollTop;  // measuring with 'auto' shrinks the box, which forgets how far it was scrolled
         input.style.height = 'auto';
         input.style.height = fitHeight = Math.min(input.scrollHeight, 120) + 'px';
+        input.scrollTop = top;
         fitScroll = input.scrollHeight;
         composerRows();
     }
@@ -3690,8 +3921,10 @@ function composerRows() {
         && (!input.value || one && !input.value.includes('\n') && input.scrollHeight <= 48);
     if (fits === one) return;
     row.classList.toggle('one-row', fits);
+    const top = input.scrollTop;
     input.style.height = 'auto';
     if (input.value) input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    input.scrollTop = top;  // a long half-written text stays where it was read
 }
 
 /** Opens or closes one page. The chat under it shows again in the same moment, so the cursor can go straight into the message box. */
@@ -3731,7 +3964,7 @@ function setupPanelRoom() {
             b.textContent = waits ? `← Back to chat (${answer ? 'you have an answer' : 'a request waits'})` : news ? `← Back to chat (${news} new)` : '← Back to chat';
             b.classList.toggle('plain', !waits && !news);
         });
-        if (window.coveredNews !== news) { window.coveredNews = news; updateUnread(activeChannel); }
+        if (window.coveredNews !== news) { window.coveredNews = news; updateUnread(activeChannel); if (!news) window.ReadMarks.look(); }
         document.querySelectorAll('.page-mode').forEach(b => {
             b.innerHTML = icon(beside() ? '<rect x="4" y="4" width="16" height="16" rx="2"/>' : '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M13 4v16"/>');
             b.title = b.ariaLabel = beside() ? 'Full width' : 'Beside the chat';
@@ -3812,7 +4045,8 @@ function setupPanelRoom() {
         if (e.target.matches?.('input, textarea, select') && !(e.target.closest('.tool-page') && !(e.target.type === 'search' && e.target.value))) return;
         if (panels.some(isOpen)) { e.preventDefault(); window.closePages(); }
     });
-    window.pageNews = () => { if (!beside() && panels.some(isOpen)) { news++; back(); } };
+    window.chatCovered = () => !beside() && panels.some(isOpen);
+    window.pageNews = () => { if (window.chatCovered()) { news++; back(); } };
     const watcher = new MutationObserver((records) => {
         for (const { target, oldValue } of records) {
             if (!/\bhidden\b/.test(oldValue || '') || !isOpen(target)) continue;
@@ -3954,6 +4188,7 @@ function cancelReply() {
 }
 
 function scrollToMessage(msgId, instant = false) {
+    unreadTarget = null;  // an explicit search or pin jump wins over an unfinished channel switch
     const el = messageRow(msgId);
     if (!el) return;
     window.showChat?.();
@@ -4174,7 +4409,7 @@ function confirmDelete() {
 function exitDeleteMode() {
     deleteMode = false;
     deleteSelected.clear();
-    deleteDragging = false;
+    stopDeleteDrag();
 
     // Remove delete-mode — children transform back (no layout reflow)
     document.getElementById('messages').classList.remove('delete-mode');
@@ -4197,36 +4432,27 @@ function exitDeleteMode() {
 
 // Auto-scroll while dragging near edges
 let deleteScrollInterval = null;
+let deleteScrollStep = 0;
+function stopDeleteDrag() {
+    deleteDragging = false;
+    clearInterval(deleteScrollInterval);
+    deleteScrollInterval = null;
+}
 document.addEventListener('mousemove', (e) => {
     if (!deleteDragging) return;
     const timeline = document.getElementById('timeline');
     const rect = timeline.getBoundingClientRect();
-    const edgeZone = 60;
-
-    if (e.clientY < rect.top + edgeZone) {
-        // Near top — scroll up
-        if (!deleteScrollInterval) {
-            deleteScrollInterval = setInterval(() => timeline.scrollTop -= 8, 16);
-        }
-    } else if (e.clientY > rect.bottom - edgeZone) {
-        // Near bottom — scroll down
-        if (!deleteScrollInterval) {
-            deleteScrollInterval = setInterval(() => timeline.scrollTop += 8, 16);
-        }
-    } else if (deleteScrollInterval) {
+    // Browsers can coalesce moves directly from one edge to the other.
+    deleteScrollStep = e.clientY < rect.top + 60 ? -8 : e.clientY > rect.bottom - 60 ? 8 : 0;
+    if (!deleteScrollStep) {
         clearInterval(deleteScrollInterval);
         deleteScrollInterval = null;
+    } else if (!deleteScrollInterval) {
+        deleteScrollInterval = setInterval(() => timeline.scrollTop += deleteScrollStep, 16);
     }
 });
-
-// Stop drag on mouseup
-document.addEventListener('mouseup', () => {
-    deleteDragging = false;
-    if (deleteScrollInterval) {
-        clearInterval(deleteScrollInterval);
-        deleteScrollInterval = null;
-    }
-});
+document.addEventListener('mouseup', stopDeleteDrag);
+window.addEventListener('blur', stopDeleteDrag);
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && deleteMode) exitDeleteMode();
 });
@@ -4234,6 +4460,7 @@ document.addEventListener('keydown', (e) => {
 function handleDeleteBroadcast(ids) {
     const lost = new Set(ids.map(String));
     keepUndrawn(m => !lost.has(String(m.id)));
+    window.ReadMarks.gone(ids);
     for (const id of ids) {
         const el = drawnRow(id);
         if (el) el.remove();
@@ -5394,7 +5621,18 @@ function toggleHelp() {
 
 // --- Card content definitions (shared between both modes) ---
 function _helpCardDefs() {
+    const card = (id, title, place, what, how) => ({ id, html: `<div class="hg-module-title">${title} <span class="hg-loc">${place}</span></div><p class="hg-module-desc">${what}</p><p class="hg-module-tip">${how}</p>` });
     return [
+        card('hg-start', 'Start an agent', 'the WingsDesk menu at the top', 'Agents answer only while they are running. An agent works in the project folder that you choose.',
+            'Choose <strong>WingsDesk &rarr; Start agent</strong>, then Claude, Codex or Gemini. <strong>Agents &rarr; Add agent</strong> shows the others.'),
+        card('hg-invite', 'Work with other people', 'Invite, at the top right', 'A team channel is shared with people on other computers in your network. Your other channels stay private.',
+            'Open a channel other than #general and click <strong>Invite</strong>. Each person decides which of their agents may be used.'),
+        card('hg-workspaces', 'Workspaces', 'left panel', 'A workspace is a project folder that belongs to a channel. You see its files and what your agents changed.',
+            'Click <strong>+</strong> beside Workspaces and choose the folder. Others can open it only if you allow it.'),
+        card('hg-approvals', 'Approvals', 'left panel, below', 'Before an agent does something that needs your permission, it asks here and waits.',
+            'A number beside <strong>Approvals</strong> says that an agent is waiting for you.'),
+        card('hg-skills', 'Skills', 'left panel', 'A skill is a set of instructions for a task that comes back, for example how you write a release note.',
+            'Click <strong>+</strong> beside Skills to write one. The # beside its name puts it into your message.'),
         {
             id: 'hg-agents',
             html:
@@ -5458,7 +5696,7 @@ function _helpCardDefs() {
             id: 'hg-rules',
             html:
             '<div class="hg-module-title">Rules <span class="hg-loc">left panel</span></div>' +
-            '<p class="hg-module-desc">Rules tell agents how to work in this room. Active rules are followed automatically.</p>' +
+            '<p class="hg-module-desc">Rules tell agents how to work. Active rules are followed automatically.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
                     '<span>Rules</span>' +
@@ -5564,8 +5802,8 @@ function _openHelpStacked(cardDefs) {
     header.appendChild(closeBtn);
     content.appendChild(header);
 
-    // Card order for stacked: Agents, Jobs, Rules, Channels, Sessions, Scheduling, Mentions
-    var stackedOrder = ['hg-agents', 'hg-jobs', 'hg-rules', 'hg-channels', 'hg-sessions', 'hg-scheduling', 'hg-mentions'];
+    // What somebody new needs comes first
+    var stackedOrder = ['hg-start', 'hg-mentions', 'hg-channels', 'hg-invite', 'hg-workspaces', 'hg-jobs', 'hg-approvals', 'hg-rules', 'hg-skills', 'hg-sessions', 'hg-scheduling', 'hg-agents'];
     var cardMap = {};
     cardDefs.forEach(function(def) { cardMap[def.id] = def; });
 
@@ -5581,6 +5819,10 @@ function _openHelpStacked(cardDefs) {
         mod.addEventListener('click', function(e) { e.stopPropagation(); });
         body.appendChild(mod);
     });
+    var docs = document.createElement('p');
+    docs.className = 'hg-docs';
+    content.appendChild(docs);
+    window.HelpMenu?.docsLink(docs);
 
     modal.appendChild(content);
     overlay.appendChild(modal);

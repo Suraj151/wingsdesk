@@ -1,0 +1,27 @@
+  >_ OpenAI Codex (v0.179.0-alpha.5.1)
+     ~/proj
+
+› call demo/chat_send {"message":"hi"}
+
+• Fine.
+
+  Worked for <1s • 21:59
+
+› call exec_command {"cmd":"touch /etc/x","sandbox_permissions":"require_escalated","justification":"Do you want to
+  allow this?"}
+
+    ▸ Running touch /etc/x
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Do you want to allow this?
+
+  $ touch /etc/x
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch /etc/x` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

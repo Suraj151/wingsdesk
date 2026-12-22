@@ -14,7 +14,7 @@ window.FileFeedback = (() => {
         node.onclick = action;
         return node;
     }
-    function message(item, channel) {
+    function message(item, channel, toChat) {
         const node = el('div', 'ff-message');
         const by = el('strong', 'ff-author', item.agent ? item.who + '/' + item.agent : item.who);
         const avatar = el('span', 'ff-avatar');
@@ -32,9 +32,15 @@ window.FileFeedback = (() => {
         const body = el('p', 'ff-text', item.text);
         window.Tags?.decorate(body, item.refs);
         node.append(body);
+        if (item.call != null) {  // written in the chat, not here
+            node.classList.add('ff-from-chat');
+            const note = el('div', 'ff-note'), go = button('Show in chat', () => toChat(item, go));
+            note.append(el('span', '', 'Answered in the chat'), go);
+            node.append(note);
+        }
         return node;
     }
-    function open(element, {items = [], send, editor, selection, goTo, path, channel, mentions = () => [], onDraft = () => {}, mayClose = () => true}) {
+    function open(element, {items = [], send, editor, selection, goTo, path, channel, mentions = () => [], replies = () => [], toChat, onDraft = () => {}, mayClose = () => true}) {
         mounted.get(element)?.destroy();
         const panel = el('section', 'file-feedback'), list = el('div', 'ff-list');
         panel.setAttribute('aria-label', 'Discussion about this file');
@@ -135,7 +141,7 @@ window.FileFeedback = (() => {
                 }
             };
             if (add) form.append(chip);
-            form.append(input, submit, error, menu);
+            form.append(input, EmojiPicker.button(input), submit, error, menu);
             form.release = () => { drafts.delete(input); giveBack(); };
             form.onsubmit = async event => {
                 event.preventDefault();
@@ -214,15 +220,36 @@ window.FileFeedback = (() => {
                     jump.title = 'Go to this comment in the file';
                     first.lastChild.before(jump);
                 }
-                content.replaceChildren(first, ...(item.answers || []).map(a => message(a, channel)));
+                function attach(node, source, answer) {
+                    node.dataset.channel = channel;
+                    node.dataset.answer = String(answer);
+                    window.MessageReactions.attach(node, source.reactions, async emoji => {
+                        if (disposed || locked) return;
+                        error.textContent = '';
+                        try {
+                            const result = await send({do:'react', id:item.id, emoji, answer});
+                            if (result?.ok === false) throw Error('Could not save this reaction.');
+                            return content.querySelector(`[data-answer="${answer}"]`);
+                        } catch (e) { error.textContent = e.message || 'Try again.'; }
+                    });
+                    return node;
+                }
+                attach(first, item);
+                const answers = item.answers || [];
+                const later = [...answers, ...item.replies].sort((a, b) => a.at - b.at);
+                content.replaceChildren(first, ...later.map(a => {
+                    const node = message(a, channel, toChat);
+                    return a.call != null ? node : attach(node, a, answers.indexOf(a));
+                }));
                 display();
             }};
         }
         const empty = el('p', 'ff-empty', 'Discuss this file or select text to comment on specific lines.');
         const title = el('strong', 'ff-title', path ? 'Discussion · ' + path.split('/').pop() : 'Discussion');
         title.title = path || '';
-        const main = composer(null);
-        list.append(empty);
+        const main = composer(null), loose = el('article', 'ff-thread');  // answers of which nobody knows the message here
+        let looseKey = '';
+        list.append(empty, loose);
         panel.append(title, list, main);
         refresh();
         element.replaceChildren(panel);
@@ -232,15 +259,19 @@ window.FileFeedback = (() => {
             const bottom = list.scrollHeight - list.clientHeight - list.scrollTop < 8;
             const keep = new Set(next.map(i => i.id));
             for (const [id, t] of threads) if (!keep.has(id)) { t.release(); t.root.remove(); threads.delete(id); }
+            const said = replies(), rest = said.filter(r => !keep.has(r.thread)), restKey = JSON.stringify(rest);
             for (const item of next) {
                 if (!threads.has(item.id)) {
                     const t = thread(item);
                     threads.set(item.id, t);
-                    list.append(t.root);
+                    loose.before(t.root);
                 }
-                threads.get(item.id).update(item);
+                threads.get(item.id).update({...item, replies: said.filter(r => r.thread === item.id)});
             }
-            empty.hidden = !!next.length;
+            if (looseKey !== restKey) loose.replaceChildren(...rest.map(r => message(r, channel, toChat)));
+            looseKey = restKey;
+            loose.hidden = !rest.length;
+            empty.hidden = !!next.length || !!rest.length;
             if (bottom && !list.contains(document.activeElement)) list.scrollTop = list.scrollHeight;
         }
         const api = {update,

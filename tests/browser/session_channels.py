@@ -16,6 +16,16 @@ SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv e
 MODAL, BAR = "#session-launcher-modal", "#session-bar"
 
 
+def open_past_session(desk):
+    # The session history and other lists arrive separately after reloading.
+    desk.wait("!!document.querySelector('#side-job .side-item') && !!document.querySelector('#side-workspace .side-item')", "sidebar loaded")
+    desk.js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    if desk.js("document.querySelector('#session-dock-list').hidden"):
+        desk.click('[aria-controls="session-dock-list"]')
+        desk.wait("document.querySelector('.session-dock-past').checkVisibility()", "session history reopens")
+    desk.click(".session-dock-past")
+
+
 def shot(room, name):
     if SHOTS:
         time.sleep(.4)
@@ -57,7 +67,7 @@ with LiveRoom() as room:
     desk.wait("tagJobs().length === 1", "the job is known")
 
     # --- The panel ---
-    check("both parts have their name", [t.split("\n")[0].title() for t in desk.texts("#channel-sidebar .side-fold")] == ["Channels", "Sessions", "Skills", "Jobs", "Workspaces"], desk.texts("#channel-sidebar .side-fold"))
+    check("both parts have their name", [t.split("\n")[0].title() for t in desk.texts("#channel-sidebar .side-fold")] == ["Channels", "Workspaces", "Jobs", "Skills", "Sessions"], desk.texts("#channel-sidebar .side-fold"))
     check("and say when there is nothing", "No session is running." in desk.text("#session-dock-list"))
     for part, name in (("#channel-sidebar-list", "channel-sidebar-list"), ("#session-dock-list", "session-dock-list")):
         desk.click(f".side-fold[aria-controls='{name}']")
@@ -183,7 +193,7 @@ with LiveRoom() as room:
     shot(room, "session-result")
     desk.open()
     desk.wait("!!document.querySelector('#session-dock-list .session-dock-past')", "also after loading again", 400)
-    desk.click(".session-dock-past")
+    open_past_session(desk)
     check("it opens as text", "Final plan" in desk.text(f"{MODAL} .session-result") and desk.js("__hit") == 0)
     readable(desk, "a result")
 
@@ -216,7 +226,7 @@ with LiveRoom() as room:
     desk.js("switchChannel('ideas')")
     desk.fill("#input", "My own words")
     desk.js("switchChannel('general')")
-    desk.click(".session-dock-past")
+    open_past_session(desk)
     desk.click((f"{MODAL} button", "Send to…"))
     desk.click("#card-send [data-channel=ideas]")
     desk.wait("activeChannel === 'ideas' && document.querySelector('#input').value.includes('Final plan')", "prepared there", 200)
@@ -228,7 +238,7 @@ with LiveRoom() as room:
 
     # --- Out of the list ---
     desk.js("switchChannel('general')")
-    desk.click(".session-dock-past")
+    open_past_session(desk)
     desk.click((f"{MODAL} button", "Remove…"))
     check("it asks once and says what stays", "stays in the chat" in desk.text(f"{MODAL} .session-sure"), desk.text(f"{MODAL} .session-manage"))
     desk.click((f"{MODAL} button", "Remove"))

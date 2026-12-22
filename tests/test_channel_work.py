@@ -156,6 +156,27 @@ class Work(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("beta"))["rules"], [])
         self.assertFalse(state.rules.list_all())
 
+    async def test_shared_job_reactions(self):
+        await self.call("alpha", "POST", "/jobs", title="job", assignee="Alice/codex")
+        await self.call(self.key, "POST", "/jobs/1/messages", text="hello")
+        path = "/jobs/1/messages/0/react"
+        for who, emoji, expected in [
+            (self.key, "👍", {"Asha": "👍"}),
+            ("alpha", "👍", {"Asha": "👍", "Alice": "👍"}),
+            (self.key, "😂", {"Asha": "😂", "Alice": "👍"}),
+            ("alpha", "", {"Asha": "😂"}),
+            (self.key, "😂", {}),
+        ]:
+            result = await self.call(who, "POST", path, emoji=emoji, sender="fake")
+            self.assertEqual(result["reactions"], expected)
+            history = await self.call(self.key, "GET", "/jobs/1/messages")
+            self.assertEqual(history[0].get("reactions", {}), expected)
+        await self.call(self.key, "POST", path, 422, emoji="abc")
+        await self.call("beta", "POST", path, 404, emoji="👍")
+        await self.call(self.key, "DELETE", "/jobs/1/messages/0")
+        await self.call(self.key, "POST", path, 404, emoji="👍")
+        self.agents.trigger.assert_not_called()
+
     async def test_thread(self):
         await self.call("alpha", "POST", "/jobs", title="job", assignee="Alice/codex")
         self.agents.trigger.assert_not_called()
@@ -200,9 +221,9 @@ class Work(unittest.IsolatedAsyncioTestCase):
         run = asyncio.to_thread
         self.assertIn("alpha", await run(bridge.chat_read, sender="codex", job_id=1))
         self.assertIn("Error", await run(bridge.chat_send, "codex", "wrong", channel="beta"))
-        self.assertIn("Sent", await run(bridge.chat_send, "codex", "correct"))
+        self.assertIn("Sent", await run(bridge.chat_send, "codex", "correct @codex"))
         self.assertIn("Proposed", await run(bridge.chat_rules, "propose", "codex", "Check tests"))
-        self.assertEqual((await self.call("alpha"))["jobs"][0]["messages"][0]["text"], "correct")
+        self.assertEqual((await self.call("alpha"))["jobs"][0]["messages"][0]["text"], "correct @Asha/codex")
         self.assertFalse((await self.call("beta"))["jobs"][0]["messages"])
         self.assertFalse(state.jobs.list_all()[0]["messages"])
         self.assertFalse(state.rules.list_all())

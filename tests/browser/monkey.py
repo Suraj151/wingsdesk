@@ -4,7 +4,7 @@ Each step picks a random visible control (button, menu item, tab, checkbox, sele
 random key / composer action / resize, while synthetic agents post messages and activity in the background.
 After every step: no uncaught JS error or unhandled rejection, at most one open modal dialog, and the page is
 still the app. Every 50 steps: Escape x3 must close every dialog and leave the composer usable.
-Every 250 steps: heap and DOM node counts after a forced GC are recorded; steady growth fails the run.
+Every 250 steps: record heap, nodes and listeners after GC. Check listener growth outside normal message controls.
 
 Usage:  ../../.tools/desktop-qt/bin/python monkey.py [steps] [seed]
 A failure prints the seed and step so the run replays exactly.
@@ -97,6 +97,40 @@ def heap(room):
     return round(m["JSHeapUsedSize"] / 1e6, 2), int(m["Nodes"]), int(m.get("JSEventListeners", 0))
 
 
+# Live traffic adds up to six inline click handlers per message (chat.js
+# addMessageTools), even on a fresh page. Count each control once per ID,
+# including parked history. Duplicate callbacks and discarded rows still count
+# against the listener budget.
+MESSAGE_CONTROLS = """
+(() => {
+  const ids = new Set();
+  const controls = ['convert-job-pill', 'bubble-copy', 'reply-btn', 'save-decision', 'todo-hint', 'delete-btn'];
+  let total = 0;
+  for (const row of messageRows()) {
+    const id = row.dataset.id;
+    if (!id || ids.has(id)) continue;
+    ids.add(id);
+    for (const name of controls) {
+      if (row.querySelector('button.' + name + '[onclick]')) total++;
+    }
+  }
+  return total;
+})()
+"""
+
+
+def idle_listeners(room):
+    # Compare the same view after transient menus and traffic have settled.
+    # Keep the document alive so leaked listeners survive the comparison.
+    room.resize(1280, 800)
+    room.js("switchChannel('general'); scrollToBottom(true)")
+    time.sleep(1)
+    total = heap(room)[2]
+    controls = room.js(MESSAGE_CONTROLS)
+    print(f"  idle listeners {total}, message controls {controls}", flush=True)
+    return total - controls
+
+
 def main():
     rng = random.Random(SEED)
     print(f"monkey: seed={SEED} steps={STEPS}", flush=True)
@@ -111,6 +145,7 @@ def main():
         stop = threading.Event()
         # The CDP socket is single-threaded; agents use HTTP only.
         traffic = threading.Thread(target=agent_traffic, args=(room, agents, stop, random.Random(SEED + 1)), daemon=True)
+        first = idle_listeners(room)
         traffic.start()
         samples = []
         try:
@@ -163,7 +198,8 @@ def main():
                 problems = []
                 if st["errors"]:
                     problems.append("JS errors: " + "; ".join(st["errors"][:3]))
-                if len(st["modals"]) > 1:
+                # The app's question ("Remove …?") is asked on top of the dialog that it belongs to. Nothing else is.
+                if len([m for m in st["modals"] if m != "ask-once"]) > 1:
                     problems.append("several modal dialogs open: " + ", ".join(st["modals"]))
                 if not st["input"]:
                     problems.append("composer missing")
@@ -180,16 +216,16 @@ def main():
                         raise AssertionError(f"seed={SEED} step={step}: Escape x3 left modal open: {st['modals']}\n  " +
                                              "\n  ".join(log[-12:]))
                 if step % 250 == 0:
-                    samples.append((step,) + heap(room))
-                    print(f"  step {step}: heap {samples[-1][1]} MB, nodes {samples[-1][2]}, listeners {samples[-1][3]}",
+                    samples.append((step,) + heap(room) + (room.js(MESSAGE_CONTROLS),))
+                    print(f"  step {step}: heap {samples[-1][1]} MB, nodes {samples[-1][2]}, listeners {samples[-1][3]} "
+                          f"({samples[-1][4]} message controls)",
                           flush=True)
         finally:
             stop.set()
             traffic.join(timeout=5)
         if len(samples) >= 3:
-            # Messages keep arriving, so some growth is data; flag only listener growth and runaway nodes.
-            first, last = samples[0], samples[-1]
-            assert last[3] <= first[3] * 1.5 + 50, f"event listeners grew {first[3]} -> {last[3]} (seed {SEED})"
+            last = idle_listeners(room)
+            assert last <= first * 1.5 + 50, f"non-control listeners grew {first} -> {last} (seed {SEED})"
         clicked = sum(1 for line in log if ": click " in line)
         print(f"monkey passed: seed={SEED}, {STEPS} steps, {clicked} clicks", flush=True)
 

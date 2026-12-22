@@ -145,13 +145,14 @@ with LiveRoom() as room:
     left = [m["id"] for m in api(room, "/api/messages?limit=500")]
     check("from the server too", not {more[-1], more[-2], more[-3]} & set(left) and more[-4] in left)
     tool(room, more[-4], ".delete-btn")
+    # Measure after the delete bar and the radio have settled.
+    x, y = place(room, f"#message-{more[-4]} .delete-radio")
     timeline = room.js("(() => { const r = document.querySelector('#timeline').getBoundingClientRect(); return [r.top, r.bottom]; })()")
     at = room.js("document.querySelector('#timeline').scrollTop")
-    x, y = place(room, f"#message-{more[-4]} .delete-radio")
     mouse(room, "mousePressed", x, y)
     mouse(room, "mouseMoved", x, timeline[0] + 20)
     soon(room, f"document.querySelector('#timeline').scrollTop < {at} - 50", "dragging to the top edge scrolls")
-    mouse(room, "mouseMoved", x, sum(timeline) / 2)
+    # Jump directly between edges as with coalesced pointer events.
     mouse(room, "mouseMoved", x, timeline[1] - 20)
     soon(room, f"document.querySelector('#timeline').scrollTop > {at} - 30", "and to the bottom edge back")
     mouse(room, "mouseReleased", x, timeline[1] - 20)

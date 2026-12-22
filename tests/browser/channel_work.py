@@ -47,6 +47,11 @@ FAKE = r"""
     }
     const j = b.jobs.find(j => j.id === Number(rest[0]));
     if (!rest.length && method === 'POST') { F.job(m[1], b.jobs.length + 1, body.title, {body: body.body, created_by: username, creator_id: 'owner', status: 'done'}); return done(b.jobs.at(-1)); }
+    if (rest[1] === 'messages' && rest[3] === 'react' && method === 'POST') {
+        const msg = j.messages[Number(rest[2])];
+        msg.reactions = msg.reactions?.[username] === body.emoji ? {} : {[username]:body.emoji};
+        return done({reactions:msg.reactions});
+    }
     if (rest[1] === 'messages' && method === 'GET') return reply(j.messages);
     if (rest[1] === 'messages') { j.messages.push({id: j.messages.length, sender: username, text: body.text, time: '10:00:00', kind: 'person', member_id: 'owner', attachments: []}); return done(j.messages.at(-1)); }
     if (method === 'PATCH') { Object.assign(j, body, {updated_at: j.updated_at + 1}); return done(j); }
@@ -125,6 +130,12 @@ with LiveRoom(1280, 800) as room:
     put("#jobs-conv-input-text", "@asha/codex please check")
     room.js("sendJobMessage()")
     room.wait("document.querySelectorAll('.job-msg').length === 1", "message in the job, once")
+    room.js("document.querySelector('.job-msg .reaction-options button').click()")
+    room.wait("document.querySelector('.job-msg .reaction-counts button')?.textContent === '👍 1'", "shared job reaction")
+    room.js("document.querySelector('.job-msg .reaction-counts button').click()")
+    room.wait("document.querySelector('.reaction-people li bdi')?.textContent==='You'", "shared job reaction list")
+    room.js("document.querySelector('.reaction-people button').click(); document.querySelector('.job-msg .reaction-options button').click()")
+    room.wait("!document.querySelector('.job-msg .reaction-counts')", "shared job reaction removed")
     room.js("__work.boards.launch.jobs[0].messages.push({id: 1, sender: 'codex', owner: 'asha', kind: 'agent', text: 'Done', time: '10:01:00', attachments: []}); __work.news('launch')")
     room.wait("document.querySelectorAll('.job-msg').length === 2", "the agent's answer arrives by itself")
     check("with its owner's name", room.js("[...document.querySelectorAll('.job-msg-sender')].at(-1).textContent") == "asha/codex")

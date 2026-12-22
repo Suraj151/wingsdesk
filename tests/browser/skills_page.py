@@ -1,4 +1,4 @@
-"""Skills: the left panel section (under Sessions, above Jobs), All skills in the middle, one skill's view with Edit and Delete,
+"""Skills: the left panel section (under Jobs, above Sessions), All skills in the middle, one skill's view with Edit and Delete,
 search, 300 skills page-wise, the folded rail icon, the # list and several #skills in one message, changes from elsewhere,
 keyboard only, dark and light, 375 px, no memory growth.
 
@@ -65,9 +65,9 @@ with LiveRoom(1280, 800) as room:
     wait("channelList.includes('work')", "work channel")
     d.go("general")
 
-    # 1. Place: under Sessions, above Jobs; empty at first
+    # 1. Place: under Jobs, above Sessions; empty at first
     order = js("[...document.querySelectorAll('#channel-sidebar .side-fold')].map(b => b.getAttribute('aria-controls'))")
-    check("Skills under Sessions and above Jobs", order.index("session-dock-list") + 1 == order.index("side-skill") == order.index("side-job") - 1, order)
+    check("Skills under Jobs and above Sessions", order.index("side-job") + 1 == order.index("side-skill") == order.index("session-dock-list") - 1, order)
     wait("!!document.querySelector('#side-skill .session-dock-none')", "empty note")
     check("All skills line", d.text("#side-skill .side-more") == "All skills")
 

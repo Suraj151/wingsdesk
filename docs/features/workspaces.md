@@ -31,6 +31,56 @@ Click a suggestion or move with the arrow keys and press **Enter**. **Tab** acce
 
 ![Two workspace cards showing a folder without change tracking and a Git project](../images/workspaces.png)
 
+Open **All workspaces** to see workspace cards across channels. The current channel comes first. Cards sit side by side when there’s room and stack in a narrow pane. Choose **Open files** on a linked workspace to open it in its own channel.
+
+![All workspaces with three cards side by side, each labelled with its channel](../images/workspaces-grid.png)
+
+Use **Find a file by name** to filter names and paths. To search inside files, select the magnifying glass beside the workspace name. Select **…** below the search box to include or exclude files. Choose **× Close search** or press **Escape** in the box to return to the file list.
+
+Close the last file tab to see **Workspace tools** in the center of the editor. The guide shows actions available to you, including live editing, Discussion and Ask an agent. Only the folder owner sees Terminal and Git controls.
+
+![Centered workspace guide with the search icon beside the workspace name](../images/workspace-guide.png)
+
+## Stage, unstage and commit
+
+In your own workspace's window, **Changed files** offers the basic Git steps, as in VS Code:
+
+- Hover over a file and click **+** to stage it, or **−** under **Staged** to unstage it.
+- **+** on the **Unstaged** heading stages every file of the group; **−** on **Staged** unstages them all.
+- Click **Staged** or **Unstaged** to fold or unfold that group. The window remembers it.
+- **⟳** beside the count reads the changes again, for example after work in another editor or terminal.
+- The message box starts with two lines so the keyboard shortcut stays visible. Drag the bottom corner to make it taller. **Commit** stays one line high and moves below the box in narrow panes.
+- Write a message in the box under **Changed files** and click **Commit**, or press Ctrl+Enter. Commit is off until something is staged and the message is not empty. What is not staged stays as it is.
+- The counts are Git's own: **Staged (N)** and **Unstaged (N)** count every file there, and the number beside **Changed files** counts each file once. Hidden files (ignored by `.gitignore`, or with a key-like name) are counted, never named, and only in your own workspace.
+- Quick clicks are done one after the other, in the order you made them.
+- If the files changed meanwhile, for example in a terminal, nothing is done: the window says so and shows the list as it is now. Check it and click again.
+- These steps are only offered for your own workspaces on this computer, in a Git repository, once the whole list of changes is known. Members never get them in your workspace.
+
+![Changed files with staged and unstaged groups and the two-line commit message box showing Ctrl+Enter](../images/workspace-git.png)
+
+**Changed files** counts each path once. If you edit a file after staging it, it appears in both **Staged** and **Unstaged**. Hover over the total to see how many files are in both groups.
+
+In your own Git workspace, a group can include files the workspace hides. Hover over the “not listed here” row for details. Review hidden staged files with `git status` in **Terminal** before committing. WingsDesk blocks a commit that would include files outside the list. Members see only the files they can access.
+
+![Six changed files with four staged, including three hidden, and two unstaged](../images/workspace-git-counts.png)
+
+## Terminal in the workspace
+
+Open your workspace's window and click **Terminal** in its corner, or press Ctrl+\`. A shell starts in the workspace's folder, as in VS Code's integrated terminal.
+
+- The panel opens under the files. Drag its top edge, or focus it and use the arrow keys, to resize it; double-click the edge to reset the height.
+- **+** opens another terminal as a tab; **×** on a tab ends that shell. The arrow keys move between tabs and Delete closes one.
+- Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+\` hides and shows the panel.
+- Switch channels or close the workspace window while a command runs. Reopen the same workspace to see the same tabs and output. If you hid the panel, click **Terminal** to show it again.
+- **Terminal running** (or **2 terminals running**) beside a workspace means shells are still connected, even with the panel hidden. **⌄** or Ctrl+` only hides the panel; × on a tab ends that terminal. Check its output to see whether your command finished.
+- Close a terminal tab to end that shell. Reloading or quitting WingsDesk or losing the terminal connection also ends the shell. You can keep up to 16 terminals open across workspaces.
+- It works on Linux and macOS; on Windows the panel says the terminal is not available yet.
+- The shell is your normal login shell with your normal user rights: it can do whatever you can do in a terminal of your own, no more and no less.
+- The shell runs on this computer as you. It is offered only for your own workspaces: members, agents and other computers cannot open it, and the page never sends a folder or command of its own; the server starts the shell in the workspace's registered folder.
+- When a shell ends, its tab says so; press **+** for a new one.
+
+![Two terminal tabs under the files and Terminal running in the left panel](../images/workspace-terminal.png)
+
 ## Limits and details
 
 Among your own workspaces each name and each folder is used once, in all channels. **Unlink** makes both free again.
@@ -48,7 +98,7 @@ A selected reference carries an ID. An exact workspace name also works. If sever
 - **View changes is missing.** The folder has no change tracking yet. Click **Start change tracking** on the card under **All workspaces**.
 - **This folder already belongs to your workspace.** Use that workspace, or unlink it first.
 - **Choose the project’s folder on this computer.** Nobody has connected a folder that you can ask for. Choose your own copy of the project.
-- **Ask to use** stands beside a teammate’s copy. You don’t need a folder of your own for it: [ask for access](workspace-access.md). If you have the same project on your computer too and want to work in your own files, click **New workspace…**, use the same name and choose your folder. The channel then lists both copies, for example **suraj/shop** and **asha/shop**. Nothing is copied or synced.
+- **Ask for access** stands beside a teammate’s copy. You don’t need a folder of your own for it: [ask for access](workspace-access.md). If you have the same project on your computer too and want to work in your own files, click **New workspace…**, use the same name and choose your folder. The channel then lists both copies, for example **suraj/shop** and **asha/shop**. Nothing is copied or synced.
 - **Changed marks come late or not at all.** In a very large repository Git may need longer than a few seconds. The files are listed without marks then, and the marks come with the next refresh.
 - **No changes.** Verify the chosen folder is inside the intended working tree. Check whether the changes were already committed.
 - **Wrong project.** Use **More → Change folder…** and request a fresh review. Old reviews are tied to their original folder.

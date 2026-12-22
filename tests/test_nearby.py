@@ -1,11 +1,13 @@
 """Inviting people on the network without a code. Real TLS between two computers' worth of code, on loopback; no multicast."""
 import asyncio
+import hashlib
 import base64
 import json
 import os
 from pathlib import Path
 import stat
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -24,6 +26,8 @@ ME = "127.0.0.1"
 def keep_looking(finder):
     while finder.wanted():
         time.sleep(.02)
+
+REAL_BROWSE = nearby.browse
 
 
 class Computer:
@@ -546,6 +550,145 @@ class Interrupted(Base):
             self.asha.near.finder.look()
             await self.until(lambda: len(runs) > 1)
         self.assertEqual(runs, [0, 0], "nobody of the old network is left")
+
+
+class VisibilityOrder(Base):
+    async def test_hide_while_first_identity_is_pending(self):
+        near = self.ben.near
+        started, finish = asyncio.Event(), asyncio.Event()
+        identity = near.identity
+
+        async def delayed():
+            started.set()
+            await finish.wait()
+            return await identity()
+
+        with patch.object(near, "identity", delayed):
+            enable = asyncio.create_task(near.settings(True, "Earlier"))
+            await asyncio.wait_for(started.wait(), 3)
+            try:
+                await asyncio.wait_for(near.settings(False, "Latest"), 3)
+            finally:
+                finish.set()
+                result = await enable
+        self.assertFalse(result["visible"])
+        self.assertEqual(near.saved["device"], "Latest")
+        self.assertIsNone(near.watch)
+        self.assertIsNone(near.ad)
+        self.assertFalse(self.ads)
+
+    async def test_hide_during_announcement_and_wake(self):
+        near = self.ben.near
+        pause, clock = asyncio.sleep, time.time
+        for wake in (False, True):
+            with self.subTest(wake=wake):
+                ads = []
+                entered, release = threading.Event(), threading.Event()
+                offset = 0
+
+                def hold():
+                    entered.set()
+                    release.wait(5)
+
+                class Ad:
+                    def __init__(self, *args):
+                        self.closed = False
+                        ads.append(self)
+                        if wake and len(ads) == 2:
+                            hold()
+
+                    def again(self):
+                        if not wake:
+                            hold()
+
+                    def close(self):
+                        self.closed = True
+
+                with (patch.object(nearby, "advertise", Ad), patch.object(nearby, "AGAIN", .06),
+                      patch.object(nearby.asyncio, "sleep", lambda s: pause(min(s, .03))),
+                      patch.object(nearby.time, "time", lambda: clock() + offset)):
+                    await self.visible(self.ben)
+                    if wake:
+                        offset = 3600
+                    await self.until(entered.is_set)
+                    off = asyncio.create_task(near.settings(False))
+                    await pause(0)
+                    release.set()
+                    await asyncio.wait_for(off, 5)
+                    offset += 3600
+                    await pause(.15)
+                    self.assertEqual(len(ads), 2 if wake else 1)
+                    self.assertTrue(all(ad.closed for ad in ads))
+                    self.assertFalse(near.saved["visible"])
+                    self.assertIsNone(near.ad)
+                    self.assertIsNone(near.watch)
+                    self.assertIsNone(near.task)
+
+
+class LostOnTheWay(Base):
+    """A teammate who is there is found, also when Wi-Fi loses what is sent only once."""
+
+    async def test_who_does_not_answer_at_first_is_asked_again(self):
+        import zeroconf
+        asked = []
+
+        class Net:
+            def __init__(self, **_):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def get_service_info(self, kind, name, timeout):
+                asked.append(name)
+                if name.startswith("ben") and asked.count(name) < 3 or name.startswith("gone"):
+                    return None
+                return Mock(properties={b"v": b"1", b"n": name.split(".")[0].encode(), b"k": hashlib.sha256(name.encode()).hexdigest().encode()},
+                            parsed_addresses=lambda: [ME], port=8341)
+
+        def browser(net, kind, handlers):
+            for name in ("ben", "gone", "cy"):
+                handlers[0](net, kind, f"{name}.{kind}", zeroconf.ServiceStateChange.Added)
+        finder, names = Finder(), lambda: sorted(p["name"] for p in finder.people().values())
+        with patch.object(nearby, "browse", REAL_BROWSE), patch.object(zeroconf, "Zeroconf", Net), patch.object(zeroconf, "ServiceBrowser", browser):
+            finder.look()
+            await self.until(lambda: names() == ["cy"], 2)
+            await self.until(lambda: names() == ["ben", "cy"])
+            finder.until = 0
+            await self.until(lambda: not finder.thread.is_alive())
+        self.assertLess(len([n for n in asked if n.startswith("gone")]), 6, "asked again, but not all the time")
+
+    async def test_the_announcement_is_repeated_and_starts_anew_after_sleep(self):
+        ads = []
+
+        class Ad:
+            def __init__(self, *about):
+                self.told, self.closed = 0, False
+                ads.append(self)
+
+            def again(self):
+                self.told += 1
+
+            def close(self):
+                self.closed = True
+        real, ahead = time.time, [0]
+        pause = asyncio.sleep
+        with (patch.object(nearby, "advertise", Ad), patch.object(nearby, "AGAIN", .1),
+              patch.object(nearby.asyncio, "sleep", lambda s: pause(min(s, .05))),
+              patch.object(nearby.time, "time", lambda: real() + ahead[0])):
+            await self.ben.near.settings(True, "")
+            await self.until(lambda: len(ads) == 1 and ads[0].told >= 2)
+            ahead[0] = 3600
+            await self.until(lambda: len(ads) == 2 and ads[1].told >= 1)
+            self.assertTrue(ads[0].closed)
+            await self.ben.near.settings(False, "")
+            self.assertTrue(ads[1].closed)
+            told = ads[1].told
+            await pause(.3)
+        self.assertEqual((len(ads), ads[1].told), (2, told), "hidden is hidden")
 
 
 class Words(unittest.TestCase):

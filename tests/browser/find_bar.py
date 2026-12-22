@@ -10,6 +10,7 @@ import base64
 import collections
 import itertools
 import json
+import os
 import random
 import re
 import threading
@@ -583,6 +584,27 @@ def stand_in(room, person, standin, engine):
     person.search_for("")
     person.click("#local-search .fb-facet[data-field=sender] .fb-more")
     person.wait("document.activeElement?.classList.contains('fb-facet-find')", "the find box in the sender filter")
+    fields = person.js("""(() => {
+        const original = document.activeElement, bar = original.closest('.find-bar');
+        const checks = {};
+        for (const selector of ['.fb-text', '.fb-facet-find', '.fb-range input[type=date]', '.fb-range input[type=number]', '.fb-sort']) {
+            const field = bar.querySelector(selector);
+            if (!field) { checks[selector] = false; continue; }
+            const frame = field.closest('.fb-box') || field;
+            field.blur();
+            const idle = getComputedStyle(frame).borderColor;
+            field.focus();
+            const style = getComputedStyle(frame);
+            checks[selector] = document.activeElement === field && style.borderWidth === '1px'
+                && style.borderColor !== idle && style.outlineStyle === 'none'
+                && getComputedStyle(field).outlineStyle === 'none';
+        }
+        original.focus();
+        return checks;
+    })()""")
+    check("one visible focus border for query, facet, date, size and sort", all(fields.values()), fields)
+    if os.environ.get("FIND_SHOT"):
+        Path(os.environ["FIND_SHOT"]).write_bytes(base64.b64decode(person.room.call("Page.captureScreenshot", format="png")["data"]))
     check("more…: shows every value that came", person.js(f"{BAR}.querySelectorAll('.fb-facet[data-field=sender] .fb-chip').length") == 10)
     person.type("user-0")
     check("more…: typing narrows the chips", person.js(f"[...{BAR}.querySelectorAll('.fb-facet[data-field=sender] .fb-chip')].every(c => c.textContent.startsWith('user-0'))"))
@@ -824,7 +846,6 @@ def stand_in(room, person, standin, engine):
 
 
 if __name__ == "__main__":
-    import os
     only = os.environ.get("FIND_ONLY", "")
     started = time.time()
     with LiveRoom() as room:

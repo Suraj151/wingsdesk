@@ -53,3 +53,9 @@ Type these in the message field. Results appear as a card marked "Only you see t
 - **Wrong conversation.** Save work before using the [session picker](../GUIDE.md#resume-or-switch-a-saved-conversation).
 
 [All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Approvals and safety](approvals.md)
+
+## Agent settings
+
+Open **Settings → Agents**. **Messages without a name** decides who answers when you tag nobody. **Agent replies in a row** pauses agents after that many replies to each other; any message from you starts the count again. The same tab opens **Agents** and **Approvals**. How often agents get the rules again is in **Settings → Rules**.
+
+![The Agents tab in Settings](../images/settings-agents.png)

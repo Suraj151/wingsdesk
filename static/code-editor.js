@@ -331,7 +331,13 @@ function collaboration(live) {
             people = people.map(p => ({...p, head: changes.mapPos(p.head)}));
             items = items.map(i => ({...i, from: changes.mapPos(i.from)}));
         }
+        // Lines added or removed above must not move what this person is reading.
+        const box = view.scrollDOM, first = box.scrollTop > 0 && box.clientHeight ? view.lineBlockAtHeight(box.scrollTop).from : 0;
+        let above = false;
+        transaction.changes.iterChangedRanges(from => { above ||= from < first; });
+        const place = above && view.scrollSnapshot();
         view.dispatch(transaction);
+        if (place) view.dispatch({effects: place.map(transaction.changes)});
         if (people.length || items.length) view.dispatch({effects: repaint.of(null)});
         cursor();
         const next = pending()[0];
@@ -349,6 +355,12 @@ function collaboration(live) {
         const own = pending();
         return {text: view.state.doc.toString(), base: synced.toString(), saved: saved?.toString() ?? null, unsent: own.length > 0,
             unsaved: own.length > 0 || saved !== synced, changes: own.length ? own.map(u => u.changes).reduce((a, b) => a.compose(b)) : null};
+    }
+    /** The people and comment columns take space only when they have something to show: no empty gap when alone.
+        Once someone was here, the people column stays until another file opens, so text never moves as people come and go. */
+    function spaces() {
+        if (people.length) view?.dom.classList.add('live-with-people');
+        view?.dom.classList.toggle('live-with-comments', items.length > 0);
     }
     function markers(state, list, prop, make) {
         const lines = new Map();
@@ -383,7 +395,7 @@ function collaboration(live) {
         clearTimeout(timer); clearTimeout(cursorTimer);
         timer = cursorTimer = null;
         running = pulling = false;
-        people = []; items = [];
+        people = []; items = []; spaces(); view?.dom.classList.remove('live-with-people');
     }
     const valid = pos => Number.isInteger(pos) && pos >= 0 && pos <= (pending()[0]?.changes.length ?? view.state.doc.length);
     return {
@@ -396,11 +408,13 @@ function collaboration(live) {
                 if (stopped) return;
                 people = list.filter(p => p.client !== live.client && valid(p.head) && (p.version == null || p.version === version()));
                 view.dispatch({effects: repaint.of(null)});
+                spaces();
             },
             setFeedback(list) {
                 if (stopped) return;
                 items = list.filter(i => !i.done && valid(i.from));
                 view.dispatch({effects: repaint.of(null)});
+                spaces();
             },
             feedbackPosition: id => items.find(i => i.id === id)?.from,
             goTo(position) {
