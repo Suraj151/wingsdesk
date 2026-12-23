@@ -450,7 +450,14 @@ class Drops(Room):
 
     async def test_random_cuts_and_host_restarts_lose_nothing(self):
         m, rng = await self.joined(["bot"]), random.Random(SEED)
-        flaky = lambda: rng.choices(["before", "after", None], [1, 1, 4])[0]
+        # Drawn like cards from shuffled decks, not one by one: every six requests have one cut before and one after the
+        # host's work, so no seed gives a run with hardly any cuts (one seed drew 1 cut in 28 requests).
+        deck = []
+        def flaky():
+            if not deck:
+                deck.extend(["before", "after", None, None, None, None])
+                rng.shuffle(deck)
+            return deck.pop()
         self.cut.plan = {p: flaky for p in ("/messages", "/offers", "/sync", "/live", "/answers")}
         sent = []
         async def both(i):

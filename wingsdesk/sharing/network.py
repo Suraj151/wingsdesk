@@ -10,6 +10,7 @@ import re
 import socket
 import secrets
 import ssl
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -209,6 +210,7 @@ class PinnedTransport(httpx.AsyncBaseTransport):
         self.last = destination.routes[0]
         self.routes = destination.routes
         self.mismatch = False
+        self.failed = None  # (time.monotonic() when the last search for the host ended without one, its error)
 
     async def candidates(self):
         yield self.last
@@ -236,29 +238,42 @@ class PinnedTransport(httpx.AsyncBaseTransport):
                         yield Direct(ip, port, route.host)
 
     async def connect(self):
+        # One search at a time, and its answer is everybody's who waited for it (single flight): when the host is
+        # gone, the requests that queued behind a search that found nothing fail with it at once, instead of searching
+        # again one after another for seconds each. The next request after that searches anew.
+        asked = time.monotonic()
         async with self.lock:
             if self.current:
                 return self.current
-            tried = set()
+            if self.failed and self.failed[0] >= asked:
+                raise type(self.failed[1])(str(self.failed[1]))  # a new one: an error object raised in many tasks keeps growing its traceback
+            try:
+                return await self._search()
+            except httpx.ConnectError as error:
+                self.failed = (time.monotonic(), error)
+                raise
+
+    async def _search(self):
+        tried = set()
+        self.mismatch = False
+        async for route in self.candidates():
+            if route.origin in tried:
+                continue
+            tried.add(route.origin)
+            try:
+                context = await asyncio.to_thread(pinned_context, route, self.destination.pin)
+            except Mismatch:
+                self.mismatch = True
+                continue
+            except (OSError, ValueError):
+                continue
+            self.last = route
             self.mismatch = False
-            async for route in self.candidates():
-                if route.origin in tried:
-                    continue
-                tried.add(route.origin)
-                try:
-                    context = await asyncio.to_thread(pinned_context, route, self.destination.pin)
-                except Mismatch:
-                    self.mismatch = True
-                    continue
-                except (OSError, ValueError):
-                    continue
-                self.last = route
-                self.mismatch = False
-                self.current = (route, httpx.AsyncHTTPTransport(verify=context, trust_env=False))
-                return self.current
-            if self.mismatch:
-                raise Mismatch("Host identity could not be verified.")
-            raise httpx.ConnectError("Host unreachable")
+            self.current = (route, httpx.AsyncHTTPTransport(verify=context, trust_env=False))
+            return self.current
+        if self.mismatch:
+            raise Mismatch("Host identity could not be verified.")
+        raise httpx.ConnectError("Host unreachable")
 
     async def handle_async_request(self, request):
         route, transport = await self.connect()

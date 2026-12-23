@@ -26,7 +26,7 @@ with LiveRoom(1280, 800) as room:
     check("#general can't be shared", not desk.sees(INVITE))
 
     # A new team channel, and the first window closed without inviting anybody
-    desk.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click()")
+    desk.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click()")
     desk.js("document.querySelectorAll('#channel-add-menu button')[2].click()")
     desk.fill("#new-shared-dialog input", "team")
     desk.click("#new-shared-dialog .primary")
@@ -56,9 +56,9 @@ with LiveRoom(1280, 800) as room:
             desk.go(name)
             desk.wait(IN_SIGHT, f"Invite in sight in {name[:8]} at {width}")
             opens(desk, name)
-        check(f"the word or the icon at {width}", desk.js("[!!document.querySelector('#invite-btn svg').checkVisibility(), document.querySelector('#invite-btn span').checkVisibility(), document.querySelector('#invite-btn').ariaLabel]") == [True, width > 620, "Invite people"])
+        check(f"the word or the icon at {width}", desk.js("[!!document.querySelector('#invite-btn svg').checkVisibility({visibilityProperty: true}), document.querySelector('#invite-btn span').checkVisibility({visibilityProperty: true}), document.querySelector('#invite-btn').ariaLabel]") == [True, width > 620, "Invite people"])
         desk.go("general")
-        check(f"nothing about it in #general's welcome at {width}", not desk.js("[...document.querySelectorAll('#empty-chat li')].some(e => e.checkVisibility() && e.textContent.includes('Invite'))"))
+        check(f"nothing about it in #general's welcome at {width}", not desk.js("[...document.querySelectorAll('#empty-chat li')].some(e => e.checkVisibility({visibilityProperty: true}) && e.textContent.includes('Invite'))"))
         check(f"not in #general at {width}", not desk.sees(INVITE))
     room.resize(1280, 800)
 

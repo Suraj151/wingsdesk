@@ -22,7 +22,7 @@ def open_past_session(desk):
     desk.js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     if desk.js("document.querySelector('#session-dock-list').hidden"):
         desk.click('[aria-controls="session-dock-list"]')
-        desk.wait("document.querySelector('.session-dock-past').checkVisibility()", "session history reopens")
+        desk.wait("document.querySelector('.session-dock-past').checkVisibility({visibilityProperty: true})", "session history reopens")
     desk.click(".session-dock-past")
 
 
@@ -167,7 +167,7 @@ with LiveRoom() as room:
 
     # --- Only a person ends it ---
     accept = "#session-accept-btn"
-    desk.wait(f"document.querySelector('{accept}').checkVisibility()", "the result waits for a person", 400)
+    desk.wait(f"document.querySelector('{accept}').checkVisibility({{visibilityProperty: true}})", "the result waits for a person", 400)
     check("skip and pause make no sense now", not desk.sees("#session-pause-btn") and not desk.sees("#session-done-btn"))
     check("nothing came back yet", "First plan" not in json.dumps(desk.api(f"jobs/{job['id']}/messages")))
     shot(room, "session-result")
@@ -178,16 +178,16 @@ with LiveRoom() as room:
     turn(claude, "We copy at night.\nStill open: none")
     turn(codex, "Agreed, few orders then.\nStill open: none")
     turn(claude, f"# Final plan\n\n1. Copy\n2. Check @{codex.name} <img src=x onerror=__hit++>")
-    desk.wait(f"document.querySelector('{accept}').checkVisibility()", "the new result", 400)
+    desk.wait(f"document.querySelector('{accept}').checkVisibility({{visibilityProperty: true}})", "the new result", 400)
     desk.click(accept)
-    desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "complete", 400)
+    desk.wait(f"!document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "complete", 400)
 
     # --- The result ---
     thread = desk.api(f"jobs/{job['id']}/messages")
     check("the job has the result", "Final plan" in json.dumps(thread), thread)
     desk.js("switchChannel('general')")
-    desk.wait("[...document.querySelectorAll('.session-result-card')].some(c => c.checkVisibility() && c.innerText.includes('Final plan'))", "the result came back", 400)
-    check("as a card that says what it is", "Session result" in desk.js("[...document.querySelectorAll('.session-result-card')].find(c => c.checkVisibility()).innerText.replace(/SESSION RESULT/, 'Session result')"))
+    desk.wait("[...document.querySelectorAll('.session-result-card')].some(c => c.checkVisibility({visibilityProperty: true}) && c.innerText.includes('Final plan'))", "the result came back", 400)
+    check("as a card that says what it is", "Session result" in desk.js("[...document.querySelectorAll('.session-result-card')].find(c => c.checkVisibility({visibilityProperty: true})).innerText.replace(/SESSION RESULT/, 'Session result')"))
     check("nobody was called by a tag in it", desk.js("__hit") == 0 and not desk.js(f"[...document.querySelectorAll('#messages .message')].some(m => m.dataset.channel === 'general' && m.innerText.includes('{codex.name} appears offline'))"))
     desk.wait("document.querySelector('#session-dock-list .session-dock-past')?.innerText.includes('Move the shop')", "and is in the list", 400)
     shot(room, "session-result")
@@ -244,7 +244,7 @@ with LiveRoom() as room:
     desk.click((f"{MODAL} button", "Remove"))
     desk.wait("!document.querySelector('.session-dock-past')", "gone from the list")
     check("also on the server, the card stays in the chat", desk.api("sessions/past?channel=general") == [] and
-          desk.js("[...document.querySelectorAll('.session-result-card')].some(c => c.checkVisibility() && c.innerText.includes('Final plan'))"))
+          desk.js("[...document.querySelectorAll('.session-result-card')].some(c => c.checkVisibility({visibilityProperty: true}) && c.innerText.includes('Final plan'))"))
 
     # --- Deleting the channel of a running session ---
     desk.js("switchChannel('ideas')")

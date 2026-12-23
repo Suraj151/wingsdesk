@@ -4,7 +4,7 @@ import json
 import re as _re
 import uuid
 
-from wingsdesk.server import channel_agents, state
+from wingsdesk.server import channel_agents, state, usage_pause
 from wingsdesk.server.session_store import validate_session_template
 from wingsdesk.server.broadcast import _progress, broadcast, broadcast_status
 from wingsdesk.server.router import local_tags
@@ -48,6 +48,12 @@ def _resolve_draft_lineage(text: str, channel: str) -> tuple[str, int]:
             return ref_id, max_rev + 1
 
     return str(uuid.uuid4())[:8], 1
+
+
+def _paused(name):
+    """At its usage limit (see usage_pause). Test doubles of the trigger have no pause."""
+    pause = getattr(state.agents, "pause", None)
+    return isinstance(pause, usage_pause.UsagePause) and bool(pause.paused(name))
 
 
 def _in_channel(channel, text, targets):
@@ -131,6 +137,8 @@ async def _handle_new_message(msg: dict):
     draft_match = _session_draft_re.search(text)
     if sender in known_agents and msg_type in ("chat", "decision"):
         _progress.replied(sender, channel)
+        if _paused(sender):
+            state.agents.release(sender)  # its first reply: the limit is over, hand over what was kept
     is_agent_session_draft = bool(draft_match and sender in known_agents)
     is_hidden_session_request = msg_type == "session_request"
 
@@ -325,6 +333,8 @@ async def _handle_new_message(msg: dict):
             continue
         if not mcp_bridge.is_online(target):
             state.store.add("system", f"{target} is not running. It gets your message when it starts.", msg_type="system", channel=channel)
+        if _paused(target) and not usage_pause.addressed(target, chat_msg):
+            continue  # @all while at its usage limit: skipped, not kept, not counted as unread
         if not sender_is_agent and msg.get("id") is not None and not is_hidden_session_request:
             mcp_bridge.mentions.note(target, channel, msg["id"])
         if state.agents.is_available(target):

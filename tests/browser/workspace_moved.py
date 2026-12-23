@@ -62,6 +62,9 @@ def main():
             maya.js("window.__pick = " + json.dumps(got) + "; Changes.toggle(true)")
             maya.wait("!!document.querySelector('#workspace-list details')", "folder settings")
             maya.js("document.querySelector('#workspace-list details').open = true")
+            # The list may be drawn again (overview polling) while it opens: click only once the button is really shown.
+            maya.wait("""[...document.querySelectorAll('#workspace-list button')].some(b => b.textContent === 'Change folder…'
+                && b.offsetParent && !b.disabled && b.closest('details')?.open)""", "Change folder… shown")
             maya.click(("#workspace-list button", "Change folder…"))
             maya.wait(f"document.querySelector('.workspace-folder strong')?.textContent === {json.dumps(path.name)}", "host chose another folder", LONG)
             maya.js("Changes.toggle(false)")
@@ -140,6 +143,29 @@ def main():
         ben.click((card + " button", "Ask for access"))
         approve("Read only")
         read("Replacement only\n")
+        # Simulate the new removed state on the member's copy, with a real shared channel.
+        ben.js("""(() => {
+            const real = window.fetch;
+            window.fetch = async (url, opts) => {
+                if (String(url) === '/api/workspace-use/ask') {
+                    window.askedAgain = JSON.parse(opts.body);
+                    return Response.json({});
+                }
+                const response = await real(url, opts);
+                if (!String(url).startsWith('/api/workspace-use?channel=')) return response;
+                const data = await response.json();
+                for (const w of data.workspaces) for (const c of w.copies) c.state = 'removed';
+                return Response.json(data);
+            };
+            return WorkspaceUse.load().then(() => Workspaces.show());
+        })()""")
+        ben.wait("""['#workspace-list','#side-workspace'].every(s => {
+            const text = document.querySelector(s).innerText;
+            return text.includes('Access removed from #launch') && !/Folder changed|Open files|Read only/.test(text);
+        })""", "removed status on card and sidebar")
+        ben.click((card + " button", "Ask for access"))
+        ben.wait("!!window.askedAgain", "new request")
+        assert ben.js("askedAgain.channel") == key and ben.js("askedAgain.workspace") == wid
         print("workspace_moved passed")
 
 

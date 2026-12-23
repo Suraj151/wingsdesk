@@ -19,13 +19,13 @@ QUIET = r"/\/(preview|live|seen|heartbeat|presence|delivered|read|find)(\/|\?|$)
 FILL = r"""((key, n) => {  // the empty fields of the part of the page where the control is
   const e = __find(key, n), part = e?.closest('dialog, form, aside, footer, .job-create-form, .workspace-new, [role=dialog]');
   if (!part) return [];
-  return [...part.querySelectorAll('input[type=text], input:not([type]), textarea')].filter(f => f.checkVisibility() && !f.value && !f.readOnly && !f.disabled).map(f => {
+  return [...part.querySelectorAll('input[type=text], input:not([type]), textarea')].filter(f => f.checkVisibility({visibilityProperty: true}) && !f.value && !f.readOnly && !f.disabled).map(f => {
     f.value = %s; f.dispatchEvent(new Event('input', {bubbles: true})); return __key(f); });
 })"""
 # A reason the person can read: a notice, an alert, or a sentence that appeared after the click.
 TOLD = r"""(() => {
   const seen = [...document.querySelectorAll('.toast, [role=alert], [role=status], .error, .work-problem, .sched-pop-error, dialog[open] p, .review-problem')]
-    .filter(e => e.checkVisibility() && e.textContent.trim()).map(e => e.textContent.trim());
+    .filter(e => e.checkVisibility({visibilityProperty: true}) && e.textContent.trim()).map(e => e.textContent.trim());
   return seen.concat(__said).join(' | ');
 })()"""
 

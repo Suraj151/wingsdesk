@@ -1,6 +1,9 @@
 """Shared persistence for everything kept in files, and notifications for messages, jobs and rules."""
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import contextvars
 import glob
 import json
 import logging
@@ -154,3 +157,16 @@ class Store:
                 callback(action, item)
             except Exception:
                 continue
+
+
+# Every change of a board (the own jobs, and the jobs of each team channel this computer hosts) ends in a write of the
+# whole board with fsync: 25-35 ms on a laptop disk, 150 ms and more on a busy computer, and nothing else on the page
+# server ran meanwhile. One writer thread does them, in the order they were asked; each store has its own lock, and its
+# change events already come from any thread (events.py).
+_writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-writer")
+
+
+async def in_order(change, *args, **kwargs):
+    """Run a change of a board on the writer thread, in order, and wait for its answer without holding the loop."""
+    context = contextvars.copy_context()  # as asyncio.to_thread does
+    return await asyncio.get_running_loop().run_in_executor(_writer, lambda: context.run(change, *args, **kwargs))

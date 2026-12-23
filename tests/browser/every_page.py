@@ -62,7 +62,7 @@ window.__controls = (root, every) => {
   }
   return out;
 };
-window.__find = (key, n) => [...document.querySelectorAll(CONTROL)].filter(e => __key(e) === key && e.checkVisibility())[n] || null;
+window.__find = (key, n) => [...document.querySelectorAll(CONTROL)].filter(e => __key(e) === key && e.checkVisibility({visibilityProperty: true}))[n] || null;
 window.__open = () => ({
   pages: [...document.querySelectorAll('#app-main > aside:not(.hidden)')].map(e => e.id).join(),
   dialogs: [...document.querySelectorAll('dialog[open]')].filter(d => !d.closest('aside')).map(d => d.id || d.className).join(),
@@ -70,10 +70,12 @@ window.__open = () => ({
 });
 // Lists, menus and small windows that go away by themselves when the person does something else.
 window.__layers = () => [...document.querySelectorAll('[role=menu], [role=listbox], [role=dialog], .pill-popover, .schedule-popover, .bubble-role-picker, .help-menu, .mention-menu, #slash-menu, #mention-menu, #tag-menu')]
-  .filter(e => e.checkVisibility() && !e.closest('#ov-pick') && e.getBoundingClientRect().height > 4).map(e => e.id || e.className || e.getAttribute('role')).join();
+  .filter(e => e.checkVisibility({visibilityProperty: true}) && !e.closest('#ov-pick') && e.getBoundingClientRect().height > 4).map(e => e.id || e.className || e.getAttribute('role')).join();
 """
 
-CLOSE = """(() => { document.querySelectorAll('dialog[open]').forEach(d => { if (!d.closest('aside')) d.close(); }); closePages();
+# The workspace window first, the app's own way: a bare dialog.close() leaves it "open" in workspace-window.js, and
+# "Open files" would then only show the removed window again (the files page waited 3 s and built a new house each time).
+CLOSE = """(() => { window.WorkspaceWindow?.current()?.finish(); document.querySelectorAll('dialog[open]').forEach(d => { if (!d.closest('aside')) d.close(); }); closePages();
     document.querySelectorAll('.toast').forEach(t => t.remove()); document.activeElement?.blur(); document.body.click(); })()"""
 
 
@@ -146,10 +148,12 @@ class House:
             desk.share("launch", "claude")
             desk.js("ws.send(JSON.stringify({type: 'message', text: 'Welcome to the launch', sender: username, channel: 'launch'}))")
             desk.api("jobs", "POST", {"title": "Print the posters", "body": "", "channel": "launch", "created_by": "user"})
-            desk.wait("[...document.querySelectorAll('#messages .message')].some(m => m.checkVisibility() && m.textContent.includes('Welcome to the launch'))", "the team channel's message")
+            desk.wait("[...document.querySelectorAll('#messages .message')].some(m => m.checkVisibility({visibilityProperty: true}) && m.textContent.includes('Welcome to the launch'))", "the team channel's message")
         desk.js("switchChannel('general')")
         desk.js("Tags.load('general')")
-        desk.wait("document.querySelectorAll('#side-job .side-item').length >= 2 && document.querySelectorAll('#side-workspace .side-item').length === 2", "the left lists")
+        # A narrow window has the channels in the top bar and draws no left lists (side-lists.js): then what they would show.
+        desk.wait("document.getElementById('channel-sidebar').classList.contains('hidden') ? board.jobs.length >= 2 && window.tagWorkspaces().length === 2"
+                  " : document.querySelectorAll('#side-job .side-item').length >= 2 && document.querySelectorAll('#side-workspace .side-item').length === 2", "the left lists")
 
     @property
     def pages(self):

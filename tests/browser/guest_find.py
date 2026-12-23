@@ -2,6 +2,7 @@
 import json
 from live_harness import LiveRoom
 from panel_tools import Agent, Desk
+from find_lists import SLOW
 
 
 def fill(desk, selector, value):
@@ -22,7 +23,7 @@ def main():
         maya.share('launch', 'claude')
         maya.js("""for(let i=0;i<110;i++) ws.send(JSON.stringify({type:'message',text:'past-'+i+'-marker',channel:'launch'}))""")
         maya.wait("document.querySelector('#messages').innerText.includes('past-109-marker')", 'history seeded', 500)
-        ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+        ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
         fill(ben, '#join-dialog input', maya.js('__copied'))
         ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
         fill(ben, '#join-dialog .shared-card ~ label input', 'ben')
@@ -46,6 +47,22 @@ def main():
         ben.wait("document.querySelector('.fb-row')?.innerText.includes('past-0-marker')", 'old match')
         ben.click('.fb-row')
         ben.wait("!document.querySelector('#local-search[open]') && document.querySelector('#messages').innerText.includes('past-0-marker')", 'old message opened')
+        # The host answers the whole word ~800 ms late (MC13): ↓ onto a row of the first letters, the rows are replaced,
+        # the keyboard stays on a row and Enter opens it.
+        ben.click('#local-search-toggle')
+        ben.wait("!!document.querySelector('#local-search[open] .fb-text')", 'guest bar again')
+        ben.js(SLOW.replace("WORD", json.dumps("past-105-marker")))
+        ben.js("(i => { i.focus(); i.select(); })(document.querySelector('#local-search .fb-text'))")
+        ben.type("past-10")
+        ben.wait("!!document.querySelector('#local-search .fb-row') && !document.querySelector('#local-search .find-bar').hasAttribute('aria-busy')", 'rows for the first letters')
+        ben.type("5-marker")
+        ben.wait("window.__slowAsked > 0", "the whole word is asked, slowly")
+        ben.key("ArrowDown")
+        ben.wait("!document.querySelector('#local-search .find-bar').hasAttribute('aria-busy')", 'the late answer')
+        assert ben.js("!!document.activeElement?.matches('#local-search .fb-row')"), ben.js("document.activeElement?.outerHTML?.slice(0, 120)")
+        ben.key("Enter")
+        ben.wait("!document.querySelector('#local-search[open]') && document.querySelector('#messages').innerText.includes('past-105-marker')", 'Enter opened the late hit')
+        ben.js("window.fetch = window.__fastFetch; 1")
         maya.wait("""!!document.querySelector('#members-btn')""", "members")
         maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [aria-label=\"Remove ben\"]').click(); document.querySelector('#ask-once .review-main').click()")
         ben.wait("document.querySelector('#input').disabled && /Access ended by/.test(document.querySelector('#shared-note').innerText)", "access removed", 600)

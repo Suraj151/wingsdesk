@@ -23,7 +23,7 @@ def ctrl_b(room, focus="document.body"):
 
 
 def visible(desk, selector):
-    return desk.js(f"!!document.querySelector({json.dumps(selector)})?.checkVisibility()")
+    return desk.js(f"!!document.querySelector({json.dumps(selector)})?.checkVisibility({{visibilityProperty: true}})")
 
 
 with LiveRoom(1280, 800) as room:
@@ -90,7 +90,7 @@ with LiveRoom(1280, 800) as room:
         const badge = document.querySelector('#rules-badge'); badge.classList.remove('hidden'); badge.textContent = '12'""")
     off = js("""(() => { const rail = document.querySelector('#channel-sidebar').getBoundingClientRect(), mid = rail.left + rail.width / 2, out = [];
         for (const e of document.querySelectorAll('#side-foot svg, #side-rail-toggle svg, .side-fold, .channel-sidebar-row, .side-list .side-name, #side-foot button')) {
-            if (!e.checkVisibility()) continue;
+            if (!e.checkVisibility({visibilityProperty: true})) continue;
             const r = e.getBoundingClientRect(), by = r.left + r.width / 2 - mid;
             if (Math.abs(by) > 1) out.push([e.id || e.getAttribute('aria-controls') || e.parentElement.id || e.className, by]);
         }
@@ -102,7 +102,7 @@ with LiveRoom(1280, 800) as room:
         return out; })()""")
     check("every icon is in the middle of the rail", not off, off)
     js("document.querySelector('#rules-badge').classList.add('hidden')")
-    silent = js("""[...document.querySelectorAll('#channel-sidebar button')].filter(b => b.checkVisibility() && (b.dispatchEvent(new PointerEvent('pointerover', {bubbles: true})), !b.title.trim())).map(b => b.id || b.className)""")
+    silent = js("""[...document.querySelectorAll('#channel-sidebar button')].filter(b => b.checkVisibility({visibilityProperty: true}) && (b.dispatchEvent(new PointerEvent('pointerover', {bubbles: true})), !b.title.trim())).map(b => b.id || b.className)""")
     check("every icon says what it is when the mouse is on it", not silent, silent)
     named = js("['rules', 'approvals', 'overview', 'settings'].map(n => document.getElementById(n + '-toggle').title.split(/[ :]/)[0]).join()")
     check("the tips have the names of the open panel", named == "Rules,Approvals,Agents,Settings", named)
@@ -110,8 +110,8 @@ with LiveRoom(1280, 800) as room:
     # Sizes fit the window, and the mark of the open channel is as large as its button. A shared channel's icon stays away.
     sizes = js("""(() => { const px = (s, e, p) => parseFloat(getComputedStyle(document.querySelector(s), e)[p]), row = '.channel-sidebar-row.active';
         const mark = document.createElement('span'); mark.innerHTML = '<svg width=14 height=14></svg>'; document.querySelector(row).append(mark);
-        const seen = mark.checkVisibility(); mark.remove();
-        return {letter: px(row, '::before', 'fontSize'), icon: px('.side-fold', '::before', 'width'), tool: Math.min(...[...document.querySelectorAll('#side-foot #app-tools button svg')].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect().width), px('#approvals-toggle', '::before', 'width'), px('#overview-toggle', '::before', 'width')),
+        const seen = mark.checkVisibility({visibilityProperty: true}); mark.remove();
+        return {letter: px(row, '::before', 'fontSize'), icon: px('.side-fold', '::before', 'width'), tool: Math.min(...[...document.querySelectorAll('#side-foot #app-tools button svg')].filter(e => e.checkVisibility({visibilityProperty: true})).map(e => e.getBoundingClientRect().width), px('#approvals-toggle', '::before', 'width'), px('#overview-toggle', '::before', 'width')),
                 ring: px(row, null, 'outlineOffset') + px(row, null, 'outlineWidth'), seen}; })()""")
     check("letters and icons are as large as the rest of the window", sizes["letter"] >= 14 and sizes["icon"] >= 22 and sizes["tool"] >= 20, sizes)
     check("the ring is not larger than its button", sizes["ring"] <= 0, sizes)
@@ -120,7 +120,7 @@ with LiveRoom(1280, 800) as room:
     # A low window: every group keeps a row that can be clicked, the rail scrolls, its last buttons stay in sight.
     call(d, "/api/workspaces?channel=general", {"name": "space"})
     js("Tags.load('general')")
-    wait("!!document.querySelector('#side-workspace .side-name')?.checkVisibility()", "a workspace on the rail")
+    wait("!!document.querySelector('#side-workspace .side-name')?.checkVisibility({visibilityProperty: true})", "a workspace on the rail")
     for height in (560, 480):
         room.resize(1280, height)
         wait(f"innerHeight === {height}", "low window")
@@ -134,7 +134,7 @@ with LiveRoom(1280, 800) as room:
 
     # 2. A message in another channel shows on the rail with its count and name
     claude.tool("chat_send", channel="shop", message="@maya the shop page is ready", choices=[])
-    wait("!!document.querySelector('.channel-sidebar-row[data-channel=shop] .channel-sidebar-row-unread')?.checkVisibility()", "shop shows on the rail with a badge")
+    wait("!!document.querySelector('.channel-sidebar-row[data-channel=shop] .channel-sidebar-row-unread')?.checkVisibility({visibilityProperty: true})", "shop shows on the rail with a badge")
     check("its tooltip names it with the count", "unread" in js("document.querySelector('.channel-sidebar-row[data-channel=shop]').title"), js("document.querySelector('.channel-sidebar-row[data-channel=shop]').title"))
 
     # 3. Icons open their pages and the rail stays folded
@@ -200,7 +200,7 @@ with LiveRoom(1280, 800) as room:
     js("closePages(); document.querySelector('#side-rail-toggle').focus()")
     d.key("Enter")
     wait(f"!{FOLDED}", "Enter opens")
-    tabs = js("""(() => { const b = document.querySelector('#side-rail-toggle'); return b.tabIndex >= 0 && !b.disabled && b.checkVisibility(); })()""")
+    tabs = js("""(() => { const b = document.querySelector('#side-rail-toggle'); return b.tabIndex >= 0 && !b.disabled && b.checkVisibility({visibilityProperty: true}); })()""")
     check("button is in the Tab order", tabs)
 
     # 8. Dark and light: the rail's icons and badges are readable
@@ -224,7 +224,7 @@ with LiveRoom(1280, 800) as room:
     time.sleep(.2)
     check("375: Ctrl+B does nothing without the panel", visible(d, "#channel-tabs"))
     room.resize(1280, 800)
-    wait("document.querySelector('#channel-sidebar').checkVisibility()", "panel back at 1280")
+    wait("document.querySelector('#channel-sidebar').checkVisibility({visibilityProperty: true})", "panel back at 1280")
 
     assert not js("__errors"), js("__errors")
     print("PASS left rail: button, Ctrl+B, drag, badges, pages, reload, keyboard, themes, 1280 and 375")

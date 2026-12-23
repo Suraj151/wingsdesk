@@ -82,9 +82,15 @@ function syncBoard(channel, list) {
             if (!known.has(m.id)) { if (!m.deleted) handleJobEvent('message', { job_id: job.id, message: m }, b); }
             else if (m.deleted && !known.get(m.id).deleted) handleJobEvent('message_delete', { job_id: job.id, message_id: m.id }, b);
             else if (JSON.stringify(m) !== JSON.stringify(known.get(m.id))) {
-                if (!m.reactions) delete known.get(m.id).reactions;
-                Object.assign(known.get(m.id), m);
-                if (b === board && b.openId === job.id) loadJobMessages(job.id);
+                const was = known.get(m.id), { reactions: _now, ...rest } = m, { reactions: _was, ...before } = was;
+                if (!m.reactions) delete was.reactions;
+                Object.assign(was, m);
+                if (b !== board || b.openId !== job.id) continue;
+                // Only somebody's reaction: that message's row in place, as in a channel, not the whole thread again.
+                const row = JSON.stringify(rest) === JSON.stringify(before)
+                    && document.querySelector(`#jobs-conv-messages .job-msg[data-msg-id="${m.id}"]`);
+                if (row?.classList.contains('thread-reactable')) MessageReactions.render(row, m.reactions || {});
+                else loadJobMessages(job.id);
             }
         }
         for (const id of known.keys()) if (!messages.some(m => m.id === id)) handleJobEvent('message_delete', { job_id: job.id, message_id: id }, b);
@@ -982,7 +988,7 @@ function goToJob() {
     if (!title) return;
     jobAt = null;
     const at = document.activeElement;
-    if ((at === document.body || !at.checkVisibility()) && title.checkVisibility({ visibilityProperty: true })) title.focus({ preventScroll: true });
+    if ((at === document.body || !at.checkVisibility({ visibilityProperty: true })) && title.checkVisibility({ visibilityProperty: true })) title.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -1242,6 +1248,7 @@ function appendJobMessage(msg) {
         const origin = board;
         if (origin.channel) {
             div.dataset.channel = origin.channel;
+            div.dataset.job = job;
             MessageReactions.attach(div, msg.reactions, async emoji => {
                 try {
                     const response = await origin.request(`/${job}/messages/${msgId}/react`, 'POST', {emoji});
@@ -1835,9 +1842,7 @@ function showConvertToJobModal(msgId) {
                     <button class="convert-job-confirm">Convert</button>
                 </div>
             </div>`;
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) closeConvertJobModal();
-        });
+        window.closeOnClickBeside(modal, closeConvertJobModal);
         document.body.appendChild(modal);
     }
 
@@ -2449,3 +2454,16 @@ window.showAllJobs = () => {
 };
 
 window.Jobs = { init: _jobsInit };
+
+// Usage limit reached · Paused until …: the same note under the job's text field, for @name and for "Who answers".
+function updateJobPausedNote() {
+    const input = document.getElementById('jobs-conv-input-text');
+    if (!input || !window.UsagePause) return;
+    const names = [...input.value.matchAll(/(?:^|[^\w.-])@(?:[\w-]+\/)?([\w-]+)/g)].map(m => m[1].toLowerCase());
+    const target = document.getElementById('job-reply-target');
+    if (target && !target.closest('.hidden') && target.value) names.push(target.value);
+    UsagePause.note(document.getElementById('jobs-paused-note'), names, input);
+}
+document.addEventListener('input', e => { if (e.target.id === 'jobs-conv-input-text') updateJobPausedNote(); });
+document.addEventListener('change', e => { if (e.target.id === 'job-reply-target') updateJobPausedNote(); });
+document.addEventListener('usage-pause', updateJobPausedNote);

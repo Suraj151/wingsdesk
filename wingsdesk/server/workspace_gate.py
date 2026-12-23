@@ -1,5 +1,10 @@
 """Workspace owner decisions. Only authenticated transport adapters supply member IDs."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+import functools
+import copy
+import asyncio
+import bisect
 import difflib
 import json
 import logging
@@ -9,10 +14,11 @@ from pathlib import Path
 import sqlite3
 import stat
 import subprocess
+import threading
 import time
 import uuid
 
-from . import changes, find, workspace_files, workspace_status, workspaces
+from . import changes, find, search_rg, workspace_files, workspace_status, workspaces
 from .changes import ChangesError
 from .workspace_files import MAX, PRIVATE, Tree, check, git_state, identity, parts, version
 from wingsdesk.sharing.safe_db import make_tables
@@ -68,6 +74,38 @@ FLAGS = ("read", "create", "modify", "delete")
 VERSIONS, SAME = 60, 300  # earlier texts kept for a file; seconds in which one writer's work is one version
 RECENT, KEPT = 10, 200  # changes shown, and decided ones remembered
 DEFAULT = dict.fromkeys(FLAGS, False) | dict(review="before", exceptions=[], revision="")
+REMOVED = "Access removed from #"  # the one wording for an untagged link, everywhere: + the channel's name
+
+
+def removed_text(channel):
+    return REMOVED + (channel or "this channel")
+
+
+def scope_channel(scope):
+    """The channel of a link's scope, for the sentence. Without waiting for anybody."""
+    kind, _, rest = (scope or "").partition(":")
+    if kind == "local":
+        return rest
+    if kind == "guest":
+        return rest.rsplit(":", 2)[0]
+    if kind == "host":
+        from . import state
+        return next((c for c, room in (state.sharing.rooms if state.sharing else {}).items() if room == rest), "")
+    return ""
+
+
+def off_link(data_dir, token):
+    """Whether this link was untagged from its channel (workspaces.is_off): it gives nobody anything."""
+    if not isinstance(token, str):
+        return False
+    with closing(workspaces.database(Path(data_dir))) as db:
+        return workspaces.is_off(token, db=db)
+
+
+def off_workspace(data_dir, workspace):
+    """The same for the link of a channel's workspace ID, which the channel's list no longer shows."""
+    with closing(workspaces.database(Path(data_dir))) as db:
+        return any(workspaces.is_off(t, db=db) for t, in db.execute("SELECT token FROM links WHERE workspace=?", (workspace,)))
 
 
 def uid():
@@ -100,11 +138,52 @@ def selection(paths):
     return set(paths)
 
 
+def search_lines(text, locate, most=50):
+    """The lines of one file with their matches, as VS Code lists them: every match of a line is marked (`ranges`, in
+    UTF-16 units as the page counts; `at`/`size` is the first one). A regex with \\n (locate.crosses) is matched against
+    the whole file, as ripgrep's multiline mode, and shows on the line where it starts, marked to that line's end; one
+    that starts with a line break is marked from the start of the next line, as VS Code shows it."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    spans = {}
+    if locate.crosses:
+        starts, at = [], 0
+        for line in lines:
+            starts.append(at)
+            at += len(line) + 1
+        for begin, end in locate.every("\n".join(lines)):
+            n = bisect.bisect_right(starts, begin) - 1
+            if begin - starts[n] == len(lines[n]) and n + 1 < len(lines) and end > begin + 1:
+                n += 1  # it starts with a line break: marked from the start of the next line, as VS Code shows it
+            col = max(0, begin - starts[n])
+            spans.setdefault(n, []).append((col, max(col, min(end - starts[n], len(lines[n])))))
+            if len(spans) > most:
+                break
+    units = lambda part: len(part.encode("utf-16-le")) // 2  # the page counts as JavaScript does (find._hit)
+    rows = []
+    for n, line in enumerate(lines):
+        found = spans.get(n, []) if locate.crosses else locate.every(line)
+        if not found:
+            continue
+        start = max(0, found[0][0] - 60)
+        shown = line[start:start + 200]
+        ranges = [[units(line[start:a]), units(line[start:min(b, start + 200)])] for a, b in found if a < start + 200][:200]
+        rows.append(dict(line=n + 1, text=shown, at=ranges[0][0], size=ranges[0][1] - ranges[0][0], ranges=ranges))
+        if len(rows) >= most:
+            break
+    return rows
+
+
 class Gate:
     def __init__(self, data_dir):
         self.data = Path(data_dir).resolve()
         self.lists = {}  # the entries of folders, for as long as nothing changes in them
         self.marks = workspace_status.Marks()  # what Git says changed
+        self.flight_lock, self.flights, self.generation = threading.Lock(), {}, {}
+        self.slots = threading.BoundedSemaphore(self.RUNS)
+        self.files_seen, self.file_lock = {}, threading.Lock()  # shared_file: (when, allowed) per file and its .gitignore
+        # Bulkhead: searches, Go to file and the # list run in their own few threads (made when first needed), so a crowd
+        # asking the same search (waiting for one shared run, see once) never takes the threads every other call needs.
+        self.reads = ThreadPoolExecutor(max_workers=self.READERS, thread_name_prefix="wd-read")
         with closing(workspaces.database(self.data)) as db:
             make_tables(db, """
             CREATE TABLE IF NOT EXISTS gate_records(
@@ -118,6 +197,14 @@ class Gate:
             CREATE TRIGGER IF NOT EXISTS gate_unlink AFTER DELETE ON links
                 BEGIN DELETE FROM gate_records WHERE link=OLD.token; END;
             CREATE TRIGGER IF NOT EXISTS gate_unlink_left AFTER DELETE ON links BEGIN DELETE FROM gate_left WHERE link=OLD.token; END;
+            -- Why a permission in gate_left ended: a row here = the link was untagged from its channel (link_off, written by
+            -- workspaces.set_off before end_grants), not a folder move. Kept as history; `told` once the member knows.
+            CREATE TABLE IF NOT EXISTS link_off(token TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS gate_untagged(id TEXT PRIMARY KEY, link TEXT, member TEXT, told INTEGER NOT NULL DEFAULT 0);
+            CREATE TRIGGER IF NOT EXISTS gate_untag_reason AFTER INSERT ON link_off BEGIN
+                INSERT OR IGNORE INTO gate_untagged(id,link,member) SELECT id,link,member FROM gate_records
+                WHERE link=NEW.token AND kind IN ('grant','pending'); END;
+            CREATE TRIGGER IF NOT EXISTS gate_unlink_untagged AFTER DELETE ON links BEGIN DELETE FROM gate_untagged WHERE link=OLD.token; END;
             CREATE TABLE IF NOT EXISTS gate_done(id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS file_versions(id TEXT PRIMARY KEY, link TEXT, root TEXT, path TEXT, at REAL, who TEXT, text TEXT);
             CREATE INDEX IF NOT EXISTS file_versions_path ON file_versions(link,root,path,at);
@@ -162,24 +249,37 @@ class Gate:
                 log.warning("An interrupted change could not be taken back: %s", type(error).__name__)
 
     @contextmanager
-    def session(self, link, member=None):
+    def session(self, link, member=None, write=True):
+        """One look at a link with the rights of `member` (None: the folder's own person). `write`: the session may change
+        records or files; such sessions run one at a time (BEGIN IMMEDIATE). A read (`write=False`) takes no write lock, so a
+        slow Git or a large folder never holds up a grant, a save or a tag in any channel: its lock ends right after the
+        link and the folder are looked up (the rights inside it are read in short queries), and before its answer leaves,
+        `_recheck` makes sure the access it started with is still the same (folder, tag, every grant that counted)."""
         check(os.name == "posix" and hasattr(os, "O_NOFOLLOW"), "Workspace access unavailable", 403)
         check(isinstance(link, str) and (member is None or
               isinstance(member, str) and 0 < len(member) <= 128 and member.isprintable()))
+        begin = "BEGIN IMMEDIATE" if write else "BEGIN"
         try:
             with closing(workspaces.database(self.data)) as db, db:
                 # Serializes relink, revoke, review and apply across app threads.
-                db.execute("BEGIN IMMEDIATE")
-                row = db.execute("SELECT folder FROM links WHERE token=?", (link,)).fetchone()
+                db.execute(begin)
+                row = db.execute("SELECT folder,scope FROM links WHERE token=?", (link,)).fetchone()
                 check(row and row[0], "Workspace unavailable", 409)
+                # Untagged from its channel: its history stays, but nobody gets in through this link, the owner and the
+                # owner's agents neither (#4047: their rights hold where the workspace is tagged). The one check for all.
+                check(not workspaces.is_off(link, db=db), removed_text(scope_channel(row[1])), 403)
                 root = Path(row[0])
                 check(root.resolve(strict=True) == root and root.is_dir() and root != Path("/")
                       and root != self.data and self.data not in root.parents and root not in self.data.parents,
                       "Choose a project separate from private app data", 403)
                 tree = Tree(root, [])
                 scope = (link, json.dumps([str(root), tree.node]))
-                db.execute("SAVEPOINT board_change")
                 tx = Transaction(db, scope, tree, self.data)
+                tx.ticket = (row[0], self.epoch(db, link), None)
+                if write:
+                    db.execute("SAVEPOINT board_change")
+                else:  # no lock while Git and the disk are read; each later query is short, and recheck ends it
+                    db.commit()
                 try:
                     yield tx
                     db.commit()
@@ -187,7 +287,7 @@ class Gate:
                     if db.in_transaction:
                         db.execute("ROLLBACK TO board_change")
                     else:
-                        db.execute("BEGIN IMMEDIATE")
+                        db.execute(begin)
                     tx.rollback()
                     db.commit()
                     # Never commit pending decisions or review rows on a failed write.
@@ -195,11 +295,59 @@ class Gate:
                         tx.note.unlink(missing_ok=True)
                     raise
                 tx.settled()
-                if tx.written:  # a file was written here: Git's marks are asked again
+                if tx.written:  # a file was written here: Git's marks are asked again, and searches run again
+                    self.changed_folder(tree.root)
                     self.marks.forget(tree.root)
+                if not write:  # what was read leaves only if the access it was read with still holds
+                    self._recheck(db, link, tx.ticket)
         except PermissionError as exc:
             raise ChangesError(409, "WingsDesk may not open or write this in the owner’s folder. The owner can check the folder’s permissions.") from exc
         except (OSError, UnicodeError, sqlite3.Error, subprocess.SubprocessError, RuntimeError) as exc:
+            raise ChangesError(409, "Workspace or file unavailable. Refresh and try again.") from exc
+
+    def reading(self, link, member=None):
+        return self.session(link, member, write=False)
+
+    @staticmethod
+    def epoch(db, link):
+        """workspaces.epoch: changes at every untag and tag (workspaces.set_off, the one writer)."""
+        return workspaces.epoch(link, db=db)
+
+    CHANGED = "Access changed while this was read. Refresh and try again."
+
+    def _recheck(self, db, link, ticket):
+        """Refuses when the folder, the tag (workspaces.epoch: every untag and tag counts, so untag + tag again is a change too)
+        or a grant that counted (each grant has its own revision: revoke + the same grant again is a change too) is not
+        the one the read started with."""
+        db.execute("BEGIN")
+        try:
+            same, row = self._same(db, link, ticket)
+        finally:
+            db.commit()
+        self._refuse(db, link, same, row)
+
+    def _same(self, db, link, ticket):
+        """(whether the access of `ticket` still holds, the link's row). Queries only: the caller holds the transaction."""
+        folder, epoch, seen = ticket
+        row = db.execute("SELECT folder,scope FROM links WHERE token=?", (link,)).fetchone()
+        same = bool(row) and row[0] == folder and not workspaces.is_off(link, db=db) and self.epoch(db, link) == epoch
+        if same and seen is not None:
+            tx = Transaction(db, (link, json.dumps([str(Path(folder)), seen[3]])), None, self.data)
+            same = tx.generations(seen[0], seen[1]) == seen[2]
+        return same, row
+
+    def _refuse(self, db, link, same, row):
+        if not same:
+            if row and workspaces.is_off(link, db=db):
+                raise ChangesError(403, removed_text(scope_channel(row[1])))
+            raise ChangesError(403, self.CHANGED)
+
+    def recheck(self, link, ticket):
+        """For a read that goes on after its session (find, names, search, changes): call it before the answer leaves."""
+        try:
+            with closing(workspaces.database(self.data)) as db:
+                self._recheck(db, link, ticket)
+        except sqlite3.Error as exc:
             raise ChangesError(409, "Workspace or file unavailable. Refresh and try again.") from exc
 
     def grant(self, link, member, rights, ack_full=False):
@@ -227,8 +375,20 @@ class Gate:
             return {"ok": True, "dropped": tx.clear(member)}
 
     def allowed(self, link, member):
-        with self.session(link, member) as tx:
-            return tx.rights(member)
+        with self.untagged_none():
+            with self.reading(link, member) as tx:
+                return tx.rights(member)
+        return dict(DEFAULT)
+
+    @contextmanager
+    def untagged_none(self):
+        """For lookups that say what is allowed: an untagged link allows nothing, for anybody, instead of failing.
+        Use as `with self.untagged_none(): ... return`, then return the empty answer after the block."""
+        try:
+            yield
+        except ChangesError as error:
+            if not str(error).startswith(REMOVED):
+                raise
 
     PAGE, PAGE_BYTES = 5000, 1_500_000  # entries and characters of names in one answer: it has to fit into one message
     FIND, FOUND, NAMES = 6, 200, 20000  # seconds and names of one search for a file name; names for the # list
@@ -247,9 +407,9 @@ class Gate:
         still reading what changed; ask again soon for the marks. Only folders that may be shared are listed."""
         check(isinstance(asked, list) and 0 < len(asked) <= 200 and all(isinstance(a, dict) for a in asked))
         out = []
-        with self.session(link, member) as tx:
+        with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
-            tree, exceptions = tx.tree, tuple(tx.tree.exceptions)
+            tree, exceptions, ticket = tx.tree, tuple(tx.tree.exceptions), tx.ticket
             try:
                 top = git_state(tree.root)
                 rules = json.dumps(top)  # Git's own notes: what it ignores can change with them
@@ -302,6 +462,8 @@ class Gate:
             if state is None:
                 state = self.git_marks(tree, top)
             result.append(self.page(tree, folder, mark, rows, state(folder), a))
+        if result and state is not None:
+            self.recheck(link, ticket)  # Git's marks came after the session: the access must still be the same
         return result
 
     def git_marks(self, tree, top):
@@ -372,9 +534,9 @@ class Gate:
         own one if that folder is gone or not shared. Rows are {path, status, staged?, unstaged?}, with a status for what is staged
         and for what is not. Only Git repository boundaries remain folder rows."""
         check(isinstance(repo, str) and len(repo) <= 1024)
-        with self.session(link, member) as tx:
+        with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
-            tree = tx.tree
+            tree, ticket = tx.tree, tx.ticket
         base, repo_kind = self.repository(tree, repo)
         try:
             fresh = git_state(tree.root / base)
@@ -427,9 +589,52 @@ class Gate:
         # click only the actual staged diff and HEAD must match the list.
         state = [link, str(tree.root), tree.node, fresh[0], result.index_changes, result.stamps] if local else None
         tag = version(json.dumps([base, rows, cut, busy, state, totals]))
+        self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
         if known == tag:
             return dict(tag=tag, same=True)
         return dict(tag=tag, repo_path=base, repo_kind=repo_kind, files=rows, cut=cut, **({"totals": totals} if totals else {}), **({"git": True} if local else {}), **({"pending": True} if busy else {}))
+
+    def changed_files(self, link, member, folder="", limit=((), ())):
+        """Every changed file of the copy that this member may see, for an agent: {changes: [{path, status, staged?, unstaged?}],
+        cut, git}. Git is asked now, not the marks of the tree. A repository inside (a submodule) is listed with its own
+        files. `folder` narrows it to the files in that folder."""
+        check(isinstance(folder, str) and len(folder) <= 1024)
+        folder = folder.strip().strip("/")
+        if folder:
+            parts(folder)
+        with self.reading(link, member) as tx:  # the access every repository below is read with
+            check(tx.rights(member, limit)["read"], "Read access required", 403)
+            ticket = tx.ticket
+        rows, cut, git, seen, todo = [], False, False, set(), [(folder, None)]
+        while todo and len(seen) < 50:
+            repo, outer = todo.pop(0)
+            got = self.changed(link, member, limit=limit, repo=repo, verify=True)
+            inner = [r for r in got["files"] if not r.get("repo")] if got["repo_path"] not in seen else []
+            if outer and (got["repo_path"] != outer["path"] or not inner):
+                rows.append(outer)  # only its commit moved, or its insides may not be shown: the folder itself
+            if got["repo_path"] in seen:
+                continue
+            seen.add(got["repo_path"])
+            git = git or bool(got["files"]) or self.has_git(link, member, got["repo_path"], limit)
+            cut |= got["cut"]
+            for row in got["files"]:
+                if row.get("repo"):
+                    todo.append((row["path"], row))  # a repository inside: its own files are listed instead
+                else:
+                    rows.append(row)
+        cut |= bool(todo)
+        inside = lambda p: not folder or p == folder or p.startswith(folder + "/")
+        out = {}
+        for row in rows:
+            if inside(row["path"]):
+                out[row["path"]] = {k: row[k] for k in ("path", "status", "staged", "unstaged", "folder") if k in row}
+        self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
+        return dict(changes=sorted(out.values(), key=lambda r: r["path"]), cut=cut, git=git)
+
+    def has_git(self, link, member, base, limit=((), ())):
+        with self.reading(link, member) as tx:
+            check(tx.rights(member, limit)["read"], "Read access required", 403)
+            return os.path.lexists(os.path.join(tx.tree.root, base, ".git"))
 
     @staticmethod
     def repository(tree, folder):
@@ -444,12 +649,14 @@ class Gate:
 
     def shared(self, link, member, paths, limit=((), ()), present=False):
         """Which of these files this member may see now. `present`: only files that are there."""
-        with self.session(link, member) as tx:
-            if not tx.rights(member, limit)["read"]:
-                return set()
-            good = [p for p in dict.fromkeys(paths) if isinstance(p, str) and usable(p)]
-            allowed = tx.tree.allowed(good) if good else set()
-            return {p for p in allowed if self.there(tx.tree, p)} if present else allowed
+        with self.untagged_none():
+            with self.reading(link, member) as tx:
+                if not tx.rights(member, limit)["read"]:
+                    return set()
+                good = [p for p in dict.fromkeys(paths) if isinstance(p, str) and usable(p)]
+                allowed = tx.tree.allowed(good) if good else set()
+                return {p for p in allowed if self.there(tx.tree, p)} if present else allowed
+        return set()
 
     def known_paths(self, link):
         """Files with earlier texts, a discussion, or a tag in the chat: those a mark in the chat can be about."""
@@ -462,14 +669,63 @@ class Gate:
         with closing(workspaces.database(self.data)) as db, db:
             db.execute("INSERT OR IGNORE INTO file_marks VALUES(?,?)", (link, path))
 
+    RUNS = 2  # reads of whole folders at once
+
+    READERS = 12  # threads for whole-folder reads (made when needed): RUNS of them run, the others wait for a shared run
+
+    async def offload(self, fn, *args):
+        """Like asyncio.to_thread, for search, find and names: in the read threads (self.reads), not the loop's own."""
+        return await asyncio.get_running_loop().run_in_executor(self.reads, functools.partial(fn, *args))
+
+    def once(self, tree, key, work):
+        """One run of the same search, find or name list of the same folder, shared by everybody who asks for it while it
+        runs (single flight); at most RUNS run at once, so the owner's own window keeps its turn. Only people who see
+        exactly the same files share a run: the key has the folder, its node, the files opened for them by name
+        (tree.exceptions, the only part of tree.allowed that differs per person) and every option, so a shared answer is
+        the one each would get alone, with the same counts and cut. Nothing is kept after the run: a file written by
+        another program counts at once. A change written through the gate starts a new generation of the folder, so
+        a run begun before it is not joined. Each caller checks its own rights again afterwards."""
+        root = str(tree.root)
+        with self.flight_lock:
+            key = (root, repr(tree.node), tuple(sorted(tree.exceptions or ())), self.generation.get(root, 0), *key)
+            flight, first = self.flights.get(key), False
+            if flight is None:
+                flight, first = self.flights.setdefault(key, [threading.Event(), None, None]), True
+        if not first:
+            flight[0].wait()
+            if flight[2] is not None:
+                raise flight[2]
+            return copy.deepcopy(flight[1])
+        try:
+            with self.slots:
+                flight[1] = work()
+            return copy.deepcopy(flight[1])
+        except BaseException as error:
+            flight[2] = error
+            raise
+        finally:
+            with self.flight_lock:
+                self.flights.pop(key, None)
+            flight[0].set()
+
+    def changed_folder(self, root):
+        """Something was written in this folder: searches run again."""
+        with self.flight_lock:
+            self.generation[str(root)] = self.generation.get(str(root), 0) + 1
+
     def find(self, link, member, words, limit=((), ())):
         """Files whose name or folder has these letters: {files: [{path}], cut}. Git's list of the workspace is read while it
         comes, not longer than FIND seconds, and not more than FOUND names."""
         check(isinstance(words, str) and words.strip() and len(words) <= 200 and "\n" not in words, "Type a part of the name.")
         find = words.strip().casefold()
-        with self.session(link, member) as tx:
+        with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
-            tree = tx.tree
+            tree, ticket = tx.tree, tx.ticket
+        result = self.once(tree, ("find", find), lambda: self._find(tree, find))
+        self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
+        return result
+
+    def _find(self, tree, find):
         end, found, cut = time.monotonic() + self.FIND, [], False
         names = tree.everything(end, find)
         try:
@@ -484,7 +740,6 @@ class Gate:
         allowed = tree.allowed(found) if found else set()
         files = [p for p in found if p in allowed and self.there(tree, p)]
         files.sort(key=lambda p: (p.casefold().find(find), p.count("/"), p))
-        check(self.may(link, member, limit)["read"], "Read access required", 403)  # it may have been taken back meanwhile
         return dict(files=[self.hit(tree, p) for p in files[:self.FOUND]], cut=cut or len(files) > self.FOUND)
 
     @staticmethod
@@ -494,9 +749,14 @@ class Gate:
 
     def names(self, link, member, limit=((), ())):
         """The names of all files for the # list: {files: [{path}], cut}. The first NAMES, read for not longer than FIND seconds."""
-        with self.session(link, member) as tx:
+        with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
-            tree = tx.tree
+            tree, ticket = tx.tree, tx.ticket
+        result = self.once(tree, ("names",), lambda: self._names(tree))
+        self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
+        return result
+
+    def _names(self, tree):
         end, found, cut = time.monotonic() + self.FIND, [], False
         names = tree.everything(end)
         try:
@@ -513,7 +773,6 @@ class Gate:
             batch = found[start:start + 2000]
             allowed = tree.allowed(batch)
             kept += [p for p in batch if p in allowed and self.there(tree, p)]
-        check(self.may(link, member, limit)["read"], "Read access required", 403)
         return dict(files=[dict(path=p) for p in kept], cut=cut)
 
     @staticmethod
@@ -524,29 +783,69 @@ class Gate:
         except OSError:
             return False
 
-    def compare(self, link, member, path):
-        """One file as red and green lines: the last commit against the owner's folder."""
-        with self.session(link, member) as tx:
-            check(tx.rights(member)["read"], "Read access required", 403)
+    SIDES = {"all": "since the last commit", "staged": "staged", "unstaged": "not staged"}
+
+    def compare(self, link, member, path, side="all", limit=((), ())):
+        """One file as red and green lines, as in VS Code's Source Control: `side` "all" is the last commit against the owner's
+        folder, "staged" the last commit against what is staged, "unstaged" what is staged against the folder. Every side is
+        checked alike: a file that may not be read, and a diff with a private key in it, are never shown."""
+        check(side in self.SIDES, "side is staged, unstaged or all.")
+        with self.reading(link, member) as tx:
+            check(tx.rights(member, limit)["read"], "Read access required", 403)
             parts(path)
             check(tx.tree.allowed([path]), "This file is not shared.", 403)
-            tx.tree.snapshot(path)  # a small regular text file without a key in it, or none any more
+            try:
+                tx.tree.snapshot(path)  # a small regular text file without a key in it, or none any more
+            except ChangesError as error:
+                if str(error) == "Unsupported file":  # a zero byte: a picture, a program, an archive
+                    raise ChangesError(409, "This is not a text file, so its changes can’t be shown.") from error
+                raise
             # A file in a submodule: its own repository knows its changes.
             base = workspace_status.repository(str(tx.tree.root), path.rpartition("/")[0])
             root, inner = (tx.tree.root / base, path[len(base) + 1:]) if base else (tx.tree.root, path)
+            hidden = member is not None and path not in tx.tree.exceptions
             try:
-                got = changes._snapshot(root, "", False, inner, "all", full=True)
+                if hidden:  # a diff shows only parts of the texts: each whole text it compares is looked at for a key
+                    check(not self.keyed(root, inner, side), "This file is not shared.", 403)
+                got = changes._snapshot(root, "", False, inner, side, full=True)
                 if len(got["diff"].encode()) > MAX:
-                    got = changes._snapshot(root, "", False, inner, "all")
+                    # A shorter diff can begin inside a key, without its first line: members get none.
+                    check(not hidden, "The changes of this file are too large to show.", 409)
+                    got = changes._snapshot(root, "", False, inner, side)
             except ChangesError as error:
-                raise ChangesError(409, "Nothing is changed in this file since the last commit." if error.status == 404 else
-                                   "Changes can only be shown for a folder with Git.") from error
+                if error.status in (403, 409) and str(error) in ("This file is not shared.", "The changes of this file are too large to show."):
+                    raise
+                nothing = {"all": "Nothing is changed in this file since the last commit.", "staged": "Nothing is staged in this file.",
+                           "unstaged": "Nothing in this file is changed beside what is staged."}[side]
+                raise ChangesError(409, nothing if error.status == 404 else "Changes can only be shown for a folder with Git.") from error
             check(not got["binary"], "This is not a text file, so its changes can’t be shown.", 409)
             check(path in tx.tree.exceptions or not PRIVATE.search(got["diff"]), "This file is not shared.", 403)
-            return dict(path=path, text="", version="", diff=got["diff"], cut=got["truncated"])
+            return dict(path=path, text="", version="", diff=got["diff"], cut=got["truncated"], side=side)
+
+    BLOB = 8 * 1024 * 1024  # bytes of one committed or staged text that are looked at for a key
+
+    @staticmethod
+    def keyed(root, inner, side):
+        """Whether the last commit's or the staged text of this file, the ones `side` compares, has a private key in it. The
+        folder's own text is looked at by Tree.snapshot. Too large to look at counts as a key: nothing is shown then."""
+        from . import job_copies
+        head = job_copies.bases.get(root) or "HEAD"
+        literal = inner  # _git sets GIT_LITERAL_PATHSPECS: no pattern in a name counts
+        ids = []
+        if side in ("all", "staged"):
+            entry, _ = changes._git(root, "ls-tree", "-z", head, "--", literal, allowed=(0, 128))
+            ids += [entry.split(b"\t", 1)[0].split()[2]] if entry.count(b" ") >= 2 and entry.split()[1] == b"blob" else []
+        if side in ("staged", "unstaged"):
+            staged, _ = changes._git(root, "ls-files", "-s", "-z", "--", literal)
+            ids += [e.split(b" ")[1] for e in staged.split(b"\0") if e.count(b" ") >= 2 and not e.startswith(b"160000 ")]
+        for oid in ids:
+            text, clipped = changes._git(root, "cat-file", "blob", oid.decode("ascii"), limit=Gate.BLOB)
+            if clipped or PRIVATE.search(text.decode("utf-8", errors="replace")):
+                return True
+        return False
 
     def read(self, link, member, path, limit=((), ())):
-        with self.session(link, member) as tx:
+        with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             parts(path)
             check(tx.tree.allowed([path]), "File unavailable", 403)
@@ -556,7 +855,7 @@ class Gate:
 
     SEARCH, HITS = 4, 500  # seconds and lines of one search
 
-    def search(self, link, member, words, case=False, word=False, regex=False, include="", exclude=""):
+    def search(self, link, member, words, case=False, word=False, regex=False, include="", exclude="", limit=((), ())):
         """Lines with these words, in every file this person may read. The first ones only, and not longer than SEARCH seconds.
         The names come from Git while it reads them (see Tree.everything), so a large workspace does not wait for a list.
         case, word and regex work as in VS Code (regex with google-re2, see find.matcher); include and exclude are
@@ -567,9 +866,15 @@ class Gate:
         except find.Invalid as err:
             check(False, str(err))
         wanted, unwanted = globs(include), globs(exclude)
-        with self.session(link, member) as tx:
-            check(tx.rights(member)["read"], "Read access required", 403)
-            tree = tx.tree
+        with self.reading(link, member) as tx:
+            check(tx.rights(member, limit)["read"], "Read access required", 403)
+            tree, ticket = tx.tree, tx.ticket
+        key = ("search", words, case is True, word is True, regex is True, include, exclude)
+        result = self.once(tree, key, lambda: self._search(tree, locate, regex, wanted, unwanted))
+        self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
+        return result
+
+    def _search(self, tree, locate, regex, wanted, unwanted):
         # Read without the lock: somebody else's change must not wait for a search.
         end, found, hits, cut = time.monotonic() + self.SEARCH, [], 0, False
         names = tree.everything(end)
@@ -587,7 +892,13 @@ class Gate:
                 yield batch
         try:
             for batch in batches():
-                allowed = tree.allowed(batch)
+                maybe = search_rg.maybe(tree.root, batch, locate, end)  # the files rg found the words in; None: read all
+                try:
+                    allowed = tree.allowed(batch if maybe is None else [p for p in batch if p in maybe])
+                except ChangesError as err:  # Git could not check a name: refuse only when the whole batch would refuse
+                    if maybe is None or err.status != 403:
+                        raise
+                    allowed = tree.allowed(batch)
                 for path in batch:
                     if hits >= self.HITS or time.monotonic() > end:
                         cut = True
@@ -603,15 +914,7 @@ class Gate:
                         continue  # not a text, or a key in it
                     if not text or (not regex and not locate(text)):
                         continue  # a quick look at the whole file first; a regex may use ^ and $, so it goes line by line
-                    rows = []
-                    for n, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
-                        span = locate(line)
-                        if span and span[1] > span[0]:
-                            at, size = span[0], span[1] - span[0]
-                            start = max(0, at - 60)
-                            rows.append(dict(line=n, text=line[start:start + 200], at=at - start, size=min(size, 200 - (at - start))))
-                            if len(rows) >= 50:
-                                break
+                    rows = search_lines(text, locate)
                     hits += len(rows)
                     if rows:
                         found.append(self.hit(tree, path, lines=rows))
@@ -620,37 +923,98 @@ class Gate:
         finally:
             names.close()
         cut |= time.monotonic() > end
-        check(self.may(link, member)["read"], "Read access required", 403)  # it may have been taken back meanwhile
         return dict(files=found, cut=cut, regex=find.re2 is not None)
 
     # --- A file that several people edit together (server/workspace_live.py). `member` None: the owner of the folder. ---
 
     def may(self, link, member, limit=((), ())):
-        with self.session(link, member) as tx:
-            return tx.rights(member, limit)
+        with self.untagged_none():
+            with self.reading(link, member) as tx:
+                return tx.rights(member, limit)
+        return dict(DEFAULT)
 
     def live_still(self, link, member, path):
-        """(rights, whether this file may still be shared with this member)"""
-        with self.session(link, member) as tx:
-            return tx.rights(member), tx.tree.allowed([path])
+        """(rights, whether this file may still be shared with this member). Asked for every open window again and again:
+        the rights (grant, tag, folder) per window and at once; whether Git ignores the file once per file (shared_file)."""
+        with self.untagged_none():
+            with self.reading(link, member) as tx:
+                rights = tx.rights(member)
+                return rights, ({path} if path in tx.tree.exceptions else self.shared_file(tx.tree, path))
+        return dict(DEFAULT), set()
+
+    SHARED_FOR = 5.0  # seconds one look at "does Git ignore this file" serves every window of it
+
+    def shared_file(self, tree, path):
+        """tree.allowed([path]) without the files opened by name, shared by all windows of that file for SHARED_FOR
+        seconds: 300 windows on one file cost one `git check-ignore`, not 300. Any change where the rules come from
+        (workspace_files.ignore_marks: every .gitignore up to /, also one put back with its old time, info/exclude and the
+        settings of the repositories on the way, the global settings and core.excludesFile), another folder, or a change
+        written through the gate asks again at once. Runs in a thread (live_still), never on the event loop."""
+        root = str(tree.root)
+        key = (root, tuple(tree.node), path, workspace_files.ignore_marks(root, path), self.generation.get(root, 0))
+        with self.flight_lock:
+            seen = self.files_seen.get(key)
+            if seen and time.monotonic() - seen[0] < self.SHARED_FOR:
+                return set(seen[1])
+        with self.file_lock:  # the first of many windows asks; the others find its answer
+            with self.flight_lock:
+                seen = self.files_seen.get(key)
+                if seen and time.monotonic() - seen[0] < self.SHARED_FOR:
+                    return set(seen[1])
+            saved, tree.exceptions = tree.exceptions, []
+            try:
+                allowed = frozenset(tree.allowed([path]))
+            finally:
+                tree.exceptions = saved
+            with self.flight_lock:
+                self.files_seen[key] = (time.monotonic(), allowed)
+                while len(self.files_seen) > 4096:
+                    self.files_seen.pop(next(iter(self.files_seen)))
+        return set(allowed)
 
     @staticmethod
     def secret(text):
         return bool(PRIVATE.search(text))
 
-    def live_open(self, link, member, path):
-        with self.session(link, member) as tx:
+    def live_open(self, link, member, path, ticket=False):
+        """(text, rights); with `ticket=True` (text, rights, ticket): the access this window was opened with, for still()
+        and live_save(ticket=)."""
+        with self.reading(link, member) as tx:
             rights = tx.rights(member)
             check(rights["read"], "Read access required", 403)
             parts(path)
             check(tx.tree.allowed([path]), "This file is not shared.", 403)
             text, _ = tx.tree.snapshot(path)
             check(text is not None, "This file is gone.", 404)
-            return text, rights
+            return (text, rights, (link, tx.ticket)) if ticket else (text, rights)
+
+    def ticket(self, link, member=None):
+        """(ticket, rights) of `member` now: the folder, the tag (epoch) and this member's own grant revisions (with an
+        agent's limit, its owner's and requester's too). Another member's change leaves it equal; a revoke, a revoke
+        plus the same grant again, an untag plus a quick re-tag or another folder make it stale. For still() and
+        live_save(ticket=)."""
+        with self.reading(link, member) as tx:
+            rights = tx.rights(member)
+            return (link, tx.ticket), rights
+
+    def still(self, ticket):
+        """Whether the access of a ticket (from ticket() or live_open(ticket=True)) still holds. Read-only and cheap (a
+        few indexed queries, no Git, no disk): for a live window to call after it takes the file lock and before it
+        changes its buffer. False on any doubt (database unavailable)."""
+        try:
+            link, inner = ticket
+            with closing(workspaces.database(self.data)) as db:
+                db.execute("BEGIN")
+                try:
+                    return self._same(db, link, inner)[0]
+                finally:
+                    db.commit()
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            return False
 
     def live_text(self, link, path):
         """What is in the file now, None if it is gone, and its stamp for `untouched`. Only for a file that was opened with permission."""
-        with self.session(link) as tx:
+        with self.reading(link) as tx:
             tx.tree.exceptions = [path]
             text, stamp = tx.tree.snapshot(path)
             return text, (tx.tree.root / path, stamp)
@@ -662,9 +1026,19 @@ class Gate:
         except OSError:
             return False
 
-    def live_save(self, link, path, old, new, who):
-        """Writes the common text if the file still has the text `old`. Returns False if another program was quicker."""
+    MOVED = "Not saved: this workspace now uses another folder. Open the file again."
+
+    def live_save(self, link, path, old, new, who, root=None, ticket=None):
+        """Writes the common text if the file still has the text `old`. Returns False if another program was quicker.
+        `root`: the folder the shared text belongs to (workspace_live File.where). Checked inside the write lock, which a
+        folder change needs as well: the text never lands in another folder than the one it was read from. `ticket`
+        (ticket() / live_open(ticket=True) of the member whose edit this is): refused with CHANGED (or the untag text)
+        when that member's access changed since, checked inside the same write lock."""
         with self.session(link) as tx:
+            check(root is None or os.path.realpath(tx.tree.root) == os.path.realpath(root), self.MOVED, 409)
+            if ticket is not None:
+                check(isinstance(ticket, tuple) and len(ticket) == 2 and ticket[0] == link, self.CHANGED, 403)
+                self._refuse(tx.db, link, *self._same(tx.db, link, ticket[1]))
             tx.tree.exceptions = [path]
             text, stamp = tx.tree.snapshot(path)
             if text != old:
@@ -676,13 +1050,28 @@ class Gate:
             return True
 
     def versions(self, link, path):
-        with self.session(link) as tx:
+        with self.reading(link) as tx:
             return [dict(id=i, at=at, who=json.loads(who), size=size) for i, at, who, size in tx.db.execute(
                 "SELECT id,at,who,length(text) FROM file_versions WHERE link=? AND root=? AND path=? ORDER BY at DESC", (*tx.scope, path))]
 
+    def kept(self, link, member, path, key="", limit=((), ())):
+        """Versions of one file for somebody who may read it, as the file window shows them: {path, kept, versions: [{id, at,
+        who, size}]}, or with `key` {path, kept, id, text} of that version. A version with a key in it is shown only when the
+        owner allowed that file by name."""
+        check(isinstance(key, str) and len(key) <= 64)
+        with self.reading(link, member) as tx:
+            check(tx.rights(member, limit)["read"], "Read access required", 403)
+            parts(path)
+            check(tx.tree.allowed([path]), "This file is not shared.", 403)
+            secrets, ticket = member is None or path in tx.tree.exceptions, tx.ticket
+        got = (dict(path=path, kept=True, id=key, text=self.version_text(link, path, key, secrets)) if key
+               else dict(path=path, kept=True, versions=self.versions(link, path)))
+        self.recheck(link, ticket)  # read in a second session: this member's access must still be the one checked above
+        return got
+
     def version_text(self, link, path, key, secrets=False):
         check(isinstance(key, str))
-        with self.session(link) as tx:
+        with self.reading(link) as tx:
             row = tx.db.execute("SELECT text FROM file_versions WHERE link=? AND root=? AND path=? AND id=?", (*tx.scope, path, key)).fetchone()
             check(row, "This version is no longer kept.", 404)
             check(secrets or not PRIVATE.search(row[0]), "This version is not shared: it looks as if it has a password or key in it.", 403)
@@ -704,7 +1093,7 @@ class Gate:
             return list(items.values())
 
     def discussions(self, link):
-        with self.session(link) as tx:
+        with self.reading(link) as tx:
             found = {}
             for path, data in tx.db.execute("SELECT path,data FROM file_feedback WHERE link=? AND root=? ORDER BY at", tx.scope):
                 found.setdefault(path, []).append(json.loads(data))
@@ -768,7 +1157,7 @@ class Gate:
 
     def view(self, link):
         """What the card needs. However many changes there are, only the last ones are read; the rest is counted."""
-        with self.session(link) as tx:
+        with self.reading(link) as tx:
             counts = tx.open_changes()
             requests = list(tx.rows("pending"))
             for r in requests:
@@ -781,10 +1170,62 @@ class Gate:
                                     undone=all(f.get("closed") == "undo" for f in r["files"])))
             return dict(grants=[dict(g, open=counts.get(g["member"], 0)) for g in tx.rows("grant")], requests=requests, history=history, moved=tx.moved())
 
+    def waiting(self, scopes):
+        """For many channels at once, read only: {scope: [dict(id, name, link, linked, requests)]}, `requests` the pending
+        suggestions of view() without their texts. One read of the database, one look at each folder however many channels
+        share it. Links untagged from a channel (workspaces.is_off) are left out, like entries() does."""
+        scopes = set(scopes)
+        found = {scope: [] for scope in scopes}
+        with closing(workspaces.database(self.data)) as db:
+            db.execute("BEGIN")  # one snapshot for all channels, and no write lock (like reading())
+            is_off = getattr(workspaces, "is_off", None)  # the one check for untagged links; an older base has none
+            rows = [r for r in db.execute("SELECT l.scope,l.workspace,l.token,l.folder,n.name FROM links l LEFT JOIN link_names n USING(token) "
+                                          "ORDER BY l.rowid") if r[0] in scopes and not (is_off and is_off(r[2], db=db))]
+            roots, tokens = {}, {}
+            for _, _, token, folder, _ in rows:
+                if folder and folder not in roots:
+                    roots[folder] = self._root(folder)
+                if folder and roots[folder]:
+                    tokens[token] = roots[folder]
+            pending = {}
+            if tokens:
+                # `at` comes as its own column, as JSON text that Python reads: on SQLite 3.45.1, json_object() round-trips a
+                # REAL with 15 digits and json_extract() read 15 of 220,000 random times one bit off (test_workspace_summary).
+                for link, root, at, data in db.execute(
+                        """SELECT link,root,data -> '$.at',json_object('id',json_extract(data,'$.id'),'member',json_extract(data,'$.member'),
+                        'agent',json_extract(data,'$.agent'),'files',json(
+                        (SELECT json_group_array(json_object('path',json_extract(value,'$.path'),'status',
+                            CASE WHEN json_type(value,'$.old') IS NULL OR json_type(value,'$.old')='null' THEN 'added'
+                                 WHEN json_type(value,'$.new') IS NULL OR json_type(value,'$.new')='null' THEN 'deleted' ELSE 'modified' END))
+                         FROM json_each(gate_records.data,'$.files'))))
+                        FROM gate_records WHERE kind='pending' ORDER BY rowid"""):
+                    if tokens.get(link) == root:
+                        item = json.loads(data)
+                        pending.setdefault(link, []).append(dict(id=item["id"], member=item["member"], agent=item["agent"], at=at if at is None else json.loads(at),
+                                                                 files=item["files"]))
+            db.commit()
+        for scope, key, token, folder, label in rows:
+            found[scope].append(dict(id=key, name=label or "", link=token, linked=bool(folder), requests=pending.get(token, []) if folder else []))
+        return found
+
+    def _root(self, folder):
+        """The `root` that session()/reading() records for this folder now (the same path checks and Tree node), or None where
+        they would refuse it."""
+        try:
+            root = Path(folder)
+            if not (root.resolve(strict=True) == root and root.is_dir() and root != Path("/") and root != self.data
+                    and self.data not in root.parents and root not in self.data.parents):
+                return None
+            return json.dumps([str(root), identity(root.stat())[:2]])
+        except (OSError, ValueError):
+            return None
+
     def moved(self, link):
         """The people whose permission belongs to a folder that this workspace no longer uses."""
-        with self.session(link) as tx:
-            return tx.moved()
+        with self.untagged_none():  # an untagged link: nobody's permission there to tell about, and the letter still gets its answer
+            with self.reading(link) as tx:
+                return tx.moved()
+        return []
 
     def leave(self, link, member):
         """Ends what this member had for earlier folders: the suggestions that still waited there, their ids."""
@@ -829,7 +1270,7 @@ class Gate:
 class Transaction:
     def __init__(self, db, scope, tree, data):
         self.db, self.scope, self.tree, self.data = db, scope, tree, data
-        self.written, self.note = [], None
+        self.written, self.note, self.ticket = [], None, None
 
     def plan(self, files):
         """Notes down (path, old text, new text, old mode) before the first file is touched, for Gate.recover."""
@@ -916,12 +1357,22 @@ class Transaction:
     def moved(self):
         """A permission counts for the folder it was given for, never for the next one. Who had something for an earlier one."""
         now = {g["member"] for g in self.rows("grant")}
-        old = self.db.execute("""SELECT member FROM gate_left WHERE link=? UNION
+        old = self.db.execute("""SELECT member FROM gate_left WHERE link=? AND id NOT IN (SELECT id FROM gate_untagged) UNION
             SELECT member FROM gate_records WHERE link=? AND root<>? AND kind IN ('grant','pending')""", (self.scope[0], *self.scope))
-        return [dict(member=r[0], still=r[0] in now) for r in old.fetchall()]
+        moved = [dict(member=r[0], still=r[0] in now) for r in old.fetchall()]
+        # Ended because the link was untagged (and maybe tagged again since): said as such, never as a folder move
+        known = {m["member"] for m in moved}
+        removed = self.db.execute("SELECT DISTINCT member FROM gate_untagged WHERE link=? AND NOT told", (self.scope[0],))
+        return moved + [dict(member=r[0], still=r[0] in now, why="removed") for r in removed.fetchall() if r[0] not in known]
 
     def leave(self, member):
-        rows = self.db.execute("DELETE FROM gate_left WHERE link=? AND member=? RETURNING id,kind", (self.scope[0], member)).fetchall()
+        # Untag history stays: gate_untagged marks it told (its pending suggestions are said once); what ended with a
+        # folder move goes.
+        rows = self.db.execute("""SELECT g.id,g.kind FROM gate_left g JOIN gate_untagged u USING(id)
+            WHERE g.link=? AND g.member=? AND NOT u.told""", (self.scope[0], member)).fetchall()
+        self.db.execute("UPDATE gate_untagged SET told=1 WHERE link=? AND member=?", (self.scope[0], member))
+        rows += self.db.execute("""DELETE FROM gate_left WHERE link=? AND member=? AND id NOT IN (SELECT id FROM gate_untagged)
+            RETURNING id,kind""", (self.scope[0], member)).fetchall()
         rows += self.db.execute("DELETE FROM gate_records WHERE link=? AND root<>? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
                                 (*self.scope, member)).fetchall()
         return [key for key, kind in rows if kind == "pending"]
@@ -936,12 +1387,15 @@ class Transaction:
                         (*self.scope, kind, data["member"], key, json.dumps(data, ensure_ascii=False)))
 
     def rights(self, member, limit=((), ())):
-        """`limit`: (people whose rights count as well, people who read along), when this member's agent works for somebody."""
-        if member is None:  # the folder's own person
+        """`limit`: (people whose rights count as well, people who read along), when this member's agent works for somebody.
+        Gate.session has refused an untagged link already, for every caller."""
+        if member is None:  # the folder's own person, in a channel the workspace is tagged in
             return dict.fromkeys(FLAGS, True) | dict(review="full", exceptions=[], revision=0)
         check(member and isinstance(member, str))
         get = lambda who: next(self.rows("grant", who), DEFAULT)
         grant, also, along = get(member), [get(m) for m in limit[0]], [get(m) for m in limit[1]]
+        if self.ticket and self.tree is not None:
+            self.ticket = (*self.ticket[:2], (member, limit, [g["revision"] for g in (grant, *also, *along)], self.tree.node))
         if also or along:
             each, order = [grant, *also], ("before", "end", "full")
             grant = dict(grant, **{k: all(g[k] for g in each) for k in FLAGS}, review=min((g["review"] for g in each), key=order.index),
@@ -950,6 +1404,11 @@ class Transaction:
             grant["exceptions"] = [p for p in grant["exceptions"] if all(p in g["exceptions"] for g in also + along)]
         self.tree.exceptions = grant["exceptions"]
         return grant
+
+    def generations(self, member, limit):
+        """The revisions of the grants that count for `member` with `limit` (see rights). A new grant gets a new one."""
+        get = lambda who: next(self.rows("grant", who), DEFAULT)["revision"]
+        return [get(m) for m in (member, *limit[0], *limit[1])]
 
     def apply(self, record):
         files = record["files"]

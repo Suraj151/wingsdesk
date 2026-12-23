@@ -12,7 +12,7 @@ def main():
         room.wait("ws?.readyState === 1 && !historyLoading", "connected")
         room.wait("window.Shared.canHost()", "the question is asked again", 200)
         room.wait("""(() => { document.querySelector('#channel-add-menu')?.remove();
-            [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click();
+            [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click();
             return document.querySelectorAll('#channel-add-menu button').length === 3; })()""", "hosting and joining are both offered")
         assert room.js("lost") > 0
         # Two questions at once, the later one answered first: the older answer changes nothing.

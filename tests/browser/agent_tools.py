@@ -41,7 +41,7 @@ class Server(BaseHTTPRequestHandler):
 
 
 BUTTON = "#agent-tools button"
-FORM = "document.querySelector('#at-name')?.checkVisibility()"
+FORM = "document.querySelector('#at-name')?.checkVisibility({visibilityProperty: true})"
 TEXT = "document.querySelector('#agent-tools').innerText"
 
 
@@ -67,7 +67,7 @@ def fits(page, label):
     bounds = page.js("""(() => {
         const box = document.querySelector('#agent-tools');
         return [box.scrollWidth, box.clientWidth, [...box.querySelectorAll('button,input')]
-            .filter(e => e.checkVisibility() && (e.getBoundingClientRect().right > innerWidth + 1 ||
+            .filter(e => e.checkVisibility({visibilityProperty: true}) && (e.getBoundingClientRect().right > innerWidth + 1 ||
                      e.getBoundingClientRect().left < -1)).map(e => e.id || e.innerText)];
     })()""")
     check(label, bounds[0] <= bounds[1] + 1 and bounds[1] > 0 and not bounds[2], bounds)

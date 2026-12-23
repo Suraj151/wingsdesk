@@ -205,7 +205,7 @@ with LiveRoom() as room:
 
     # --- commands ---
     def menu():
-        return room.js("document.querySelector('#slash-menu').checkVisibility() ? [...document.querySelectorAll('.slash-cmd')].map(c => c.textContent) : []")
+        return room.js("document.querySelector('#slash-menu').checkVisibility({visibilityProperty: true}) ? [...document.querySelectorAll('.slash-cmd')].map(c => c.textContent) : []")
     click(room, "#input")
     write(room, "/po")
     check("commands that fit are offered", menu() == ["/poetry haiku", "/poetry limerick", "/poetry sonnet"], menu())
@@ -225,7 +225,7 @@ with LiveRoom() as room:
     write(room, "/summ", over=True)
     key(room, "Enter")
     check("one that needs an agent asks for it", room.js("[document.querySelector('#input').value, document.querySelector('#input').placeholder]") == ["/summary @", "Tag an agent: /summary @claude"], room.js("document.querySelector('#input').value"))
-    check("and offers the agents", room.js("document.querySelector('#mention-menu').checkVisibility()"))
+    check("and offers the agents", room.js("document.querySelector('#mention-menu').checkVisibility({visibilityProperty: true})"))
     click(room, ".mention-item")
     check("a click takes one", room.js("document.querySelector('#input').value") == "/summary @codex ", room.js("document.querySelector('#input').value"))
     write(room, "@", over=True)
@@ -235,7 +235,7 @@ with LiveRoom() as room:
     check("Up goes round among the names", room.js("document.querySelector('#input').value") == "@all agents ", room.js("document.querySelector('#input').value"))
     write(room, "hi @co", over=True)
     key(room, "Escape")
-    check("Escape closes the names", not room.js("document.querySelector('#mention-menu').checkVisibility()") and room.js("document.querySelector('#input').value") == "hi @co")
+    check("Escape closes the names", not room.js("document.querySelector('#mention-menu').checkVisibility({visibilityProperty: true})") and room.js("document.querySelector('#input').value") == "hi @co")
     write(room, "", over=True)
 
     # --- clear the chat ---
@@ -296,7 +296,7 @@ with LiveRoom() as room:
     check("no role button on messages", not room.js("document.querySelector('.bubble-role')"))
     check("the server gives no roles", api(room, "/api/roles") == {}, api(room, "/api/roles"))
     check("and sets none", room.js("fetch('/api/roles/codex', {method: 'POST', headers: {'X-Session-Token': SESSION_TOKEN, 'Content-Type': 'application/json'}, body: JSON.stringify({role: 'Builder'})}).then(r => r.status)") == 409)
-    check("no agent tags in the top bar", not room.js("[...document.querySelectorAll('#agent-status .status-pill')].some(p => p.checkVisibility())"))
+    check("no agent tags in the top bar", not room.js("[...document.querySelectorAll('#agent-status .status-pill')].some(p => p.checkVisibility({visibilityProperty: true}))"))
 
     # --- colour and name: in the agent's own window (Agents) ---
     def q(agent, part):

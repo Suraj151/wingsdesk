@@ -142,7 +142,8 @@ def talking(desk, room, agents):
     lines = [((quiet + mine)[n % 8], f"news {n:03} for {(quiet + mine)[n % 8]}", []) for n in range(320)]
     before = desk.js("Object.assign({}, channelUnread)")
     crowd = talk(room, agents, lines, .1)
-    sent = {}
+    sent, taken = {}, lambda: sum(len(t.answers) for t in crowd)
+    news_at = []  # agents' messages taken when each of the owner's messages went out
     for n in range(15):
         channel = mine[n % 5]
         go(desk, channel)
@@ -162,8 +163,10 @@ def talking(desk, room, agents):
         check("what was typed stands in the box", got == words, got)
         desk.key("Enter")
         sent[words] = channel
-    busy = any(t.is_alive() for t in crowd)
-    check("the agents wrote all the time", busy)
+        news_at.append(taken())
+    # The owner's messages and the agents' must overlap: news between the owner's first and last message. On a busy
+    # computer the owner is slower and the 320 lines may end before the 15th message; that still overlaps.
+    check("the agents wrote while the owner wrote", len(news_at) > 1 and news_at[0] < len(lines) and news_at[-1] > news_at[0], news_at)
     for t in crowd:
         t.join(60)
     check("every agent's message was taken", all(len(t.answers) == len(t.lines) for t in crowd), [len(t.answers) for t in crowd])
@@ -230,12 +233,12 @@ def search(desk):
     desk.click("#local-search-toggle")
     desk.wait("document.activeElement.matches('input')", "the search field")
     desk.type("news 100 for team02")
-    hit = "[...document.querySelectorAll('dialog[open] button, dialog[open] [role=option], #find-results button')].find(e => e.checkVisibility() && e.innerText.includes('news 100'))"
+    hit = "[...document.querySelectorAll('dialog[open] button, dialog[open] [role=option], #find-results button')].find(e => e.checkVisibility({visibilityProperty: true}) && e.innerText.includes('news 100'))"
     if not soon(desk, "!!" + hit, "found", "[document.activeElement.outerHTML.slice(0, 300), document.querySelector('dialog[open]')?.innerText]"):
         shot(desk, "search")
         return
     desk.click(".fb-row")  # the only one
-    soon(desk, "activeChannel === 'team02' && [...document.querySelectorAll('.message')].some(m => m.dataset.rawText === 'news 100 for team02' && m.getBoundingClientRect().top > 0 && m.getBoundingClientRect().bottom < innerHeight)", "opened where it stands", "[activeChannel, autoScroll, document.querySelector('#timeline').scrollTop, ...[...document.querySelectorAll('.message')].filter(m => m.dataset.rawText === 'news 100 for team02').map(m => [m.dataset.id, m.style.display, m.className, m.checkVisibility(), m.getBoundingClientRect().top, m.getBoundingClientRect().height])]")
+    soon(desk, "activeChannel === 'team02' && [...document.querySelectorAll('.message')].some(m => m.dataset.rawText === 'news 100 for team02' && m.getBoundingClientRect().top > 0 && m.getBoundingClientRect().bottom < innerHeight)", "opened where it stands", "[activeChannel, autoScroll, document.querySelector('#timeline').scrollTop, ...[...document.querySelectorAll('.message')].filter(m => m.dataset.rawText === 'news 100 for team02').map(m => [m.dataset.id, m.style.display, m.className, m.checkVisibility({visibilityProperty: true}), m.getBoundingClientRect().top, m.getBoundingClientRect().height])]")
     shot(desk, "search")
     check("the draft did not come along", desk.js("document.querySelector('#input').value") == "")
     desk.js("closePages(); document.querySelectorAll('dialog[open]').forEach(d => d.close())")
@@ -350,7 +353,7 @@ def returning(desk, room, how):
                 return room.js("typeof ws !== 'undefined' && ws?.readyState === 1 && !historyLoading")
             except (AssertionError, RuntimeError):
                 return False  # it is loading again just now
-        stands = """document.querySelector('#connection-notice button')?.checkVisibility() && [document.querySelector('#connection-notice').innerText,
+        stands = """document.querySelector('#connection-notice button')?.checkVisibility({visibilityProperty: true}) && [document.querySelector('#connection-notice').innerText,
             [...document.querySelectorAll('.job-create-title, .job-create-body, #jobs-conv-input-text')].filter(i => i.value.trim() && i.checkVisibility({visibilityProperty: true, opacityProperty: true}) && i.getBoundingClientRect().left < innerWidth).length]"""
         for _ in range(200):
             if back():
@@ -379,7 +382,7 @@ def returning(desk, room, how):
     for channel, words in left.items():
         go(desk, channel)
         soon(desk, f"activeChannel === '{channel}' && document.querySelector('#input').value === {json.dumps(words)}", f"{how}: the draft in #{channel}", "[activeChannel, document.querySelector('#input').value]", 30)
-    soon(desk, "pendingAttachments.length === 1 && pendingAttachments[0].name === 'prices.csv' && !!document.querySelector('.attachment-preview')?.checkVisibility()", f"{how}: the file is still attached", "JSON.stringify(pendingAttachments)", 30)
+    soon(desk, "pendingAttachments.length === 1 && pendingAttachments[0].name === 'prices.csv' && !!document.querySelector('.attachment-preview')?.checkVisibility({visibilityProperty: true})", f"{how}: the file is still attached", "JSON.stringify(pendingAttachments)", 30)
     shot(desk, how)
     desk.click("#input")
     desk.key("Enter")

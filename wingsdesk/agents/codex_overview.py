@@ -11,6 +11,10 @@ from pathlib import Path
 from wingsdesk.former_name import current_path
 
 
+DAYS = 7
+WAIT_TOOLS = {"background task", "wait_agent"}  # "background task" is Codex's "wait" call
+
+
 def _rows(data):
     for line in data.splitlines():
         try:
@@ -32,7 +36,38 @@ def _identity(path, inode):
     parent = meta.get("parent_thread_id")
     if not parent and meta.get("source") != "cli":
         return None
-    return current_path(meta["cwd"]).resolve(), meta["id"], parent, meta.get("agent_path", "")
+    try:
+        started = datetime.fromisoformat(meta["timestamp"].replace("Z", "+00:00")).timestamp()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+        started = None
+    return current_path(meta["cwd"]).resolve(), meta["id"], parent, meta.get("agent_path", ""), started
+
+
+RETRY = 10  # seconds before a missing session file is searched for again
+_found = {}   # session ID -> rollout path: found once at any age, kept across midnight
+_missed = {}  # session ID -> monotonic time of the last fruitless search
+_adopted = {}  # (folder, time a new session was selected) -> the ID Codex gave it
+
+
+def _by_id(root, sid):
+    """The rollout of one session wherever its start day is. Searched again only when the file goes."""
+    path = _found.get(sid)
+    if path is not None and path.is_file() and not path.is_symlink():
+        return path
+    _found.pop(sid, None)
+    if time.monotonic() - _missed.get(sid, float("-inf")) < RETRY:
+        return None
+    hits = sorted(p for p in root.glob(f"[0-9]*/[0-9]*/[0-9]*/rollout-*-{sid}.jsonl")
+                  if p.is_file() and not p.is_symlink())
+    for table in (_found, _missed):
+        if len(table) > 256:
+            table.clear()
+    if not hits:
+        _missed[sid] = time.monotonic()
+        return None
+    _missed.pop(sid, None)
+    _found[sid] = hits[-1]
+    return hits[-1]
 
 
 def _label(raw):
@@ -196,14 +231,33 @@ def _read(path, since=None):
     return report
 
 
-def snapshot(cwd: Path, *, since=None) -> dict:
+def snapshot(cwd: Path, *, since=None, session=None) -> dict:
+    """`session`: (ID or "" for a new one, time it was selected) as the wrapper published it, else None.
+    A known ID is read at any age, and only its own workers count; without one, recent rollouts are scanned."""
     root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+    wanted = picked = None
+    if session is not None:
+        wanted = session[0] or _adopted.get((cwd, session[1]))
+        if wanted and not re.fullmatch(r"[A-Za-z0-9-]{8,64}", wanted):
+            return {}
+        if wanted:
+            picked = _by_id(root, wanted)
+            if picked is None:
+                return {}  # Never show another session while the selected one is unavailable.
+    # Rollouts sit in the folder of the day they started. Workers of an old session are recent.
+    folders = {root / (date.today() - timedelta(days=days)).strftime("%Y/%m/%d") for days in range(DAYS)}
+    if picked is not None:
+        folders.add(picked.parent)
     files = []
-    for days in range(3):
-        folder = root / (date.today() - timedelta(days=days)).strftime("%Y/%m/%d")
-        files.extend(folder.glob("rollout-*.jsonl"))
+    for folder in folders:
+        for path in folder.glob("rollout-*.jsonl"):
+            try:
+                files.append((path.stat().st_mtime_ns, path))
+            except OSError:
+                continue
     matches = []
-    for path in sorted(files, reverse=True)[:96]:
+    # Most recently written first: the live session and its running workers.
+    for _, path in sorted(files, reverse=True)[:96]:
         if path.is_symlink() or not path.is_file():
             continue
         try:
@@ -212,10 +266,26 @@ def snapshot(cwd: Path, *, since=None) -> dict:
                 matches.append((path, *meta[1:]))
         except (OSError, ValueError, TypeError):
             continue
-    roots = [item for item in matches if not item[2]]
-    if not roots:
-        return {}
-    path, session, _, _ = max(roots, key=lambda item: item[0].stat().st_mtime_ns)
+    if picked is not None:
+        try:
+            meta = _identity(picked, picked.stat().st_ino)
+        except (OSError, ValueError, TypeError):
+            meta = None
+        if not meta or meta[0] != cwd or meta[1] != wanted:
+            return {}
+        path, session_id = picked, wanted
+    else:
+        roots = [item for item in matches if not item[2]]
+        if session is not None:
+            # A new session: only a rollout started after it was selected, never the previous one.
+            roots = [item for item in roots if item[4] is not None and item[4] >= session[1] - 5]
+        if not roots:
+            return {}
+        path, session_id = max(roots, key=lambda item: item[0].stat().st_mtime_ns)[:2]
+        if session is not None:
+            if len(_adopted) > 64:
+                _adopted.clear()
+            _adopted[cwd, session[1]] = session_id
     report = _read(path, since)
     # Long turns can move the last permission record out of the tail.
     if since is None and not report.get("permissions"):
@@ -229,9 +299,13 @@ def snapshot(cwd: Path, *, since=None) -> dict:
                         report["permissions"] = " · ".join(filter(None, (sandbox, approval))) + " (at start)"
                     break
     report["children"] = []
-    for child, _, parent, label in matches:
-        if parent == session:
+    for child, _, parent, label, _ in matches:
+        if parent == session_id:
             data = _read(child)
+            state = data["state"]
+            # A worker whose open call only waits for its own background work or workers.
+            if state == "tool" and data.get("tool") in WAIT_TOOLS:
+                state = "waiting"
             report["children"].append({"name": _label(label) or "Worker",
-                                       "state": data["state"], "updated": data["updated"]})
+                                       "state": state, "updated": data["updated"]})
     return report

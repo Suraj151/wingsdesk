@@ -164,7 +164,7 @@ with LiveRoom() as room:
     desk.click(".session-start-btn")
     wait("!document.getElementById('session-bar').classList.contains('hidden')", "the session runs")
     check("after starting, the cursor is in the message box", focus(desk) == "input", focus(desk))
-    where = "JSON.stringify([...document.querySelectorAll('#session-bar button')].filter(b => b.checkVisibility()).map(b => Math.round(b.getBoundingClientRect().left)))"
+    where = "JSON.stringify([...document.querySelectorAll('#session-bar button')].filter(b => b.checkVisibility({visibilityProperty: true})).map(b => Math.round(b.getBoundingClientRect().left)))"
     before = js(where)
     desk.click("#session-end-btn")
     wait("!!document.querySelector('#session-end-confirm')", "the question")

@@ -1,4 +1,6 @@
 """Owner-local text files. The transport never supplies a root or a command."""
+import atexit
+import collections
 from contextlib import contextmanager
 import ctypes
 import hashlib
@@ -6,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -71,15 +74,81 @@ def _check_ignore(root, paths, *git):
     return {s.decode() for s in result.stdout.split(b"\0") if s} if result.returncode in (0, 1) else None
 
 
+_empty = {"path": None}
+_empty_lock = threading.Lock()
+
+
+def _empty_repository():
+    """One empty repository of this process, made when first needed and used for every check: Git only reads from it.
+    Made again when something took it away; removed when the process ends, and one left by a process that is gone is
+    removed by the next one."""
+    with _empty_lock:
+        path = _empty["path"]
+        if path and all(os.path.isdir(os.path.join(path, n)) for n in ("objects", "refs")) and \
+                os.path.isfile(os.path.join(path, "HEAD")):
+            return path
+        if not path:
+            _tidy_empty()
+            atexit.register(_remove_empty)
+        path = tempfile.mkdtemp(prefix=f"wingsdesk-git-{os.getpid()}-")
+        for name in ("objects", "refs"):
+            os.mkdir(os.path.join(path, name))
+        Path(path, "HEAD").write_text("ref: refs/heads/none\n")
+        _empty["path"] = path
+        return path
+
+
+def _remove_empty():
+    path, _empty["path"] = _empty["path"], None
+    if path:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _forked():
+    """A child process makes its own, so the parent's is never removed under it, nor the child's left behind."""
+    global _empty_lock
+    _empty_lock = threading.Lock()
+    _empty["path"] = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forked)
+
+
+def _tidy_empty():
+    """Empty repositories that processes which are gone left behind (killed before they could remove theirs)."""
+    base = tempfile.gettempdir()
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return
+    for name in names:
+        found = re.fullmatch(r"wingsdesk-git-(\d+)-[A-Za-z0-9_]+", name)
+        if not found or int(found[1]) == os.getpid():
+            continue
+        try:
+            os.kill(int(found[1]), 0)
+            continue  # still running
+        except ProcessLookupError:
+            pass
+        except (PermissionError, OverflowError, ValueError):
+            continue
+        folder = os.path.join(base, name)
+        try:
+            s = os.stat(folder, follow_symlinks=False)
+            if not stat.S_ISDIR(s.st_mode) or s.st_uid != os.getuid() or \
+                    not set(os.listdir(folder)) <= {"HEAD", "objects", "refs"}:
+                continue  # only what this code makes
+        except OSError:
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _outside_repository(root, paths):
     """The same rules in a folder that belongs to no repository, such as an unpacked project or a folder full of projects.
     Git reads the .gitignore files there too, when it gets an empty repository of its own to work from."""
     top = next((p for p in reversed([root, *root.parents]) if (p / ".gitignore").exists()), root)
-    with tempfile.TemporaryDirectory(prefix="wingsdesk-git-") as empty:
-        for name in ("objects", "refs"):
-            os.mkdir(os.path.join(empty, name))
-        Path(empty, "HEAD").write_text("ref: refs/heads/none\n")
-        return _check_ignore(root, paths, f"--git-dir={empty}", f"--work-tree={top}")
+    return _check_ignore(root, paths, f"--git-dir={_empty_repository()}", f"--work-tree={top}")
 
 
 def _repository(folder):
@@ -90,6 +159,94 @@ def _repository(folder):
     except OSError:
         text = ""
     return (folder / text[7:].strip()).exists() if text.startswith("gitdir:") else os.path.lexists(note)
+
+
+class _Unsure:
+    """A mark that equals no other: a source of ignore rules that can't be looked at, so no earlier answer is reused."""
+
+
+def _mark(path):
+    """What changes when a file is changed, replaced or removed, also one put back with its old time:
+    (device, inode, size, mtime, ctime). None: not there."""
+    try:
+        s = os.stat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return _Unsure()
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+_excludes = {}  # (folder, settings files) -> (their marks, core.excludesFile)
+_excludes_lock = threading.Lock()
+
+
+def _excludes_file(folder, configs):
+    """core.excludesFile as Git reads it for this folder (system, global and the repository's settings), or Git's default
+    ($XDG_CONFIG_HOME/git/ignore, else ~/.config/git/ignore). Git is asked again only when a settings file changed."""
+    key, marks = (str(folder), tuple(configs)), tuple(_mark(c) for c in configs)
+    with _excludes_lock:
+        seen = _excludes.get(key)
+        if seen and seen[0] == marks:
+            return seen[1] if seen[1] is not None else _Unsure()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        # Includes can change independently of the top-level config, including when HEAD changes.
+        included = subprocess.run(["git", "config", "--no-includes", "--get-regexp", r"^include(if\..*)?\.path$"],
+                                  cwd=folder, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        if included.returncode != 1:
+            if included.returncode == 0:
+                with _excludes_lock:
+                    _excludes[key] = marks, None
+                    while len(_excludes) > 1024:
+                        _excludes.pop(next(iter(_excludes)))
+            return _Unsure()
+        result = subprocess.run(["git", "config", "--path", "--get", "core.excludesFile"], cwd=folder, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return _Unsure()  # can't tell which file: nothing is reused
+    if result.returncode not in (0, 1):
+        return _Unsure()
+    said = result.stdout.decode("utf-8", "replace").strip()
+    if not said:
+        xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+        said = os.path.join(xdg, "git", "ignore")
+    elif not os.path.isabs(said):
+        said = os.path.join(folder, said)
+    with _excludes_lock:
+        _excludes[key] = marks, said
+        while len(_excludes) > 1024:
+            _excludes.pop(next(iter(_excludes)))
+    return said
+
+
+def ignore_marks(root, path):
+    """Everything Git's ignore rules for this file come from, as marks (see _mark): every .gitignore from the file's folder
+    up to / (the repository that holds the workspace may begin above it; without Git the rules above count too, see
+    _outside_repository), info/exclude and the settings of every repository on the way, the system and global settings
+    and core.excludesFile. Another value: the answer may be another one. A .git file (a submodule, a worktree, a
+    repository kept elsewhere) can't be followed safely here: such a file is never answered from before. Disk only, for a
+    thread: never on the event loop."""
+    folder = Path(root).joinpath(*parts(path)[:-1])
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    configs = ["/etc/gitconfig", os.path.join(os.path.expanduser("~"), ".gitconfig"), os.path.join(xdg, "git", "config")]
+    marks = []
+    for place in (folder, *folder.parents):
+        marks.append(_mark(place / ".gitignore"))
+        git = place / ".git"
+        found = _mark(git)
+        if found is None:
+            continue
+        marks.append(found)
+        if git.is_dir() and not git.is_symlink():
+            marks.append(_mark(git / "info" / "exclude"))
+            configs.append(str(git / "config"))
+        else:
+            marks.append(_Unsure())
+    excludes = _excludes_file(folder, configs)
+    marks += [_mark(c) for c in configs]
+    marks.append(excludes if isinstance(excludes, _Unsure) else _mark(excludes))
+    return tuple(marks)
 
 
 def ignored(root, paths, *, plain=False):
@@ -392,10 +549,37 @@ class Tree:
         """What of a scanned folder may be shared, folders first: [{path, size}] and [{path, folder: True, repo?}]. `repo`:
         "submodule" (in .gitmodules, or with a .git file) or "repo" (a repository of its own, with a .git folder)."""
         files, folders, _ = scanned
+        denied = ignored(self.root, self._candidates(scanned), plain=plain)
+        return self._shown(scanned, denied)
+
+    def _candidates(self, scanned):
+        files, folders, _ = scanned
         exceptional = {f for f in folders if any(x.startswith(f + "/") for x in self.exceptions)}
-        denied = ignored(self.root, [p for p in [*files, *folders] if p not in self.exceptions and p not in exceptional], plain=plain)
+        return [p for p in [*files, *folders] if p not in self.exceptions and p not in exceptional]
+
+    @staticmethod
+    def _shown(scanned, denied):
+        files, folders, _ = scanned
         return ([dict(path=p, folder=True, **({"repo": folders[p]} if folders[p] else {})) for p in folders if p not in denied] +
                 [dict(path=p, size=files[p]) for p in files if p not in denied])
+
+    def rows_many(self, scans):
+        """rows() of several scanned folders with one question to Git. Each name is decided by itself, so the answer is the
+        same; when Git can't answer for all of them together, each folder is asked by itself, as rows() does."""
+        if len(scans) == 1:
+            return [self.rows(scans[0])]
+        lists = [self._candidates(s) for s in scans]
+        try:
+            denied = ignored(self.root, [p for names in lists for p in names])
+        except ChangesError:
+            out = []
+            for scanned in scans:
+                try:
+                    out.append(self.rows(scanned))
+                except ChangesError:
+                    out.append(None)
+            return out
+        return [self._shown(s, denied) for s in scans]
 
     def shared_folders(self, folders, *, plain=False):
         """Check the requested folders together before scanning any of them."""
@@ -466,20 +650,39 @@ class Tree:
                 if not path.endswith("/") and (not query or query in path.casefold()) and not self.hidden(path):
                     yield path
 
+    WALK_FOLDERS, WALK_NAMES = 256, 4096  # folders read before Git is asked about all their names at once
+
     def walk_names(self, deadline):
-        """The same for a folder without Git: one folder after the other, with the rules of the tree."""
-        queue = [""]
+        """The same for a folder without Git: the folders in the same order as one by one, with the rules of the tree. Git
+        is asked once for a group of folders instead of once for each."""
+        queue = collections.deque([""])
         while queue and time.monotonic() < deadline:
-            folder = queue.pop(0)
-            try:
-                rows = self.rows(self.scan(folder))
-            except (ChangesError, OSError, subprocess.SubprocessError):
+            scans, count = [], 0
+            while queue and len(scans) < self.WALK_FOLDERS and count < self.WALK_NAMES and time.monotonic() < deadline:
+                folder = queue.popleft()
+                try:
+                    scanned = self.scan(folder)
+                except (ChangesError, OSError, subprocess.SubprocessError):
+                    continue
+                scans.append(scanned)
+                count += len(scanned[0]) + len(scanned[1])
+            if not scans:
                 continue
-            for row in rows:
-                if row.get("folder"):
-                    queue.append(row["path"])
-                else:
-                    yield row["path"]
+            try:
+                answers = self.rows_many(scans)
+            except (OSError, subprocess.SubprocessError):
+                answers = []
+                for scanned in scans:
+                    try:
+                        answers.append(self.rows(scanned))
+                    except (ChangesError, OSError, subprocess.SubprocessError):
+                        answers.append(None)
+            for rows in answers:
+                for row in rows or ():
+                    if row.get("folder"):
+                        queue.append(row["path"])
+                    else:
+                        yield row["path"]
 
     def replace(self, path, expected, text, mode):
         """Writes one file in a single step: whoever reads it sees the old or the new text, never none or half. A save

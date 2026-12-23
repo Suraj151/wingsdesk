@@ -28,11 +28,11 @@ def steps(room):
 
 
 def click(room, text, box="body"):
-    room.js(f"[...document.querySelectorAll('{box} button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility()).click()")
+    room.js(f"[...document.querySelectorAll('{box} button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}})).click()")
 
 
 def sees(room, what):
-    return room.js(f"!!document.querySelector('{what}')?.checkVisibility()")
+    return room.js(f"!!document.querySelector('{what}')?.checkVisibility({{visibilityProperty: true}})")
 
 
 with LiveRoom() as room, tempfile.TemporaryDirectory() as tmp:
@@ -48,7 +48,7 @@ with LiveRoom() as room, tempfile.TemporaryDirectory() as tmp:
     check("both desktop menu paths are visible", "Start an agent from the WingsDesk menu" in steps(room)[0] and "Terminals in the WingsDesk menu" in steps(room)[2], steps(room))
     check("mentions include people and agents", "Type @ to mention an agent or a team member." in steps(room))
     check("rules stand between workspaces and approvals", [next((n for n, t in enumerate(steps(room)) if t.startswith(w)), -1) for w in ("Workspaces", "Rules", "Check Approvals")] == [4, 5, 6], steps(room))
-    check("and the button it names is there", room.js("document.querySelector('#rules-toggle').checkVisibility() && document.querySelector('#rules-toggle').textContent.trim().startsWith('Rules')"))
+    check("and the button it names is there", room.js("document.querySelector('#rules-toggle').checkVisibility({visibilityProperty: true}) && document.querySelector('#rules-toggle').textContent.trim().startsWith('Rules')"))
     check("plain guide without shortcuts", not room.js("!!document.querySelector('#empty-chat button, #who-answers button')"))
     check("no extra warning above input", not sees(room, "#who-answers"))
     check("no empty agent warning beside Send", not sees(room, "#recipients-note"))
@@ -66,11 +66,11 @@ with LiveRoom() as room, tempfile.TemporaryDirectory() as tmp:
     # --- Formatting ---
     check("Aa is there, its tools are closed", sees(room, "#format-toggle") and not sees(room, "#format-tools"))
     room.js("(i => { i.focus(); i.setSelectionRange(3, 6); })(document.querySelector('#input'))")
-    room.wait("document.querySelector('#format-tools').checkVisibility()", "selected words open them")
+    room.wait("document.querySelector('#format-tools').checkVisibility({visibilityProperty: true})", "selected words open them")
     room.js("document.querySelector('[data-format=bold]').click()")
     check("and they work", room.js("document.querySelector('#input').value") == "My **own** words", room.js("document.querySelector('#input').value"))
     room.js("document.querySelector('#input').setSelectionRange(0, 0)")
-    room.wait("!document.querySelector('#format-tools').checkVisibility()", "closed again")
+    room.wait("!document.querySelector('#format-tools').checkVisibility({visibilityProperty: true})", "closed again")
     room.js("document.querySelector('#format-toggle').click()")
     check("a click opens them", sees(room, "#format-tools"))
     room.open_page()

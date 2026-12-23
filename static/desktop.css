@@ -167,6 +167,12 @@ html.desktop .message { animation-fill-mode: backwards; }
 html.desktop *, html.desktop *::before, html.desktop *::after {
     animation-iteration-count: 1 !important;
 }
+/* Exception: the ring of a channel change waiting for the server (channel-picker.js `pending`, owner #4483).
+   It exists only while one save waits, so a bounded count (15 turns = 12 s) keeps it visibly turning
+   without an endless animation; after that it stays on its last frame like every other ring. */
+html.desktop button.is-pending::before, html.desktop .channel-picker-hint.is-pending::before {
+    animation-iteration-count: 15 !important;
+}
 
 /* Only startup history is withheld. Live arrivals keep their own visible anchor. */
 #messages.loading-history > .history-row { display: none !important; }

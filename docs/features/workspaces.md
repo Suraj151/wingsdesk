@@ -2,13 +2,7 @@
 
 A channel can discuss several repositories. A workspace gives one project a stable tag while each member chooses a local folder.
 
-## Reviewing a submodule
-
-In the local Changes panel, select a changed submodule to see its branch and files. Expand **Git history** for commits in that repository. Use **Main repository** to return. On large lists, **Show more files** expands the current page. **Next files** and **Previous files** switch pages.
-
-![A firmware submodule with Git history expanded](../images/module-changes.png)
-
-## How to use it
+## Get started
 
 1. In the left panel click **+** beside **Workspaces**. Fill in both fields of **New workspace**:
    - **Name**, such as `helloworldapp`. Start with a letter and use up to 40 letters, digits, underscores or hyphens.
@@ -39,7 +33,37 @@ Use **Find a file by name** to filter names and paths. To search inside files, s
 
 Close the last file tab to see **Workspace tools** in the center of the editor. The guide shows actions available to you, including live editing, Discussion and Ask an agent. Only the folder owner sees Terminal and Git controls.
 
-![Centered workspace guide with the search icon beside the workspace name](../images/workspace-guide.png)
+![Workspace tools showing how to tag a workspace in any channel and search its files](../images/workspace-guide.png)
+
+## Use one folder in several channels
+
+You can tag your workspace in any channel. Each channel has its own access settings, and all channels use the same files.
+
+1. Open **All workspaces** and find the card of your workspace. Beside its name are the channels that use it. Click one to open the workspace in that channel.
+2. Click **Edit channels**. Type part of a channel name in **Find a channel…** and pick it from the list, as on the [Rules page](jobs.md#apply-a-rule-in-more-than-one-channel). Click **×** on a channel to take it out.
+3. Click **Save**. If you took a channel out, the card asks first: click **Confirm removal**. While it saves, the button shows a spinning ring and the card says, for example, **Adding to #study…** or **Removing from #launch…**; it can't be sent twice. **×** in place of **Edit channels**, or Esc, closes the field without saving.
+
+The workspace then appears in each chosen channel’s left panel, and its # tag works there. A card with many channels shows the first three and, for example, **+206 channels** for the rest. With more than 200 channels, **Edit channels** lists them one per line in a box that scrolls; type in **Find a channel…** to add one.
+
+![A workspace card with its channel field open and three channels](../images/workspace-channels.png)
+
+![Save with a spinning ring and Adding to #study… while the server answers](../images/workspace-channels-saving.png)
+
+**Each channel has its own access.** Who may read or edit your files is decided per channel. Giving Ben **Edit** in #recipes gives him nothing in #shop. A channel you add starts with nobody allowed: members ask, and you choose, as in [Using a teammate’s workspace](workspace-access.md).
+
+**Taking a channel out keeps the history.** Members of that channel can no longer open the files, and their access ends. A file window of that channel that is open closes with **Access removed from #launch.**, for you and for them. If text in it isn’t saved yet, the window stays open with that message, so the text can be copied with **Copy my text**. Versions, discussions, suggestions and marks are kept. If you add the channel again later, they come back, but nobody’s access does: members ask again and you allow them again.
+
+![Access removed from #launch after the workspace was taken out of that channel](../images/workspace-access-removed.png)
+
+A workspace has to stay in at least one channel. To take it out of the last one, use **×** in the card’s top right corner, which removes the workspace.
+
+**Team channels.** You can add a team channel you host or one you joined. Its members then see your copy under the workspace, for example **maya/recipe-site**, and can ask for access there.
+
+**Only your own folders.** **Edit channels** appears only on workspaces whose folder is on your computer. A teammate’s copy that you can open stays in its own channel; only its owner can use it elsewhere.
+
+## Reviewing a submodule
+
+Select a submodule in the file tree. For a folder named `firmware`, **Changes in firmware** lists its changed files. Choose **All** to return to the whole workspace.
 
 ## Stage, unstage and commit
 
@@ -83,7 +107,7 @@ Open your workspace's window and click **Terminal** in its corner, or press Ctrl
 
 ## Limits and details
 
-Among your own workspaces each name and each folder is used once, in all channels. **Unlink** makes both free again.
+Among your own workspaces each name and each folder is used once, in all channels. To have the same folder in another channel, add that channel with **Edit channels** on its card (see [Use one folder in several channels](#use-one-folder-in-several-channels)). **Unlink** makes the name and the folder free again.
 
 **Large folders.** A workspace can be as large as your project, for example a repository with many Git submodules. WingsDesk never reads the whole folder at once: the files window lists the top folder, then each folder when you open it. Git is asked for changes in the background, inside a submodule by that submodule, so a large project opens at once. See [the files window](workspace-access.md#the-files-window).
 
@@ -103,4 +127,6 @@ A selected reference carries an ID. An exact workspace name also works. If sever
 - **No changes.** Verify the chosen folder is inside the intended working tree. Check whether the changes were already committed.
 - **Wrong project.** Use **More → Change folder…** and request a fresh review. Old reviews are tied to their original folder.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Change reviews and sharing](reviews.md)
+[File changes with change marks beside the scroll bar](../images/workspace-changes.png)
+
+[All feature guides](../../README.md#feature-docs) · [Next guide · Change reviews and sharing](reviews.md)

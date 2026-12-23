@@ -11,7 +11,7 @@ from live_harness import LiveRoom
 from page_tools import Answer, OtherWindow, api, check, choose, click, finish, key, one, ready, says, settled, soon, write
 
 DAY = 86400
-DIVIDERS = "[...document.querySelectorAll('.date-divider')].filter(d => d.checkVisibility()).map(d => d.textContent)"
+DIVIDERS = "[...document.querySelectorAll('.date-divider')].filter(d => d.checkVisibility({visibilityProperty: true})).map(d => d.textContent)"
 ERRORS = "window.__errors = []; addEventListener('error', e => __errors.push(e.message)); addEventListener('unhandledrejection', e => __errors.push(String(e.reason)))"
 
 
@@ -86,7 +86,7 @@ with LiveRoom() as room:
     room.js(ERRORS)
 
     # --- an old message changes: it stays in its place and its day ---
-    order = "[...document.querySelectorAll('.message')].filter(m => m.checkVisibility()).map(m => m.dataset.id)"
+    order = "[...document.querySelectorAll('.message')].filter(m => m.checkVisibility({visibilityProperty: true})).map(m => m.dataset.id)"
     before = room.js(order)
     click(room, ".proposal-dismiss")
     soon(room, "!document.querySelector('.proposal-card')", "an old proposal is dismissed")
@@ -162,13 +162,13 @@ with LiveRoom() as room:
     # --- a line that goes away and comes back ---
     room.js("window.__errors = []")
     room.js("ws.close()")
-    soon(room, "document.querySelector('#connection-notice').checkVisibility()", "a lost connection is said")
+    soon(room, "document.querySelector('#connection-notice').checkVisibility({visibilityProperty: true})", "a lost connection is said")
     click(room, "#input")
     write(room, "kept text")
     key(room, "Enter")
     check("nothing is sent, the text stays", room.js("[document.querySelector('#input').value, document.querySelector('#attachment-status').textContent]") == ["kept text", "Reconnecting. Your message has not been sent."])
     room.wait("ws.readyState === 1 && !historyLoading", "back", 1200)
-    soon(room, "!document.querySelector('#connection-notice').checkVisibility() && document.querySelector('#attachment-status').textContent.startsWith('Connected again')", "and when it is back")
+    soon(room, "!document.querySelector('#connection-notice').checkVisibility({visibilityProperty: true}) && document.querySelector('#attachment-status').textContent.startsWith('Connected again')", "and when it is back")
     check("no message is there twice", room.js("(() => { const ids = [...document.querySelectorAll('.message')].map(m => m.dataset.id); return new Set(ids).size === ids.length; })()"))
     key(room, "Enter")
     soon(room, "[...document.querySelectorAll('.message')].filter(m => m.dataset.rawText?.endsWith('kept text')).length === 1 && !document.querySelector('#input').value", "now it is sent")

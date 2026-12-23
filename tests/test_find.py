@@ -35,6 +35,14 @@ class Find(unittest.TestCase):
         self.assertEqual(response.headers['cache-control'],'no-store')
         return response.json()
 
+    def test_every_match_is_highlighted(self):
+        row = {'text': 'cat \U0001F600 cat dog cat', 'item': {}, 'key': 'k'}
+        hit = find._hit(row, (0, 3), find.matcher(dict(text='cat')).every)
+        self.assertEqual(hit['highlights'], [[0, 3], [7, 10], [15, 18]], 'every match, in UTF-16 units as the page counts')
+        long = dict(row, text='x' * 500 + ' cat cat')
+        hit = find._hit(long, (501, 504), find.matcher(dict(text='cat', regex=True)).every)
+        self.assertEqual([hit['excerpt'][a:b] for a, b in hit['highlights']], ['cat', 'cat'], 'only the matches inside the excerpt')
+
     def test_options_tags_and_utf16(self):
         self.assertEqual(self.query(text='Cat', word=True)['total']['value'],3)
         self.assertEqual(self.query(text='Cat', case=True)['total']['value'],2)
@@ -147,3 +155,34 @@ class Find(unittest.TestCase):
         spec = find.Collection(rows, {}, ('timestamp',), (), 'timestamp')
         with self.assertRaisesRegex(find.Invalid, 'cancelled'):
             find.execute('chat', {}, spec, cancel)
+
+
+class FindOwnThread(unittest.TestCase):
+    def test_answers_while_default_executor_is_saturated(self):
+        import asyncio, os, threading, time
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        chat, jobs = MessageStore(str(Path(temp.name)/'history')), JobStore(str(Path(temp.name)/'jobs'))
+        chat.add('Ana', 'hello', timestamp=10, _bulk=True)
+        app = FastAPI()
+        find.install(app, lambda req: True, lambda: chat, lambda: jobs)
+        release, busy = threading.Event(), []
+
+        @app.post('/busy')
+        async def fill():  # as at startup: more slow to_thread jobs than the shared executor has threads
+            workers = min(32, (os.cpu_count() or 1) + 4)
+            busy.extend(asyncio.create_task(asyncio.to_thread(release.wait, 30)) for _ in range(workers * 2))
+            await asyncio.sleep(.2)
+            return {}
+
+        with TestClient(app) as client:
+            try:
+                client.post('/busy')
+                start = time.monotonic()
+                response = client.post('/api/find/all', json={})
+                took = time.monotonic() - start
+            finally:
+                release.set()
+        self.assertEqual(response.status_code, 200, response.text[:150])
+        self.assertEqual(response.json()['total']['value'], 1)
+        self.assertLess(took, 1)

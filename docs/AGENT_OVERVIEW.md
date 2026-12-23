@@ -1,6 +1,8 @@
 # Agent overview
 
-Open **Agents** at the bottom of the left panel. The dashboard uses local CLI records from the configured working directory. It reports working, tool use, idle, offline and missing signals. The timestamps belong to the source records. A worker that finished remains in the session list. Codex context is an estimate based on the latest request. Claude can report remaining percentages with the status line. A missing measurement stays blank.
+Open **Agents** at the bottom of the left panel. The dashboard uses local CLI records from the configured working directory. It reports working, tool use, idle, offline and missing signals. The timestamps belong to the source records. A worker that finished remains in the session list. The line under the message box counts only unfinished workers: "44 workers (20 active)" means 20 are busy and 24 wait for their own background work. Every unfinished worker is counted (up to the newest 200 records per session); finished ones are not. If the CLI records no workers, no count is shown. Codex context is an estimate based on the latest request. Claude can report remaining percentages with the status line. A missing measurement stays blank.
+
+**Profile**, at the bottom of an agent's card, shows what WingsDesk learned about that agent from its own work: whether it answers mentions, takes points down, which decisions it was corrected on, which kinds of work it finishes well, tool errors, compactions and pauses. Each rate shows its range and the number of cases. A field appears only once it has data. See [Agents](features/agents.md#profile-what-the-app-learned-about-an-agent) and [Context builder](features/context-builder.md).
 
 ## Desktop setup
 

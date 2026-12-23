@@ -162,10 +162,20 @@ def root(config, job):
 
 # --- Make one ---
 
-def _branch(top, job):
+def _recorded(config, top):
+    """The branches the app's copies of this project have or will have: also one whose branch Git does not show yet,
+    or no longer. One folder can be a workspace in several channels; their jobs' copies all branch off the same project."""
+    with closing(_db(config)) as db:
+        rows = [json.loads(body) for body, in db.execute("SELECT body FROM job_copies")]
+    return {str(r.get("branch", "")).casefold() for r in rows if r.get("project") == str(top) and r.get("branch")}
+
+
+def _branch(top, job, config=None):
     words = unicodedata.normalize("NFKD", str(job.get("title", ""))).encode("ascii", "ignore").decode().lower()
     words = re.sub(r"[^a-z0-9]+", "-", words)[:40].strip("-")
     taken = {name.casefold() for name in os.fsdecode(git(top, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/")).splitlines()}
+    if config is not None:
+        taken |= _recorded(config, top)
     start = "wingsdesk-" if "wingsdesk" in taken else "wingsdesk/"  # Git can't have both x and x/y
     wish = f"{start}job-{job['id']}" + (f"-{words}" if words else "")
     return next(name for name in (wish, *(f"{wish}-{n}" for n in range(2, 10000)))
@@ -219,7 +229,7 @@ def create(config, job, workspace):
         top, sub, base, _ = examine(config, workspace)
         home(config).mkdir(mode=0o700, parents=True, exist_ok=True)
         row = dict(job=key(job), number=job["id"], name=f"job-{job['id']}-{uuid.uuid4().hex[:12]}", state="making",
-                   workspace=workspace["name"], project=str(top), sub=sub, base=base, branch=_branch(top, job), link="", brought={})
+                   workspace=workspace["name"], project=str(top), sub=sub, base=base, branch=_branch(top, job, config), link="", brought={})
         _save(config, row)
         path = _place(config, row)
         try:

@@ -99,5 +99,5 @@ async def trigger_agent_silent(request: Request):
     if not targets:
         return JSONResponse({"error": "That agent is not in this channel. Add it in Members."}, status_code=409)
     for target in targets:
-        await state.agents.trigger(target, message=message, channel=channel, prompt=custom_prompt)
+        await state.agents.trigger(target, message=message, channel=channel, prompt=custom_prompt, named=True)
     return {"ok": True, "triggered": targets}

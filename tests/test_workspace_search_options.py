@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -131,3 +132,110 @@ class SearchOptions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_unicode_and_offsets_as_the_page_counts(self):
+        write(self.root / "src/u.txt", "\U0001F600 naïve value\n")
+        got = self.gate.search(self.link, "ben", r"\w+ve", regex=True)
+        line = next(f for f in got["files"] if f["path"] == "src/u.txt")["lines"][0]
+        units = line["text"].encode("utf-16-le")
+        self.assertEqual(units[2 * line["at"]:2 * (line["at"] + line["size"])].decode("utf-16-le"), "naïve", "UTF-16, as JavaScript slices")
+
+    def test_every_match_of_a_line_is_marked(self):
+        write(self.root / "src/many.txt", "value, value and \U0001F600 value\n")
+        got = self.gate.search(self.link, "ben", "value")
+        line = next(f for f in got["files"] if f["path"] == "src/many.txt")["lines"][0]
+        units = line["text"].encode("utf-16-le")
+        self.assertEqual([units[2 * a:2 * b].decode("utf-16-le") for a, b in line["ranges"]], ["value"] * 3, "three marks, UTF-16 after the emoji")
+        self.assertEqual((line["at"], line["size"]), (0, 5), "at/size stay the first match for older readers")
+        got = self.gate.search(self.link, "ben", "value", word=True, regex=True)
+        line = next(f for f in got["files"] if f["path"] == "src/many.txt")["lines"][0]
+        self.assertEqual(len(line["ranges"]), 3, "whole word: the comma between two matches belongs to both edges")
+
+    def test_across_lines_as_vs_code(self):
+        write(self.root / "src/two.txt", "first value\nsecond line\nthird\n")
+        lines = lambda words, **o: [(f["path"], l["line"], l["text"][l["at"]:l["at"] + l["size"]])
+                                    for f in self.gate.search(self.link, "ben", words, regex=True, **o)["files"] for l in f["lines"]]
+        self.assertEqual(lines(r"value\nsecond"), [("src/two.txt", 1, "value")], "shown on its first line, marked to the line end")
+        self.assertEqual(lines(r"line\n^third$"), [("src/two.txt", 2, "line")], "^ and $ at each line, as ripgrep's multiline mode")
+        self.assertEqual(lines(r"\nthird"), [("src/two.txt", 3, "third")], "a match that starts with a line break is marked from the next line")
+        self.assertEqual(lines(r"line\Wthird"), [("src/two.txt", 2, "line")], "\\W starts the multiline search too, as in VS Code")
+        self.assertEqual(lines(r"value\s+second"), [], "\\s alone keeps the search line by line, as in VS Code")
+        self.assertEqual(lines(r"value.second"), [], ". never takes a line break")
+        self.assertEqual(lines(r"value\\n"), [], "an escaped backslash before n is no line break")
+        self.assertEqual(lines(r"VALUE\nsecond", case=True), [])
+
+
+@unittest.skipUnless(find.re2 is not None, "google-re2 missing")
+class RegexLikeRipgrep(unittest.TestCase):
+    """The regex of the content search reads like ripgrep's (Rust regex), which VS Code uses: checked case by case."""
+    LINES = ["foo bar", "café naïve 123 \u0663", "non\u00a0breaking\tTab", "x.y (a) [b]", "aaa bab", "colour colouur", "lazy <a><b>"]
+
+    def first(self, pattern, case=False, word=False):
+        locate = find.matcher(dict(text=pattern, case=case, word=word, regex=True))
+        return [(n, line[s[0]:s[1]]) for n, line in enumerate(self.LINES, 1) for s in [locate(line)] if s]
+
+    def test_unicode_classes(self):
+        self.assertEqual(self.first(r"\w+ve"), [(2, "naïve")], "\\w takes ï, as in Rust")
+        self.assertEqual(self.first(r"non\sbreaking"), [(3, "non\u00a0breaking")], "\\s takes the no-break space")
+        self.assertEqual(self.first(r"\d \d"), [(2, "3 \u0663")], "\\d takes the Arabic-Indic three")
+        self.assertEqual(self.first(r"caf\W"), [], "é is a word letter")
+        self.assertEqual(self.first(r"\S+", case=True)[2], (3, "non"))
+        self.assertEqual(self.first(r"[\w.]+ \("), [(4, "x.y (")], "\\w inside [...]")
+        self.assertEqual(self.first(r"\Q\w\E"), [], "\\Q...\\E stays literal")
+
+    def test_unicode_word_edges(self):
+        self.assertEqual(self.first(r"\bna"), [(2, "na")])
+        self.assertEqual(self.first(r"\bé"), [], "é after f is inside a word")
+        self.assertEqual(self.first(r"é\b"), [(2, "é")], "café ends a word")
+        self.assertEqual(self.first(r"\Bï"), [(2, "ï")])
+        self.assertEqual(self.first(r"\b\d\b"), [(2, "\u0663")], "the Arabic-Indic three is a word alone")
+        self.assertEqual(self.first(r"\bcolou+r\b"), [(6, "colour")])
+        self.assertEqual(self.first(r"(?:x|\b)na"), [(2, "na")], "an edge inside an alternative")
+        locate = find.matcher(dict(text=r"\bfoo\b", regex=True))
+        self.assertEqual(locate.every("foo xfoo föo foo_ foo éfoo"), [(0, 3), (18, 21)])
+        # A failed \b tries the other ways the pattern can match at the same place, as ripgrep (Python's re from there on)
+        self.assertEqual(self.first(r"col(?:o\b|ou)"), [(6, "colou")])
+        self.assertEqual(find.matcher(dict(text=r"col(?:o\b|ou)", regex=True)).every("colo colour colo"), [(0, 4), (5, 10), (12, 16)])
+        self.assertEqual(find.matcher(dict(text=r"(?:a\b|ab)c", regex=True)).every("abc a c"), [(0, 3)])
+        self.assertEqual(find.matcher(dict(text=r"(?:é\b|éc)", regex=True, word=True)).every("éc é éca"), [(0, 2), (3, 4)])
+        self.assertEqual(find.matcher(dict(text=r"(?:X\b|xy)\p{Lu}", regex=True)).every("xyZ"), [(0, 3)], "case and \\p{Lu} in Python's form")
+        self.assertEqual(find.matcher(dict(text=r"(?:a\B|ab)", regex=True, case=True)).every("ab a"), [(0, 1)], "the first way that holds wins, as in rg")
+        self.assertEqual(find.matcher(dict(text=r"(?:o\b|ou)+", regex=True)).every("foo bar foo colour"), [(2, 3), (10, 11), (15, 17)],
+                         "a \\b in a repeated group is checked in every round")
+        self.assertEqual(find.matcher(dict(text=r"\p{Greek}|(?:o\b|ou)", regex=True)).every("foo colour"), [(2, 3), (7, 9)],
+                         "no Python form (a script): re2 tries again without the failed way")
+        started = time.monotonic()
+        self.assertEqual(find.matcher(dict(text=r"(?:\w+\s?)+\b!", regex=True)).every("a" * 40 + "?"), [])
+        self.assertLess(time.monotonic() - started, 1, "a repeat inside a repeat never goes to a backtracking search")
+        self.assertIsNone(find.python_pattern(r"\p{Greek}\b"), "a script has no exact Python form: re2 alone")
+        self.assertIsNone(find.python_pattern(r"a(?i)b\b"))
+        self.assertEqual(find.python_pattern(r"\Qa.b\E\x{41}[[:digit:]]\z"), r"a\.bA[0-9]\Z".replace("A", "\\U00000041"))
+        with self.assertRaisesRegex(find.Invalid, "Invalid regex"):  # ripgrep refuses [\b] too
+            find.matcher(dict(text=r"[\b]", regex=True))
+
+    def test_every_match(self):
+        self.assertEqual(find.matcher(dict(text="a", word=True, regex=True)).every("a a,a"), [(0, 1), (2, 3), (4, 5)], "a one-letter word first in the line ends")
+        self.assertEqual(find.matcher(dict(text=r"\b\w", word=True, regex=True)).every("a b"), [(0, 1), (2, 3)])
+        self.assertEqual(find.matcher(dict(text="a*", regex=True)).every("bab aa"), [(1, 2), (4, 6)])
+        self.assertEqual(find.matcher(dict(text="foo", word=True)).every("foo foo,foo xfoo"), [(0, 3), (4, 7), (8, 11)])
+        self.assertEqual(find.matcher(dict(text="foo", word=True, regex=True)).every("foo foo,foo xfoo"), [(0, 3), (4, 7), (8, 11)])
+        self.assertEqual(find.matcher(dict(text="x")).every("x\U0001F600x"), [(0, 1), (2, 3)])
+
+    def test_empty_matches_are_skipped_not_the_line(self):
+        self.assertEqual(self.first("a*"), [(1, "a"), (2, "a"), (3, "a"), (4, "a"), (5, "aaa"), (7, "a")])
+        self.assertEqual(self.first("a*", word=True), [(4, "a"), (5, "aaa"), (7, "a")])
+
+    def test_standard_syntax(self):
+        self.assertEqual(self.first(r"^foo|Tab$"), [(1, "foo"), (3, "Tab")])
+        self.assertEqual(self.first(r"colou{2,3}r"), [(6, "colouur")])
+        self.assertEqual(self.first(r"<.+?>"), [(7, "<a>")])
+        self.assertEqual(self.first(r"<.+>"), [(7, "<a><b>")])
+        self.assertEqual(self.first(r"x\.y \(a\) \[b\]"), [(4, "x.y (a) [b]")])
+        self.assertEqual(self.first("CAFÉ"), [(2, "café")])
+        self.assertEqual(self.first("CAFÉ", case=True), [])
+        for bad in ("(", "[a", "a{2,1}"):
+            with self.assertRaisesRegex(find.Invalid, "Invalid regex"):
+                find.matcher(dict(text=bad, regex=True))
+            with self.assertRaisesRegex(find.Invalid, "Invalid regex"):
+                find.matcher(dict(text=bad, regex=True, word=True))
+

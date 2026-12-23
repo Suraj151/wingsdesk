@@ -215,7 +215,7 @@
             page = el('dialog');
             page.id = 'expect-decisions';
             page.setAttribute('aria-labelledby', 'expect-title');
-            page.onclick = e => { if (e.target === page) page.close(); };
+            window.closeOnClickBeside(page, () => page.close());
             page.onclose = () => page.remove();
             document.body.append(page);
         }

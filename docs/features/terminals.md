@@ -2,7 +2,7 @@
 
 Find an agent that is waiting for input without searching through separate terminal windows.
 
-## How to use it
+## Get started
 
 Claude and Codex work in the background on Linux and macOS. No terminal window opens, unless the agent needs you right after its start, for example to sign in. To look at a terminal, choose the agent at the top right, then **Open terminal**.
 
@@ -21,7 +21,7 @@ You can review a Claude account change from **Agents** or **Approvals**. Both vi
 
 After switching Claude accounts, you may see **(Branch)** above an empty terminal input. That label needs no reply. If Claude asks you to sign in or choose an option, open its terminal and read the prompt.
 
-![Chat stays clear of terminal alerts when Claude is ready after an account switch](../images/account-ready.png)
+![Chat with Codex after switching accounts](../images/account-ready.png)
 
 ## Limits and details
 
@@ -37,4 +37,6 @@ Desktop updates refresh Claude alerts only in an unchanged room already enrolled
 - **No alert for a question.** Inspect the terminal directly. Prompt recognition depends on the CLI and its wording.
 - **No terminal tab.** Check that the agent was launched through the desktop on Linux or macOS. Use the original terminal for other launchers.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Workspaces and # tags](workspaces.md)
+Before quitting, review the running agents and decide whether to stop them.
+
+[All feature guides](../../README.md#feature-docs) · [Next guide · Workspaces and # tags](workspaces.md)

@@ -21,7 +21,7 @@ def main():
         desk.wait("!document.querySelector('#side-job .job-unread-dot')", "clears after opening")
         check("the closed list says it too", desk.js("document.querySelector('#side-job-count').textContent") == "2")
         claude.tool("chat_rules", action="propose", rule="Run the tests before saying done")
-        desk.wait("document.querySelector('#rules-badge').checkVisibility()", "a proposed rule needs the person")
+        desk.wait("document.querySelector('#rules-badge').checkVisibility({visibilityProperty: true})", "a proposed rule needs the person")
         check("the Rules button counts it", desk.js("document.querySelector('#rules-badge').textContent") == "1")
         desk.js("""SessionSetup.dock([{id: 1, channel: 'general', template_name: 'Brainstorm', current_phase: 0, total_phases: 2, state: 'review'},
             {id: 2, channel: 'other', template_name: 'Bug Hunt', current_phase: 0, total_phases: 2, state: 'active', current_agent: 'claude'}])""")

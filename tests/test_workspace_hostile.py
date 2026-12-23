@@ -40,6 +40,27 @@ class Hostile(unittest.IsolatedAsyncioTestCase):
         except Refused as error:
             return error.status, None
 
+    async def test_panel_reuses_one_fresh_listing(self):
+        view = "/api/workspace-use?channel=alpha"
+        panel = view + "&listing=true"
+        elsewhere = "/api/workspaces/elsewhere?channel=alpha&include_linked=true"
+        for url in (panel, elsewhere):
+            response = await self.client.get(url, headers={"x-session-token": "bad"})
+            self.assertEqual(response.status_code, 403)
+        self.assertNotIn("listing", (await self.client.get(view)).json())
+        access = workspace_use.access()
+        with patch.object(access, "entries", wraps=access.entries) as read:
+            result = (await self.client.get(panel)).json()
+            read.assert_awaited_once_with("alpha")
+        self.assertEqual(result["listing"], (await self.client.get("/api/workspaces?channel=alpha")).json()["workspaces"])
+        with patch.object(ws, "entries", wraps=ws.entries) as read:
+            response = await self.client.get(elsewhere)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("alpha", [call.args[0] for call in read.await_args_list])
+        await self.client.post("/api/workspaces?channel=alpha", json={"name": "second"})
+        fresh = (await self.client.get(panel)).json()
+        self.assertIn("second", [row["name"] for row in fresh["listing"]])
+
     async def test_every_address_needs_the_session_and_deciding_needs_the_owners_window(self):
         for path in ("ask", "files", "read", "change", "answer", "decide", "review", "close", "undo"):
             body = {"channel": "alpha", "workspace": self.id, "member": "x", "rights": None}

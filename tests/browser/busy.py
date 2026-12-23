@@ -24,7 +24,7 @@ with LiveRoom() as room:
     })()""")
     check("immediate lock and no flash", room.js("attempts===2 && controls.every(b=>Busy.is(b)&&b.disabled&&b.ariaBusy==='true') && !pendingNotices().length"))
     room.wait("pendingNotices().length === 2", "both slow actions")
-    check("readable in dialog with reduced motion", room.js("""pendingNotices().every(e=>e.checkVisibility() &&
+    check("readable in dialog with reduced motion", room.js("""pendingNotices().every(e=>e.checkVisibility({visibilityProperty: true}) &&
         getComputedStyle(e).animationName==='none' && [...document.querySelectorAll('dialog:modal [role=status]')].some(s=>s.textContent===e.parentElement.textContent))"""))
     room.js("finish[1](Error('offline'))")
     room.wait("window.failure==='offline' && pendingNotices().length===1 && !controls[1].disabled && !controls[1].hasAttribute('aria-busy')", "error releases only its button")

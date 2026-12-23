@@ -129,6 +129,23 @@ class Sessions(unittest.TestCase):
         watcher.assert_called_once()
         self.assertFalse(list(self.root.glob("*.sessions")))
 
+    def test_marker_names_the_running_session_through_a_switch_and_goes_at_exit(self):
+        self.codex(self.sid)
+        marker = self.root / ("cli-session-" + "c" * 32)
+        seen = []
+        def run(**kwargs):
+            seen.append(marker.read_text("ascii"))
+            self.assertFalse(kwargs["stop_requested"]())
+            if len(seen) == 1:
+                ticket = self.control.path.with_suffix(".sessions")
+                ticket.with_suffix(".switch").write_text(ticket.read_text() + ":" + self.sid)
+                self.assertTrue(kwargs["stop_requested"]())
+        sessions.run_managed(run, dict(extra_args=[], start_watcher=Mock()),
+                             self.control, "codex", self.folder, "", marker=marker)
+        self.assertEqual(seen, ["", self.sid])   # "New session", then the switched-to ID
+        self.assertFalse(marker.exists())
+        self.assertFalse(list(self.root.glob(".cli-session-*")))
+
     def test_stale_or_untrusted_request_preserves_child(self):
         switch = sessions.Switch(self.control,"codex",self.folder)
         self.addCleanup(switch.close)

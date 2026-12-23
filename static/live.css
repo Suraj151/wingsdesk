@@ -59,7 +59,9 @@
 .ff-menu { display:grid; position:absolute; bottom:100%; left:4px; right:4px; max-height:120px; overflow:auto; background:var(--bg-header); z-index:20; }
 .ff-menu button { text-align:left; overflow-wrap:anywhere; }
 .ff-menu .selected { background:var(--accent-soft); color:var(--accent-text); }
-.ff-thread .ff-menu, .ff-thread #tag-menu { position:static; flex-basis:100%; }
+/* In a thread the lists open below the reply box and lie over what follows: if they took room, the Send button and the
+   next thread would move away from the mouse when the box loses the focus and the lists close (as in style.css). */
+.ff-thread .ff-menu, .ff-thread #tag-menu { top:calc(100% + 2px); bottom:auto; left:4px; right:4px; margin:0; }
 .file-feedback #tag-menu { max-height: min(150px,25vh); }
 .ff-submit { display:grid; place-items:center; padding:7px; }
 .live-face > * { pointer-events: none; }

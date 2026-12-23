@@ -678,7 +678,7 @@ function setChannelSidebarMode(mode, persist = true) {
     (channels in the top bar, or a narrow window with a side panel open) they go to the top bar, so they can always be reached. */
 function placeAppTools() {
     const tools = document.getElementById('app-tools'), side = document.getElementById('channel-sidebar');
-    const place = side.checkVisibility() ? document.getElementById('side-foot') : document.querySelector('.header-right');
+    const place = side.checkVisibility({ visibilityProperty: true }) ? document.getElementById('side-foot') : document.querySelector('.header-right');
     if (tools.parentElement === place) return;
     const focused = tools.contains(document.activeElement) ? document.activeElement : null;
     place.prepend(tools);

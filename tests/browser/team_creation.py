@@ -10,7 +10,7 @@ with LiveRoom() as room:
     agents = [Agent(room, name) for name in ('claude', 'codex')]
     wait("Shared.canHost() && Shared.agentsIn().length === 2", "host with two agents")
     for channel, expected in [('alone', []), ('pair', ['claude'])]:
-        js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click()")
+        js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click()")
         js("document.querySelectorAll('#channel-add-menu button')[2].click()")
         desk.fill('#new-shared-dialog input', channel)
         if expected:

@@ -20,7 +20,7 @@ with LiveRoom(1280, 800) as room:
     js("Skills.edit(null)")
     wait(f"!!document.querySelector('{TICK}')", "form")
     check("one tick, no list of channels", js("document.querySelectorAll('#skills-page .skill-channels :is(input[type=checkbox], .channel-tag)').length") == 1)
-    check("with all channels there is nothing to type", js(f"!document.querySelector('{PICK}').checkVisibility()"))
+    check("with all channels there is nothing to type", js(f"!document.querySelector('{PICK}').checkVisibility({{visibilityProperty: true}})"))
     d.click(TICK)
     check("the open channel is proposed", js(TAGS) == ["#general"], js(TAGS))
     d.click(PICK)
@@ -65,7 +65,7 @@ with LiveRoom(1280, 800) as room:
     wait(f"{ROWS}.join() === '#zebra'", "found at once")
     d.key("Enter")
     d.click(TICK)
-    check("all channels: the names are away", js(TAGS) == [] and js(f"!document.querySelector('{PICK}').checkVisibility()"), js(TAGS))
+    check("all channels: the names are away", js(TAGS) == [] and js(f"!document.querySelector('{PICK}').checkVisibility({{visibilityProperty: true}})"), js(TAGS))
     d.click(TICK)
     check("back again: the names are kept", js(TAGS) == ["#general", "#team-142", "#zebra"], js(TAGS))
     d.fill("#skills-page input[name=name]", "wiring")
@@ -107,9 +107,9 @@ with LiveRoom(1280, 800) as room:
     d.type("team-02")
     d.key("Enter")
     check("Rules filter: one channel", js("document.querySelector('#rule-filter').value") == "team-020" and js(f"document.querySelector('{rules} .channel-tag').firstChild.textContent") == "#team-020")
-    check("the field gives way to it", js(f"!document.querySelector('{rules} input[role=combobox]').checkVisibility()"))
+    check("the field gives way to it", js(f"!document.querySelector('{rules} input[role=combobox]').checkVisibility({{visibilityProperty: true}})"))
     d.click(rules + " .channel-tag button")
-    check("× shows all rules again", js("document.querySelector('#rule-filter').value") == "" and js(f"document.querySelector('{rules} input[role=combobox]').checkVisibility()"))
+    check("× shows all rules again", js("document.querySelector('#rule-filter').value") == "" and js(f"document.querySelector('{rules} input[role=combobox]').checkVisibility({{visibilityProperty: true}})"))
     # The browser's own note about a list that is measured again while the window changes size; nothing is lost.
     errors = [e for e in js("__errors") if "ResizeObserver loop" not in e]
     assert not errors, errors

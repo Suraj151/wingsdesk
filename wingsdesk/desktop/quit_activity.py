@@ -57,7 +57,7 @@ def _check(directory, name, expected, snapshot):
     if row.get("provider") not in ("codex", "claude"):
         return "unknown", "Unsupported activity report"
     children = row.get("children", [])
-    if any(c["state"] in ("working", "tool", "active") for c in children):
+    if any(c["state"] in ("working", "tool", "active", "waiting") for c in children):
         return "busy", "Background worker active"
     # Direct child logs cannot establish that nested workers have finished.
     if children != []:

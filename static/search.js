@@ -56,7 +56,7 @@
             // A probe is answered at once, without searching: is the engine there, and can it use regular expressions?
             const response = await fetch('/api/find/chat', {method: 'POST', cache: 'no-store',
                 headers: {'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || window.SESSION_TOKEN || ''},
-                body: JSON.stringify({probe: true})});
+                signal: AbortSignal.timeout(10000), body: JSON.stringify({probe: true})});
             const data = await response.json().catch(() => null);
             if (!response.ok || !data?.available) return false;
             regexAvailable = data.regex !== false;
@@ -96,7 +96,7 @@
         collection: 'chat', key: 'guest-search:' + key, placeholder: 'Messages in this channel', scopes: undefined,
         fields: findOptions().fields.filter(f => !['channel', 'status'].includes(f.name)),
         sorts: [{field: 'timestamp', label: 'Date'}, {field: 'size', label: 'Size'}],
-        fetch: (url, init) => fetch('/api/shared/' + encodeURIComponent(key) + '/find', init),
+        fetch: (url, init) => (window.Held?.fetch || fetch)('/api/shared/' + encodeURIComponent(key) + '/find', init),
         onOpen: hit => Shared.openSearchHit(key, hit.id, dialog, findBox.querySelector('.fb-text')),
         onUnavailable: () => { guestless.add(key); useFinder(false); },
     });
@@ -254,7 +254,7 @@
             try {
                 const response = await fetch('/api/search?' + params, {
                     headers: {'X-Session-Token': window.__SESSION_TOKEN__ || window.SESSION_TOKEN || ''},
-                    signal: request.signal, cache: 'no-store'
+                    signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]), cache: 'no-store'
                 });
                 const data = await response.json();
                 if (active !== request) return;
@@ -267,7 +267,7 @@
                 }
                 navigation(index, data.more, page);
             } catch (error) {
-                if (active === request && !request.signal.aborted) status.textContent = error.message;
+                if (active === request && !request.signal.aborted) status.textContent = error.name === 'TimeoutError' ? 'Search timed out. Try again.' : error.message;
             }
         }
     };

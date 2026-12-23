@@ -53,9 +53,14 @@ def _used_channels():
     return [n for n in dict.fromkeys(["general", *names]) if channel_name.valid(n)]
 
 
+loaded = False  # _load_settings: whether settings.json was read; without it nothing is deleted as "gone" (channels.tidy)
+
+
 def _load_settings():
     saved = read_json(_settings_path(), "settings", lambda s: isinstance(s, dict) and isinstance(s.get("channels", []), list)
                       and all(isinstance(c, str) for c in s.get("channels", [])))
+    global loaded
+    loaded = saved is not None  # the channel list was read from the file (not guessed from the messages)
     state.room_settings.update({"channels": _used_channels()} if saved is None else saved)
     # settings.json is hand-editable, so the file bypasses every check the
     # live update path applies. Re-normalise on load rather than trust it.

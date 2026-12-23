@@ -51,7 +51,7 @@ class Desk:
     """One open page and the person in front of it."""
 
     def __init__(self, room):
-        self.room, self.js, self.wait = room, room.js, room.wait
+        self.room, self.js, self.wait, self.reload = room, room.js, room.wait, room.reload
         self.seen = 0
         room.call("Page.addScriptToEvaluateOnNewDocument", source=NET)
 
@@ -66,7 +66,7 @@ class Desk:
         return self.js(f"document.querySelector({json.dumps(selector)})?.innerText || document.querySelector({json.dumps(selector)})?.textContent?.trim()")
 
     def texts(self, selector):
-        return self.js(f"[...document.querySelectorAll({json.dumps(selector)})].filter(e => e.checkVisibility()).map(e => e.innerText.trim() || e.textContent.trim())")
+        return self.js(f"[...document.querySelectorAll({json.dumps(selector)})].filter(e => e.checkVisibility({{visibilityProperty: true}})).map(e => e.innerText.trim() || e.textContent.trim())")
 
     def sees(self, selector):
         return self.js(f"!!document.querySelector({json.dumps(selector)})?.checkVisibility({{opacityProperty: true, visibilityProperty: true}})")
@@ -87,7 +87,7 @@ class Desk:
         for _ in range(80):
             before = found
             found = self.js(f"""(() => {{
-                const e = [...document.querySelectorAll({json.dumps(selector)})].find(e => e.checkVisibility()
+                const e = [...document.querySelectorAll({json.dumps(selector)})].find(e => e.checkVisibility({{visibilityProperty: true}})
                     && ({json.dumps(words)} === null || e.textContent.trim() === {json.dumps(words)}));
                 if (!e) return null;
                 const chat = document.querySelector('#timeline'), from = chat?.scrollTop;
@@ -191,7 +191,7 @@ class Desk:
     def share(self, channel, agent, me="maya"):
         """Make a shared channel that this computer hosts, as the buttons do it; sharing starts with the first invite."""
         js = self.js
-        js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click()")
+        js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click()")
         js("document.querySelectorAll('#channel-add-menu button')[2].click()")
         put = "(() => {{ const i = document.querySelector('{} input'); i.value = {}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()"
         js(put.format("#new-shared-dialog", json.dumps(channel)))
@@ -213,7 +213,7 @@ class Desk:
 
     def fits(self, selector):
         """Nothing sticks out of the screen sideways and the page itself doesn't scroll sideways."""
-        return self.js(f"""(() => {{ const out = [...document.querySelectorAll({json.dumps(selector)})].filter(e => e.checkVisibility()).filter(e => {{
+        return self.js(f"""(() => {{ const out = [...document.querySelectorAll({json.dumps(selector)})].filter(e => e.checkVisibility({{visibilityProperty: true}})).filter(e => {{
             const r = e.getBoundingClientRect(); return r.left < -1 || r.right > innerWidth + 1; }}).map(e => e.className || e.tagName);
             if (document.documentElement.scrollWidth > innerWidth + 1) out.push('page'); return out; }})()""")
 

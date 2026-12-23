@@ -68,6 +68,12 @@
             if (a.channel === ch || a.also.includes(ch) || !a.channel || isWaiting(a)) out.push([name, a]);
         }
         out.push(...(live.get(ch)?.agents || []));
+        // At its usage limit: one chip in every channel until the reset, also while nothing is queued for it.
+        for (const name of window.UsagePause?.names() || []) {
+            const row = out.find(([n]) => n === name);
+            if (row) row[1] = {...row[1], activity: 'waiting:limited'};
+            else if (!window.Shared || Shared.isIn(name)) out.push([name, {channel: '', also: [], activity: 'waiting:limited', since: UsagePause.get(name).since}]);
+        }
         out.sort((x, y) => (isWaiting(y[1]) - isWaiting(x[1])) ||
                            (pinned.has(y[0]) - pinned.has(x[0])) ||
                            (y[1].since - x[1].since) || x[0].localeCompare(y[0]));
@@ -111,13 +117,15 @@
         who.textContent = shown;
         const what = document.createElement('span');
         what.className = 'activity-what';
-        what.textContent = label(a.activity);
+        const brief = a.activity === 'waiting:limited' && window.UsagePause?.text(name);
+        if (brief) el.classList.add('paused');
+        what.textContent = brief || label(a.activity);
         const t = document.createElement('span');
         t.className = 'activity-time';
         t.dataset.since = String(a.since);
         t.textContent = elapsed(a.since);
         el.append(dot, who, what, t);
-        el.title = shown + ': ' + label(a.activity);
+        el.title = shown + ': ' + (brief ? brief + '. Messages that name it are kept and handed over then; @all skips it.' : label(a.activity));
         if (a.theirs) { el.classList.add('theirs'); return el; }  // works on its owner's computer: nothing to open here
         // Approvals open the Approvals dialog; any other chip opens that agent's quick settings.
         el.addEventListener('click', () => a.activity === 'waiting:approval'
@@ -248,5 +256,6 @@
     }
 
     window.addEventListener('resize', schedule, { passive: true });
+    document.addEventListener('usage-pause', schedule);
     window.Activity = { apply, applyLive, noteMentions, render: schedule, _state: state };
 })();

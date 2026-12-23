@@ -194,3 +194,10 @@ body.membership-unsure :is(#messages, #jobs-panel, #rules-panel, #pins-panel, #c
 
 #channel-agent-hint:not([hidden]) { padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; max-height: 22vh; overflow: auto; }
 #channel-agent-hint .shared-error:empty { display: none; }
+
+/* Usage limit reached · Paused until …: under the text field and in Members */
+.paused-note:not([hidden]) { padding: 4px 10px; font-size: 13px; color: var(--warning); }
+.paused-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.paused-icon, .member-paused { display: inline-flex; align-items: center; gap: 4px; }
+.paused-swap { color: inherit; }
+.member-paused { font-size: 12px; color: var(--warning); }

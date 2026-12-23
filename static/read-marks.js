@@ -49,6 +49,8 @@
     const inSight = channel => channel === window.activeChannel && !document.hidden && !window.chatCovered?.();
 
     function show(channel) {
+        // A mark from another window can come while this page is still loading, before chat.js has its counts.
+        if (!window.channelUnread || !window.updateUnread) return;
         const count = waiting.get(channel)?.size || 0;
         if (channel === window.activeChannel || (window.channelUnread[channel] || 0) === count) return;
         window.channelUnread[channel] = count;
@@ -120,7 +122,7 @@
         waiting.delete(channel);
         newest.delete(channel);
         put(channel, undefined);
-        delete window.channelUnread[channel];
+        if (window.channelUnread) delete window.channelUnread[channel];
     }
     function renamed(old, name) {
         for (const map of [waiting, newest]) if (map.has(old)) { map.set(name, map.get(old)); map.delete(old); }

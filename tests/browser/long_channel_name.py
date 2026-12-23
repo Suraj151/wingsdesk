@@ -13,7 +13,7 @@ LONG, WORDS = "x" * 100, ("release-notes-for-the-embedded-board-" * 3)[:100]
 BOX = ".channel-inline-create input"
 OUT = """(() => { const wide = innerWidth + 1, bad = [];
   if (document.documentElement.scrollWidth > wide) bad.push('the page scrolls sideways');
-  for (const e of document.querySelectorAll('dialog[open], #app-main > aside:not(.hidden), #ask-once')) if (e.checkVisibility() && e.scrollWidth > e.clientWidth + 1) bad.push((e.id || e.className) + ' is too wide: ' + e.scrollWidth + ' > ' + e.clientWidth);
+  for (const e of document.querySelectorAll('dialog[open], #app-main > aside:not(.hidden), #ask-once')) if (e.checkVisibility({visibilityProperty: true}) && e.scrollWidth > e.clientWidth + 1) bad.push((e.id || e.className) + ' is too wide: ' + e.scrollWidth + ' > ' + e.clientWidth);
   for (const e of document.querySelectorAll('#channel-head button, #channel-head-name, footer button, dialog[open] button, #app-main > aside:not(.hidden) button, .channel-sidebar-row, .channel-tab.active')) {
     if (!e.checkVisibility({visibilityProperty: true, opacityProperty: true}) || e.closest('[hidden]')) continue;
     const r = e.getBoundingClientRect(); if (r.width && (r.right > wide || r.left < -1)) bad.push((e.id || e.className || e.textContent) + ' ' + Math.round(r.left) + '-' + Math.round(r.right)); }
@@ -51,7 +51,7 @@ with LiveRoom(1280, 800) as room:
     click(room, "#input")
     write(room, "hello in the long one")
     key(room, "Enter")
-    soon(room, f"[...document.querySelectorAll('.message')].some(m => m.checkVisibility() && m.dataset.channel === '{LONG}' && m.innerText.includes('hello in the long one'))", "a message stands in it")
+    soon(room, f"[...document.querySelectorAll('.message')].some(m => m.checkVisibility({{visibilityProperty: true}}) && m.dataset.channel === '{LONG}' && m.innerText.includes('hello in the long one'))", "a message stands in it")
     label = f".channel-sidebar-row[data-channel={LONG}]"
     check("shortened on the left, the whole name on pointing", js(f"(r => [r.querySelector('span').scrollWidth > r.querySelector('span').clientWidth, r.title])(document.querySelector('{label}'))") == [True, "#" + LONG])
 
@@ -77,7 +77,7 @@ with LiveRoom(1280, 800) as room:
     write(room, "z" * 100, over=True)
     key(room, "Enter")
     soon(room, f"activeChannel === '{'z' * 100}'", "renamed to another long name")
-    check("its message came along", js("[...document.querySelectorAll('.message')].some(m => m.checkVisibility() && m.innerText.includes('hello in the long one'))"))
+    check("its message came along", js("[...document.querySelectorAll('.message')].some(m => m.checkVisibility({visibilityProperty: true}) && m.innerText.includes('hello in the long one'))"))
     room.call("Page.reload")
     soon(room, f"window.channelList?.includes('{'z' * 100}') && channelList.includes('{WORDS}')", "both are there after loading the page again", 10)
     hover(room, f".channel-sidebar-row[data-channel={'z' * 100}]")

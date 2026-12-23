@@ -45,7 +45,8 @@ def main():
         # The server writes its desktop key under HOME: keep it in the temp dir, never the user's state.
         home = Path(tmp) / "home"
         home.mkdir()
-        env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off", HOME=str(home))
+        env = dict(os.environ, WINGSDESK_SKIP_TOOL_CHECK="1", WINGSDESK_NEARBY="off", HOME=str(home),  # its own group, as live_harness
+                   WINGSDESK_NEARBY_GROUP=os.environ.get("WINGSDESK_NEARBY_GROUP") or "test-" + os.urandom(6).hex())
         server = subprocess.Popen([sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
                                    "--mcp-sse-port", str(sse_port), "--data-dir", str(data),
                                    "--upload-dir", str(Path(tmp) / "uploads")],
@@ -64,8 +65,9 @@ def main():
             proc = subprocess.Popen([chrome, "--headless", "--mute-audio", "--remote-debugging-port=0", f"--user-data-dir={profile}",
                                      "--no-first-run", "about:blank"], stderr=subprocess.DEVNULL)
             port_file = Path(profile) / "DevToolsActivePort"
-            for _ in range(100):
-                if port_file.exists():
+            # Chrome writes the file in two steps: the port and then its path. Read it only once both lines are there.
+            for _ in range(300):
+                if port_file.exists() and len(port_file.read_text().splitlines()) >= 2:
                     break
                 time.sleep(.1)
             dport = int(port_file.read_text().splitlines()[0])

@@ -13,13 +13,88 @@
         approvalsToggle.hidden = true;
         return;
     }
+    // Usage limit reached · Paused until …: one brief text for the status line, the composer note and Members.
+    const paused = new Map();
+    const PauseClock = '<svg class="paused-clock" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+    window.UsagePause = {
+        get(name) {
+            const p = paused.get(name);
+            return p && !(p.until && p.until * 1000 <= Date.now()) ? p : null;
+        },
+        text(name) {
+            const p = this.get(name);
+            if (!p) return '';
+            if (!p.until) return 'Usage limit reached · Paused';
+            const at = new Date(p.until * 1000);
+            return 'Usage limit reached · Paused until ' + at.toLocaleDateString(undefined, {day: 'numeric', month: 'short'}) + ' ' +
+                at.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit', hour12: false});
+        },
+        names() { return [...paused.keys()].filter(n => this.get(n)); },
+        /** Under a text field: "codex · Usage limit reached · Paused until … — the message will be delivered then",
+         *  with one button to ask another agent instead (Slack: the "Do not disturb" note above the message box). */
+        note(box, names, input) {
+            if (!box) return;
+            const own = [...new Set(names.map(n => String(n).split('/').pop()))].filter(n => this.get(n));
+            const others = (window.Shared?.agentsIn() || Object.keys(typeof agentConfig !== 'undefined' ? agentConfig : {})).filter(n => !this.get(n));
+            const key = JSON.stringify([own.map(n => [n, this.text(n)]), others[0]]);
+            if (box._key === key) return;
+            box._key = key;
+            box.hidden = !own.length;
+            box.replaceChildren();
+            for (const name of own) {
+                const row = el('div', null, 'paused-row');
+                const icon = el('span', null, 'paused-icon');
+                icon.innerHTML = PauseClock;
+                row.append(icon, el('span', '@' + name + ' · ' + this.text(name) + ' — the message will be delivered then', 'paused-text'));
+                if (others[0] && input) {
+                    const other = others[0];
+                    const swap = el('button', 'Ask ' + ((typeof agentConfig !== 'undefined' && agentConfig[other]?.label) || other) + ' instead', 'review-plain paused-swap');
+                    swap.type = 'button';
+                    swap.dataset.agent = other;
+                    swap.onclick = () => {
+                        const re = new RegExp('(^|[^\\w.-])@(?:[\\w-]+/)?' + name.replace(/[-]/g, '\\-') + '(?![\\w-])', 'gi');
+                        const tag = '@' + (window.Shared?.agentTag(other) || other);
+                        input.value = re.test(input.value) ? input.value.replace(re, (m, pre) => pre + tag) : tag + ' ' + input.value;
+                        input.dispatchEvent(new Event('input', {bubbles: true}));
+                        input.focus();
+                    };
+                    row.append(swap);
+                }
+                box.append(row);
+            }
+        },
+        clock: PauseClock,
+        set(agents) {
+            const key = JSON.stringify(agents.filter(a => a.paused).map(a => [a.name, a.paused.until, a.paused.since]));
+            if (key === this._key) return;
+            this._key = key;
+            paused.clear();
+            for (const a of agents) if (a.paused) paused.set(a.name, a.paused);
+            clearTimeout(this._timer);
+            const next = Math.min(...[...paused.values()].map(p => p.until ? p.until * 1000 - Date.now() : Infinity));
+            if (Number.isFinite(next)) this._timer = setTimeout(() => { this._key = ''; this.set(agents.map(a => this.get(a.name) ? a : {...a, paused: null})); }, Math.max(0, next) + 50);
+            document.dispatchEvent(new CustomEvent('usage-pause'));
+        },
+    };
     const alerts = {limited: 'Usage limit reached', signin: 'Sign-in needed', billing: 'Billing problem',
         failed: 'Stopped with an error', context_full: 'Context full', question: 'Answer in terminal'};
     const states = { ...alerts, approval: 'Approval in terminal',  working: 'Working', tool: 'Using a tool', idle: 'Ready', unknown: 'No recent signal',
-        offline: 'Offline', active: 'Working' };
+        offline: 'Offline', active: 'Working', waiting: 'Waiting for its background work' };
     const labels = { 'auto-review':'Automatic review', 'workspace-write':'Workspace edits', default: 'Launcher defaults', 'read-only': 'Read only', plan: 'Plan mode', acceptEdits:'Accept edits', auto:'Auto', locked:'Read only · No escalation' };
     const headers = { 'X-Session-Token': window.__SESSION_TOKEN__ || '' };
     const busy = state => ['working', 'tool', 'active'].includes(state);
+    // One worker list gives both numbers: unfinished = active + waiting; finished workers are not counted.
+    function workerCounts(a) {
+        const kids = a.children || [];
+        const active = kids.filter(c => busy(c.state)).length;
+        const waiting = kids.filter(c => c.state === 'waiting').length;
+        return {active, waiting, unfinished: active + waiting};
+    }
+    function workerText({active, unfinished}) {
+        if (!unfinished) return '';
+        const total = unfinished + (unfinished === 1 ? ' worker' : ' workers');
+        return active === unfinished ? total : total + ' (' + (active ? active + ' active' : 'none active') + ')';
+    }
     function el(tag, text, cls) {
         const item = document.createElement(tag);
         if (cls) item.className = cls;
@@ -78,6 +153,7 @@
     function stateText(a) {
         if (a.account_choice) return 'Account choice needed';
         if (a.model_choice) return 'Choose model in terminal';
+        if (window.UsagePause.get(a.name)) return window.UsagePause.text(a.name);
         if (a.state === 'limited' && a.limit_reset)
             return 'Usage limit reached · Resets ' + new Date(a.limit_reset * 1000).toLocaleString();
         return states[a.state] || 'Unknown';
@@ -297,12 +373,13 @@
     function updateStrip(agents) {
         const lines = [], pills = [];
         for (const a of agents) {
-            const count = (a.children || []).filter(c => busy(c.state)).length;
+            const counts = workerCounts(a);
+            const workers = workerText(counts);
             const work = a.state === 'tool' && a.tool ? 'Running ' + a.tool : stateText(a);
             const left = a.context_left ?? (a.capacity && Number.isFinite(a.tokens) ? 100 * (1 - a.tokens / a.capacity) : null);
             const pct = Number.isFinite(left) ? 100 - left : null;
             const parts = [work];
-            if (count) parts.push(count + (count === 1 ? ' worker' : ' workers'));
+            if (workers) parts.push(workers);
             if (Number.isFinite(pct)) parts.push(Math.min(100, Math.max(0, Math.round(pct))) + '% context');
             if (Number.isFinite(a.session_left)) parts.push(Math.round(100 - a.session_left) + '% 5h');
             if (Number.isFinite(a.weekly_left)) parts.push(Math.round(100 - a.weekly_left) + '% week');
@@ -317,7 +394,8 @@
             const known = current && !/^(unknown|default|unavailable|—)$/i.test(current);
             const tag = el('strong', known ? name + ' (' + current + ')' : name);
             line.append(tag, el('span', parts.join(' · ')));
-            line.title = [tag.textContent, ...parts].join(' · ').replace(/% (context|5h|week)/g, '% $1 used');
+            line.title = [tag.textContent, ...parts].join(' · ').replace(/% (context|5h|week)/g, '% $1 used') +
+                (workers ? '\nWorkers: ' + counts.active + ' active, ' + counts.waiting + ' waiting for their background work' : '');
             line.onclick = () => focusAgent(a.name);
             lines.push(line);
             const pill = el('button', a.label || a.name, 'ov-name');
@@ -668,7 +746,62 @@
             tree.append(item);
         }
         box.append(tree);
+        const profile = profileSection(a, expanded);
+        if (profile) box.append(profile);
         return box;
+    }
+    // What the app learned about the agent (server: agent_profile.measures). Read-only, Slack's profile panel:
+    // one frame per field, the label above its value. A measure without data is not shown at all.
+    function profileSection(a, expanded) {
+        const p = a.profile;
+        if (!p) return null;
+        const pct = v => Math.round(100 * v) + '%';
+        const n = v => Number.isInteger(v) ? String(v) : v.toFixed(1);
+        const rate = r => r && [pct(r.mean), '90%: ' + pct(r.low) + '–' + pct(r.high), 'n ' + n(r.n)];
+        const span = s => s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
+        const when = t => new Date(1000 * t).toLocaleString();
+        const fields = [];
+        const add = (label, value, detail) => { if (value) fields.push([label, value, detail || '']); };
+        add('Kind and model', [p.kind, p.model].filter(Boolean).join(' · '));
+        add('Context window', p.capacity && Math.round(p.capacity / 1000) + 'k tokens');
+        add('Known since', p.first_seen && when(p.first_seen));
+        add('Channels', p.channels?.length && p.channels.map(c => '#' + c).join(', '));
+        add('Active', p.active_share && pct(p.active_share.mean), p.active_share && 'of ' + span(p.active_share.seconds) + ' watched');
+        for (const [label, key] of [['Answers a mention within 5 min', 'reply5'], ['Answers a mention within 30 min', 'reply30'],
+                                    ['Answers at once (2 min)', 'at_once'], ['Takes points down when asked', 'noting'],
+                                    ['Reports the points it took', 'reported_share'], ['Delivered reports rejected', 'rejections']]) {
+            const r = rate(p[key]);
+            if (r) add(label, r[0], r.slice(1).join(' · '));
+        }
+        add('Typical answer time', Number.isFinite(p.latency) && span(p.latency),
+            Number.isFinite(p.reply_chars) ? 'replies about ' + Math.round(p.reply_chars) + ' characters' : '');
+        add('Slips most on', p.slips?.length && p.slips.map(([what, count]) => what.replace(/^decision:(\d+)$/, 'decision [$1]')
+            .replace(/^rule:(\d+)$/, 'rule $1').replace(/^tool:/, 'tool error: ') + ' (' + n(count) + '×)').join('; '));
+        for (const [kind, r] of Object.entries(p.kinds || {})) {
+            const label = r.high < .6 ? ' · needs care' : r.low >= .8 ? ' · strong' : '';
+            add('Done well: ' + kind + ' work', pct(r.mean) + label, '90%: ' + pct(r.low) + '–' + pct(r.high) + ' · n ' + n(r.n));
+        }
+        add('Tool errors', p.errors_per_100 && n(p.errors_per_100.mean) + ' per 100 calls', p.errors_per_100 && 'n ' + n(p.errors_per_100.n) + ' calls');
+        add('Retries after an error', p.retries && n(p.retries));
+        add('Restarts', p.restarts_per_day && n(p.restarts_per_day) + ' a day');
+        add('Compactions', p.compactions && String(p.compactions), p.compaction_every ? 'about every ' + span(p.compaction_every) : '');
+        add('Usage-limit pauses', p.pauses && n(p.pauses), p.limit_until ? 'paused until ' + when(p.limit_until) : '');
+        add('Failed pastes', p.pastes_failed && n(p.pastes_failed));
+        add('Corrections by a person', p.corrections && n(p.corrections));
+        if (!fields.length) return null;
+        const section = el('details', null, 'ov-profile');
+        section.dataset.agent = 'profile:' + a.name;
+        section.open = expanded.has(section.dataset.agent);
+        section.append(el('summary', 'Profile · ' + fields.length + ' measures'));
+        const grid = el('dl', null, 'ov-profile-fields');
+        for (const [label, value, detail] of fields) {
+            const field = el('div', null, 'ov-field');
+            field.append(el('dt', label), el('dd', value));
+            if (detail) field.append(el('small', detail));
+            grid.append(field);
+        }
+        section.append(grid, el('small', 'Counted from what happens in the app; older events count half after 3 days. Used for this agent’s own context, never shown to others.', 'ov-profile-note'));
+        return section;
     }
     let terminalCount = 0;
     let browserCount = 0;
@@ -686,7 +819,7 @@
     waits.type = 'button';
     waits.onclick = () => openApprovals(true);
     function waitsAbove() {
-        const count = terminalCount + browserCount, open = [...document.querySelectorAll(approvalsToggle.checkVisibility() ? 'dialog:modal, .review-dialog[open]' : 'dialog[open]')].at(-1);
+        const count = terminalCount + browserCount, open = [...document.querySelectorAll(approvalsToggle.checkVisibility({ visibilityProperty: true }) ? 'dialog:modal, .review-dialog[open]' : 'dialog[open]')].at(-1);
         if (!count || !open || open === approvals) return waits.remove();
         const who = [...activity.values()].filter(a => a.approval).map(a => a.label || a.name);
         const text = !browserCount && who.length === 1 ? who[0] + ' waits for your approval' : count === 1 ? '1 approval waiting' : count + ' approvals waiting';
@@ -938,7 +1071,7 @@
         const request = loading = new AbortController();
         const timeout = setTimeout(() => request.abort(), 6000);
         try {
-            const read = () => fetch('/api/overview', { headers: {...headers, 'X-WingsDesk-Reports': 'skip'}, cache: 'no-store', signal: request.signal });
+            const read = () => (window.Held?.fetch || fetch)('/api/overview', { headers: {...headers, 'X-WingsDesk-Reports': 'skip'}, cache: 'no-store', signal: request.signal });
             let res = await read();
             if (request !== loading) return;
             if (window.overviewPreview && res.status === 403) {
@@ -956,6 +1089,8 @@
                 toggle.onclick = () => location.assign('http://127.0.0.1:8311/');
                 return;
             }
+            // Refused: this page's key is no longer valid (the app was started again). Only a reload helps, so stop asking.
+            if (res.status === 403 && !window.overviewPreview) window.sessionEnded = true;
             if (!res.ok) throw Error();
             const { agents } = await res.json();
             if (request !== loading) return;
@@ -976,13 +1111,14 @@
                 }
             }
             latest = agents;
+            window.UsagePause.set(agents);
             document.dispatchEvent(new CustomEvent('agents-overview', {detail: agents}));
             received = new Date();
             // Ignore log timestamps, model lists and other details not shown in the strip.
             const key = JSON.stringify(agents.map(a => [
-                terminalRoute(a), a.name, a.label, a.provider, a.state, a.approval, a.asks, a.error, a.lines, a.account_choice, a.model_choice, a.limit_reset, a.tool, a.model,
+                terminalRoute(a), a.name, a.label, a.provider, a.state, a.approval, a.asks, a.error, a.lines, a.account_choice, a.model_choice, a.limit_reset, a.paused?.until, a.tool, a.model,
                 a.context_left, a.capacity, a.tokens, a.session_left, a.weekly_left,
-                (a.children || []).filter(c => busy(c.state)).length
+                workerText(workerCounts(a))
             ]));
             if (key !== stripKey) {
                 updateStrip(agents);
@@ -997,8 +1133,8 @@
             stripKey = rendered = '';
             announce([]);
             list.replaceChildren();
-            strip.replaceChildren(el('span','Reconnecting to agent activity…'));
-            note.textContent = 'Reconnecting. Check the CLI for pending requests.';
+            strip.replaceChildren(el('span', window.sessionEnded ? 'Reload the page to see agent activity.' : 'Reconnecting to agent activity…'));
+            note.textContent = window.sessionEnded ? 'WingsDesk was started again. Reload the page.' : 'Reconnecting. Check the CLI for pending requests.';
         }
         finally { clearTimeout(timeout); if (request === loading) loading = null; }
     }
@@ -1017,7 +1153,7 @@
     toggle.onclick = () => pageButton('agents-page');
     // Hidden window: skip the poll; visibilitychange below refreshes as soon as it is shown.
     window.addEventListener('pywebviewready', () => refresh(true));
-    setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+    setInterval(() => { if (!document.hidden && !window.sessionEnded) refresh(); }, 3000);  // a rejected page waits for its reload
     refresh();
     approvalsToggle.onclick = () => {
         if (approvals.open) return approvals.close();

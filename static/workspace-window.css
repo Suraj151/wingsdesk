@@ -20,6 +20,7 @@
 .workspace-may { flex: none; padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .workspace-faces { display: flex; flex: none; align-items: center; }
 .workspace-face { padding: 2px; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.workspace-face.more { min-width: 30px; min-height: 30px; border-radius: 15px; }  /* "+5" as wide as a picture, in every font (like .live-extra) */
 .workspace-face:hover .live-face { border-color: var(--accent-text); }
 .workspace-window .review-side { display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow: hidden; min-height: 0; }
 .workspace-search-toggle {

@@ -46,11 +46,11 @@ def shot(page, name):
 
 
 WINDOW = "document.querySelector('.workspace-window')"
-BOX = f"[...({WINDOW}?.querySelectorAll('.workspace-file') || [])].find(f => f.checkVisibility())"
+BOX = f"[...({WINDOW}?.querySelectorAll('.workspace-file') || [])].find(f => f.checkVisibility({{visibilityProperty: true}}))"
 
 
 def click(page, text, within="document"):
-    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent.trim().startsWith({json.dumps(text)}) && b.checkVisibility());
+    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent.trim().startsWith({json.dumps(text)}) && b.checkVisibility({{visibilityProperty: true}}));
         if (!b) throw new Error('no button ' + {json.dumps(text)}); b.click(); }})()""")
 
 
@@ -100,7 +100,7 @@ def share(maya, ben):
     api(maya, "settings", None)
     maya.wait("Shared.canHost() && Shared.canJoin()", "sharing is ready", 400)
     maya.wait("""(() => { document.querySelector('#channel-add-menu')?.remove();
-        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click();
+        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click();
         return document.querySelectorAll('#channel-add-menu button').length === 3; })()""", "a shared channel can be made")
     maya.js("document.querySelectorAll('#channel-add-menu button')[2].click()")
     maya.js("(() => { const i = document.querySelector('#new-shared-dialog input'); i.value = 'launch'; i.dispatchEvent(new Event('input', {bubbles: true})); document.querySelector('#new-shared-dialog .primary').click(); })()")
@@ -110,7 +110,7 @@ def share(maya, ben):
     maya.js("document.querySelector('#invite-dialog .primary').click()")
     maya.wait("!!window.__copied", "invite copied", 400)
     maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     ben.js(f"(() => {{ const i = document.querySelector('#join-dialog input'); i.value = {json.dumps(maya.js('__copied'))}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
     ben.js("(() => { const i = document.querySelector('#join-dialog .shared-card ~ label input'); i.value = 'ben'; i.dispatchEvent(new Event('input', {bubbles: true})); document.querySelector('#join-dialog .primary').click(); })()")
@@ -169,6 +169,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
         guide = page.js(f"{WINDOW}.querySelector('.workspace-intro').innerText")
         check("live editing guide", "real time" in guide, guide)
         check("only owner gets Terminal", ("Terminal" in guide) == (page is maya), guide)
+        check("only owner gets channel tagging instructions", ("Edit channels" in guide) == (page is maya), guide)
         open_file(page, "src/cart.py")
     check("the owner's says whose it is", "Yours" in maya.js(f"{WINDOW}.querySelector('.workspace-may').textContent"))
     def buttons(page, words):
@@ -204,7 +205,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.wait(f"!!{WINDOW}?.querySelector('[role=treeitem]')", "member can browse again", 400)
     guide = ben.js(f"{WINDOW}.querySelector('.workspace-intro').innerText")
     check("read-only guide", "Discussion" in guide and all(w not in guide for w in
-          ("Terminal", "Commit", "Edit text", "Suggest a change")), guide)
+          ("Terminal", "Commit", "Edit text", "Suggest a change", "Edit channels")), guide)
     open_file(ben, "src/cart.py")
     check("restored read-only", ben.js(f"{BOX}.querySelector('.cm-content').getAttribute('aria-readonly') === 'true'"))
     click(ben, "Discussion", BOX)

@@ -28,7 +28,41 @@
             try { localStorage.setItem('wingsdesk-workspace-window', JSON.stringify(all)); } catch { /* this session only */ }
         };
         let saveSearch = () => {}, searchNow = () => {};
-        const live = (op, data) => kit.ask('/live/' + op, { channel: origin, ...data });
+        // Many people opening one file at once: the owner's app answers 503 at once (mc19 admission control); try again
+        // a little later, with jitter, so the retries do not all come back together. Retries stop when the window
+        // closes or detaches, or `stop()` says that tab was closed (each tab has its own client ID): an open that still
+        // comes back then is left at once with THAT client ID only. When the channel's access changed during an open
+        // (also during a wait for a retry), that answer may rest on old rights: it is left and asked again, so the
+        // owner's app decides with the rights of now. A change that keeps access never closes the tab; a real loss is
+        // refused there with its own notice.
+        const live = async (op, data, stop = null) => {
+            // (read safely: an open can start before the window's later state is declared)
+            const state = () => { try { return { closed, detached, access: accessVersion, removals }; } catch { return null; } };
+            const lost = state()?.removals;
+            const ended = () => { const now = state(); return !!now && (now.closed || now.detached || (lost !== undefined && now.removals !== lost) || !!stop?.()); };
+            const closedError = () => Object.assign(new Error('Closed'), { status: 499 });
+            const leave = got => kit.ask('/live/leave', { channel: origin, doc: got.doc, client: data.client }).catch(() => {});
+            let busy = 0;
+            for (let fresh = 0; ; fresh++) {
+                const since = state()?.access;
+                let got;
+                try { got = await kit.ask('/live/' + op, { channel: origin, ...data }); } catch (e) {
+                    if (op !== 'open' || e?.status !== 503 || busy >= 8 || ended()) throw e;
+                    await new Promise(r => setTimeout(r, 250 * 2 ** Math.min(busy++, 3) * (0.5 + Math.random())));
+                    if (ended()) throw closedError();
+                    continue;  // asked again with the rights of now, also when the access changed meanwhile
+                }
+                if (op !== 'open') return got;
+                if (ended()) {  // closed while the answer was on its way (with or without a retry)
+                    leave(got);
+                    throw closedError();
+                }
+                if (state()?.access === since) return got;
+                await leave(got);  // access changed meanwhile: never kept, asked again with the rights of now
+                if (ended()) throw closedError();
+                if (fresh >= 3) throw Object.assign(new Error('The access kept changing while this file opened. Try again.'), { status: 409 });
+            }
+        };
         // One folder at a time, as the tree has them open; and the list of changed files once, with its tag.
         // `repo`: the repository whose changed files are listed, a submodule or '' for the workspace's own.
         let repo = '';
@@ -45,8 +79,9 @@
         // An older app of the owner sends every file at once (`files`): then the tree gets the whole list.
         const lazy = Array.isArray(got.folders);
         let all = lazy ? [] : got.files, tag = lazy ? '' : got.tag, changesTag = '', first = lazy ? got.folders[0] : null;
+        let selectionChanged = false;
         let shown = '', narrow = false, rights = got.rights, crowd = got.people || {}, allowed = got.members || [], active = null, closed = false;
-        let refused = false, lostReason = '', checkingAccess;
+        let detached = false, refused = false, lostReason = '', checkingAccess;
         // Several open tabs can lose access together. Refresh the sidebar once for all of them.
         function lostCopy() {
             if (origin !== activeChannel) return Promise.resolve(null);
@@ -101,7 +136,7 @@
         top.append(bar, corner);
         main.append(top, stage);
         // A shell in the workspace's folder, only for the person's own workspace on this computer (the server checks it again).
-        const shell = c.own ? window.WorkspaceTerminal?.attach({ main, corner, where: { channel: origin, workspace: w.id, owner: 'me' }, name: w.name, link: w.link_id, folder: w.folder }) : null;
+        let shell = c.own ? window.WorkspaceTerminal?.attach({ main, corner, where: { channel: origin, workspace: w.id, owner: 'me' }, name: w.name, link: w.link_id, folder: w.folder }) : null;
         const divider = el('div', 'workspace-tree-divider');
         body.append(side, divider, main);
         divider.tabIndex = 0;
@@ -191,6 +226,7 @@
                 el('li', '', 'Filter the file list by typing part of a file name or path.'),
                 el('li', '', 'Use the search icon beside the workspace name to find text across the workspace. Close search with ×.'),
             ];
+            if (c.own) rows.unshift(el('li', '', 'In All workspaces, choose Edit channels to tag this workspace in any channel. Each channel keeps its own access settings.'));
             if (rights.modify) rows.push(el('li', '', suggests()
                 ? 'Choose Suggest a change to send your edits to the owner for review.'
                 : 'Edit text files together in real time. Changes are saved as you type.'));
@@ -275,14 +311,18 @@
             if (lazy) { await refresh(); if (!closed) await tree.ensure(path); }
             return kit.badName(path, known(), rights.exceptions);
         };
+        // A reply started before an access change must not restore outdated rights.
+        let accessVersion = 0, removals = 0;  // removals: the channel said access was taken away (no more tries then)
         async function refresh() {
+            if (detached) return;
+            const version = accessVersion;
             let got;
             try { got = await (lazy ? look(tree.watched(), changesTag) : live('files', { workspace: w.id, owner: c.member, known: tag })); } catch (e) {
-                if (closed) return;
+                if (closed || version !== accessVersion) return;
                 if (e.status === 403 || e.status === 404) gone(e.message);
                 return;
             }
-            if (closed) return;
+            if (closed || version !== accessVersion) return;
             active?.answers?.();  // messages missed without a connection
             crowd = got.people || {};
             allowed = got.members || [];
@@ -346,13 +386,28 @@
                 b.setAttribute('aria-label', `Go to ${p.name} in ${p.path}`);
                 return b;
             }));
-            if (everyone.length <= room) { crowdBox.hidden = true; return; }
-            const more = button(`+${everyone.length - room + 1}`, () => { crowdBox.hidden = !crowdBox.hidden; more.setAttribute('aria-expanded', !crowdBox.hidden); }, 'workspace-face more');
+            if (everyone.length <= room) {
+                crowdBox.hidden = true;
+                crowdBox.replaceChildren();
+                return;
+            }
+            function renderList() {
+                more.setAttribute('aria-expanded', !crowdBox.hidden);
+                if (crowdBox.hidden) return crowdBox.replaceChildren();
+                crowdBox.replaceChildren(...everyone.map(p => button(`${p.name} · ${p.path}${p.writing ? ' · writes' : ''}`, () => {
+                    crowdBox.hidden = true;
+                    renderList();
+                    follow(p);
+                }, 'workspace-crowd-row')));
+            }
+            const more = button(`+${everyone.length - room + 1}`, () => {
+                crowdBox.hidden = !crowdBox.hidden;
+                renderList();
+            }, 'workspace-face more');
             more.title = 'Everyone who is here';
             more.setAttribute('aria-label', more.title);
-            more.setAttribute('aria-expanded', !crowdBox.hidden);
             faces.append(more);
-            crowdBox.replaceChildren(...everyone.map(p => button(`${p.name} · ${p.path}${p.writing ? ' · writes' : ''}`, () => { crowdBox.hidden = true; follow(p); }, 'workspace-crowd-row')));
+            renderList();
         }
         async function follow(p) {
             const t = await show(p.path, 0, true);
@@ -458,9 +513,18 @@
                 list.replaceChildren(...got.files.map(f => {
                     const group = el('div', 'workspace-hit'), name = el('strong', '', f.path);
                     group.append(name, ...f.lines.map(l => {
-                        const b = button('', () => show(f.path, l.line), 'workspace-hit-line'), mark = el('mark', '', l.text.slice(l.at, l.at + l.size));
+                        const b = button('', () => show(f.path, l.line), 'workspace-hit-line');
                         b.append(el('span', 'review-dim', String(l.line)), el('span', 'workspace-hit-text'));
-                        b.lastChild.append(l.text.slice(0, l.at).trimStart(), mark, l.text.slice(l.at + l.size));
+                        // Every match of the line is marked, as in VS Code (UTF-16 ranges; an older app sends only at/size).
+                        const ranges = Array.isArray(l.ranges) && l.ranges.length ? l.ranges : [[l.at, l.at + l.size]];
+                        let done = 0;
+                        for (const [from, to] of ranges) {
+                            if (from < done || to <= from) continue;
+                            const before = l.text.slice(done, from);
+                            b.lastChild.append(done ? before : before.trimStart(), el('mark', '', l.text.slice(from, to)));
+                            done = to;
+                        }
+                        b.lastChild.append(l.text.slice(done));
                         b.setAttribute('aria-label', `${f.path}, line ${l.line}`);
                         return b;
                     }));
@@ -550,7 +614,7 @@
 
         // --- Tabs ---
         async function show(path, line = 0, keep = false, changed = false) {
-            if (!path || closed) return;
+            if (!path || closed || detached) return;
             let t = tabs.get(path);
             if (!t) {
                 [...tabs.values()].find(t => t.preview && !t.pending())?.end();  // only looked at: the next file takes its place
@@ -567,6 +631,7 @@
             return t;
         }
         function select(t) {
+            selectionChanged = true;
             active = t;
             t?.pull?.();
             for (const other of tabs.values()) other.box.hidden = other !== t;
@@ -640,11 +705,11 @@
                     return;
                 }
                 if (!about && old) return t.hand('', '', old.text);
-                try { opened = await live('open', { workspace: w.id, owner: c.member, path, client }); } catch (e) {
+                try { opened = await live('open', { workspace: w.id, owner: c.member, path, client, deltas: true }, () => dead); } catch (e) {
                     box.replaceChildren(el('p', 'review-empty', e.message), button('Try again', () => { t.ready = t.start(); }));
                     return;
                 }
-                if (dead) return;
+                if (dead || detached) return;
                 doc = opened.doc;
                 mount();
                 if (old && suggests()) await suggest(old.text);
@@ -731,7 +796,7 @@
             t.came = events => { if (editor || field) came(events); else if (!dead) queue.push(events); };
             function came(events) {
                 for (const e of events) {
-                    if (dead) return;
+                    if (dead || detached) return;
                     if (e.t === 'update') { editor?.receive([e]); if (hand && e.client !== client) hand.older(); else if (taken()) t.rights(); }
                     else if (e.t === 'saved') {
                         if (e.version < saved) continue;
@@ -748,6 +813,15 @@
                     else if (e.t === 'problem') { problem = e.why; tell(`Not saved: ${e.why}`, true); if (wasDirty !== t.dirty()) { wasDirty = t.dirty(); strip(); } }
                     else if (e.t === 'write') { if (write !== e.write) { write = e.write; t.rights(); soon(); } }
                     else if (e.t === 'people' && e.people) { t.people = e.people; editor?.setPeople?.(e.people); people(); }
+                    else if (e.t === 'crowd') {
+                        // Keep the order of existing clients, including multiple windows of one member.
+                        const byClient = new Map(t.people?.map(p => [p.client, p]));
+                        for (const id of e.gone || []) byClient.delete(id);
+                        for (const p of e.set || []) byClient.set(p.client, p);
+                        t.people = [...byClient.values()];
+                        editor?.setPeople?.(t.people);
+                        people();
+                    }
                     else if (e.t === 'feedback' && e.items) {
                         if (!items.length && e.items.length) t.answers(0);
                         items = e.items;
@@ -755,25 +829,26 @@
                         feedback?.update(items);
                         dot();
                     } else if (e.t === 'reset') { const kept = editor?.reset(e.text, e.version); if (kept != null) left(kept, e.why); }
-                    else if (e.t === 'closed' && (!e.client || e.client === client)) ended(e.why);
+                    else if (e.t === 'closed' && (!e.client || e.client === client)) ended(e.why, e.draft);
                 }
             }
             t.doc = () => doc;
             /** The owner's app was started again, or forgot this window. The text typed here is put in again. */
             async function again() {
-                if (dead || opening || !doc) return;
+                if (dead || detached || opening || !doc) return;
                 opening = true;
                 const at = editor?.selection?.(), before = doc;
                 tell('Connecting…');
-                for (let wait = 500; !dead && !closed; wait = Math.min(wait * 2, 8000)) {
-                    try { opened = await live('open', { workspace: w.id, owner: c.member, path, client }); break; } catch (e) {
+                for (let wait = 500; !dead && !closed && !detached; wait = Math.min(wait * 2, 8000)) {
+                    try { opened = await live('open', { workspace: w.id, owner: c.member, path, client, deltas: true }, () => dead); break; } catch (e) {
+                        if (dead || detached || closed || e.status === 499) { opening = false; return; }  // cancelled: no more tries
                         if (e.status === 403 || e.status === 404) { opening = false; return ended(e.message); }
                         tell('Not connected. Keep this window open: new text is not saved until the connection is back.', true);
                         await new Promise(r => setTimeout(r, wait));
                     }
                 }
                 opening = false;
-                if (dead || closed || !doc) return;
+                if (dead || closed || detached || !doc) return;
                 doc = opened.doc;
                 // Taken now: this person could go on typing all the time. The owner's app may have ended before it saved.
                 const kept = editor?.kept?.(), lost = kept && doc !== before && kept.unsaved && kept.saved === opened.text;
@@ -800,7 +875,7 @@
                 }, 'review-plain workspace-restore'));
                 say.append(button('Copy my text', () => copyChatContent(text).then(() => showToast('Copied.', 'success'), () => showToast('Copying is not possible here.', 'error'))),
                     button('Leave it', dismiss));
-                if (over && !c.own) {
+                if (over && !c.own && !detached) {
                     const notice = say.querySelector('span');
                     const explain = reason => { notice.textContent = reason + ' Your edits were not saved. Copy your text before closing.'; };
                     explain('You no longer have access to this file.');
@@ -814,7 +889,7 @@
                             const copy = await currentCopy();
                             if (closed || dead || !say.isConnected) return;
                             if (copy?.state === 'waiting') request.textContent = 'Waiting for approval';
-                            else if (['none', 'declined', 'moved'].includes(copy?.state)) {
+                            else if (kit.canAsk(copy?.state)) {
                                 await kit.ask('/ask', { channel: origin, workspace: w.id, owner: c.member });
                                 request.textContent = 'Waiting for approval';
                             } else {
@@ -829,7 +904,12 @@
                     say.append(request);
                     lostCopy().then(copy => {
                         if (closed || dead || !say.isConnected || request.disabled || !over) return;
-                        if (copy?.state === 'declined' || copy?.state === 'moved') {
+                        if (copy?.state === 'removed') {
+                            lostReason = kit.removedLabel(origin);
+                            may.title = may.textContent = lostReason;
+                            tell(lostReason, true);
+                            explain(lostReason + '. Ask for access.');
+                        } else if (copy?.state === 'declined' || copy?.state === 'moved') {
                             lostReason = copy.state === 'declined' ? 'Access denied by owner' : 'Folder changed';
                             may.title = may.textContent = lostReason;
                             tell(lostReason, true);
@@ -847,11 +927,16 @@
                 if (state.textContent === 'Saved') tell('Unsaved text', true);
             }
             t.ended = ended;
-            function ended(why) {
+            /** `draft`: typed text the owner's app could not save before the access ended (Access removed from #channel). */
+            function ended(why, draft) {
                 if (!doc && !hand) return;
                 clearInterval(beat);
                 over = true;
-                const own = !hand && write && editor?.kept?.(), kept = hand ? hand.changed() && hand.text() : own && (own.unsaved || problem) ? own : null;
+                // What this person loses with the access, and only that, keeps the tab for recovery. For the owner, text that is
+                // not in the file yet. For anyone else, only what they typed and never sent: text the owner's app already has
+                // (theirs or the owner's) is saved by the owner's app, which goes on (VS Code Live Share closes the guest's editors).
+                const own = !hand && write && editor?.kept?.(), mine = own && (c.own ? own.unsaved || problem : own.unsent);
+                const kept = hand ? hand.changed() && hand.text() : mine ? own : typeof draft === 'string' && write ? draft : null;
                 editor?.setReadOnly?.(true);
                 tell(why, true);
                 doc = '';
@@ -868,7 +953,7 @@
                 if (opening || refused || closed) return;
                 opening = true;
                 try {
-                    const fresh = await live('open', { workspace: w.id, owner: c.member, path, client });
+                    const fresh = await live('open', { workspace: w.id, owner: c.member, path, client, deltas: true }, () => dead);
                     if (dead || closed || refused || !over) return;
                     opened = fresh;
                     doc = fresh.doc;
@@ -883,7 +968,7 @@
                 }
             }
             t.revive = () => {
-                if (!over || dead || hand || there(path) === false) return;
+                if (detached || !over || dead || hand || there(path) === false) return;
                 if (feedback?.hasDraft()) {
                     t.ready = resumeDiscussion();
                     return;
@@ -1151,7 +1236,32 @@
         const onLive = e => { for (const t of tabs.values()) if (t.doc() === e.doc || !t.doc()) if (t.doc()) t.came(e.events); };
         const news = { message: e => e.data?.channel === origin, shared_messages: e => e.key === origin, delete: () => !window.Shared?.is(origin), clear: () => !window.Shared?.is(origin), shared_removed: e => e.key === origin };
         const onNews = Object.entries(news).map(([type, here]) => [type, e => { if (here(e)) for (const t of tabs.values()) t.answers(300, e.ids); }]);
-        const onAccess = e => { if (e.channel === origin) soon(); };
+        const onAccess = e => {
+            if (!(e.channels || [e.channel]).includes(origin)) return;
+            accessVersion++;
+            if (e.removed) removals++;
+            if (!e.removed) return soon();
+            clearTimeout(timer);
+            refresh();
+        };
+        const onRemoved = e => {
+            if (detached || !(e.removed || [e]).some(item =>
+                item.channel === origin && String(item.workspace) === String(w.id))) return;
+            accessVersion++;
+            clearTimeout(timer);
+            detached = true;
+            shell?.destroy();
+            shell = null;
+            if (c.own) window.WorkspaceTerminal?.forget(origin, w.id);
+            lostReason = 'Access removed from #' + (window.Shared?.label(origin) || origin) + '.';
+            if (hasUnsaved()) {
+                // Keep only the tabs needed for private recovery. Never reconnect this detached link.
+                for (const t of [...tabs.values()]) if (!t.pending()) t.end();
+                treeBox.hidden = searchBox.hidden = searchMode.hidden = true;
+                clearInterval(every);
+            }
+            gone(lostReason);
+        };
         const onFocus = () => { soon(); active?.pull?.(); };
         const every = setInterval(() => { if (!document.hidden) refresh(); }, 10000);
         function gone(why) {
@@ -1160,8 +1270,13 @@
                 tag = changesTag = '';
                 may.title = may.textContent = lostReason || why;
                 if (lazy) { rights = { ...rights, read: false }; plant(); } else tree.update({ files: [], changed: [], rights: {} });
-                for (const t of tabs.values()) if (t.doc()) t.ended(why);
-                return;
+                for (const t of tabs.values()) {
+                    if (detached || t.doc()) t.ended(why);
+                    if (detached) t.box.querySelectorAll('.review-share-row').forEach(row => { row.inert = true; });
+                }
+                // Decided again once every tab has ended: the owner's unsaved text, or a reconnect after the owner's app was
+                // started again, makes a tab look busy until then, but only this person's own text keeps the window open.
+                if (hasUnsaved()) return;
             }
             finish();
             showToast(why, 'info');
@@ -1185,6 +1300,7 @@
             clearTimeout(timer);
             Hub.off('live_file', onLive);
             Hub.off('workspace_access', onAccess);
+            Hub.off('workspace-access-removed', onRemoved);
             for (const [type, act] of onNews) Hub.off(type, act);
             removeEventListener('focus', onFocus);
             removeEventListener('beforeunload', beforeUnload);
@@ -1198,7 +1314,7 @@
         }
         d.addEventListener('cancel', e => { if (e.target === d && !close()) e.preventDefault(); });
         d.addEventListener('keydown', e => {
-            if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
+            if (detached || !(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
             const k = e.key.toLowerCase();
             if (k === 'p' && !e.shiftKey) { e.preventDefault(); mode(false); tree.focusFind(); }
             else if (k === 'f' && e.shiftKey) { e.preventDefault(); mode(true); }
@@ -1219,6 +1335,7 @@
         beside(false);
         Hub.on('live_file', onLive);
         Hub.on('workspace_access', onAccess);
+        Hub.on('workspace-access-removed', onRemoved);
         for (const [type, act] of onNews) Hub.on(type, act);
         addEventListener('focus', onFocus);
         addEventListener('beforeunload', beforeUnload);
@@ -1233,10 +1350,12 @@
         else {
             for (const p of kept.tabs || []) {
                 if (!(there(p) ?? await tree.ensure(p)) || closed) continue;  // its folder is read first in a large workspace
+                // A user may have opened this file while its folder was loading. Keep their editor.
+                if (tabs.has(p)) continue;
                 const t = tab(p); t.preview = false; tabs.set(p, t); t.box.hidden = true; stage.append(t.box);
             }
             strip();
-            if (tabs.has(kept.active)) await show(kept.active, 0, true);
+            if (!selectionChanged && tabs.has(kept.active)) await show(kept.active, 0, true);
         }
         if (kept.search?.open && !draft && !path) { mode(true); searchNow(); }  // the search was open when the window closed
         else if (!active) tree.focusFind();

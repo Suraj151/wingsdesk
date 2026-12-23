@@ -171,6 +171,18 @@ with LiveRoom(1440, 860) as room:
         time.sleep(0.2)
     assert not shells_in(folder), f"shells left running: {shells_in(folder)}"
     wait("!document.querySelector('#side-workspace .side-name').innerText.includes('Terminal running')", "last tab clears indicator")
+    # An unrelated removal leaves a parked shell running. Removing its own link ends it.
+    desk.click('#side-workspace .side-name')
+    desk.click('.workspace-terminal-button')
+    wait("WorkspaceTerminal.hasShell(activeChannel, tagWorkspaces().find(w=>w.linked).id)", "connected again")
+    desk.click('.workspace-corner .review-x')
+    js("Hub.emit('workspace-access-removed', {channel:'elsewhere', workspace:tagWorkspaces().find(w=>w.linked).id})")
+    assert js("WorkspaceTerminal.hasShell(activeChannel, tagWorkspaces().find(w=>w.linked).id)")
+    js("""const removed = Array.from({length:9}, (_,i)=>({channel:'other'+i,workspace:'else'}));
+        removed.push({channel:activeChannel,workspace:tagWorkspaces().find(w=>w.linked).id});
+        Hub.emit('workspace-access-removed', {...removed[0], removed})""")
+    wait("!WorkspaceTerminal.hasShell(activeChannel, tagWorkspaces().find(w=>w.linked).id)", "parked shell removed")
+    desk.until(lambda: not shells_in(folder), "parked process ended", 400)
     desk.go("launch")
     wait("document.querySelector('#side-workspace .side-name')?.innerText.includes('Terminal running')", "team shell still running")
     desk.click('#side-workspace .side-name')

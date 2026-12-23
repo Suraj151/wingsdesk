@@ -84,7 +84,7 @@ def main():
         editing = lambda: desk.js("!!document.querySelector('.rule-edit-field')")
         desk.wait("document.querySelector('.rule-tags')?.textContent.includes('No channels')", "the rule without a filter")
         desk.click(".rule-tags [aria-label='Edit channels']")
-        desk.wait("document.querySelector('#rules-list .channel-picker-options').checkVisibility()", "the list of channels is open")
+        desk.wait("document.querySelector('#rules-list .channel-picker-options').checkVisibility({visibilityProperty: true})", "the list of channels is open")
         spots = lambda: desk.js("[...document.querySelectorAll('.rule-card button:not(#rules-list .channel-picker-options button), .rule-card input')].map(b => b.getBoundingClientRect().y).join()")
         before = spots()
         desk.js("document.activeElement.blur()")

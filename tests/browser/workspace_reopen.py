@@ -26,8 +26,9 @@ with LiveRoom(1280, 800) as room:
     desk.click(side)
     wait(f"!!{window}?.querySelector('[role=treeitem]')", "tree", 300)
     intro = "document.querySelector('.workspace-intro')"
-    wait(f"{intro}?.checkVisibility()", "workspace guide")
+    wait(f"{intro}?.checkVisibility({{visibilityProperty: true}})", "workspace guide")
     words = js(f"{intro}.innerText")
+    assert words.count('Edit channels') == 1 and 'any channel' in words and 'own access settings' in words, words
     assert all(word in words for word in ('Filter the file list', 'search icon', 'Close search', 'Discussion', 'Ask an agent', 'Terminal', 'real time')), words
     assert 'Commit' not in words and 'Get started' not in words, words
     assert 'name or path' in words and 'find text across the workspace' in words, words
@@ -124,14 +125,14 @@ with LiveRoom(1280, 800) as room:
     js(f"{window}.querySelector('[role=treeitem]').dispatchEvent(new MouseEvent('click',{{bubbles:true,detail:2}}))")
     file = "document.querySelector('.workspace-file:not([hidden]) .cm-content')?.innerText.includes('Todo')"
     wait(file, "file open", 300)
-    assert not js(f"{intro}.checkVisibility()")
+    assert not js(f"{intro}.checkVisibility({{visibilityProperty: true}})")
     desk.click('.workspace-tab-x')
-    wait(f"{intro}.checkVisibility()", "guide after closing the last file")
+    wait(f"{intro}.checkVisibility({{visibilityProperty: true}})", "guide after closing the last file")
     js(f"{window}.querySelector('[role=treeitem]').dispatchEvent(new MouseEvent('click',{{bubbles:true,detail:2}}))")
     wait(file, "file reopened", 300)
     for action in ('Chat', 'Ask an agent'):
         for close in (False, True):
-            js(f"""[...{window}.querySelectorAll('button')].find(b=>b.checkVisibility() && b.textContent==='{action}').click()""")
+            js(f"""[...{window}.querySelectorAll('button')].find(b=>b.checkVisibility({{visibilityProperty: true}}) && b.textContent==='{action}').click()""")
             wait(f"{window}.classList.contains('with-chat')", action)
             draft = js("document.querySelector('#input').value")
             if close:
@@ -142,3 +143,36 @@ with LiveRoom(1280, 800) as room:
             assert js("document.querySelector('#input').value") == draft
             print('PASS', action, 'close and reopen' if close else 'sidebar re-entry')
     assert not js('__errors.length'), js('__errors')
+
+    # Pause restoration in a nested folder. A click during the wait must win,
+    # even if the clicked tab is also scheduled for restoration.
+    desk.click('.workspace-window .review-x')
+    wait(f"!{window}", "closed before restoring")
+    (folder / "sub").mkdir()
+    (folder / "sub/saved.md").write_text("Previously active")
+    js("""(() => {
+        const key = 'wingsdesk-workspace-window', state = JSON.parse(localStorage.getItem(key));
+        const saved = Object.values(state)[0];
+        saved.tabs = ['sub/saved.md', 'todo.md'];
+        saved.active = saved.tabs[0];
+        localStorage.setItem(key, JSON.stringify(state));
+        const mount = WorkspaceTree.mount;
+        WorkspaceTree.mount = (...args) => {
+            const tree = mount(...args), ensure = tree.ensure;
+            tree.ensure = async path => {
+                if (path === 'sub/saved.md') await new Promise(r => window.resumeFolder = r);
+                return ensure(path);
+            };
+            return tree;
+        };
+    })()""")
+    desk.click(side)
+    wait("!!window.resumeFolder", "restore paused", 300)
+    js("""[...document.querySelectorAll('.workspace-window [role=treeitem]')]
+        .find(e=>e.innerText.includes('todo.md')).click()""")
+    wait(file, "tree click opens file during restore", 300)
+    js("resumeFolder()")
+    wait("document.querySelectorAll('.workspace-tab').length===2", "both tabs restored", 300)
+    assert js("document.querySelector('.workspace-tab.active .workspace-tab-name').textContent") == 'todo.md'
+    assert js("document.querySelectorAll('.workspace-file').length") == 2
+    assert js(file) and not js('__errors.length'), js('__errors')

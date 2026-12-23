@@ -12,6 +12,10 @@
         parked.get(key)?.dispose();
         parked.delete(key);
     }
+    // A parked terminal outlives the file window and its access listener.
+    Hub.on('workspace-access-removed', e => {
+        for (const item of e.removed || [e]) forget(item.channel, item.workspace);
+    });
     let loading = null;
     // xterm.js is loaded once, the first time somebody opens a terminal.
     function loadXterm() {

@@ -1,0 +1,281 @@
+"""Usage limit reached · Paused until …: skip on @all, keep named requests, one hand-over (owner #4981-#5012)."""
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from wingsdesk.server.agents import AgentTrigger
+from wingsdesk.server.usage_pause import GRACE, RETRY, UsagePause
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1_000_000.0
+
+    def __call__(self):
+        return self.now
+
+
+class Registry:
+    def is_registered(self, name):
+        return True
+
+    def get_instance(self, name):
+        return {}
+
+
+class PauseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.clock = Clock()
+        self.agents = self.make()
+        self.queued = []
+        self.agents.on_queued = lambda name, channel: self.queued.append((name, channel))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self):
+        agents = AgentTrigger(Registry(), data_dir=str(self.dir))
+        agents.pause = UsagePause(self.dir, clock=self.clock)
+        return agents
+
+    def queue(self, name):
+        path = self.dir / f"{name}_queue.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def limit(self, name="codex", minutes=30):
+        self.assertTrue(self.agents.pause.limit(name, self.clock.now + minutes * 60 if minutes else None))
+
+    def send(self, text, channel="general", **kw):
+        for name in kw.pop("to", ("claude", "codex")):
+            self.agents.trigger_sync(name, message=f"suraj: {text}", channel=channel, **kw)
+
+    def test_all_skips_the_limited_agent_and_starts_the_others(self):
+        self.limit()
+        self.send("@all check the build")
+        self.send("no tag goes to everyone")
+        self.send("@both too")
+        self.assertEqual(len(self.queue("claude")), 3)
+        self.assertEqual(self.queue("codex"), [])
+        self.assertEqual(self.agents.pause.view()["codex"]["held"], 0)
+
+    def test_named_is_kept_not_started_then_one_handover_at_reset(self):
+        self.limit()
+        self.send("@codex fix A", to=("codex",))
+        self.send("@suraj/codex fix B", channel="design", to=("codex",))
+        self.send("@all ignore me")
+        self.agents.trigger_sync("codex", message="suraj: @codex take this", channel="general", job_id=7)
+        self.assertEqual(self.queue("codex"), [])
+        self.assertEqual(self.agents.pause.view()["codex"]["held"], 3)
+        self.clock.now += 29 * 60
+        self.assertEqual(self.agents.release_due(), [])
+        self.clock.now += 61
+        self.assertEqual(self.agents.release_due(), ["codex"])
+        self.assertEqual(self.agents.release_due(), [])  # exactly once
+        q = self.queue("codex")
+        self.assertEqual(len(q), 1)
+        prompt = q[0]["prompt"]
+        for part in ("fix A", "#design: suraj: @suraj/codex fix B", "job_id=7", "usage limit has ended"):
+            self.assertIn(part, prompt)
+        self.assertNotIn("ignore me", prompt)
+        self.assertFalse(self.agents.pause.paused("codex"))
+        self.send("@codex now normal", to=("codex",))
+        self.assertEqual(len(self.queue("codex")), 2)
+
+    def test_first_reply_clears_and_hands_over(self):
+        self.limit()
+        self.send("@codex one", to=("codex",))
+        self.assertEqual(self.agents.release("codex"), 1)
+        self.assertEqual(len(self.queue("codex")), 1)
+        self.assertEqual(self.agents.release("codex"), 0)  # second reply: nothing more
+        self.assertEqual(len(self.queue("codex")), 1)
+
+    def test_old_limited_reading_does_not_pause_again_right_after_release(self):
+        self.limit()
+        self.agents.release("codex")
+        self.assertFalse(self.agents.pause.observe([{"name": "codex", "state": "limited"}]))
+        self.clock.now += GRACE + 1
+        self.assertTrue(self.agents.pause.observe([{"name": "codex", "state": "limited", "limit_reset": self.clock.now + 60}]))
+        self.assertEqual(self.agents.pause.view()["codex"]["until"], self.clock.now + 60)
+
+    def test_restart_keeps_pause_and_kept_messages(self):
+        self.limit()
+        self.send("@codex survive", to=("codex",))
+        self.agents = self.make()  # the app starts again
+        self.assertTrue(self.agents.pause.paused("codex"))
+        self.send("@codex second", to=("codex",))
+        self.clock.now += 31 * 60
+        self.assertEqual(self.agents.release_due(), ["codex"])
+        prompt = self.queue("codex")[0]["prompt"]
+        self.assertIn("survive", prompt)
+        self.assertIn("second", prompt)
+
+    def test_damaged_file_starts_empty(self):
+        (self.dir / "usage_pause.json").write_text("{not json")
+        self.assertEqual(self.make().pause.view(), {})
+
+    def test_two_channels_one_summary(self):
+        self.limit()
+        self.send("@codex in general", to=("codex",))
+        self.send("@codex in design", channel="design", to=("codex",))
+        self.clock.now += 3600
+        self.agents.release_due()
+        q = self.queue("codex")
+        self.assertEqual(len(q), 1)
+        self.assertIn("#general", q[0]["prompt"])
+        self.assertIn("#design", q[0]["prompt"])
+
+    def test_shared_channel_kept_apart_from_private_text(self):
+        self.agents.selection_version = lambda name, channel: "v1" if channel.startswith("shared-") else None
+        self.limit()
+        self.send("@codex private secret", to=("codex",))
+        self.send("@suraj/codex team ask", channel="shared-0123456789abcdef", to=("codex",))
+        self.agents.trigger_sync("codex", message="Guest asha: shared request", channel="shared-0123456789abcdef",
+                                 prompt="read it", guest=True, member_ticket="t1")
+        self.clock.now += 3600
+        self.agents.release_due()
+        q = self.queue("codex")
+        self.assertEqual(len(q), 3)
+        team = [e for e in q if e.get("selection_version") == "v1" and not e.get("member_ticket")]
+        self.assertEqual(len(team), 1)
+        self.assertNotIn("secret", team[0]["prompt"])
+        self.assertIn("team ask", team[0]["prompt"])
+        self.assertEqual([e["member_ticket"] for e in q if e.get("member_ticket")], ["t1"])
+
+    def test_jobs_named_kept_and_all_skipped(self):
+        self.limit()
+        self.agents.trigger_sync("codex", message="suraj: @codex please start", channel="general", job_id=3)
+        self.agents.trigger_sync("codex", message="suraj: @all status?", channel="general", job_id=3)
+        self.assertEqual(self.agents.pause.view()["codex"]["held"], 1)
+        self.agents.trigger_sync("codex", message="", channel="general", job_id=5, prompt="accepted", named=True)
+        self.assertEqual(self.agents.pause.view()["codex"]["held"], 2)
+
+    def test_reminders_and_session_turns(self):
+        self.limit()
+        self.agents.trigger_sync("codex", channel="general", prompt="unread reminder", guest=True, named=False)
+        self.agents.trigger_sync("codex", channel="general", prompt="session turn")
+        self.assertEqual(self.agents.pause.view()["codex"]["held"], 1)
+
+    def test_unknown_reset_retries_after_an_hour(self):
+        self.limit(minutes=0)
+        self.assertIsNone(self.agents.pause.view()["codex"]["until"])
+        self.send("@codex early", to=("codex",))
+        self.assertEqual(self.agents.release_due(), [])
+        self.assertEqual(self.queue("codex"), [])
+        self.clock.now += RETRY
+        self.send("@codex later", to=("codex",))
+        q = self.queue("codex")
+        self.assertEqual(len(q), 2)  # the hand-over of the kept one, then the new message itself
+        self.assertIn("early", q[0]["prompt"])
+        self.assertIn("later", q[1]["text"])
+
+    def test_every_agent_the_same_and_family_tags(self):
+        self.limit("claude-2")
+        self.agents.trigger_sync("claude-2", message="suraj: @claude look", channel="general")
+        self.agents.trigger_sync("claude-2", message="suraj: @claude-2 look", channel="general")
+        self.agents.trigger_sync("claude-2", message="suraj: @claude-20 not me", channel="general")
+        self.assertEqual(self.agents.pause.view()["claude-2"]["held"], 2)
+
+    def test_async_trigger_also_gated(self):
+        self.limit()
+        asyncio.run(self.agents.trigger("codex", message="suraj: @codex async", channel="general"))
+        self.assertEqual(self.queue("codex"), [])
+        self.assertEqual(self.agents.pause.view()["codex"]["held"], 1)
+
+    def test_many_kept_are_capped(self):
+        self.limit()
+        for i in range(250):
+            self.send(f"@codex n{i}", to=("codex",))
+        self.assertEqual(self.agents.pause.view()["codex"]["held"], 250)
+        self.clock.now += 3600
+        self.agents.release_due()
+        prompt = self.queue("codex")[0]["prompt"]
+        self.assertIn("50 older ones", prompt)
+        self.assertIn("n249", prompt)
+        self.assertNotIn("n49:", prompt)
+
+    def test_later_reset_reading_moves_the_time(self):
+        self.limit(minutes=10)
+        later = self.clock.now + 3600
+        self.assertTrue(self.agents.pause.limit("codex", later))
+        self.assertFalse(self.agents.pause.limit("codex", later))
+        self.assertEqual(self.agents.pause.view()["codex"]["until"], later)
+
+
+
+class ServerSideTest(PauseTest):
+    """The pause starts without any page: the background loop reads the overview itself (window hidden, no page)."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from wingsdesk.server import background, state
+        self.background = background
+        self.reads = []
+        rows = [{"name": "claude", "state": "idle"}, {"name": "codex", "state": "limited", "limit_reset": self.clock.now + 600}]
+        self.agents.get_status = lambda: {"claude": {"available": True}, "codex": {"available": True}}
+        registry = mock.Mock(get_all=lambda: {})
+        patches = [mock.patch.object(state, "agents", self.agents), mock.patch.object(state, "registry", registry),
+                   mock.patch.object(state, "config", {}),
+                   mock.patch("wingsdesk.agents.overview.collect", lambda *a: self.reads.append(1) or {"agents": rows})]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_no_page_background_pauses_and_keeps(self):
+        self.background._watch_limits()
+        self.assertEqual(self.agents.pause.view()["codex"]["until"], self.clock.now + 600)
+        self.send("@codex kept without a page", to=("codex",))
+        self.send("@all hello")
+        self.assertEqual(self.queue("codex"), [])
+        self.assertEqual(len(self.queue("claude")), 1)
+        self.clock.now += 601
+        self.background._watch_limits()
+        self.assertIn("kept without a page", self.queue("codex")[0]["prompt"])
+
+    def test_polling_page_means_no_second_read(self):
+        import time
+        self.agents.pause.polled = time.monotonic()
+        self.background._watch_limits()
+        self.assertEqual(self.reads, [])
+        self.agents.pause.polled = time.monotonic() - self.background.PAGE_FRESH
+        self.background._watch_limits()
+        self.assertEqual(self.reads, [1])
+
+    def test_nobody_online_reads_nothing(self):
+        self.agents.get_status = lambda: {"codex": {"available": False}}
+        self.background._watch_limits()
+        self.assertEqual(self.reads, [])
+        self.assertFalse(self.agents.pause.paused("codex"))
+
+
+
+class RealOverviewTest(unittest.TestCase):
+    """The real overview.collect, with only the Codex session log and the terminal screen faked."""
+
+    def test_background_reads_real_collect(self):
+        from unittest import mock
+        from wingsdesk.server import background, state
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = Clock()
+            agents = AgentTrigger(Registry(), data_dir=tmp)
+            agents.pause = UsagePause(tmp, clock=clock)
+            agents.get_status = lambda: {"codex": {"available": True, "busy": False, "label": "Codex"}}
+            registry = mock.Mock(get_all=lambda: {"codex": {"base": "codex"}})
+            config = {"agents": {"codex": {"command": "codex", "cwd": "."}}, "server": {"data_dir": tmp}}
+            with mock.patch.object(state, "agents", agents), mock.patch.object(state, "registry", registry), \
+                    mock.patch.object(state, "config", config), \
+                    mock.patch("wingsdesk.agents.codex_overview.snapshot", return_value={"state": "limited", "limit_reset": clock.now + 900}), \
+                    mock.patch("wingsdesk.approvals.requests.screen", return_value=""):
+                background._watch_limits()
+            self.assertEqual(agents.pause.view()["codex"]["until"], clock.now + 900)
+            agents.trigger_sync("codex", message="suraj: @codex hidden window", channel="general")
+            self.assertFalse((Path(tmp) / "codex_queue.jsonl").exists())
+            self.assertEqual(agents.pause.view()["codex"]["held"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

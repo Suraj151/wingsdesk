@@ -29,12 +29,19 @@ class PageWriterTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         state.ws_clients.clear()
 
+    @staticmethod
+    async def until(ready):
+        while not ready():
+            await asyncio.sleep(0.01)
+
     async def test_messages_keep_their_order(self):
         ws = FakeSocket(delay=0.001)
-        ws_routes._attach_page_writer(ws)
+        task = ws_routes._attach_page_writer(ws)
         for i in range(50):
             await ws.send_text(str(i))
-        await asyncio.sleep(0.2)
+        # Stopping queues after the last message: when the writer ends, all of them were written, however busy the machine.
+        ws._page_writer_stop()
+        await asyncio.wait_for(task, 30)
         self.assertEqual(ws.sent, [str(i) for i in range(50)])
 
     async def test_a_slow_page_does_not_hold_up_a_broadcast_to_others(self):
@@ -42,8 +49,9 @@ class PageWriterTests(unittest.IsolatedAsyncioTestCase):
         for ws in (slow, fast):
             ws_routes._attach_page_writer(ws)
             state.ws_clients.add(ws)
-        await asyncio.wait_for(broadcast.broadcast({"id": 1, "text": "hi"}), 1)
-        await asyncio.sleep(0.05)
+        # The slow page never reads: a broadcast that waited on it would never end. 5 s only bounds a busy machine.
+        await asyncio.wait_for(broadcast.broadcast({"id": 1, "text": "hi"}), 5)
+        await asyncio.wait_for(self.until(lambda: fast.sent), 5)
         self.assertEqual(len(fast.sent), 1)
 
     async def test_large_frames_bound_a_stalled_page(self):

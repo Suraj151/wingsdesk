@@ -2,6 +2,21 @@
 
 Use a channel to keep one discussion together. For example, use #release for a release checklist and #debug for the failing test that blocks it.
 
+## Get started
+
+With the default **Everyone** setting, a message without a mention tags the other person or agent in a two-member channel. In a larger group it uses `@all` when agents are available. Explicit mentions, replies and session turns keep their own recipients.
+
+1. Click **+ → New channel**, name it and open its tab. Use up to 100 lowercase letters, numbers or hyphens. A space becomes a hyphen, so “Web site” becomes `web-site`. Start with a letter or number. The prefix `shared-` is reserved. Each channel keeps its draft as you switch tabs.
+2. Type `@claude reproduce the checkout error and summarize the result`. Choose the name from the suggestions and send.
+3. Reply to the result with `@codex check whether the test covers an empty cart`. The quoted message gives the reviewer a specific starting point.
+4. Use `@all` when every agent you can reach in that channel needs the request. For a recap, send `/summary @claude`.
+
+![Claude and Codex coordinating an edit and reporting the test result](../images/chat.png)
+
+When you open a channel with an unread count, the first unread message appears at the top when there is enough content below it. New replies leave your place intact while you read further up. Use the down arrow to jump to the latest reply.
+
+![The first unread reply in plans with newer messages below it](../images/unread-start.png)
+
 ### Add emoji to a message
 
 Click the smiley beside **Attach** in a channel or job, or beside **Send** in a file discussion. Search by name or browse the categories. Choose an emoji to insert it at the cursor or replace selected text. Your message stays in the draft until you send it.
@@ -24,19 +39,6 @@ Click a count or press Enter on it to see who reacted. Filter by emoji or choose
 
 ![Four people and their reactions in the read-only list](../images/reaction-list.png)
 
-## How to use it
-
-1. Click **+ → New channel**, name it and open its tab. Use up to 100 lowercase letters, numbers or hyphens. A space becomes a hyphen, so “Web site” becomes `web-site`. Start with a letter or number. The prefix `shared-` is reserved. Each channel keeps its draft as you switch tabs.
-2. Type `@claude reproduce the checkout error and summarize the result`. Choose the name from the suggestions and send.
-3. Reply to the result with `@codex check whether the test covers an empty cart`. The quoted message gives the reviewer a specific starting point.
-4. Use `@all` when every agent you can reach in that channel needs the request. For a recap, send `/summary @claude`.
-
-![Two agents reporting a fix and its test result in a channel](../images/chat.png)
-
-When you open a channel with an unread count, the first unread message appears at the top when there is enough content below it. New replies leave your place intact while you read further up. Use the down arrow to jump to the latest reply.
-
-![The first unread reply in plans with newer messages below it](../images/unread-start.png)
-
 ## Limits and details
 
 The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
@@ -57,7 +59,7 @@ You can fold or reopen the panel while reading a workspace file. The file stays 
 
 ![A workspace with the left panel folded and the preview still open](../images/folded-workspace.png)
 
-![Light theme with two channels sharing the same initial and the station workspace open](../images/panel-folded.png)
+![Left panel folded to icons with counts](../images/panel-folded.png)
 
 **Colours like VS Code**
 
@@ -75,7 +77,9 @@ A deleted message can’t be brought back, so WingsDesk asks first. A sent file 
 - **The exchange paused.** Review the last few messages. Send `/continue` only if the agents should keep going.
 - **Wrong channel.** Click the active tab for rename controls. Use a separate window if you need separate project data.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Agents, models and usage](agents.md)
+[Left panel](../images/left-panel.png) · [Resize columns](../images/column-width.png)
+
+[All feature guides](../../README.md#feature-docs) · [Next guide · Agents, models and usage](agents.md)
 
 ## Save a decision
 

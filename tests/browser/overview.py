@@ -25,6 +25,7 @@ class Fixture(SimpleHTTPRequestHandler):
     masked = threading.Event()
     block = None
     activity = "working"
+    children = None  # None: the default single Probe worker
     pending = threading.Event()
     claude = threading.Event()
     rotated = threading.Event()
@@ -125,7 +126,7 @@ class Fixture(SimpleHTTPRequestHandler):
                          model="gpt-6", tokens=100, capacity=1000, weekly_left=60,
                          permissions=getattr(Fixture, "permissions", "read-only"), permission_turn=getattr(Fixture, "turn", "first"), preset="default",
                          choices=["default", "workspace-write", "auto-review", "read-only"],
-                         children=[dict(name="Probe", state="tool", updated=now)])
+                         children=Fixture.children if Fixture.children is not None else [dict(name="Probe", state="tool", updated=now)])
             if self.pending.is_set():
                 agent.update(state="approval", approval="Synthetic fixture prompt")
             if Fixture.activity == "model_choice":
@@ -400,6 +401,45 @@ def exercise(ws, url):
         assert not evaluate("document.querySelector('#agent-overview').open")
         assert evaluate("!document.querySelector('#agent-overview #ov-panel') && document.querySelector('#approvals-dialog #ov-panel').src.startsWith(location.origin)")
         assert evaluate("document.querySelector('.ov-row strong').textContent === 'Codex (gpt-6)'")
+        # Worker count: unfinished workers (active + waiting) from one list, finished ones never counted.
+        def kids(**counts):
+            return [dict(name=f"{state} {i}", state=state, updated=int(time.time()))
+                    for state, n in counts.items() for i in range(n)]
+        row = "document.querySelector('.ov-row[data-agent=codex]')"
+        for case, expected, tip in [
+                (kids(tool=12, working=8, waiting=24, idle=5, unknown=2), "44 workers (20 active)", "20 active, 24 waiting"),
+                (kids(waiting=44, idle=3), "44 workers (none active)", "0 active, 44 waiting"),
+                (kids(waiting=1), "1 worker (none active)", "0 active, 1 waiting"),
+                (kids(working=1), "1 worker", "1 active, 0 waiting"),
+                (kids(working=30, tool=15, active=2), "47 workers", "47 active, 0 waiting"),
+                (kids(idle=20), None, None),
+                ([], None, None)]:
+            Fixture.children = case
+            evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            if expected:
+                wait_for(f"{row}.querySelector('span').textContent.split(' · ').includes({json.dumps(expected)})")
+                assert tip in evaluate(f"{row}.title"), (expected, evaluate(f"{row}.title"))
+            else:
+                wait_for(f"!/worker/.test({row}.textContent)")
+                assert "Workers:" not in evaluate(f"{row}.title")
+        Fixture.children = kids(tool=20, waiting=24)
+        evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        wait_for(f"{row}.textContent.includes('44 workers (20 active)')")
+        for narrow in (720, 360):  # narrowest desktop window (ui.py min_size) and a small phone
+            call("Emulation.setDeviceMetricsOverride", width=narrow, height=height, deviceScaleFactor=1, mobile=narrow < 500)
+            wait_for(f"innerWidth === {narrow}")
+            fit = evaluate(f"""(() => {{
+                const r = {row}, s = r.querySelector('strong').getBoundingClientRect(), t = r.querySelector('span').getBoundingClientRect();
+                const b = r.getBoundingClientRect();
+                return [b.left >= 0 && b.right <= innerWidth, t.left >= s.right - 0.5, t.right <= b.right + 0.5, s.left >= b.left - 0.5,
+                        document.documentElement.scrollWidth <= innerWidth];
+            }})()""")
+            assert all(fit), (narrow, fit)
+        call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=width < 500)
+        wait_for(f"innerWidth === {width}")
+        Fixture.children = None
+        evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        wait_for(f"{row}.textContent.includes('1 worker')")
         evaluate("document.querySelector('#overview-toggle').click()")
         wait_for("!!document.querySelector('.ov-save')")
         evaluate("(() => {const s=document.querySelector('select[name=preset]');s.value='workspace-write';s.dispatchEvent(new Event('change'))})()")
@@ -617,8 +657,9 @@ def main():
                                  "--no-first-run", "about:blank"], stderr=subprocess.DEVNULL)
         try:
             port_file = Path(profile) / "DevToolsActivePort"
-            for _ in range(100):
-                if port_file.exists():
+            # Chrome writes the file in two steps: the port and then its path. Read it only once both lines are there.
+            for _ in range(300):
+                if port_file.exists() and len(port_file.read_text().splitlines()) >= 2:
                     break
                 if proc.poll() is not None:
                     raise RuntimeError("Chrome exited before DevTools was ready")

@@ -17,7 +17,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from layout_matrix import AUDIT, THEMES
-from live_harness import ROOT, LiveRoom
+from live_harness import ROOT, LiveRoom, reach
 
 sys.path.insert(0, str(ROOT))
 from wingsdesk.server import workspaces  # noqa: E402
@@ -43,7 +43,9 @@ def shot(page, name):
 
 
 def click(page, text, within="document"):
-    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility());
+    reach(page, within)
+    page.wait(f"[...({within})?.querySelectorAll('button') || []].some(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}))", "button " + text, 400)
+    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}));
         if (!b) throw new Error('no button ' + {json.dumps(text)}); b.click(); }})()""")
 
 
@@ -120,11 +122,11 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.wait("Shared.canHost() && Shared.canJoin()", "the page knows what can be shared: before that, + makes a private channel", 400)
     maya.wait("""(() => {
         document.querySelector('#channel-add-menu')?.remove();
-        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click();
+        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click();
         const ready = document.querySelectorAll('#channel-add-menu button').length === 3;
         document.querySelector('#channel-add-menu')?.remove();
         return ready; })()""", "a shared channel can be made")
-    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
+    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(maya, "#new-shared-dialog input", "launch")
     maya.js("document.querySelector('#new-shared-dialog input[value=claude]').click(); document.querySelector('#new-shared-dialog .primary').click()")
     maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
@@ -134,7 +136,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.js("document.querySelector('#invite-dialog .primary').click()")
     maya.wait("!!window.__copied", "invite copied", 400)
     maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     put(ben, "#join-dialog input", maya.js("__copied"))
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
     put(ben, "#join-dialog .shared-card ~ label input", "ben")
@@ -311,8 +313,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
     says(maya, "#side-job", "Write the help page", "maya has the job on the left", 600)
     job = next(j["id"] for j in api(maya, "channel-work/launch/jobs")["body"] if j["title"] == "Write the help page")
     before = len(queue())
-    ben.wait("[...document.querySelectorAll('#jobs-panel .job-ask')].some(b => b.checkVisibility())", "ben can ask to start", 200)
-    ben.js("[...document.querySelectorAll('#jobs-panel .job-ask')].find(b => b.checkVisibility()).click()")
+    ben.wait("[...document.querySelectorAll('#jobs-panel .job-ask')].some(b => b.checkVisibility({visibilityProperty: true}))", "ben can ask to start", 200)
+    ben.js("[...document.querySelectorAll('#jobs-panel .job-ask')].find(b => b.checkVisibility({visibilityProperty: true})).click()")
     ben.wait("document.querySelector('#job-reply-target option[value=\"maya/claude\"]')?.checkVisibility({checkVisibilityCSS: true}) !== undefined && /^Ask .* to start$/.test(document.querySelector('#job-next button')?.textContent || '')", "with two agents it opens the job", 200)
     check("and asks nobody by itself", not ben.js("board.jobs[0].messages.length"))
     ben.js("(l => { l.value = 'maya/claude'; l.dispatchEvent(new Event('change', {bubbles: true})); })(document.querySelector('#job-reply-target'))")

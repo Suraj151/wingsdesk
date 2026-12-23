@@ -11,6 +11,8 @@ from wingsdesk.sharing.guest import SharedError, Offline, Refused
 from wingsdesk.sharing.safe_db import make_tables, sound
 from wingsdesk.sharing.work import GUEST_JOB
 
+READ_LIMIT = 100  # the most messages one read by a member's agent brings
+
 log = logging.getLogger(__name__)
 
 
@@ -365,4 +367,4 @@ class MemberAgents:
             )
             for a in m.messages.values()
             if a["id"] > since
-        ][-max(1, min(limit, 100)) :]
+        ][-max(1, min(limit, READ_LIMIT)) :]

@@ -468,6 +468,34 @@ class Damaged(Real):
             self.assertEqual(kept, sorted(p.name for p in place.data.iterdir()), "another start adds nothing")
         self.at_once(lambda case: run(case), cases, 8)
 
+    def test_a_log_left_by_a_killed_server(self):
+        """Both databases keep a write-ahead log; the seed server was killed, so the log is still there. A main file
+        emptied or overwritten next to it is told, an overwritten one is kept with its log, and the log is never
+        replayed into it (safe_db.sound)."""
+        names = {"workspaces.sqlite3": "workspaces", "channel-sharing.sqlite3": "shared"}
+
+        def run(case):
+            name, kind = case
+            place = self.copy(f"log-{name}-{kind}")
+            path = place.data / name
+            self.assertTrue(path.with_name(name + "-wal").exists(), f"{name}: the killed server left its log")
+            broken = b"" if kind == "empty" else random.Random(name).randbytes(path.stat().st_size + 100)
+            path.write_bytes(broken)
+            place.start()
+            got = place.content()
+            for key, value in self.content.items():
+                if key == names[name] or key == "workspaces" and name == "channel-sharing.sqlite3":
+                    continue
+                self.assertEqual(got[key], value, key)
+            self.assertTrue(place.said_broken(), "the page is told")
+            place.api("POST", "/api/jobs", dict(title="After", body="", channel="general", type="job"))
+            place.stop()
+            if kind == "garbage":  # an emptied file is told, and set aside only with a log that holds frames (safe_db)
+                kept = [p for p in place.data.iterdir() if p.is_file() and ".damaged-" in p.name]
+                self.assertTrue(any(p.name.endswith("-wal") for p in kept), "the log is kept beside the damaged file")
+                self.assertTrue(any(broken in p.read_bytes() for p in kept), "the damaged content is kept")
+        self.at_once(run, [(n, k) for n in names for k in ("empty", "garbage")], 4)
+
     def test_the_marks_of_the_installer(self):
         """They decide in which folder the agents work."""
         def run(case):

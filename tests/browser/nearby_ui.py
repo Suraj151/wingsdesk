@@ -56,7 +56,7 @@ with LiveRoom() as room:
     wait("near.visible && username === 'maya'", 'enabled from Join')
     desk.key('Escape')
     desk.click('#settings-toggle')
-    wait("!!document.querySelector('#nearby-visible')?.checkVisibility()", "network setting")
+    wait("!!document.querySelector('#nearby-visible')?.checkVisibility({visibilityProperty: true})", "network setting")
     assert js("document.querySelector('#nearby-visible').checked")
     desk.click('#nearby-visible')
     wait("!near.visible && !document.querySelector('#nearby-visible').disabled", "disabled")
@@ -78,7 +78,7 @@ with LiveRoom() as room:
     assert 'Similar names: ravi, Ravi.' in note and 'another device than before: asha.' in note.replace('On','on') and 'wrong person' in note, note
     assert 'nila' not in note
     desk.fill('.nearby-search input', 'nila')
-    wait("!document.querySelector('.nearby-unsure').checkVisibility()", 'no note without similar names')
+    wait("!document.querySelector('.nearby-unsure').checkVisibility({visibilityProperty: true})", 'no note without similar names')
     desk.fill('.nearby-search input', 'lab')
     wait("document.querySelector('.nearby-unsure')?.innerText.includes('Ravi')", 'a search does not hide that there are two')
     desk.click('.nearby-results button')
@@ -102,7 +102,7 @@ with LiveRoom() as room:
     # The second ravi goes offline while the list is open: now it is clear who is meant.
     js("people.splice(3,1); people[2].unsure=null")
     js("people[1].unsure=null")
-    wait("!document.querySelector('.nearby-unsure').checkVisibility()", 'clear again')
+    wait("!document.querySelector('.nearby-unsure').checkVisibility({visibilityProperty: true})", 'clear again')
     desk.fill('.nearby-search input', 'tab')
     wait("document.querySelectorAll('.nearby-results .member-row').length === 1", 'search')
     desk.click('.nearby-results button')

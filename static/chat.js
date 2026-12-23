@@ -537,6 +537,7 @@ const HISTORY_KEEP = 80;  // fills a 4K screen with the shortest messages, and a
 const HISTORY_REVEAL = 80;
 const parked = document.createElement('div');
 window.parkedMessages = parked;
+for (const list of [parked, document.getElementById('messages')]) list.addEventListener('click', messageActClick, true);
 
 const rowsById = new Map();  // every row appendMessage drew; a search through the parked rows takes too long
 const onPage = row => row.isConnected || parked.contains(row);
@@ -654,8 +655,42 @@ function parkOlderHistory(live = false) {
         row._pendingTools = true;
     }
     parked.append(older);
+    trimParked();
     for (const [id, row] of rowsById) if (!onPage(row)) rowsById.delete(id);  // deleted messages
     allShownIn = null;
+}
+
+// Parked rows are kept up to PARKED_KEEP per channel. Beyond that the oldest are let go, with the channel's undrawn
+// messages that are older still, and come back from the server page by page when somebody scrolls or jumps there
+// (a virtual list, as in Slack). Before, every message of a long session stayed in memory as about 22 DOM nodes.
+const PARKED_KEEP = 600;
+function trimParked() {
+    const rows = new Map();  // channel -> its parked message rows, oldest first
+    for (const el of parked.children) {
+        if (!el.classList.contains('message')) continue;
+        const channel = el.dataset.channel || 'general';
+        if (!rows.has(channel)) rows.set(channel, []);
+        rows.get(channel).push(el);
+    }
+    for (const [channel, list] of rows) {
+        if (list.length <= PARKED_KEEP || paging.has(channel)) continue;
+        // The first kept row must be a saved message: its id is where the server goes on from.
+        let at = list.length - PARKED_KEEP;
+        while (at < list.length && !(/^\d+$/.test(list[at].dataset.id) && list[at].dataset.id < 1e12)) at++;
+        if (at >= list.length) continue;
+        const first = withDivider(list[at]), ids = new Set();
+        for (let el = first.previousElementSibling, prev; el; el = prev) {
+            prev = el.previousElementSibling;
+            if ((el.dataset.channel || 'general') !== channel) continue;
+            for (const part of [el, ...el.querySelectorAll('[data-id]')]) if (/^\d+$/.test(part.dataset.id || '')) ids.add(part.dataset.id);
+            el.remove();
+        }
+        const older = undrawn.get(channel)?.length || 0, cursor = olderPages.get(channel);
+        setUndrawn(channel, []);
+        const more = cursor && cursor[1] == null ? null : (cursor?.[1] || 0) + older + ids.size;
+        if (more === 0) olderPages.delete(channel);
+        else olderPages.set(channel, [Number(list[at].dataset.id), more]);
+    }
 }
 
 // Live messages park older rows too. Without this every message of a long day stayed rendered
@@ -893,6 +928,7 @@ function giveBack() {
 }
 /** Something is being written outside the message box. Loading the page again would throw it away. */
 function writingElsewhere() {
+    // Laid out, not seen: a closed side page (visibility: hidden) keeps what was typed in it, and a reload would lose that too.
     return [...document.querySelectorAll('textarea, input[type=text], input:not([type])')].some(i => i.id !== 'input' && !i.readOnly
         && i.value.trim() && i.value !== i.defaultValue && i.checkVisibility() && !window.jobTextKept?.(i));
 }
@@ -1218,6 +1254,7 @@ function handleServerEvent(event) {
         const refused = settled(event.unsent);
         if (refused) window.Shared?.putBack(refused.channel, refused.text, refused.files);
         showToast(String(event.text || 'That did not work. Try again.'), 'error');
+        if (/^The reaction was not saved/.test(event.text || '')) MessageReactions.release();
     } else if (event.type === 'reload') {
         // Server requests full page reload (e.g. after import). The page that imports waits for its answer first.
         window.ReadMarks.imported();
@@ -1228,14 +1265,33 @@ function handleServerEvent(event) {
 
 const UNSENT = 'Reconnecting. Your message has not been sent.', AGAIN = 'Connected again. Press Send to send your message.';
 
-/** The notice stands above the message box. With a page or a dialog in front of that, it goes on top of everything. */
+/** The notice stands above the message box. With a page in front of that, it moves to a strip right under the header,
+ *  which pushes the page down (VS Code's "restart required" banner): nothing is covered. A modal dialog makes the rest
+ *  of the window unusable, so there it floats over everything, in the same place under the header. */
+let noticeHome = null;
 function overPages(notice) {
-    const covered = !notice.hidden && !!(document.querySelector('#app-main.page-open, dialog[open]'));
-    if (!covered) return notice.removeAttribute('popover');
-    if (notice.matches('[popover]') && notice.matches(':popover-open')) notice.hidePopover();  // again, above a dialog opened since
+    noticeHome ||= { parent: notice.parentNode, next: notice.nextSibling };
+    const modal = !notice.hidden && !!document.querySelector('dialog:modal');
+    const covered = !notice.hidden && !!document.querySelector('#app-main.page-open, dialog[open]');
+    if (notice.matches('[popover]:popover-open')) notice.hidePopover();  // again, above a dialog opened since
+    notice.removeAttribute('popover');
+    const header = document.querySelector('#app > header');
+    if (covered && header) {
+        if (notice.previousElementSibling !== header) header.after(notice);
+    } else if (notice.parentNode !== noticeHome.parent) noticeHome.parent.insertBefore(notice, noticeHome.next);
+    if (!modal) return;
     notice.setAttribute('popover', 'manual');
+    notice.style.setProperty('--notice-top', Math.round(header?.getBoundingClientRect().bottom || 0) + 'px');
     notice.showPopover();
 }
+
+// When what covered the message box closes, the notice goes back above it.
+(() => {
+    const again = () => { const notice = document.getElementById('connection-notice'); if (notice && !notice.hidden) overPages(notice); };
+    document.addEventListener('close', again, true);
+    const main = document.getElementById('app-main');
+    if (main) new MutationObserver(again).observe(main, { attributes: true, attributeFilter: ['class'] });
+})();
 
 let lostSince = 0;
 function showConnectionLost(lost) {
@@ -1269,7 +1325,7 @@ function connectWebSocket() {
     pendingHistory = [];
     pendingLiveEvents = [];
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(SESSION_TOKEN)}`);
+    ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(SESSION_TOKEN)}&page=${window.Held?.page || ''}`);
 
     ws.onopen = () => {
         console.log('WebSocket connected');
@@ -1296,6 +1352,9 @@ function connectWebSocket() {
             console.warn('Session token rejected (server restarted?) — reloading page...');
             try { if (unseen.length) sessionStorage.setItem(UNSEEN, JSON.stringify(unseen)); } catch (_) { /* no storage */ }
             if (!writingElsewhere()) return location.reload();
+            // Nothing loads or reconnects until the page is loaded again: no spinner, and the pollers stop asking.
+            window.sessionEnded = true;
+            setHistoryIndicator(false);
             const notice = document.getElementById('connection-notice'), again = document.createElement('button');
             again.type = 'button';
             again.textContent = 'Reload page';
@@ -1456,9 +1515,10 @@ window.MessageReactions = (() => {
         }
         return b;
     }
-    function showPeople(row, trigger, counts) {
+    function showPeople(row, trigger, counts, focus = true) {
         const popup = document.createElement('div');
         popup.className = 'reaction-people';
+        popup.dataset.emoji = trigger.dataset.emoji;
         popup.popover = 'auto';
         popup.setAttribute('role', 'dialog');
         popup.setAttribute('aria-label', 'Reactions');
@@ -1497,6 +1557,7 @@ window.MessageReactions = (() => {
         for (const [emoji, names] of counts) tab(emoji, emoji + ' ' + names.length);
         filter(counts.size > 1 ? '' : trigger.dataset.emoji);
         trigger.parentElement.after(popup);
+        popup._row = row;
         popup.onclick = e => e.stopPropagation();
         popup.onkeydown = e => {
             if (e.key !== 'Escape') return;
@@ -1514,7 +1575,12 @@ window.MessageReactions = (() => {
         const above = rect.top > innerHeight - rect.bottom;
         popup.style.maxHeight = Math.max(80, (above ? rect.top : innerHeight - rect.bottom) - 14) + 'px';
         popup.style.top = (above ? rect.top - popup.offsetHeight - 6 : rect.bottom + 6) + 'px';
-        filters.firstChild.focus({preventScroll:true});
+        if (focus) filters.firstChild.focus({preventScroll:true});
+    }
+    /** Which message a row shows: the same for a row that a page draws anew (a job thread, a file discussion). */
+    function same(a, b) {
+        const of = r => [r.dataset.channel, r.dataset.id, r.dataset.localJob, r.dataset.job, r.dataset.msgId, r.dataset.item, r.dataset.answer].join('\n');
+        return of(a) === of(b);
     }
     function mine(row) {
         const name = window.Shared?.me(row.dataset.channel) || username;
@@ -1554,7 +1620,7 @@ window.MessageReactions = (() => {
             const b = e.target.closest('.reaction-options button');
             if (!b) return;
             e.stopPropagation();
-            const savedRow = await send(b.dataset.emoji);
+            const savedRow = await once(row, b.dataset.emoji, () => send(b.dataset.emoji));
             if (savedRow) dismiss(savedRow);
         });
     }
@@ -1574,9 +1640,18 @@ window.MessageReactions = (() => {
             if (!counts.has(emoji)) counts.set(emoji, []);
             counts.get(emoji).push(name);
         }
-        bubble.querySelector(':scope > .reaction-people')?.remove();
+        // An open list stays open and shows the new reactions (as in Slack): a late copy of the same change, or somebody
+        // else's reaction, must not close what the user is reading.
+        const shown = bubble.querySelector(':scope > .reaction-people');
+        // A page that draws the message anew puts a new row in place of the old one: the old row's open list moves along.
+        const before = !shown && [...document.querySelectorAll('.reaction-people:popover-open')].find(p => p._row !== row && same(p._row, row));
+        const reopen = (shown || before)?.matches(':popover-open') && {emoji: (shown || before).dataset.emoji, focus: (shown || before).contains(document.activeElement)};
+        shown?.remove();
         const old = bubble.querySelector(':scope > .reaction-counts');
         const focused = old?.contains(document.activeElement) && document.activeElement.dataset.emoji;
+        // The counts keep one place, as in a freshly drawn row: where they were, else right under the message's text,
+        // before its own tools (Convert to job, Copy), which a row gets only once it is shown, and the lines under it.
+        const place = old ? old.nextSibling : bodyEnd(bubble, false)?.nextSibling;
         old?.remove();
         const list = document.createElement('div');
         if (counts.size) {
@@ -1588,16 +1663,29 @@ window.MessageReactions = (() => {
                 showPeople(row, trigger, counts);
             };
             for (const [emoji, people] of counts) list.append(button(emoji, people, own === emoji));
-            bubble.append(list);
+            bubble.insertBefore(list, place?.parentNode === bubble ? place : null);
+            const again = () => showPeople(row, [...list.children].find(b => b.dataset.emoji === reopen.emoji) || list.firstChild, counts, reopen.focus);
+            if (shown && reopen) again();
+            else if (reopen) queueMicrotask(() => {  // once the page has put the new row in, and only if the old one is gone
+                if (row.isConnected && !before._row.isConnected && !row.querySelector('.reaction-people')) { before.remove(); again(); }
+            });
         }
         if (focused) {
             const next = [...list.children].find(b => b.dataset.emoji === focused);
             (next || row.querySelector('.reaction-options button'))?.focus({preventScroll:true});
         }
     }
+    /** A reaction is a toggle: a second press of the same one while the first is under way (a double click, a key
+     *  held down) would take it back at once. It is ignored, as in Slack, until the answer is there. */
+    async function once(row, emoji, work) {
+        if (row._pressing === emoji) return null;
+        row._pressing = emoji;
+        try { return await work(); } finally { if (row._pressing === emoji) delete row._pressing; }
+    }
     function confirm(row) {
         if (row._pendingReaction && mine(row) === row._pendingReaction.expected) {
             delete row._pendingReaction;
+            waiting.delete(row);
             dismiss(row);
         }
     }
@@ -1607,6 +1695,8 @@ window.MessageReactions = (() => {
         const row = drawnRow(id);
         if (!row) return;
         render(row, reactions);
+        if (row._pendingReaction) row._pendingReaction.at = -Infinity;  // answered: the next press counts again
+        waiting.delete(row);
         confirm(row);
         if (autoScroll && row.isConnected && row.dataset.channel === activeChannel) scrollToBottom(true);
     }
@@ -1619,36 +1709,71 @@ window.MessageReactions = (() => {
         const emoji = b.dataset.emoji;
         try {
             if (window.Shared?.is(channel)) {
-                if (await Shared.react(id, emoji)) dismiss(row);
+                if (await once(row, emoji, () => Shared.react(id, emoji))) dismiss(row);
             } else if (/^\d+$/.test(id)) sendLocal(row, {id:Number(id), emoji});
         } catch {
             showToast('Could not update this reaction. Try again.', 'error');
         }
     });
+    const waiting = new Set();  // rows with a reaction on its way; a refusal answers all of them
+    function release() {
+        for (const row of waiting) if (row._pendingReaction) row._pendingReaction.at = -Infinity;
+        waiting.clear();
+    }
     function sendLocal(row, payload) {
         if (ws?.readyState !== WebSocket.OPEN) {
             showToast('Reconnect to react to this message.', 'error');
             return;
         }
-        row._pendingReaction = {expected: mine(row) === payload.emoji ? undefined : payload.emoji};
+        // The answer comes on the socket: until it does (at most 5 s), the same press again is ignored.
+        const pending = row._pendingReaction;
+        if (pending?.emoji === payload.emoji && performance.now() - pending.at < 5000) return;
+        row._pendingReaction = {expected: mine(row) === payload.emoji ? undefined : payload.emoji, emoji: payload.emoji, at: performance.now()};
+        waiting.add(row);
         ws.send(JSON.stringify({type:'react', ...payload}));
     }
-    return {tools, render, update, attach, sendLocal, confirm};
+    return {tools, render, update, attach, sendLocal, confirm, release};
 })();
 
 const messageState = msg => `${msg.type}|${JSON.stringify(msg.metadata ?? null)}`;
 
+// The tools of every message row answer through one listener per list (event delegation, as Slack does), not six
+// handlers per row: a long chat kept thousands of them. Capture on the list runs where each button's own handler ran,
+// before the row and the list hear the click, so stopping the click still stops it there. Parked rows have their own.
+const MESSAGE_ACTS = {
+    job: (id, event) => { window.startJobFromMessage(id); event.stopPropagation(); },
+    copy: (id, event) => window.copyMessage(id, event),
+    reply: (id, event) => window.startReply(id, event),
+    decision: (id, event, button) => { window.saveDecision(button); event.stopPropagation(); },
+    todo: (id, event) => { window.todoCycle(Number(id)); event.stopPropagation(); },
+    delete: (id, event) => window.deleteClick(Number(id), event),
+    pin: (id, event) => { event.stopPropagation(); window.personalPin(id, 'cycle'); },  // shared channels
+    remove: (id, event, button) => { event.stopPropagation(); window.Shared.removeOwn(button.closest('.message'), button); },
+};
+function messageActClick(event) {
+    const button = event.target.closest?.('button[data-msg-act]');
+    const act = button && MESSAGE_ACTS[button.dataset.msgAct], row = button?.closest('.message');
+    if (act && row && this.contains(row)) act(row.dataset.id, event, button);
+}
+
 // History keeps searchable text and reply targets. Build its controls only when the row is shown.
+// The end of a bubble's own body: its text, choices, files and, with counts, its reactions. The message's tools come
+// right after it and the lines added under a message later (no agent was asked, expectations, not asked) after those,
+// so a row that gets its tools only when it is shown again looks the same as a freshly drawn one.
+function bodyEnd(bubble, counts = true) {
+    return [...bubble.querySelectorAll(`:scope > :is(.msg-text, .decision-choices, .msg-attachments${counts ? ', .reaction-counts' : ''})`)].pop();
+}
 function addMessageTools(el, inJoined) {
     const id = el.dataset.id, statusLabel = todoStatusLabel(inJoined ? Shared.pinState(id) : todos[id]);
-    el.querySelector('.chat-bubble').insertAdjacentHTML('beforeend', `${`<button class="convert-job-pill" onclick="startJobFromMessage('${id}'); event.stopPropagation();" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`);
-    el.insertAdjacentHTML('beforeend', `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply('${id}', event)">reply</button><button class="save-decision" title="Save decision" aria-label="Save decision" aria-haspopup="dialog" onclick="saveDecision(this); event.stopPropagation();"></button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" onclick="todoCycle(${id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${id}, event)" title="Delete" aria-label="Delete">del</button>`}</div>`);
+    const bubble = el.querySelector('.chat-bubble'), end = bodyEnd(bubble);
+    (end || bubble).insertAdjacentHTML(end ? 'afterend' : 'beforeend', `${`<button class="convert-job-pill" data-msg-act="job" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" data-msg-act="copy" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`);
+    el.insertAdjacentHTML('beforeend', `<div class="msg-actions"><button class="reply-btn" title="Reply" data-msg-act="reply">reply</button><button class="save-decision" title="Save decision" aria-label="Save decision" aria-haspopup="dialog" data-msg-act="decision"></button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" data-msg-act="todo">${statusLabel}</button><button class="delete-btn" data-msg-act="delete" title="Delete" aria-label="Delete">del</button>`}</div>`);
     if (inJoined) {
         const actions = el.querySelector('.msg-actions');
         const pin = document.createElement('button');
         pin.className = 'todo-hint';
         pin.title = pin.textContent = statusLabel;
-        pin.onclick = e => { e.stopPropagation(); personalPin(id, 'cycle'); };
+        pin.dataset.msgAct = 'pin';
         actions.append(pin);
         if (el.classList.contains('self')) {
             const remove = document.createElement('button');
@@ -1656,7 +1781,7 @@ function addMessageTools(el, inJoined) {
             remove.title = 'Delete';
             remove.setAttribute('aria-label', 'Delete');
             remove.textContent = 'del';
-            remove.onclick = e => { e.stopPropagation(); Shared.removeOwn(el, remove); };
+            remove.dataset.msgAct = 'remove';
             actions.append(remove);
         }
     }
@@ -1729,7 +1854,7 @@ function appendMessage(msg, options = {}) {
                     <div class="proposal-status-resolved">${status === 'accepted' ? 'Accepted' : 'Dismissed'}</div>
                 `}
             </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply(${msg.id}, event)">reply</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">del</button></div>` : ''}`;
+            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" title="Reply" data-msg-act="reply">reply</button><button class="delete-btn" data-msg-act="delete" title="Delete" aria-label="Delete">del</button></div>` : ''}`;
     } else if (msg.type === 'rule_proposal') {
         el.classList.add('proposal-msg');
         const meta = msg.metadata || {};
@@ -1755,7 +1880,7 @@ function appendMessage(msg, options = {}) {
                     <div class="proposal-status-resolved">${status === 'activated' ? 'Activated' : status === 'drafted' ? 'Added to drafts' : 'Dismissed'}</div>
                 `}
             </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" title="Reply" onclick="startReply(${msg.id}, event)">reply</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">del</button></div>` : ''}`;
+            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" title="Reply" data-msg-act="reply">reply</button><button class="delete-btn" data-msg-act="delete" title="Delete" aria-label="Delete">del</button></div>` : ''}`;
     } else if (window._messageRenderers && window._messageRenderers[msg.type]) {
         window._messageRenderers[msg.type](el, msg);
     } else if (msg.type === 'system' || msg.sender === 'system') {
@@ -4052,7 +4177,7 @@ function setupPanelRoom() {
             if (!/\bhidden\b/.test(oldValue || '') || !isOpen(target)) continue;
             if (!target.contains(document.activeElement)) {  // the keyboard goes on in what has opened
                 opener = last;
-                [...target.querySelectorAll('.page-back, .page-close')].find(b => b.checkVisibility())?.focus({ preventScroll: true });
+                [...target.querySelectorAll('.page-back, .page-close')].find(b => b.checkVisibility({ visibilityProperty: true }))?.focus({ preventScroll: true });
             }
             panels.filter(p => p !== target && isOpen(p)).forEach(p => close[p.id]());
         }
@@ -4709,7 +4834,8 @@ function openImageModal(url) {
         modal.id = 'image-modal';
         modal.className = 'hidden';
         modal.innerHTML = `<button class="modal-nav modal-prev" aria-label="Previous picture" onclick="modalPrev(event)">&lsaquo;</button><img onclick="event.stopPropagation()"><button class="modal-nav modal-next" aria-label="Next picture" onclick="modalNext(event)">&rsaquo;</button><span class="modal-counter"></span><button type="button" class="modal-x" aria-label="Close">×</button>`;
-        modal.addEventListener('click', closeImageModal);
+        modal.querySelector('.modal-x').onclick = e => { e.stopPropagation(); closeImageModal(); };
+        window.closeOnClickBeside(modal, closeImageModal);
         document.body.appendChild(modal);
     }
     updateModalImage(modal);
@@ -5577,7 +5703,7 @@ function renderQuestion(card, msg) {
 }
 
 async function resolveDecision(msgId, choice, text) {
-    const res = await fetch('/api/messages/' + msgId + '/resolve_decision', {
+    const res = await (window.Held?.fetch || fetch)('/api/messages/' + msgId + '/resolve_decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
         body: JSON.stringify(choice === null ? {other: text} : {choice}),
@@ -5780,7 +5906,7 @@ function _openHelpStacked(cardDefs) {
     // Backdrop (inside overlay)
     var backdrop = document.createElement('div');
     backdrop.className = 'hg-backdrop';
-    backdrop.addEventListener('click', closeHelp);
+    window.closeOnClickBeside(backdrop, closeHelp);
     overlay.appendChild(backdrop);
 
     var modal = document.createElement('div');

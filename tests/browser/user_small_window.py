@@ -28,7 +28,7 @@ PARTS = {"jobs-panel": ("#side-job .side-more", "#jobs-toggle"), "changes-panel"
          "session-launcher-modal": ("#session-new", "#session-new-top"), "agent-overview": ("#overview-toggle",), "approvals-dialog": ("#approvals-toggle",),
          "settings-dialog": ("#settings-toggle",), "local-search": ("#local-search-toggle",), "members-dialog": ("#members-btn",)}
 # Controls that lie outside the window or under something else, though nobody can scroll to them.
-CUT = r"""(box => [...document.querySelectorAll(box + ' :is(button, select, input)')].filter(e => e.checkVisibility() && !e.matches('[tabindex="-1"]')).filter(e => {
+CUT = r"""(box => [...document.querySelectorAll(box + ' :is(button, select, input)')].filter(e => e.checkVisibility({visibilityProperty: true}) && !e.matches('[tabindex="-1"]')).filter(e => {
     const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
     return r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth || !top || !(e.contains(top) || top.contains(e)); }).map(e => e.id || e.className))"""
 
@@ -50,7 +50,16 @@ with LiveRoom(1280, 800) as room:
 
     def button(names):
         """The one that is there, scrolled into sight as with the wheel."""
-        name = next(n for n in names if desk.sees(n))
+        name = next((n for n in names if desk.sees(n)), None)
+        if name is None:
+            # A short window folds Jobs, Skills or Sessions to make room. The heading opens it again, as a person does.
+            side = js(f"(e => e?.closest('.side-list')?.id || null)(document.querySelector({json.dumps(names[0])}))")
+            assert side, f"none of {names} can be seen"
+            head = f"#channel-sidebar .side-fold[aria-controls='{side}']"
+            js(f"document.querySelector({json.dumps(head)}).scrollIntoView({{block: 'center', behavior: 'instant'}})")
+            desk.click(head)
+            wait(f"!document.getElementById('{side}').hidden", f"{side} opened again")
+            name = next(n for n in names if desk.sees(n))
         js(f"document.querySelector({json.dumps(name)}).scrollIntoView({{block: 'center', behavior: 'instant'}})")
         return name
 
@@ -67,7 +76,7 @@ with LiveRoom(1280, 800) as room:
         desk.fill("#input", text)
         desk.click("#send")
         wait(f"[...document.querySelectorAll('#messages .message')].some(m => m.innerText.includes({json.dumps(text)}))", "sent " + at)
-        spot = js("(() => { const m = [...document.querySelectorAll('#messages .message')].filter(e => e.checkVisibility()).at(-1).getBoundingClientRect(), f = document.querySelector('footer').getBoundingClientRect(); return [m.top, m.bottom, f.top, f.bottom, innerHeight]; })()")
+        spot = js("(() => { const m = [...document.querySelectorAll('#messages .message')].filter(e => e.checkVisibility({visibilityProperty: true})).at(-1).getBoundingClientRect(), f = document.querySelector('footer').getBoundingClientRect(); return [m.top, m.bottom, f.top, f.bottom, innerHeight]; })()")
         expect(f"the new message stands in full above the message box {at}", spot[0] >= 0 and spot[1] <= spot[2] + 1 and spot[3] <= spot[4] + 1, spot)
         desk.fill("#input", "one line\n" * 30)
         room_left = js("document.querySelector('#timeline').clientHeight")
@@ -81,14 +90,14 @@ with LiveRoom(1280, 800) as room:
             js("Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => 0)))")
             bad = [b for b in js("__audit()") if "channel-card-name" not in b]
             expect(f"{part} fits {at}", not bad, bad)
-            close = js("(() => { const e = [...document.querySelectorAll('dialog[open], #app-main > aside:not(.hidden)')].at(-1); return !!e && [...e.querySelectorAll('button')].some(b => b.checkVisibility() && /close|back/i.test(b.id + b.className + b.textContent + b.ariaLabel)); })()")
+            close = js("(() => { const e = [...document.querySelectorAll('dialog[open], #app-main > aside:not(.hidden)')].at(-1); return !!e && [...e.querySelectorAll('button')].some(b => b.checkVisibility({visibilityProperty: true}) && /close|back/i.test(b.id + b.className + b.textContent + b.ariaLabel)); })()")
             expect(f"{part} has a button that closes it {at}", close)
             desk.key("Escape")
             if js(f"{OPEN}.length"):
                 js("document.activeElement.blur()")
                 desk.key("Escape")
             wait(f"!{OPEN}.length", f"{part} closes {at}")
-        skills[width] = js("[...document.querySelectorAll('button, a')].some(b => b.checkVisibility() && /skill/i.test(b.textContent + b.title + b.ariaLabel))")
+        skills[width] = js("[...document.querySelectorAll('button, a')].some(b => b.checkVisibility({visibilityProperty: true}) && /skill/i.test(b.textContent + b.title + b.ariaLabel))")
 
         # --- The schedule window with everything ticked ---
         desk.fill("#input", "Later")
@@ -107,7 +116,7 @@ with LiveRoom(1280, 800) as room:
     # --- The first steps name places that are right in this window ---
     size(480, 700)
     desk.click(".channel-tab[data-channel='web-site']", part=.3)
-    wait("!!document.querySelector('.first-steps')?.checkVisibility()", "first steps")
+    wait("!!document.querySelector('.first-steps')?.checkVisibility({visibilityProperty: true})", "first steps")
     top = js("document.querySelector('#rules-toggle').getBoundingClientRect().top")
     expect("the first steps say where Rules really is on a phone", not ("Rules at the bottom" in desk.text(".first-steps") and top < 100), f"'at the bottom left', but the button is {round(top)} px from the top")
 
@@ -139,7 +148,7 @@ with LiveRoom(1280, 800) as room:
     desk.click(("#channel-add-menu button span", "New channel"))
     desk.type("half-a-name")
     size(700, 600)
-    expect("a half-written channel name stays in sight", js("[...document.querySelectorAll('.channel-inline-create input')].some(i => i.checkVisibility() && i.value === 'half-a-name')"),
+    expect("a half-written channel name stays in sight", js("[...document.querySelectorAll('.channel-inline-create input')].some(i => i.checkVisibility({visibilityProperty: true}) && i.value === 'half-a-name')"),
            "the box is in the left panel, which is gone, and the focus is on nothing")
 
     expect("no error in the page", not js("__errors.length"), js("__errors"))

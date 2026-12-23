@@ -9,7 +9,8 @@ raw log lines leave this module. Every read is bounded:
   * the tail (TAIL_BYTES) of the session transcript
     ~/.claude/projects/<cwd-slug>/<session>.jsonl,
   * subagent metadata  <session>/subagents/agent-*.meta.json  and the tail of
-    each agent transcript, newest MAX_CHILDREN only.
+    each agent transcript: every unfinished agent among the newest MAX_SCAN,
+    plus finished ones until MAX_CHILDREN entries are listed.
 
 Keys (each present only when known):
   state        'working' | 'tool' | 'idle' | 'unknown'
@@ -19,6 +20,7 @@ Keys (each present only when known):
   tokens       input tokens of the latest request, cache reads/writes included
   tool         name of the tool running now (state 'tool' only; never its input)
   children     [{name, state, updated}] for background agents, newest first;
+               state 'waiting' = the agent is waiting for its own background work;
                name is the agent's role and a short id, never its task text
 
 Weekly usage, reset time and context capacity are not written to disk by
@@ -37,6 +39,7 @@ from pathlib import Path
 
 TAIL_BYTES = 256 * 1024
 MAX_CHILDREN = 20
+MAX_SCAN = 200
 MAX_REGISTRY_FILES = 200
 MAX_NAME = 60
 # A busy session whose registry has not moved for this long is reported as unknown.
@@ -206,6 +209,8 @@ def _timestamp(rec: dict | None) -> float | None:
 
 
 _DONE_TOOLS = {"SubagentHandback"}
+# Calls that only wait for the agent's own background tasks or workers.
+_WAIT_TOOLS = {"Yield"}
 
 
 def _handed_back(records: list[dict]) -> bool:
@@ -230,14 +235,14 @@ def _child_state(records: list[dict]) -> str:
     if _handed_back(records):
         return "idle"
     if _is_tool_call(last):
-        return "tool"
+        return "waiting" if _tool_name(last) in _WAIT_TOOLS else "tool"
     msg = last.get("message")
     if last.get("type") == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") == "end_turn":
         return "idle"
     return "working"
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=MAX_SCAN + 56)
 def _cached_child_state(log: Path, stamp: tuple) -> str:
     # Retain only the derived state. Transcript text stays out of the cache.
     return _child_state(_tail_records(log, TAIL_BYTES // 4))
@@ -250,7 +255,7 @@ def _children(session_dir: Path) -> list[dict]:
     except OSError:
         return []
     out = []
-    for log in logs[:MAX_CHILDREN]:
+    for log in logs[:MAX_SCAN]:
         meta = _read_json(log.with_suffix(".meta.json")) or {}
         # Role plus a short id only: descriptions can carry user text.
         role = meta.get("agentType")
@@ -268,6 +273,10 @@ def _children(session_dir: Path) -> list[dict]:
         # A fresh transcript with no turn yet in its tail is a starting agent.
         if state == "unknown" and updated is not None and time.time() - updated < RECENT_SECONDS:
             state = "working"
+        # Unfinished agents are all listed, so the panel can count them;
+        # finished ones only while the list is short.
+        if state == "idle" and len(out) >= MAX_CHILDREN:
+            continue
         child = {"name": _clean(str(name)), "state": state}
         if updated is not None:
             child["updated"] = int(updated)

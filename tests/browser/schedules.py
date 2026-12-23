@@ -28,7 +28,7 @@ def pick(page, box, value):
 
 
 def bar(page):
-    return page.js("document.querySelector('#schedules-bar').checkVisibility() ? document.querySelector('#schedules-count').textContent + ' | ' + document.querySelector('#schedules-next').textContent : null")
+    return page.js("document.querySelector('#schedules-bar').checkVisibility({visibilityProperty: true}) ? document.querySelector('#schedules-count').textContent + ' | ' + document.querySelector('#schedules-next').textContent : null")
 
 
 def rows(page):
@@ -84,7 +84,7 @@ with LiveRoom() as room:
     pick(room, "sched-ampm", "AM")
     check("a time that has passed is refused before sending", room.js(f"[{ERROR}.textContent, {SUBMIT}.disabled]") == ["That time has already passed", True], room.js(f"{ERROR}.textContent"))
     pick(room, "sched-date", room.js("document.querySelectorAll('#sched-date option')[1].value"))
-    check("tomorrow midnight is fine", room.js(f"!{SUBMIT}.disabled && !{ERROR}.checkVisibility()"))
+    check("tomorrow midnight is fine", room.js(f"!{SUBMIT}.disabled && !{ERROR}.checkVisibility({{visibilityProperty: true}})"))
     click(room, ".sched-pop-submit", count=2)
     soon(room, "schedulesList.length === 1", "a double click makes one schedule")
     time.sleep(.4)
@@ -103,7 +103,7 @@ with LiveRoom() as room:
     soon(room, "document.querySelector('#schedules-next').textContent.includes('next in')", "goes on")
     click(room, ".schedule-delete-inline")
     click(room, ".schedule-dialog .review-main")
-    soon(room, "!document.querySelector('#schedules-bar').checkVisibility()", "deleted, and the bar is gone")
+    soon(room, "!document.querySelector('#schedules-bar').checkVisibility({visibilityProperty: true})", "deleted, and the bar is gone")
     check("the server deleted it", schedules(room) == [])
 
     # --- in a while ---

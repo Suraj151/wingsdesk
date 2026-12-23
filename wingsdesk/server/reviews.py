@@ -202,12 +202,35 @@ def _match(file, steps, versions, scope):
                     edit["explained"] = True
 
 
+def still_open(config, report):
+    """A review belongs to its channel and to the workspace's link there. The one check for every way to open one
+    (window, file view, export, explanations): the channel must still be there, and the workspace still tagged in it."""
+    from . import state
+    from .workspace_gate import removed_text
+    channel = report.get("channel") or ""
+    if state.room_settings is not None and channel not in state.room_settings.get("channels", []):
+        from .routes import shared
+        joined = shared.guest.all.get(channel) if shared.guest else None
+        # A joined channel the host deleted, or that removed this person, stays listed until it is left.
+        if joined is None or getattr(joined, "ended", None) == "deleted":
+            raise ChangesError(404, f"Channel deleted: #{channel}")
+        if getattr(joined, "ended", None):
+            raise ChangesError(403, removed_text(channel))
+    token = report.get("link_token")
+    if token:
+        with closing(workspaces.database(workspaces.directory(config))) as db:
+            off = workspaces.is_off(token, db=db)
+        if off:
+            raise ChangesError(403, removed_text(channel))
+
+
 def get(config, instances, key, path=None, *, full=False):
     with closing(_database(config)) as db:
         row = db.execute("SELECT body FROM reviews WHERE id=?", (key,)).fetchone()
     if not row:
         raise ChangesError(404, "Review not found")
     report = json.loads(row[0])
+    still_open(config, report)
     if report.get("kind") == "file":
         from . import explain
         return explain.get(config, key, path)

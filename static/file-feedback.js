@@ -222,6 +222,7 @@ window.FileFeedback = (() => {
                 }
                 function attach(node, source, answer) {
                     node.dataset.channel = channel;
+                    node.dataset.item = String(item.id);
                     node.dataset.answer = String(answer);
                     window.MessageReactions.attach(node, source.reactions, async emoji => {
                         if (disposed || locked) return;

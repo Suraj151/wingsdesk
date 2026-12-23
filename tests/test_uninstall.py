@@ -126,7 +126,10 @@ class Uninstall(unittest.TestCase):
         import subprocess
         python = self.app / ".tools/desktop-qt/bin/python"
         python.parent.mkdir(parents=True)
-        python.symlink_to(sys.executable)
+        # A launcher, not a symlink: a copied (relocatable or venv) interpreter finds its library beside its
+        # own path, so a link to it from another folder cannot start ("No module named 'encodings'").
+        python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        python.chmod(0o755)
         script = Path(__file__).resolve().parents[1] / "macos-linux/uninstall_desktop.sh"
         result = subprocess.run(["sh", str(script)], cwd=self.home.parent, text=True,
                                 input="uninstall\n", capture_output=True)

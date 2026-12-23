@@ -200,6 +200,8 @@ def editing(desk, rule):
     desk.click((card(rule) + " .rule-edit-area button", "Save"))
     desk.until(lambda: stored(desk, rule)["text"] == "Changed " + HTML, "saved")
     desk.wait(f"!document.querySelector('{area}')", "closed")
+    # The card is drawn again when the list's news comes, a moment after the answer to Save: wait for it, don't race it.
+    desk.until(lambda: desk.text(card(rule) + " .rule-text") == "Changed " + HTML, "the card shows the new text")
     check("still active, with the new text", stored(desk, rule)["status"] == "active" and desk.text(card(rule) + " .rule-text") == "Changed " + HTML)
     desk.click(button(rule, "Edit"))
     desk.click((card(rule) + " .rule-edit-area button", "Save"))
@@ -266,7 +268,7 @@ def proposals(desk, claude):
     make(desk, "Seen later")
     check("a new draft is counted on the button", desk.text("#rules-badge") == "1")
     desk.click("#rules-toggle")
-    desk.wait("!document.querySelector('#rules-badge').checkVisibility()", "opening reads it")
+    desk.wait("!document.querySelector('#rules-badge').checkVisibility({visibilityProperty: true})", "opening reads it")
     claude.tool("chat_rules", action="propose", rule="First " + HTML, reason="Because " + HTML)
     claude.tool("chat_rules", action="propose", rule="Second")
     claude.tool("chat_rules", action="propose", rule="Third")
@@ -365,7 +367,7 @@ def shared(desk, claude):
 
     desk.click("#rules-toggle")
     claude.tool("chat_channel_work", channel="launch", kind="rule", action="add", text="Agent's " + HTML)
-    desk.wait("document.querySelector('#rules-badge:not(.hidden)')?.checkVisibility()", "a proposal is counted on the button")
+    desk.wait("document.querySelector('#rules-badge:not(.hidden)')?.checkVisibility({visibilityProperty: true})", "a proposal is counted on the button")
     desk.click("#rules-toggle")
     desk.wait("document.querySelector('.rules-group-header.pending')?.textContent.includes('(1)')", "pending team rule visible")
     check("it waits for approval", desk.text(heading("pending")) == "WAITING FOR APPROVAL (1)" and texts()[0] == "Agent's " + HTML)

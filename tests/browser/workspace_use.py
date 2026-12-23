@@ -16,7 +16,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from layout_matrix import AUDIT, THEMES
-from live_harness import OPENED, ROOT, WINDOW, LiveRoom, file_locked, file_text, files_ready, find_files, open_file, type_text, wait_text
+from live_harness import COVERED, OPENED, ROOT, WINDOW, Held, LiveRoom, file_locked, file_text, files_ready, find_files, open_file, reach, type_text, wait_text
 
 sys.path.insert(0, str(ROOT))
 from wingsdesk.server import workspaces  # noqa: E402
@@ -42,7 +42,9 @@ def shot(page, name):
 
 
 def click(page, text, within="document"):
-    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility());
+    reach(page, within)
+    page.wait(f"[...({within})?.querySelectorAll('button') || []].some(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}))", "button " + text, 400)
+    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}));
         if (!b) throw new Error('no button ' + {json.dumps(text)}); b.click(); }})()""")
 
 
@@ -85,6 +87,8 @@ def put(page, selector, text):
 
 
 def says(page, selector, text, what, tries=400):
+    if selector == "#workspace-list":  # read on the Workspaces page: a closed one is not drawn again, so it is opened first
+        reach(page, "document.querySelector('#workspace-list')")
     page.wait(f"document.querySelector({json.dumps(selector)})?.textContent.includes({json.dumps(text)})", what, tries)
 
 
@@ -155,11 +159,11 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.wait("Shared.canHost() && Shared.canJoin()", "the page knows what can be shared: before that, + makes a private channel", 400)
     maya.wait("""(() => {
         document.querySelector('#channel-add-menu')?.remove();
-        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click();
+        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click();
         const ready = document.querySelectorAll('#channel-add-menu button').length === 3;
         document.querySelector('#channel-add-menu')?.remove();
         return ready; })()""", "a shared channel can be made")
-    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
+    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(maya, "#new-shared-dialog input", "launch")
     maya.js("document.querySelector('#new-shared-dialog input[value=claude]').click(); document.querySelector('#new-shared-dialog .primary').click()")
     maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
@@ -169,7 +173,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.js("document.querySelector('#invite-dialog .primary').click()")
     maya.wait("!!window.__copied", "invite copied", 400)
     maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     put(ben, "#join-dialog input", maya.js("__copied"))
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
     put(ben, "#join-dialog .shared-card ~ label input", "ben")
@@ -288,15 +292,15 @@ with LiveRoom() as maya, LiveRoom() as ben:
     rows = f"[...({OPENED}?.querySelectorAll('.review-lines .changes-line') || [])].filter(r => r.matches('.add, .del')).map(r => r.lastChild.textContent)"
     pressed = f"[...{OPENED}.querySelectorAll('.workspace-views [aria-pressed=true]')].map(b => b.textContent).join()"
     open_file(ben, "src/cart.py")
-    check("the file comes first", ben.js(f"{OPENED}.querySelector('.workspace-text').checkVisibility() && {pressed}") == "File")
+    check("the file comes first", ben.js(f"{OPENED}.querySelector('.workspace-text').checkVisibility({{visibilityProperty: true}}) && {pressed}") == "File")
     click(ben, "Changes", OPENED)
     ben.wait(f"{rows}.length === 2", "red and green lines", 400)
     check("the same lines maya sees", ben.js(rows) == ["-    return sum(i.price for i in items)", "+    return sum(i.price * 2 for i in items)"], ben.js(rows))
-    check("only one view at a time", not ben.js(f"{OPENED}.querySelector('.workspace-text').checkVisibility()") and ben.js(pressed) == "Changes")
+    check("only one view at a time", not ben.js(f"{OPENED}.querySelector('.workspace-text').checkVisibility({{visibilityProperty: true}})") and ben.js(pressed) == "Changes")
     readable(ben, "the changes")
     shot(ben, "changes")
     click(ben, "File", OPENED)
-    check("back to the file", ben.js(f"{OPENED}.querySelector('.workspace-text').checkVisibility()") and ben.js(rows) == [])
+    check("back to the file", ben.js(f"{OPENED}.querySelector('.workspace-text').checkVisibility({{visibilityProperty: true}})") and ben.js(rows) == [])
     open_file(ben, "hello.txt")
     click(ben, "Changes", OPENED)
     ben.wait(f"{rows}.join() === '+new from maya'", "a new file: all green", 400)
@@ -503,7 +507,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
         says(maya, "#workspace-asks", "ben suggests a change to shop", "maya is asked", 600)
     def answer(button, why):
         if why == "thanks":  # from the grey line in the chat
-            maya.js("[...document.querySelectorAll('#changes-panel .page-back')].find(b => b.checkVisibility())?.click()")
+            maya.js("[...document.querySelectorAll('#changes-panel .page-back')].find(b => b.checkVisibility({visibilityProperty: true}))?.click()")
             maya.wait("!document.querySelector('#app-main > aside:not(.hidden)')", "back in the chat", 100)
             maya.js("[...document.querySelectorAll('#messages .team-look')].filter(b => b.textContent === 'Look at it').at(-1).click()")
         else:
@@ -520,7 +524,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
                     box.sent++; await new Promise(r => setTimeout(r, 1500));
                     return box.sent === 1 ? new Response('{"detail":"No connection"}', { status: 503, headers: { 'Content-Type': 'application/json' } }) : real(url, init); }; })()""")
             share = "document.querySelector('.review-share')"
-            spin = "[...document.querySelectorAll('.toast .loading-spinner')].some(e => e.checkVisibility())"
+            spin = "[...document.querySelectorAll('.toast .loading-spinner')].some(e => e.checkVisibility({visibilityProperty: true}))"
             shows = "Sending your answer…"
             maya.js(f"(() => {{ const b = [...{share}.querySelectorAll('button')].find(b => b.textContent === '{button}'); b.click(); b.click(); }})()")
             check("at work at once: the buttons are locked", maya.js(f"[...{share}.querySelectorAll('button')].filter(b => b.textContent === '{button}').every(b => b.disabled)"))
@@ -597,18 +601,39 @@ with LiveRoom() as maya, LiveRoom() as ben:
         ask(action="change", note="again", files=[dict(path="README.md", op="modify", version=v, text=f"The shop {n}\n" if n < 3 else "The shop\n"),
                                                        *(dict(path=f"src/part{n}{i}.py", op="create", version="", text="y = 2\n") for i in range(1))])
         time.sleep(1)
-    folded = "[...document.querySelectorAll('#messages .line-fold')].filter(b => b.checkVisibility())"
+    # The lines are read in the chat: a page over it is left first, as a person does.
+    maya.js("[...document.querySelectorAll('.page-back')].find(b => b.checkVisibility({visibilityProperty: true}))?.click()")
+    maya.wait(f"!({COVERED})", "maya is in the chat")
+    folded = "[...document.querySelectorAll('#messages .line-fold')].filter(b => b.checkVisibility({visibilityProperty: true}))"
     maya.wait(f"{folded}.some(b => /^4 times, \\d+ files. Show all/.test(b.textContent))", "one line for many changes", 600)
-    rows = "[...document.querySelectorAll('#messages [data-workspace-line]')].filter(r => r.checkVisibility() && r.textContent.includes('agent codex changed')).length"
+    rows = "[...document.querySelectorAll('#messages [data-workspace-line]')].filter(r => r.checkVisibility({visibilityProperty: true}) && r.textContent.includes('agent codex changed')).length"
     check("the others are folded away; the first change stands alone, a suggestion came between", maya.js(rows) == 2, maya.js(rows))
     maya.js(f"{folded}.at(-1).click()")
     check("all of them on a click", maya.js(rows) == 5, maya.js(rows))
     maya.js(f"{folded}.at(-1).click()")
     check("ben has no button for it", not ben.js("[...document.querySelectorAll('#messages .team-look')].some(b => b.textContent === 'See what changed')"))
-    maya.js("[...document.querySelectorAll('#messages .team-look')].filter(b => b.checkVisibility() && b.textContent === 'See what changed').at(-1).click()")
+    # Just after a reload, before this channel's requests and grants came (a slow computer): the line still shows the changes.
+    with Held(maya, "*/api/workspace-use?channel=*") as held:
+        maya.reload()
+        time.sleep(1)
+        look = "[...document.querySelectorAll('#messages .team-look')].filter(b => b.checkVisibility({visibilityProperty: true}) && b.textContent === 'See what changed').at(-1)"
+        maya.wait(f"typeof historyLoading !== 'undefined' && !historyLoading && !!({look})", "the owner's button on the line after a reload", 600)
+        bare = "[...document.querySelectorAll('#messages [data-workspace-line]')].filter(r => r.checkVisibility({visibilityProperty: true}) && !r.querySelector(':scope > .team-look:not(.line-fold)')).length"
+        maya.wait(f"{bare} === 0", "every line of hers has its button after a reload", 200)
+        check("the grants are not known yet", bool(held.waiting()))
+        maya.js(f"{look}.click()")
+        time.sleep(.5)
+        toasts = maya.js("[...document.querySelectorAll('.toast')].map(t => t.innerText).join(' | ')")
+        check("nothing says no while they come", "Nothing is left" not in toasts and "answered already" not in toasts, toasts)
+    maya.wait("document.querySelector('.review-dialog')?.innerText.includes('README.md')", "the changes from the line, after a reload", 400)
+    check("the line shows the changes when clicked before the grants came", True)
+    maya.js("document.querySelector('.review-dialog').close()")
+    maya.js("[...document.querySelectorAll('#messages .team-look')].filter(b => b.checkVisibility({visibilityProperty: true}) && b.textContent === 'See what changed').at(-1).click()")
     maya.wait("document.querySelector('.review-dialog')?.innerText.includes('README.md')", "the changes from the line", 200)
     maya.js("document.querySelector('.review-dialog').close()")
-    maya.js("Workspaces.show()")
+    # A reload starts in the chat, with no page open beside it: she opens Workspaces from the left panel, as a person does.
+    maya.js("document.querySelector('#side-workspace .side-more').click()")
+    maya.wait("!document.getElementById('changes-panel').classList.contains('hidden')", "the Workspaces page is open", 200)
     says(maya, "#workspace-list", "See what changed", "maya can look at it", 600)
     shot(maya, "panel")
     click(maya, "See what changed", "document.querySelector('#workspace-list')")
@@ -617,7 +642,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.wait("document.querySelector('.review-dialog').innerText.includes('A better first line')", "with what the agent said")
     readable(maya, "the review")
     shot(maya, "later")
-    acts = maya.js("[...document.querySelectorAll('.review-dialog button')].filter(b => b.checkVisibility()).map(b => b.textContent)")
+    acts = maya.js("[...document.querySelectorAll('.review-dialog button')].filter(b => b.checkVisibility({visibilityProperty: true})).map(b => b.textContent)")
     check("there is only Seen to do", "Seen" in acts and not any("ndo" in a or "Keep" in a for a in acts), acts)
     maya.js("document.querySelector('.review-dialog').close()")
     # ben has the file open, with nothing unsaved. maya's app is older and takes a change back: the open file follows.

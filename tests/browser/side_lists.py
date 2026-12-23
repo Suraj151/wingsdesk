@@ -95,7 +95,7 @@ def main():
         # The name opens the details in the middle. The chat underneath keeps its draft.
         desk.fill("#input", "half a message")
         desk.click("#side-job .side-item .side-name")
-        desk.wait("document.querySelector('#jobs-conversation-view').checkVisibility() && document.querySelectorAll('#side-job .side-item.active').length === 1", "the job, marked on the left")
+        desk.wait("document.querySelector('#jobs-conversation-view').checkVisibility({visibilityProperty: true}) && document.querySelectorAll('#side-job .side-item.active').length === 1", "the job, marked on the left")
         box = desk.js("(() => { const p = document.querySelector('#jobs-panel').getBoundingClientRect(), m = document.querySelector('#app-main').getBoundingClientRect(); return [p.left - m.left, p.right - m.right, p.top - m.top, p.bottom - m.bottom].map(Math.abs); })()")
         check("over the whole middle", max(box) < 2, box)
         claude.tool("chat_send", channel="general", message="The list is sorted now.", choices=[])
@@ -103,13 +103,13 @@ def main():
         count = "document.querySelector('.channel-sidebar-row.active .channel-sidebar-row-unread')?.textContent || ''"
         desk.wait(f"({count}) === '1'", "and on the left too, at the open channel")
         desk.click("#side-workspace .side-name")
-        desk.wait("document.querySelector('#jobs-panel').classList.contains('hidden') && document.querySelector('#changes-panel').checkVisibility()", "one page at a time")
+        desk.wait("document.querySelector('#jobs-panel').classList.contains('hidden') && document.querySelector('#changes-panel').checkVisibility({visibilityProperty: true})", "one page at a time")
         desk.click("#changes-panel .page-back")
         desk.wait("!document.querySelector('#app-main > aside:not(.hidden)')", "back in the chat")
         desk.wait(f"({count}) === ''", "the chat is in sight: no count on the left")
         check("the draft is still there", desk.js(f"{BOX}.value") == "half a message")
         desk.click("#side-job .side-more")
-        desk.wait("document.querySelector('#jobs-list-view').checkVisibility()", "all jobs")
+        desk.wait("document.querySelector('#jobs-list-view').checkVisibility({visibilityProperty: true})", "all jobs")
         desk.click(".channel-sidebar-row.active")
         desk.wait("!document.querySelector('#app-main > aside:not(.hidden)')", "a click on the channel leads back too")
 
@@ -125,7 +125,7 @@ def main():
         desk.fill("#input", "half a message")
         desk.click(hash_of(desk, "job", "Export the report"))
         check("a # keeps the job open", desk.js(f"{BOX}.value") == "half a message #Export-the-report " and desk.sees("#jobs-conversation-view"))
-        desk.js("location.reload()")
+        desk.reload()
         desk.wait("document.querySelectorAll('#side-job .side-item').length === 2", "drawn again")
         desk.click("#side-job .side-item .side-name")
         desk.wait("document.querySelector('#app-main').classList.contains('beside')", "still beside")
@@ -145,7 +145,7 @@ def main():
         desk.fill("#input", "")
         desk.click("#side-job .side-more")
         desk.click((f".job-card[data-id='{job}'] .job-ask", "Ask to start"))
-        desk.wait(f"{BOX}.value.includes('please start #Export-the-report') && {BOX}.checkVisibility()", "the request stands in the message box")
+        desk.wait(f"{BOX}.value.includes('please start #Export-the-report') && {BOX}.checkVisibility({{visibilityProperty: true}})", "the request stands in the message box")
         check("not asked before Send", not stored(desk, job).get("asked"))
         asked = desk.js(f"{BOX}.value")
         desk.key("Enter")
@@ -178,13 +178,15 @@ def main():
         desk.click((".job-outcome button", "Close job"))
         desk.wait("[...document.querySelectorAll('.job-outcome .proposal-pill')].every(e => e.textContent === 'Closed')", "closed")
         check("and gone from the left list", names(desk, "job") == ["Fix <b>cart</b> totals"], names(desk, "job"))
-        desk.js("location.reload()")
+        desk.reload()
         desk.wait("[...document.querySelectorAll('.job-outcome .proposal-pill')].map(e => e.textContent).join() === 'Closed,Closed'", "the same after loading the page again")
 
         # A closed list stays closed; "+" makes a new one.
         desk.click("#side-head-job .side-fold")
-        desk.js("location.reload()")
+        desk.reload()
         desk.wait("document.querySelectorAll('#side-job .side-item').length === 1", "drawn again")
+        # Just after loading, the left panel may still be fading in: what counts is how it stands once drawn.
+        desk.wait("!document.querySelector('#side-job').checkVisibility({opacityProperty: true, visibilityProperty: true}) && document.querySelector('#side-head-job').checkVisibility({opacityProperty: true, visibilityProperty: true})", "the list stays closed")
         check("the list stays closed", not desk.sees("#side-job") and desk.sees("#side-head-job"))
         for kind, field in (("job", ".job-create-title"), ("rule", ".rule-create-text"), ("workspace", "#workspace-name")):
             if kind == "rule":
@@ -192,7 +194,7 @@ def main():
                 desk.click("#rules-panel .jobs-create-btn")
             else:
                 desk.click(f"#side-head-{kind} .channel-sidebar-header-add")
-            desk.wait(f"!!document.querySelector('{field}')?.checkVisibility()", f"a new {kind}")
+            desk.wait(f"!!document.querySelector('{field}')?.checkVisibility({{visibilityProperty: true}})", f"a new {kind}")
             time.sleep(.2)
         claude.on = codex.on = False
     print("side_lists: all passed", flush=True)

@@ -19,6 +19,10 @@ async def execute(channel, method="GET", path="", data=None, inst=None, expected
         if reserved_channel(channel):
             guest = await shared._guest()
             member = guest.current(channel)
+            # A host that is known to be away is not searched for again by a read: the search takes seconds, and pages that
+            # read many channels (Rules, all jobs) would wait for it. The channel's own connection notices when it is back.
+            if method == "GET" and member.status == "offline":
+                raise SharedError(503, guest.UNREACHABLE)
             if expected and member.channel_id != expected:
                 raise HTTPException(403,"Channel identity changed")
             offer = ""

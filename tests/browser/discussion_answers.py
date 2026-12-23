@@ -15,7 +15,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from layout_matrix import AUDIT
-from live_harness import OPENED, ROOT, WINDOW, LiveRoom, open_file
+from live_harness import OPENED, ROOT, WINDOW, Held, LiveRoom, open_file
 
 sys.path.insert(0, str(ROOT))
 from wingsdesk.server import workspaces  # noqa: E402
@@ -60,7 +60,7 @@ def go(page, name):
 
 
 SIDE = f"{OPENED}.querySelector('.file-feedback')"
-SAID = f"[...({OPENED}?.querySelectorAll('.ff-from-chat') || [])].filter(e => e.checkVisibility())"
+SAID = f"[...({OPENED}?.querySelectorAll('.ff-from-chat') || [])].filter(e => e.checkVisibility({{visibilityProperty: true}}))"
 THREAD = f"[...{SIDE}.querySelectorAll('.ff-thread')].find(t => t.textContent.includes(%s))"
 
 
@@ -162,7 +162,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
 
     # --- The same channel, shared ---
     invite = api(maya, "sharing/launch/invites", {"uses": 1, "agents": ["claude"]})["invite"]
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     put = lambda sel, text: ben.js(f"(() => {{ const i = document.querySelector({json.dumps(sel)}); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
     put("#join-dialog input", invite)
     ben.wait("/Hosted by/.test(document.querySelector('#join-dialog').innerText)", "preview", 400)
@@ -286,7 +286,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.js("for (let i = 0; i < 560; i++) ws.send(JSON.stringify({type: 'message', uid: crypto.randomUUID(), text: 'filler ' + i, sender: username, channel: 'launch', attachments: []}))")
     ben.wait(f"!!({target % json.dumps('filler 559')})", "all of it arrived", 1200)
     for page in (ben, maya):
-        page.js("location.reload()")
+        page.reload()
         time.sleep(1)
         page.wait("typeof historyLoading !== 'undefined' && !historyLoading && !!window.WorkspaceUse && document.querySelector('#side-workspace .side-name')?.textContent.includes('shop')", "loaded again", 600)
         discuss(page)
@@ -294,4 +294,81 @@ with LiveRoom() as maya, LiveRoom() as ben:
         page.js(f"{SAID}.find(e => e.textContent.includes('The old answer.')).querySelector('.ff-note button').click()")
         page.wait(in_view("The old answer."), "and the way to it", 600)
         check("an old answer and the way to it", True)
+    # A # discussion tag in the chat, as the composer makes it: the file's mark from its owner, and who owns it.
+    shop_id = maya.js("String(tagWorkspaces().find(w => w.name === 'shop').id)")
+    mark = api(maya, "workspace-use/live/files", {"channel": "launch", "workspace": shop_id, "owner": "me", "path": SECRET})["files"][0]["mark"]
+    maya.js(f"""ws.send(JSON.stringify({{type: 'message', uid: crypto.randomUUID(), text: 'see #shop-discussion', sender: username, channel: 'launch', attachments: [],
+        refs: [{{type: 'workspace', id: {json.dumps(shop_id)}, name: 'shop', label: 'shop-discussion', file: {json.dumps(mark)}, owner: Shared.me('launch') || username}}]}}))""")
+    for page in (maya, ben):
+        page.wait("[...document.querySelectorAll('#messages .msg-tag')].some(b => b.querySelector('.tag-kind')?.textContent === 'Discussion')", "the discussion tag in the chat", 400)
+    # Just after a reload the channel's copies and permissions may not be there yet (a slow computer). Every way into the
+    # files must still end in the files, and nothing may say no in between: held here until the action is done.
+    LOAD = "*/api/workspace-use?channel=*"
+    FRAMES = """window.__frames = []; (function f() { window.__frames.push([!!document.querySelector('.workspace-window .wt-find'),
+        !document.getElementById('changes-panel').classList.contains('hidden'), [...document.querySelectorAll('.toast')].map(t => t.innerText).join(' | ')]);
+        if (window.__frames.length < 600) requestAnimationFrame(f); })()"""
+    WIN = "!!document.querySelector('.workspace-window .wt-find')"
+
+    def reloaded(page, held):
+        page.reload()
+        time.sleep(1)
+        page.wait("typeof historyLoading !== 'undefined' && !historyLoading && !!window.WorkspaceUse && document.querySelector('#side-workspace .side-name')?.textContent.includes('shop')", "loaded again", 600)
+        check("the copies are not known yet", bool(held.waiting()))
+        page.js(FRAMES)
+
+    def ends_in_files(page, held, what, view=None):
+        time.sleep(.5)
+        before = page.js("window.__frames")
+        check(what + ": nothing else opens or says no while it waits", not any(card or toast for _, card, toast in before), before[-3:])
+        held.release()
+        page.wait(WIN, what + ": the files", 400)
+        if view:
+            page.wait(f"!!{OPENED}?.querySelector('.workspace-views button[aria-pressed=true], .workspace-views .on')?.textContent.startsWith({json.dumps(view)}) || !!{OPENED}?.querySelector('.file-feedback')", what + ": " + view, 400)
+        frames = page.js("window.__frames")
+        check(what + ": straight to the files, no card and no message on the way", not any(card or toast for _, card, toast in frames), frames[-3:])
+
+    # A member talks about another file, as a member would: after the pause the channel gets one grey line about it, for
+    # everyone. (A file that was talked about lately gets its next line only minutes later: routes/workspace_live.py APART.)
+    discuss(ben, "b.txt")
+    write(ben, "Is b.txt still needed?")
+    LINE = "[...document.querySelectorAll('#messages [data-workspace-file]')].some(r => /discussed a file/.test(r.textContent))"
+    for page in (ben, maya):
+        page.wait(LINE, "the grey line about the talk", 1200)
+    check("the member's talk is one grey line for both", True)
+    for page, who in ((ben, "ben, member"), (maya, "maya, owner")):
+        with Held(page, LOAD) as held:
+            reloaded(page, held)
+            page.js("document.querySelector('#side-workspace .side-name').click()")
+            ends_in_files(page, held, f"{who}: left panel click before the copies came")
+        with Held(page, LOAD) as held:
+            reloaded(page, held)
+            page.js("document.querySelector('#side-workspace .side-name').focus()")
+            page.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
+            page.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+            ends_in_files(page, held, f"{who}: left panel Enter before the copies came")
+        # The grey line of a discussed file and a # discussion tag: their way in waits for the copies, then opens the file.
+        for kind, button in (("grey line", "[...document.querySelectorAll('#messages [data-workspace-file]')].filter(r => r.checkVisibility({visibilityProperty: true})).at(-1)"),
+                             ("# discussion tag", "[...document.querySelectorAll('#messages .msg-tag')].filter(b => b.checkVisibility({visibilityProperty: true}) && b.querySelector('.tag-kind')?.textContent === 'Discussion').at(-1)")):
+            with Held(page, LOAD) as held:
+                reloaded(page, held)
+                if not page.js(f"!!({button})"):
+                    print(f"note: {who}: no {kind} on the page to try", page.js("[document.querySelectorAll('#messages [data-workspace-file]').length, document.querySelectorAll('#messages .msg-tag').length, activeChannel]"), flush=True)
+                    continue
+                page.js(f"{button}.scrollIntoView({{block: 'center'}})")
+                if kind == "grey line":
+                    time.sleep(.5)
+                    # A member's way to the file goes through the copies. The owner reads her own linked folder, which needs none: until
+                    # the page knows that the channel is shared her line may get its button from the folder (static/workspace-use.js load).
+                    if who.startswith("ben"):
+                        check(f"{who}: the grey line offers nothing before the copies came", not page.js(f"!!{button}.querySelector('.team-look')"))
+                    held.release()
+                    page.wait(f"!!{button}.querySelector('.team-look')", f"{who}: the grey line's button once they came", 400)
+                    page.js(FRAMES)
+                    page.js(f"{button}.querySelector('.team-look').click()")
+                    page.wait(WIN, f"{who}: grey line: the files", 400)
+                    check(f"{who}: grey line opens the file", True)
+                else:
+                    page.js(f"{button}.click()")
+                    ends_in_files(page, held, f"{who}: # discussion tag before the copies came")
+
 print("discussion answers ok")

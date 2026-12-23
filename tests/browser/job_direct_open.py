@@ -55,7 +55,7 @@ def run(route):
             document.addEventListener('click', () => {
                 requestAnimationFrame(function sample() {
                     window.samples++;
-                    if (document.querySelector('#jobs-panel:not(.hidden) #jobs-list-view')?.checkVisibility()) window.listFrames++;
+                    if (document.querySelector('#jobs-panel:not(.hidden) #jobs-list-view')?.checkVisibility({visibilityProperty: true})) window.listFrames++;
                     requestAnimationFrame(sample);
                 });
             }, {capture:true, once:true});
@@ -65,7 +65,7 @@ def run(route):
             desk.key("Enter")
         else:
             desk.click(button)
-        desk.wait("window.delayedJob && document.querySelector('#jobs-conversation-view').checkVisibility() && document.querySelector('#jobs-conv-title').textContent === 'Direct job' && document.activeElement.id === 'jobs-conv-input-text'", "job ready")
+        desk.wait("window.delayedJob && document.querySelector('#jobs-conversation-view').checkVisibility({visibilityProperty: true}) && document.querySelector('#jobs-conv-title').textContent === 'Direct job' && document.activeElement.id === 'jobs-conv-input-text'", "job ready")
         frames = desk.js("window.listFrames")
         check(f"{route} skips the list", frames == 0 and desk.js("window.samples") > 0, frames)
         check("no page errors", not desk.js("__errors.length"))

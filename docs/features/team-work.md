@@ -2,13 +2,13 @@
 
 In a team channel you see who has which file open, and you can write in the same file together. You can also try a teammate’s commit without touching your files.
 
-## How to use it
+## Get started
 
 1. In a [team channel](members.md), click your own [workspace](workspaces.md) or a teammate’s in the left panel. For a teammate’s copy you need [their permission](workspace-access.md).
 2. Look at the pictures at the top. They show everyone who has a file open in this copy.
 3. Click a picture to go to that person’s file and line.
 
-![Pictures show who is in which file](../images/team-preview.png)
+![Two teammates editing cart.py in the same workspace](../images/team-preview.png)
 
 The pictures also stand beside the files in the list. If there are many people, click the number at the end to see all of them.
 
@@ -16,11 +16,9 @@ The pictures also stand beside the files in the list. If there are many people, 
 
 Both see edits as they happen. The editor reserves space beside the line numbers for teammate pictures and discussion markers, so the text stays in place as people move between lines. Changes save automatically. This needs **Edit** or **Full access** for everyone except the owner.
 
-![Two members write in the same file](../images/team-clash.png)
+If the owner denies access while you edit, the file becomes read-only. Choose **Copy my text** before closing it. **Ask for access** requests access from the folder owner without sending your draft. If the folder changed, check the new file before pasting. If the connection is lost, a strip under the top bar says so, and your text is kept until it is back.
 
-If the owner denies access while you edit, the file becomes read-only. Choose **Copy my text** before closing it. **Ask for access** requests access from the folder owner without sending your draft. If the folder changed, check the new file before pasting.
-
-![A guest can copy unsaved text and ask the owner for access](../images/live-ask-again.png)
+![A guest can copy unsaved text and ask the owner for access, below the strip that says the connection is lost](../images/live-ask-again.png)
 
 Open **Discussion** beside the file to talk about a line. **Versions** shows who changed what and when, and can bring an earlier text back.
 
@@ -47,4 +45,4 @@ Your own agents can read the list of shared commits. Ask `@claude which commits 
 - **“This commit is not on your Git server yet.”** Ask the teammate to push it, then try again.
 - **You don’t see a teammate’s picture.** They must have a file open in the same copy.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Using a teammate’s workspace](workspace-access.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Using a teammate’s workspace](workspace-access.md)

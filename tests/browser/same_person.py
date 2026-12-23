@@ -16,7 +16,7 @@ from page_tools import choose, picture
 PEOPLE = r"""(() => {
   const out = {};
   for (const e of document.querySelectorAll('.person-avatar')) {
-    if (!e.checkVisibility()) continue;
+    if (!e.checkVisibility({visibilityProperty: true})) continue;
     const img = e.querySelector('img');
     (out[e.dataset.picture || '?'] ||= []).push([e.dataset.person, e.dataset.presence || '', img ? 'picture' : 'letter', e.closest('[id]')?.id || '']);
   }
@@ -24,7 +24,7 @@ PEOPLE = r"""(() => {
 OLD = "maya"
 NEW = "RosaLindqvist"
 WORDS = """(words => { const out = []; for (const e of document.querySelectorAll('#sender-label, .member-name, .msg-sender, .ov-row, .status-pill, #channel-head-by, #members-dialog, #channel-sidebar-list'))
-    if (e.checkVisibility() && new RegExp('\\\\b' + words + '\\\\b').test(e.innerText)) out.push((e.id || e.className) + ': ' + e.innerText.trim().slice(0, 60)); return out; })"""
+    if (e.checkVisibility({visibilityProperty: true}) && new RegExp('\\\\b' + words + '\\\\b').test(e.innerText)) out.push((e.id || e.className) + ': ' + e.innerText.trim().slice(0, 60)); return out; })"""
 
 
 # Found by this test and still open: a joined or hosted team channel keeps the name each message was sent with. After

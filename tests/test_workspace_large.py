@@ -351,10 +351,11 @@ class Large(unittest.TestCase):
         for n in range(30):
             (flat / f"dir{n:02}").mkdir()
         self.grant()
-        start = time.perf_counter()
+        start, cpu = time.perf_counter(), time.process_time()
         first = self.folder("flat")
-        took = time.perf_counter() - start
-        self.assertLess(took, 5, "one page of a huge folder")
+        took, spent = time.perf_counter() - start, time.process_time() - cpu
+        self.assertLess(spent, 5, "one page of a huge folder")  # CPU time: load slows the clock, not the work
+        self.assertLess(took, 60, "nothing waited for")
         self.assertEqual(len(first["rows"]), Gate.PAGE)
         self.assertTrue(first["more"])
         self.assertTrue(all(r.get("folder") for r in first["rows"][:30]), "folders first")
@@ -387,17 +388,21 @@ class Large(unittest.TestCase):
             for n in range(1000):
                 os.close(os.open(folder / f"source{d * 1000 + n:06}.js", os.O_CREAT | os.O_WRONLY, 0o644))
         self.grant()
-        start = time.perf_counter()
+        # The work this process does, in CPU time: a busy laptop makes the wall clock slower, not the work bigger.
+        # The wall clock only guards against waiting (for Git, a lock): generous, so load does not fail it.
+        start, cpu = time.perf_counter(), time.process_time()
         top = self.gate.folders(self.link, "ben", [dict(folder="")])[0]
-        took = time.perf_counter() - start
-        print(f"\n300,000 files: the top in {took * 1000:.0f} ms", flush=True)
-        self.assertLess(took, 1)
+        took, spent = time.perf_counter() - start, time.process_time() - cpu
+        print(f"\n300,000 files: the top in {took * 1000:.0f} ms ({spent * 1000:.0f} ms CPU)", flush=True)
+        self.assertLess(spent, 1)
+        self.assertLess(took, 10, "nothing waited for")
         self.assertEqual([r["path"] for r in top["rows"]], ["packages", "README.md"])
         self.assertTrue(top["rows"][0].get("changed"), "new files in it: a dot")
-        start = time.perf_counter()
+        start, cpu = time.perf_counter(), time.process_time()
         self.assertEqual(len(self.folder("packages")["rows"]), 300)
         self.assertEqual(len(self.folder("packages/pkg0299")["rows"]), 1000)
-        self.assertLess(time.perf_counter() - start, 3)
+        self.assertLess(time.process_time() - cpu, 3)
+        self.assertLess(time.perf_counter() - start, 30, "nothing waited for")
         start = time.perf_counter()
         found = self.gate.find(self.link, "ben", "source299999")
         print(f"Go to file over 300,000 files: {time.perf_counter() - start:.2f} s", flush=True)

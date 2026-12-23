@@ -8,7 +8,7 @@ Large lists show up to 100 jobs per group at a time. Use **Next** and **Previous
 
 ![Browsing a large group of jobs](../images/jobs-pages.png)
 
-## How to use it
+## Get started
 
 1. In the left panel click **+** beside **Jobs**, or choose **Convert to job** on a message. Review an agent’s proposal before accepting it.
 2. Talk about the job in the channel. Click the **#** beside its name and the job stands in your message, for example `@claude what is left on #Fix-cart-totals`. The tag shows the job’s state. A question starts no work.
@@ -30,7 +30,6 @@ To delete several closed jobs, hold Shift and click their titles. Click the dele
 Click a job in the left panel or press Enter on its name to open the conversation immediately. The title appears while messages load. Chat links, job tags, search results, cards and **Accept** on a proposal open the same view. Use **Back to chat** to return or **All jobs** to browse the other cards.
 
 ![A job opened directly from the left panel with its title and reply box](../images/job-direct.png)
-
 
 ## Rename, close and delete
 
@@ -64,7 +63,7 @@ If you and the copy changed the same file in different places, both changes are 
 
 A person closes a job. You can also tell an agent to do it: write “@codex close #Fix-cart-totals” in the channel, or “@codex close this job” in the job. The channel then says who closed it and shows your words, and **Open again** takes it back. Without such a message from the last day, the app refuses. An agent can report that it is finished, but not in answer to an older request: after **Not finished…** it has to read your words first. If you asked several agents, the job is ready when all of them have reported. In team channels a job shows no next step and no **Ready to check** yet.
 
-An agent working inside a job receives its title, status and discussion. Its proposal through `chat_propose_job` needs a human decision. The [local test runner](../GUIDE.md#working-with-project-files-and-tests) is separate.
+An agent working inside a job receives its title, status and discussion. Its proposal through `chat_propose_job` needs a human decision. The [local test runner](../REFERENCE.md#working-with-project-files-and-tests) is separate.
 
 The left panel shows jobs for the open channel. A dot on another channel means a job or session there needs you.
 
@@ -75,7 +74,10 @@ Open **Rules** above **Approvals** to see your rules together. Search by text or
 1. Select **+ New rule** and write the instruction. The open channel already appears as a tag. Type part of a name in **Find a channel…** and select a match. Use the arrow keys and Enter to select, Esc to close the list, or Backspace in an empty field to remove the last tag.
 2. **All my channels** applies the rule to your own agents everywhere. Select a team explicitly to suggest the rule to everyone in that team.
 3. **Save draft** keeps a private rule for review. **Activate** puts it into use. Each selected team gets its own suggestion. Its members approve it independently.
-4. To change the channels later, click **Edit channels** under the rule, type a channel name and pick a match. Each selection saves immediately. Click **Done** when you are finished. Turn off **All my channels** to search. Existing team tags stay when you turn it back on. Click **×** on a tag to remove that channel. Removing the last tag leaves the rule unassigned.
+4. To change the channels later, click **Edit channels** under the rule, type a channel name and pick a match. Each selection saves immediately. Click **Done** when you are finished. Turn off **All my channels** to search. Existing team tags stay when you turn it back on. Click **×** on a tag to remove that channel. Removing the last tag leaves the rule unassigned. While a change is being saved, the tag shows a small spinning ring and the line under the field says, for example, **Adding #study…**; a second click sends nothing. If it can't be saved, the tags go back to what was saved, a message says why, and the field says **Not saved. Try again.**
+
+   ![A rule's channel field saving: Adding #study… with a spinning ring](../images/rule-channels-saving.png)
+
 5. When you edit an approved rule, each team keeps its previous wording until it approves the change. Archiving the rule also removes its linked copies from team channels. Reactivating asks those teams again.
 
 Rules for fewer channels come first. A rule just for #design takes priority over a rule for #design and #shop, and both take priority over one for all channels.
@@ -98,9 +100,11 @@ A short grey line in the chat shows who added, edited, removed or restored somet
 
 - **A rule seems ignored.** Check it is active, then choose **Remind agents**. Remove conflicting instructions and keep the active set short.
 - **A pin changed status instead of jumping.** Click the message text. The check button changes the status.
-- **The work needs several reviewers in sequence.** See [Sessions](../GUIDE.md#sessions) for structured turns.
+- **The work needs several reviewers in sequence.** See [Sessions](sessions.md) for structured turns.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Search, files and voice](search.md)
+[Three active jobs in All jobs](../images/jobs.png)
+
+[All feature guides](../../README.md#feature-docs) · [Next guide · Search, files and voice](search.md)
 
 ## Texts you have not sent yet
 

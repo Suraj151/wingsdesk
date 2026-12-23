@@ -12,7 +12,7 @@ creates the menu entry and the `wingsdesk` command as usual. If Claude Code, Cod
 or the terminal tool is missing, it says so, and WingsDesk offers to install them
 when you open it.
 
-Setup downloads Qt WebEngine and the Python dependencies into `~/.wingsdesk/app/.tools/desktop-qt`. No administrator rights are needed for the app shortcut. This is a Python source distribution. Each OS installs its own runtime packages. To remove the app, see [Uninstall](../README.md#uninstall).
+Setup downloads Qt WebEngine and the Python dependencies into `~/.wingsdesk/app/.tools/desktop-qt`. No administrator rights are needed for the app shortcut. This is a Python source distribution. Each OS installs its own runtime packages. To remove the app, see [Uninstall](UPDATE.md#uninstall).
 
 Linux needs a graphical desktop with Qt's platform libraries. On Ubuntu 22.04 check that `libxcb-cursor0`, `libxkbcommon-x11-0`, `libnss3` and `libasound2` are installed. On Ubuntu 24.04 the audio package is named `libasound2t64`. Avoid running as root. macOS and Linux agent wrappers also use tmux. The Windows wrappers use a console. Follow the README for CLI setup and the optional Ubuntu owner approval setup.
 

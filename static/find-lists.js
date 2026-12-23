@@ -12,7 +12,7 @@
             if (!window.FindBar) return null;
             try {
                 const response = await fetch('/api/find/' + encodeURIComponent(collection), {method: 'POST', cache: 'no-store',
-                    headers: {'Content-Type': 'application/json', 'X-Session-Token': token()}, body: JSON.stringify({probe: true})});
+                    headers: {'Content-Type': 'application/json', 'X-Session-Token': token()}, signal: AbortSignal.timeout(10000), body: JSON.stringify({probe: true})});
                 const data = await response.json().catch(() => null);
                 return response.ok && data?.available ? {regex: data.regex !== false} : null;
             } catch {

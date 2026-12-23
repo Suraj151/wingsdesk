@@ -6,7 +6,7 @@ Use a session when a second opinion matters, for example for a review, a hard bu
 
 You can also ask for one in the chat: “@claude start a Bug Hunt on the jobs list.” The agent starts it, and the chat shows who asked. One request starts one session. Without your words an agent can only suggest one.
 
-## How to use it
+## Get started
 
 1. Click **+** beside **Sessions** in the left panel. With channels in the top bar, click **New session** there.
 2. Choose a card. It says what you get at the end.
@@ -78,4 +78,4 @@ The built-in types tell agents never to commit or push. This is an instruction, 
 - **A session is running already.** End it first or tick the channel of its own.
 - **No agent is running.** You can still start the session, but nobody answers in it. Choose **WingsDesk → Start agent**.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)

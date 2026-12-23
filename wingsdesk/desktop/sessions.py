@@ -292,7 +292,22 @@ def _codex_resume_roots(args):
     return out
 
 
-def run_managed(run_agent, options, control, provider, folder, initial):
+def publish_session(marker, sid):
+    """Tell the overview which session this wrapper runs, so it reads that rollout at any age."""
+    if not marker:
+        return
+    temp = None
+    try:
+        fd, temp = tempfile.mkstemp(dir=marker.parent, prefix=".cli-session-")
+        with os.fdopen(fd, "w", encoding="ascii") as out:
+            out.write(sid or "")
+        os.replace(temp, marker)
+    except OSError:
+        if temp:
+            Path(temp).unlink(missing_ok=True)  # Display telemetry must not block the agent.
+
+
+def run_managed(run_agent, options, control, provider, folder, initial, marker=None):
     """Keep one registration, MCP proxy and watcher while replacing the child CLI."""
     from threading import Event
     switch = Switch(control, provider, folder)
@@ -327,6 +342,7 @@ def run_managed(run_agent, options, control, provider, folder, initial):
                     args = _codex_resume_roots(args)
                 args.extend(resume_args(provider, folder, sid))
             switch.next_session = None
+            publish_session(marker, sid)
             try:
                 run_agent(**dict(options, extra_args=args, start_watcher=connect, stop_requested=switch.requested))
             finally:
@@ -337,3 +353,8 @@ def run_managed(run_agent, options, control, provider, folder, initial):
             sid = switch.next_session
     finally:
         finished.set()
+        if marker:
+            try:
+                marker.unlink(missing_ok=True)
+            except OSError:
+                pass

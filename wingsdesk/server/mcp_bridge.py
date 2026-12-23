@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 
 from mcp.server.fastmcp import Context, FastMCP
-from wingsdesk.server import refs
+from wingsdesk.server import catchup, refs
 from wingsdesk.server.rules import MAX_TEXT_CHARS as MAX_RULE_CHARS
 from wingsdesk.server.mention_watch import MentionWatch
 from wingsdesk.server.store import member_agent, reserved_channel
@@ -200,6 +200,13 @@ def _left_out(channel, ctx):
         return f"Error: you are not in #{channel}. Only the owner can add you, in Members."
 
 
+def _only_here(scope, job=False):
+    """The refusal for shared work outside its own place, with what to do instead, so no try is wasted."""
+    if job and scope[1]:
+        return f"Error: this task works only in job_id={scope[1]} of #{scope[0]}. Use job_id={scope[1]}."
+    return f"Error: this task works only in #{scope[0]}. Use channel='{scope[0]}'."
+
+
 def _channel(name, ctx):
     """-> (the channel's name now, what to tell the agent when there is none). A message there would be seen by nobody.
 
@@ -207,7 +214,7 @@ def _channel(name, ctx):
     it must not find out which private channels there are."""
     scope = _work_context.get(_key(_authenticated_instance(ctx)))
     if scope and name and name != scope[0]:
-        return name, "Error: shared work is restricted to its own channel."
+        return name, _only_here(scope)
     if name and shared_destination(name) and _private(ctx):
         return name, PRIVATE_ONLY
     if not name or not room_settings or shared_destination(name):
@@ -294,16 +301,22 @@ def _work(ctx,channel,method,path,data=None,why=False):
         return None
 
 
-def _shared_job(ctx,channel,job_id,message=None):
+def _shared_job(ctx,channel,job_id,message=None,since=0):
     if message is None:
-        result=_work(ctx,channel,"GET",f"jobs/{job_id}")
+        # since_id: only what came after that host number (-1: everything). The host filters too, when it knows how.
+        result=_work(ctx,channel,"GET",f"jobs/{job_id}",dict(since=since) if since else None)
         if not isinstance(result,dict):
             return "Error: shared job unavailable."
+        if since:
+            result=dict(result,messages=[m for m in result.get("messages",[]) if isinstance(m,dict) and type(m.get("id")) is int and m["id"]>since])
         inst=_authenticated_instance(ctx)
         if inst:
             with _last_read_lock:
                 _last_read_channel[inst["name"]]=channel
                 _last_read_job_id[inst["name"]]=job_id
+            seen=[m["id"] for m in result.get("messages",[]) if isinstance(m,dict) and type(m.get("id")) is int]
+            if seen:
+                catchup.mark_seen(inst["name"],channel,max(seen),job_id,shared=True)
         return json.dumps([dict(type="job_header",job_id=job_id,channel=channel,
             title=result.get("title"),text=result.get("body"),
             when_finished=f"Only when all of it is finished and checked, send chat_send(channel='{channel}', job_id={job_id}, message='[done] ...') with "
@@ -313,6 +326,8 @@ def _shared_job(ctx,channel,job_id,message=None):
         return "Error: "+result
     if not isinstance(result,dict):
         return "Error: shared job reply refused."
+    if (inst:=_authenticated_instance(ctx)) and type(result.get("id")) is int:
+        catchup.mark_seen(inst["name"],channel,result["id"],job_id,shared=True)  # its first post ends a catch-up
     return f"Sent to #{channel} job #{job_id} (msg_id={result['id']})"
 
 
@@ -335,7 +350,10 @@ def _member_tool(ctx,key,since=0,limit=20,text=None,reply_to=None,image_path=Non
         future.cancel()
         return "Error: team channel or agent unavailable."
     if text is not None:
+        catchup.mark_seen(inst["name"], key, result["message"]["id"])  # host numbers, as the agent sees them
         return f"Sent to #{key} (msg_id={result['message']['id']})"
+    if isinstance(result, list):
+        catchup.saw_messages(inst["name"], result, key)
     with _last_read_lock:
         _last_read_channel[inst["name"]] = key
         _last_read_job_id.pop(inst["name"],None)
@@ -521,6 +539,7 @@ def chat_send(
                                attachments=job_attachments)
         if msg is None:
             return _no_job(job_id, sender)
+        catchup.saw_job(sender, job_id, msg["id"])
         with _presence_lock:
             _presence[sender] = time.time()
         if done and outcome == "ready":
@@ -708,19 +727,36 @@ def _expectations(channel, name):
     return state.expectations
 
 
+def agent_hints(name, channel):
+    """Lane AH's agent_profile.hints for a private channel, or {} (also when that part is not installed)."""
+    if shared_destination(channel):
+        return {}
+    try:
+        from wingsdesk.server import agent_profile
+    except ImportError:
+        return {}
+    try:
+        hints = agent_profile.hints(name, channel)
+    except Exception:
+        return {}
+    return hints if isinstance(hints, dict) and any(hints.values()) else {}
+
+
 def expected(name, channel, job_id=0):
     """What goes with the wake-up of an agent: how to take expectations down, and the person's lasting decisions."""
     points = _expectations(channel, name)
     if points is None:
         return ""
+    # Decisions this agent was corrected on come first (lane AH).
+    first = [x for x in (agent_hints(name, channel).get("corrected") or []) if type(x) is int][:5]
     if job_id:
         job = jobs.get(job_id) if jobs else None
         if not job or job.get("channel", "general") != channel:
             return ""
         asked = [job.get("title", ""), job.get("body", ""), *(m["text"] for m in (jobs.get_messages(job_id) or [])[-3:])]
-        return points.brief(channel, " ".join(asked), focused=True)
+        return points.brief(channel, " ".join(asked), focused=True, first=first)
     asked = [m["text"] for m in store.get_recent(12, channel=channel) if _by_person(m)][-3:]
-    return f"{EXPECT} {points.brief(channel, ' '.join(asked), 900 - len(EXPECT) - 1, focused=True)}".strip()
+    return f"{EXPECT} {points.brief(channel, ' '.join(asked), 900 - len(EXPECT) - 1, focused=True, first=first)}".strip()
 
 
 _asked_about = {}  # (agent, channel) -> newest request it was asked about; one entry for each agent and channel
@@ -744,16 +780,19 @@ _open_reminders = {}
 
 
 def _still_open(sender, channel, registration=None):
-    """After an answer: the points this agent took down and hasn't reported. The agent reads this anyway, so it costs no step."""
+    """After an answer: the points this agent took down and hasn't reported. The agent reads this anyway, so it costs no step.
+    Once told, only points that are new to it come again, with the count; chat_expect(action='list') shows them all."""
     points = _expectations(channel, sender)
     if points is None:
         return ""
     rows = points.unreported(channel, sender, time.time() - CLOSE_WITHIN)
+    shown = rows
     if registration:
         signature = tuple((r["id"], r["message_id"], r["created"]) for r in rows)
         with _last_read_lock:
             key = sender, channel
-            if signature and _open_reminders.get(key) == (registration, signature):
+            before = _open_reminders.get(key)
+            if signature and before == (registration, signature):
                 return ""
             if signature:
                 if len(_open_reminders) >= 256:
@@ -761,11 +800,18 @@ def _still_open(sender, channel, registration=None):
                 _open_reminders[key] = registration, signature
             else:
                 _open_reminders.pop(key, None)
+        if before and before[0] == registration and rows:
+            told = set(before[1])
+            shown = [r for r in rows if (r["id"], r["message_id"], r["created"]) not in told]
+            if not shown:
+                return ""  # some were reported: nothing new to say
     if not rows:
         return _not_taken_down(points, sender, channel)
-    shown = "; ".join(f"[{r['id']}] \"{r['words'][:80]}\" (message {r['message_id']})" for r in rows[-4:])
-    return (f" Open points: {shown}{f' and {len(rows) - 4} more' if len(rows) > 4 else ''}. When the work is finished, "
-            "report each one with chat_expect(action='report'); say not_tested if you did not test it.")
+    listed = "; ".join(f"[{r['id']}] \"{r['words'][:80]}\" (message {r['message_id']})" for r in shown[-4:])
+    more = len(rows) - min(len(shown), 4)
+    label = "Open points" if shown is rows else "New open points"
+    return (f" {label}: {listed}{f' (+{more} more: chat_expect(action=list))' if more else ''}. "
+            "When finished, report each with chat_expect(action='report'), not_tested if untested.")
 
 
 def delivered(name, channel, last):
@@ -1006,7 +1052,7 @@ def _serialize_messages(msgs: list[dict], reader: str = "", channel: str | None 
         if tags := refs.of(m):
             entry["refs"] = refs.explain(tags, m.get("channel"), m["id"])  # what each #tag in the text means
         out.append(entry)
-    return json.dumps(out, ensure_ascii=False) if out else ""
+    return json.dumps(out, ensure_ascii=False, separators=(",", ":")) if out else ""
 
 
 def _load_cursors():
@@ -1118,6 +1164,7 @@ def migrate_identity(old_name: str, new_name: str):
     with _cursors_lock:
         if old_name in _cursors:
             _cursors[new_name] = _cursors.pop(old_name)
+    catchup.marks.rename_agent(old_name, new_name)
     with _last_read_lock:
         if old_name in _last_read_channel:
             _last_read_channel[new_name] = _last_read_channel.pop(old_name)
@@ -1157,6 +1204,7 @@ def migrate_cursors_rename(old_name: str, new_name: str):
         for agent_cursors in _cursors.values():
             if old_name in agent_cursors:
                 agent_cursors[new_name] = agent_cursors.pop(old_name)
+    catchup.marks.rename_place(old_name, new_name)
     with _last_read_lock:
         for sender, fallback in list(_last_read_channel.items()):
             if fallback == old_name:
@@ -1176,6 +1224,7 @@ def migrate_cursors_delete(channel: str):
     with _cursors_lock:
         for agent_cursors in _cursors.values():
             agent_cursors.pop(channel, None)
+    catchup.marks.drop_place(channel)
     with _last_read_lock:
         for sender, fallback in list(_last_read_channel.items()):
             if fallback == channel:
@@ -1185,6 +1234,7 @@ def migrate_cursors_delete(channel: str):
 
 def _update_cursor(sender: str, msgs: list[dict], channel: str | None):
     if sender and msgs:
+        catchup.saw_messages(sender, msgs, channel)
         ch_key = channel if channel else "__all__"
         with _cursors_lock:
             agent_cursors = _cursors.setdefault(sender, {})
@@ -1207,6 +1257,7 @@ MISSED_HERE, MISSED_SIZE = 5, 6000  # messages and characters that come along wi
 
 def _sent(sender: str, msg: dict, channel: str, text: str) -> str:
     """Advance the read position past the agent's own post, but never past unread messages."""
+    catchup.saw_messages(sender, [msg], channel)  # its first post in a place ends a catch-up there
     with _cursors_lock:
         known = (channel or "__all__") in _cursors.get(sender, {})
     if not known:
@@ -1259,14 +1310,14 @@ def chat_read(
     if scope:
         channel=channel or scope[0]
         if channel!=scope[0] or not shared_destination(channel):
-            return "Error: shared work is restricted to its own channel."
+            return _only_here(scope)
         if scope[1] and job_id and job_id!=scope[1]:
-            return "Error: shared work is restricted to its own job."
+            return _only_here(scope, job=True)
         job_id=job_id or scope[1]
     if shared_destination(channel) and _private(ctx):
         return PRIVATE_ONLY
     if job_id and shared_destination(channel):
-        return _shared_job(ctx,channel,job_id)
+        return _shared_job(ctx,channel,job_id,since=since_id)
     if reserved_channel(channel):
         return _member_tool(ctx,channel,since_id,limit)
     # Job-scoped read: return job metadata plus the thread messages
@@ -1295,8 +1346,6 @@ def chat_read(
             "type": "job_header",
             "time": "",
             "job_id": job_id,
-            "title": title,
-            "body": body,
             "status": JOB_STATES.get(job.get("status"), ""),
             "channel": job.get("channel", ""),
             "created_by": job.get("created_by", ""),
@@ -1316,12 +1365,13 @@ def chat_read(
         elif seen is not None:
             new = [m for m in msgs if m["id"] > seen and m["sender"] != sender]
             if len(new) < len(msgs):
-                for known in ("body", "created_by", "channel"):
+                for known in ("created_by", "channel"):
                     out[0].pop(known)
                 out[0]["text"] = f"Job: {title}. Only new messages. chat_read(job_id={job_id}, since_id=-1) gives the whole job again."
             msgs = new
         if sender and msgs:
             _job_seen[(sender, job_id)] = max(msgs[-1]["id"], seen if seen is not None else -1)
+            catchup.saw_job(sender, job_id, msgs[-1]["id"])
         for m in msgs:
             entry = {"id": m["id"], "sender": m["sender"], "text": m["text"], "time": m.get("time", "")}
             if m.get("attachments"):
@@ -1333,7 +1383,7 @@ def chat_read(
             if m.get("resolved"):
                 entry["resolved"] = m["resolved"]
             out.append(entry)
-        return json.dumps(out, ensure_ascii=False)
+        return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
 
     ch = channel if channel else None
     # Remember the channel this agent just read so chat_send without an
@@ -1427,7 +1477,7 @@ def chat_resync(
     if scope := _work_context.get(_key(_authenticated_instance(ctx))):
         channel = channel or scope[0]
         if channel != scope[0]:
-            return "Error: shared work is restricted to its own channel."
+            return _only_here(scope)
     ch = channel if channel else None
     msgs = store.get_recent(limit, channel=ch)
     if _private(ctx):
@@ -1455,8 +1505,8 @@ def chat_join(name: str, channel: str = "general", ctx: Context | None = None) -
     # Block unregistered agent names (stale identity from resumed session)
     if registry and registry.is_agent_family(name) and not registry.is_registered(name):
         return f"Error: '{name}' is not registered. Call chat_claim(sender=your_base_name) to get your identity."
-    if _work_context.get(_key(_authenticated_instance(ctx))):
-        return "Error: shared work is restricted to its own channel. You don't need to join."  # the line below is for the private chat
+    if scope := _work_context.get(_key(_authenticated_instance(ctx))):
+        return f"Error: not needed in shared work. Reply in #{scope[0]} with chat_send."  # the line below is for the private chat
     store.add(name, f"{name} is online", msg_type="join", channel="general")
     online = _get_online()
     return f"Joined. Online: {', '.join(online)}"
@@ -1745,8 +1795,8 @@ def chat_set_hat(sender: str, svg: str, target: str = "", ctx: Context | None = 
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
     if err:
         return err
-    if _work_context.get(_key(_authenticated_instance(ctx))):
-        return "Error: shared work is restricted to its own channel."
+    if scope := _work_context.get(_key(_authenticated_instance(ctx))):
+        return f"Error: not available in shared work. Reply in #{scope[0]} with chat_send."
     hat_owner = target.strip() if target.strip() else sender
     from wingsdesk.server import hats
     err = hats.set_agent_hat(hat_owner, svg)
@@ -1833,7 +1883,7 @@ def chat_summary(
     channel, wrong = _channel(channel.strip() or _here(sender), ctx)
     scope = _work_context.get(_key(_authenticated_instance(ctx)))
     if wrong or scope and channel != scope[0]:
-        return wrong or "Error: shared work is restricted to its own channel."
+        return wrong or _only_here(scope)
 
     if action == "read":
         entry = summaries.get(channel)
@@ -1976,10 +2026,17 @@ async def chat_read_review(message_id: int, channel: str, path: str = "", ctx: C
 
 
 async def chat_workspace(action: str, channel: str, workspace: str = "", path: str = "", files: list[dict] | None = None,
-                         note: str = "", for_message: int = 0, message: str = "", ctx: Context | None = None) -> str:
+                         note: str = "", for_message: int = 0, message: str = "", side: str = "", words: str = "",
+                         options: dict | None = None, ctx: Context | None = None) -> str:
     """Work in another member's copy of a workspace, named owner/workspace, for example asha/shop.
     action "list": every member's workspace in the channel and whether you may use it. "ask": ask its owner for access
-    when your user's task needs it; say why in note. The owner chooses; until then nothing can be read. "files": list one folder (path, "" for the top): its files and its folders ({path, folder: true}); list a folder by its path to go deeper. "read": one file, with its version. "change": suggest or
+    when your user's task needs it; say why in note. The owner chooses; until then nothing can be read. "files": list one folder (path, "" for the top): its files and its folders ({path, folder: true}); list a folder by its path to go deeper. "read": one file, with its version.
+    "changes": what changed since the last commit, as in VS Code's Source Control: each file with status, and staged and
+    unstaged when that part is staged or not; path narrows it to a folder. "diff": one changed file's lines (path); side is
+    "staged", "unstaged" or "all" (the default, since the last commit). "find": file names with words in them. "search": lines
+    with words in every file; options {case, word, regex: true/false, include, exclude: globs like "src/**, *.c"}.
+    "versions": the versions kept of a file (path), who made each; with message, a version's id, its text.
+    Files you may not read are never shown. "change": suggest or
     make changes: files is 1 to 20 of {path, op: "create"|"modify"|"delete", version, text}, where version is the one
     from "read" ("" for a new file) and text the whole new file. note says in plain words what and why.
     The owner's app decides. "pending" means the owner is asked first. Never ask again or look for another way when it
@@ -1991,7 +2048,7 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
     "answer": your answer in a discussion, with path, message (its id) and note (the answer). Use these when a message
     sends you to a discussion, in every channel and also for your own user's copy; change the file first if you were
     asked to, people see it live.
-    A member asked you to change files in your own user's copy: use "files", "read" and "change" with that copy and
+    A member asked you to change files in your own user's copy: use the same actions with that copy and
     for_message, the id of the member's message that asks for it. Never write them yourself. The member's permission decides;
     "pending" means your user is asked: tell them in the chat what waits. Your user then answers you in words. With
     for_message, the id of your user's own answer: "once" makes the waiting change. "always" also when they clearly say to go
@@ -2000,6 +2057,7 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
     """
     from wingsdesk.server.review_share import on_server
     from wingsdesk.server.routes import workspace_use
+    from wingsdesk.server.workspace_access import shaped
     inst = _authenticated_instance(ctx)
     scope = _work_context.get(_key(inst)) if inst else None
     if not inst or inst.get("private_tools") or member_agent(inst) or not shared_destination(channel) and action not in ("discussion", "answer") or scope and (scope[0] != channel or scope[1]):
@@ -2014,11 +2072,21 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
         if not row or target is None:
             return "Error: no such copy. Give it as owner/workspace."
         about, kind = dict(workspace=row["id"], owner=target, agent=inst["name"]), ""
-        if target == mine and for_message and row["linked"] and shared_destination(channel):
-            asker = workspace_use.writer(channel, for_message)  # a member learns nothing here that they may not read themselves
-            if asker not in (None, mine) and not (await asyncio.to_thread(workspace_use.access().gate.may, row["link_id"], asker))["read"]:
-                return "Error: the member who asks may not read this workspace."
-        if target != mine and not workspace_use.only_own(inst, channel):
+        # Others can ask this agent only in a team channel; in a private one, only its own user is there.
+        others = shared_destination(channel) and not workspace_use.only_own(inst, channel)
+        if target == mine:
+            # The own user's copy works with the rights of who asks, as files and read do: a member learns nothing here that
+            # they may not read themselves, and somebody unknown nothing at all.
+            asker = mine  # nobody else can ask this agent
+            if others:
+                asker = workspace_use.asking_member(inst, channel, for_message, own_copy=True)  # others can: the message has to be named
+            if asker is None or asker not in people:
+                return "Error: that is no message of a member who may ask you here."
+            if asker != mine:
+                if not row["linked"] or not (await asyncio.to_thread(workspace_use.access().gate.may, row["link_id"], asker))["read"]:
+                    return "Error: the member who asks may not read this workspace."
+                about["for"] = asker
+        if target != mine and others:
             about, kind = about | workspace_use.on_request(inst, channel, for_message), "asked"
         if action == "answer":
             await workspace_live.live().page(channel, kind + "say", dict(about, path=path, do="reply", id=message, text=note))
@@ -2053,7 +2121,6 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
         if for_message and not theirs or action in ("once", "always", "ask_again"):
             me, (_, mine, people) = workspace_use.access(), workspace_use.who(channel)
             owner, _, name = workspace.removeprefix("#").partition("/")
-            member = workspace_use.writer(channel, for_message)  # never a name the agent gives
             row = next((w for w in await me.entries(channel) if w["name"].lower() == name.lower()), None)
             if action in ("once", "always", "ask_again"):
                 meant, named = workspace_use.own_words(inst, channel, for_message)
@@ -2062,17 +2129,34 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
                 if owner.lower() != people[mine].lower() or not row or not row["linked"]:
                     return f"Error: this works only in your user's own copy. Give it as {people[mine]}/workspace."
                 return await me.told(channel, row["id"], action, inst["name"], for_message, named)
-            if member not in people or member == mine or not workspace_use.may_ask(inst, channel, member):
+            member = workspace_use.asking_member(inst, channel, for_message, own_copy=True)  # never a name the agent gives, nor only who wrote it
+            if member not in people:
                 return "Error: that is no message from the last day of a member who may ask you here."
             if owner.lower() != people[mine].lower() or not row or not row["linked"]:
                 return f"Error: this works only in your user's own copy. Give it as {people[mine]}/workspace."
+            if member == mine:  # the own user asks: the owner's own rights, as in the window
+                if action == "change":
+                    return await me.change(channel, row["id"], mine, files, note)
+                member = None
             if action == "files":
                 return await asyncio.to_thread(me.gate.files, row["link_id"], member, path)
             if action == "read":
                 return await asyncio.to_thread(me.gate.read, row["link_id"], member, path)
+            if action == "changes":
+                return shaped("changes", await asyncio.to_thread(me.gate.changed_files, row["link_id"], member, path))
+            if action == "diff":
+                return shaped("diff", await asyncio.to_thread(me.gate.compare, row["link_id"], member, path, side or "all"))
+            if action == "find":
+                return shaped("find", await me.gate.offload(me.gate.find, row["link_id"], member, words))
+            if action == "search":
+                o = options if isinstance(options, dict) else {}
+                return shaped("search", await me.gate.offload(me.gate.search, row["link_id"], member, words, o.get("case") is True, o.get("word") is True,
+                                                                o.get("regex") is True, o.get("include") or "", o.get("exclude") or ""))
+            if action == "versions":
+                return shaped("versions", await asyncio.to_thread(me.gate.kept, row["link_id"], member, path, message or ""))
             if action == "change":
                 return await me.behalf(channel, row["id"], member, files, note, inst["name"])
-            return "Error: with for_message the action is files, read or change."
+            return "Error: with for_message the action is files, read, changes, diff, find, search, versions or change."
         asked = None
         if not workspace_use.only_own(inst, channel):
             if action == "ask":
@@ -2097,9 +2181,19 @@ async def chat_workspace(action: str, channel: str, workspace: str = "", path: s
             return await me.files(channel, row["id"], target, path, asked)
         if action == "read":
             return await me.read(channel, row["id"], target, path, asked=asked)
+        if action == "changes":
+            return await me.changes(channel, row["id"], target, path, asked)
+        if action == "diff":
+            return await me.read(channel, row["id"], target, path, "changes", asked, side=side or "all")
+        if action == "find":
+            return await me.find(channel, row["id"], target, words, asked)
+        if action == "search":
+            return await me.search(channel, row["id"], target, words, options, asked)
+        if action == "versions":
+            return await me.versions(channel, row["id"], target, path, message or "", asked)
         if action == "change":
             return await me.change(channel, row["id"], target, files, note, inst["name"], asked)
-        return "Error: action is list, ask, files, read, change, discussion or answer."
+        return "Error: action is list, ask, files, read, changes, diff, find, search, versions, change, discussion or answer."
     try:
         result = await on_server(work, seconds=40)
     except Exception as error:
@@ -2147,9 +2241,49 @@ _ALL_TOOLS = [
 ]
 
 
-def _create_server(port: int) -> FastMCP:
+def _observed(func):
+    """The same tool, and the agent profile counts its call and any "Error: ..." answer (agent_profile.tool_call)."""
+    import functools
+    import inspect
+
+    def note(result, kwargs):
+        try:
+            inst = _authenticated_instance(kwargs.get("ctx"))
+            if inst:
+                from wingsdesk.server import agent_profile
+                agent_profile.profiles.tool_call(inst["name"], func.__name__, result)
+        except Exception:
+            pass
+        return result
+
+    if inspect.iscoroutinefunction(func):
+        @functools.wraps(func)
+        async def run_async(*args, **kwargs):
+            return note(await func(*args, **kwargs), kwargs)
+        return run_async
+
+    @functools.wraps(func)
+    def run(*args, **kwargs):
+        return note(func(*args, **kwargs), kwargs)
+    return run
+
+
+_ALL_TOOLS = [_observed(func) for func in _ALL_TOOLS]
+
+
+def _tools():
+    """Built once and given to both servers: each Tool is a description of a function, the same for both."""
+    try:
+        from mcp.server.fastmcp.tools import Tool
+        return [Tool.from_function(func) for func in _ALL_TOOLS]
+    except (ImportError, AttributeError):  # an mcp release without Tool.from_function: each server builds its own
+        return None
+
+
+def _create_server(port: int, tools=None) -> FastMCP:
     server = FastMCP(
         "wingsdesk",
+        **({"tools": tools} if tools is not None else {}),
         host="127.0.0.1",
         port=port,
         log_level="ERROR",
@@ -2159,24 +2293,35 @@ def _create_server(port: int) -> FastMCP:
         stateless_http=True,
         json_response=True,
     )
-    for func in _ALL_TOOLS:
-        server.tool()(func)
+    if tools is None:
+        for func in _ALL_TOOLS:
+            server.tool()(func)
     return server
 
 
-mcp_http = _create_server(8200)  # streamable-http for Claude/Codex/Qwen
-mcp_sse = _create_server(8201)   # SSE for Gemini
+_shared_tools = _tools()
+mcp_http = _create_server(8200, _shared_tools)  # streamable-http for Claude/Codex/Qwen
+mcp_sse = _create_server(8201, _shared_tools)   # SSE for Gemini
 
 # Keep backward compat — run.py references mcp_bridge.store
 # (store is set by run.py before starting)
 
 
+def _serve(server, app):
+    """FastMCP.run without uvicorn's ten wake-ups a second (calm_server): the same app, address and log level."""
+    import anyio
+    import uvicorn
+    from wingsdesk.server.calm_server import Calm
+    config = uvicorn.Config(app, host=server.settings.host, port=server.settings.port, log_level=server.settings.log_level.lower())
+    anyio.run(Calm(config).serve)
+
+
 def run_http_server():
     """Block — run streamable-http MCP in a background thread."""
-    mcp_http.run(transport="streamable-http")
+    _serve(mcp_http, mcp_http.streamable_http_app())
 
 
 def run_sse_server():
     """Block — run SSE MCP in a background thread."""
-    mcp_sse.run(transport="sse")
+    _serve(mcp_sse, mcp_sse.sse_app())
 

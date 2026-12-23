@@ -16,7 +16,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from layout_matrix import AUDIT, THEMES
-from live_harness import ROOT, LiveRoom
+from live_harness import ROOT, LiveRoom, reach
 
 sys.path.insert(0, str(ROOT))
 from wingsdesk.server import workspaces  # noqa: E402
@@ -42,7 +42,9 @@ def shot(page, name):
 
 
 def click(page, text, within="document"):
-    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility());
+    reach(page, within)
+    page.wait(f"[...({within})?.querySelectorAll('button') || []].some(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}))", "button " + text, 400)
+    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}));
         if (!b) throw new Error('no button ' + {json.dumps(text)}); b.click(); }})()""")
 
 
@@ -117,7 +119,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
         page.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
     # The entry for hosting comes with the first answer about sharing.
     maya.wait("window.Shared.canHost()", "a shared channel can be made")
-    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
+    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(maya, "#new-shared-dialog input", "launch")
     maya.js("document.querySelector('#new-shared-dialog input[value=claude]').click(); document.querySelector('#new-shared-dialog .primary').click()")
     maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
@@ -127,7 +129,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.js("document.querySelector('#invite-dialog .primary').click()")
     maya.wait("!!window.__copied", "invite copied", 400)
     maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     put(ben, "#join-dialog input", maya.js("__copied"))
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
     put(ben, "#join-dialog .shared-card ~ label input", "ben")

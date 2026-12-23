@@ -99,6 +99,6 @@ async def ask(msg_id: int, request: Request):
             if state.sharing and channel in state.sharing.rooms:
                 state.sharing.policy.remember(channel, name, None)
             mcp_bridge.mentions.note(name, channel, msg_id)
-            await state.agents.trigger(name, message=text, channel=channel, prompt=prompt(msg, newer))
+            await state.agents.trigger(name, message=text, channel=channel, prompt=prompt(msg, newer), named=not everyone)
         await broadcast._broadcast(json.dumps({"type": "asked", "id": msg_id, "asked": asked}))
     return {"ok": True, "asked": asked, "new": new}

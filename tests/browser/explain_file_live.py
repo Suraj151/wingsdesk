@@ -38,7 +38,7 @@ def sample(room):
 
 def join(host, peer, agent):
     host.share("launch", agent.name)
-    peer.js("[...document.querySelectorAll('#channel-sidebar-add,#channel-add-btn')].find(b=>b.checkVisibility()).click()")
+    peer.js("[...document.querySelectorAll('#channel-sidebar-add,#channel-add-btn')].find(b=>b.checkVisibility({visibilityProperty: true})).click()")
     peer.click("#channel-add-menu button:nth-child(2)")
     peer.fill("#join-dialog input", host.js("__copied"))
     peer.wait("document.querySelector('#join-dialog').innerText.includes('Hosted by maya')", "invitation")

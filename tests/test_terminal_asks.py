@@ -66,6 +66,44 @@ class Asks(unittest.TestCase):
         self.assertEqual(self.row("claude", BRANCH + "\nContinue? [y/N]")["state"], "question")
         self.assertEqual(self.row("claude", BRANCH + "\nLogin expired · Please run /login")["state"], "signin")
 
+    def test_background_shells_are_not_a_question(self):
+        """2026-12-23 09:19: an idle Claude in a named session, its finished helpers "waiting on 1 shell", read as a question."""
+        rule = "─" * 80
+        tasks = ("  ⏵⏵ auto mode on · 6 background tasks · ↓ to manage\n"
+                 "                                        ✔ Update installed · /restart to apply\n\n  ● main\n"
+                 "  ◯ general-purpose  Review and combine worker patches · waiting on 1 shell   41m 2s · ↓ 210.4k tokens\n"
+                 "  ◯ general-purpose  Lane WP status texts · waiting on 1 shell   22m 5s · ↓ 98.1k tokens\n"
+                 "  ◯ general-purpose  Simulator bench round · waiting on 2 shells   19m 40s · ↓ 77.0k tokens\n"
+                 "  ◯ general-purpose  Find path startup race · waiting on 1 shell   12m 3s · ↓ 51.2k tokens\n"
+                 "  ◯ general-purpose  Monkey page seeds · waiting on 1 shell   9m 58s · ↓ 64.9k tokens\n  ↓ 1 more\n")
+        done = "● All five lanes are reported.\n\n✻ Worked for 3m 12s\n\n"
+        titled = " #general | Private. Only requested workspaces within existing permissions. C… ─"
+        panes = {"plain": done + f"{rule}\n❯ \n{rule}\n" + tasks,
+                 "named": done + f"{titled}\n❯ \n{rule}\n" + tasks,
+                 "named, draft": done + f"{titled}\n❯ fix the find\n{rule}\n" + tasks,
+                 "named, no tasks": done + f"{titled}\n❯ \n{rule}\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"}
+        for name, pane in panes.items():
+            with self.subTest(name):
+                self.assertTrue(asks.ready("claude", pane))
+                self.assertIsNone(requests.visible_request("claude", pane))
+                self.assertEqual(asks.look("claude", pane), {})
+                for now in (0, 10, 60, 600):
+                    self.assertEqual(self.row("claude", pane, now)["state"], "idle")
+        codex = SCREENS["codex-ready"].replace("› Ask Codex", "• Waiting for background terminal · 1 shell\n\n› Ask Codex")
+        for now in (0, 10, 60):
+            self.assertEqual(self.row("codex", codex, now)["state"], "idle")
+        # Every real ask still counts, also below a named session's box (decisions 212 and 424).
+        named = panes["named, no tasks"]
+        self.assertFalse(asks.ready("claude", named.split("❯")[0] + "❯ 1. Yes\n  2. No"))
+        self.assertEqual(self.row("claude", named + "Continue? [y/N]")["state"], "question")
+        self.assertEqual(self.row("claude", named + "Login expired · Please run /login")["state"], "signin")
+        for screen, state in (("claude-ask", "question"), ("claude-bash", "approval"), ("claude-trust", "question"),
+                              ("claude-login", "signin"), ("claude-401", "signin"), ("codex-trust", "question"),
+                              ("codex-command", "approval"), ("codex-login", "signin"), ("codex-401", "signin")):
+            for now in (0, 10, 60):
+                with self.subTest(screen, now=now):
+                    self.assertEqual(self.row(screen.split("-")[0], SCREENS[screen], now)["state"], state)
+
     def test_answered_account_choice_clears_both_alerts(self):
         from tests.test_claude_account import sample
         menu = sample()

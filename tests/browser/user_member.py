@@ -110,7 +110,7 @@ def invite(maya, ben):
     maya.click("#invite-dialog .primary")
     maya.wait("!!window.__copied", "the code", LONG)
     maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     ben.fill("#join-dialog input", maya.js("__copied"))
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview", LONG)
     ben.fill("#join-dialog .shared-card ~ label input", "ben")
@@ -151,7 +151,7 @@ def nothing_allowed(maya, ben, key, shop):
     refused(ben, "a rule that was removed", f"channel-work/{key}/rules", {"action": "edit", "id": 999, "text": "x"})
     refused(ben, "maya's private channel by its name", "channel-work/private-salaries", reason=False)
     refused(ben, "its messages by its name", "workspaces?channel=private-salaries", reason=False)
-    own = ben.js("[...document.querySelectorAll('.message')].filter(m => /hello from maya/.test(m.dataset.rawText)).map(m => m.querySelector('.delete-btn')?.checkVisibility() || false)")
+    own = ben.js("[...document.querySelectorAll('.message')].filter(m => /hello from maya/.test(m.dataset.rawText)).map(m => m.querySelector('.delete-btn')?.checkVisibility({visibilityProperty: true}) || false)")
     check("no Delete beside maya's message", own == [False], own)
 
 
@@ -291,7 +291,7 @@ def both_edit(maya, ben, key):
     ben.wait("!document.querySelector('#side-job').innerText.includes('Short life')", "gone at ben", LONG)
     time.sleep(.3)
     shot(ben, "job-gone")
-    print("    after the removal:", ben.js("[document.querySelector('#jobs-conv-input-text').value, document.querySelector('#jobs-conversation-view').checkVisibility(), JSON.stringify(board.drafts)]"), ben.texts(".toast"))
+    print("    after the removal:", ben.js("[document.querySelector('#jobs-conv-input-text').value, document.querySelector('#jobs-conversation-view').checkVisibility({visibilityProperty: true}), JSON.stringify(board.drafts)]"), ben.texts(".toast"))
     kept = ben.js("document.querySelector('#jobs-conv-input-text').value + JSON.stringify(board.drafts) + document.querySelector('#jobs-panel').innerText + [...document.querySelectorAll('.toast')].map(e => e.innerText)")
     check("what ben was writing in a job that maya removes is not lost without a word", "a long answer from ben" in kept or "removed" in kept, kept[-300:])
     ben.js("closePages()")
@@ -322,9 +322,9 @@ def removed(maya, ben, key):
     said = ben.js(told)
     check("the open Jobs page says that ben was removed", any(w in said for w in ("Access ended by", "no longer have access", "removed")), said)
     check("the job he was writing is not lost without a word", "removed" in said or "no longer" in said or ben.js("document.querySelector('.job-create-title')?.value") == "My half job", said)
-    check("removed members see no invitation to create a job", ben.js("!document.querySelector('.jobs-create-btn').checkVisibility() && !document.querySelector('#jobs-list .sb-ghost-card') && !document.querySelector('#side-head-job .channel-sidebar-header-add').checkVisibility()"))
+    check("removed members see no invitation to create a job", ben.js("!document.querySelector('.jobs-create-btn').checkVisibility({visibilityProperty: true}) && !document.querySelector('#jobs-list .sb-ghost-card') && !document.querySelector('#side-head-job .channel-sidebar-header-add').checkVisibility({visibilityProperty: true})"))
     shot(ben, "removed-jobs")
-    if ben.js("!!document.querySelector('.jobs-create-btn')?.checkVisibility()"):
+    if ben.js("!!document.querySelector('.jobs-create-btn')?.checkVisibility({visibilityProperty: true})"):
         ben.js("document.querySelector('.job-create-form') || showCreateJob()")
         ben.fill(".job-create-title", "One more job")
         ben.js("document.querySelectorAll('.toast').forEach(t => t.remove())")

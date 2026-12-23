@@ -83,7 +83,7 @@ class SkillBoundaries(unittest.TestCase):
         self.store.add("maya", "@codex use #board-check", channel="work")
         denied = bridge.chat_read(channel="work", since_id=-1)
         self.assertEqual(denied, bridge.chat_read(channel="nonexistent", since_id=-1))
-        self.assertIn("restricted", denied)
+        self.assertEqual("Error: this task works only in #launch. Use channel='launch'.", denied)
 
     def test_team_messages_cannot_bind_private_skills(self):
         raw = dict(id=1, sender="maya", text="#board-check",

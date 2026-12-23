@@ -66,7 +66,7 @@ def main():
         open_job(desk, job)
 
         # --- nothing to copy yet ---
-        desk.wait(f"document.querySelector('{START}')?.checkVisibility()", "the action")
+        desk.wait(f"document.querySelector('{START}')?.checkVisibility({{visibilityProperty: true}})", "the action")
         desk.click(START)
         says(desk, "This channel has no project yet")
         button(desk, "Cancel")
@@ -110,7 +110,7 @@ def main():
         desk.wait("document.querySelector('.changes-lines')?.textContent.includes('sum(prices) * 2')", "the changed line")
         shot(desk, "3-review")
         desk.click(("#changes-panel button", "Back to the job"))
-        desk.wait(f"document.querySelector('{BOX}').checkVisibility() && board.openId === {job}", "the job again")
+        desk.wait(f"document.querySelector('{BOX}').checkVisibility({{visibilityProperty: true}}) && board.openId === {job}", "the job again")
         answer = claude.tool("chat_show_changes", title="Twice", problem="Too low", fix="Doubled", steps=[], tests=[], questions=[], channel="general", workspace=f"job-{job}")
         check("the agent can show them as a review", "saved" in answer, answer)
 
@@ -162,7 +162,7 @@ def main():
         # --- other jobs, another channel, reload, restart ---
         back(desk)
         open_job(desk, second)
-        desk.wait(f"document.querySelector('{START}')?.checkVisibility()", "the other job has none")
+        desk.wait(f"document.querySelector('{START}')?.checkVisibility({{visibilityProperty: true}})", "the other job has none")
         check("the copy belongs to its job", not desk.sees(BOX))
         back(desk)
         desk.api(f"jobs/{job}", "PATCH", {"status": "archived"})
@@ -185,7 +185,7 @@ def main():
         desk.wait(f"!!document.querySelector('{card(third)}')", "the job of the other channel")
         check("the other channel does not show the first job", not desk.js(f"!!document.querySelector('{card(job)}')"))
         open_job(desk, third)
-        desk.wait(f"document.querySelector('{START}')?.checkVisibility()", "the action there")
+        desk.wait(f"document.querySelector('{START}')?.checkVisibility({{visibilityProperty: true}})", "the action there")
         desk.click(START)
         says(desk, "This channel has no project yet", "its workspaces are its own")
         check("no trace of the copy", "shop" not in desk.text(BOX))
@@ -212,7 +212,7 @@ def main():
         button(desk, "Remove copy…")
         desk.sure("Remove copy")
         desk.told("The copy is removed.")
-        desk.wait(f"document.querySelector('{START}')?.checkVisibility()", "a new copy can be made")
+        desk.wait(f"document.querySelector('{START}')?.checkVisibility({{visibilityProperty: true}})", "a new copy can be made")
         check("folder and branch are gone, the project stays", not copy.exists() and git(shop, "branch", "--format=%(refname:short)") == "main\n" and (shop / "new.py").exists())
         check("no error in the page", not desk.js("__errors.length + __hit"), desk.js("__errors"))
     print("job_copy: all passed")

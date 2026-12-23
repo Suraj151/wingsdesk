@@ -4,27 +4,55 @@
 (function () {
     'use strict';
 
-    function button(parent, label, run, name) {
+    // Every channel change that waits for the server goes through here (the × of a tag, a row of the list, Approve, Save),
+    // so the waiting looks the same everywhere, the way Slack and GitHub labels do it: the control turns into a small
+    // spinning ring, the tag around it is dimmed with aria-busy="true", and a second click sends nothing.
+    // `key` names the change as 'group|item' (for example 'rule::4|ops'): while one change of a group waits, the other
+    // controls of that group send nothing (a second × would send the list without the first change), a list drawn again
+    // meanwhile draws the same control waiting, and the answer clears every control of that key that is on the page then.
+    const waiting = new Set();
+    const group = key => key.split('|')[0];
+    function mark(control, on) {
+        control.disabled = on;
+        control.classList.toggle('is-pending', on);
+        for (const e of [control, control.closest('.channel-tag')]) {
+            if (!e) continue;
+            if (on) e.setAttribute('aria-busy', 'true'); else e.removeAttribute('aria-busy');
+        }
+    }
+    function pending(control, on, key) {
+        if (!key) return mark(control, on);
+        for (const k of new Set([key, group(key)])) waiting[on ? 'add' : 'delete'](k);
+        if (on) return mark(control, true);
+        mark(control, false);
+        for (const other of document.querySelectorAll('button.is-pending[data-pending-key]')) {
+            if (other.dataset.pendingKey === key) mark(other, false);
+        }
+    }
+    function button(parent, label, run, name, key) {
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = label;
         if (name) b.setAttribute('aria-label', name);
+        if (key) b.dataset.pendingKey = key;
         b.onclick = async e => {
             e.stopPropagation();
-            b.disabled = true;
-            try { await run(); } finally { b.disabled = false; }
+            if (b.disabled || (key && waiting.has(group(key)))) return;
+            pending(b, true, key);
+            try { await run(); } finally { pending(b, false, key); }
         };
         parent.append(b);
+        if (key && waiting.has(key)) mark(b, true);
         return b;
     }
 
     /** A channel with an × of its own: a click on the name removes nothing. */
-    function tag(parent, label, remove, name) {
+    function tag(parent, label, remove, name, key) {
         const box = document.createElement('span');
         box.className = 'channel-tag';
         box.append(label);
-        if (remove) button(box, '×', remove, name);
         parent.append(box);
+        if (remove) button(box, '×', remove, name, key);
         return box;
     }
 
@@ -32,6 +60,7 @@
     /** One field for channels.
      *  all, channels   what is chosen now
      *  label           the words of the tick for every channel; '' leaves the tick out
+     *  virtual       window large selections inside the bounded workspace field
      *  one             true: a single channel. The field gives way to it; × brings the field back
      *  open            true: the list stays in sight, for a window that does nothing else
      *  find            the name of the text field for a screen reader; hint: the pale words in it
@@ -43,7 +72,7 @@
      *  before          with `save`: the own channels chosen when the tick was turned on. Turned off again, it goes back to them
      *  everywhere, teamNote   optional hints */
     function make({ all, channels, label = 'All channels', names, show: write = c => '#' + c, team = () => false, save, close, before = [], everywhere = '', teamNote = '',
-        one = false, open = false, find = 'Find a channel', hint: pale = 'Find a channel…' }) {
+        virtual = false, one = false, open = false, find = 'Find a channel', hint: pale = 'Find a channel…' }) {
         const box = document.createElement('div');
         box.className = 'channel-picker';
         box.onclick = e => e.stopPropagation();
@@ -73,7 +102,8 @@
         box.problem = () => {
             if (every.checked) return '';
             if (input.value.trim()) return `Choose “${input.value.trim()}” from the list of channels, or empty that field.`;
-            const gone = selected.find(c => !names().includes(c));
+            const available = new Set(names());
+            const gone = selected.find(c => !available.has(c));
             return gone ? `${write(gone)} no longer exists. Remove it, then choose another channel.` : '';
         };
         box.selection = () => ({all: every.checked, channels: every.checked ? selected.filter(team) : selected.slice()});
@@ -121,19 +151,81 @@
         }
         /** The line under the field. `none`: the search found nothing. */
         function advise(none = false) {
-            const places = box.selection().channels;
-            hint.textContent = none ? 'No matching channels' : [
+            const text = none ? 'No matching channels' : [
                 every.checked ? everywhere : '',
                 save && all && !every.checked && !before.length ? `Pick a channel to replace ${label}.` : '',
-                !save && places.some(team) ? teamNote : '',
+                !save && teamNote && selected.some(team) ? teamNote : '',
             ].filter(Boolean).join(' ');
+            if (hint.textContent !== text) hint.textContent = text;
         }
-        function show() {
+        // The selection remains authoritative even when only a few rows are mounted.
+        const rowHeight = 34;
+        let canvas;
+        function paint() {
+            const first = Math.max(0, Math.floor(chosen.scrollTop / rowHeight) - 4);
+            const end = Math.min(selected.length, first + 16); // viewport capped at 180px
+            for (const row of Array.from(canvas.children)) {
+                const i = +row.dataset.index;
+                if ((i < first || i >= end) && !row.contains(document.activeElement)) row.remove();
+            }
+            for (let i = first; i < end; i++) {
+                if (canvas.querySelector('[data-index="' + i + '"]')) continue;
+                const c = selected[i], text = write(c);
+                const row = tag(canvas, text, () => change(selected.filter(n => n !== c)), 'Remove from ' + text);
+                const title = document.createElement('span');
+                title.textContent = text;
+                row.firstChild.replaceWith(title);
+                row.dataset.index = i;
+                const after = Array.from(canvas.children).find(other => +other.dataset.index > i);
+                if (after) canvas.insertBefore(row, after);
+                row.style.top = i * rowHeight + 'px';
+                row.title = text;
+                row.setAttribute('role', 'listitem');
+                row.setAttribute('aria-posinset', i + 1);
+                row.setAttribute('aria-setsize', selected.length);
+                row.querySelector('button').onkeydown = e => {
+                    const target = {Home:0, End:selected.length-1, ArrowDown:i+1, ArrowUp:i-1}[e.key];
+                    if (!Number.isInteger(target)) return;
+                    e.preventDefault();
+                    if (target < 0 || target >= selected.length) return;
+                    chosen.scrollTop = target * rowHeight;
+                    paint();
+                    canvas.querySelector('[data-index="' + target + '"] button').focus();
+                };
+            }
+        }
+        // A local choice appends or removes one channel. External changes may reorder or rename any of them.
+        function show(previous) {
             lookup.hidden = every.checked || (one && selected.length > 0);
-            chosen.replaceChildren();
-            const places = box.selection().channels;
-            if (!save) for (const c of places) {
-                tag(chosen, write(c), () => change(selected.filter(n => n !== c)), 'Remove from ' + write(c));
+            if (!save) {
+                if (virtual && selected.length > 200 && !every.checked) {
+                    if (!canvas) {
+                        canvas = document.createElement('div');
+                        canvas.className = 'channel-picker-virtual';
+                        canvas.setAttribute('role', 'list');
+                        chosen.replaceChildren(canvas);
+                        chosen.onscroll = paint;
+                    }
+                    canvas.style.height = selected.length * rowHeight + 'px';
+                    canvas.replaceChildren();
+                    paint();
+                    advise();
+                    return;
+                }
+                if (canvas) {
+                    chosen.onscroll = null;
+                    canvas = previous = null;
+                }
+                let start = 0;
+                if (previous && !every.checked) {
+                    const removed = previous.findIndex((c, i) => c !== selected[i]);
+                    if (removed >= 0) chosen.children[removed].remove();
+                    start = chosen.childElementCount;
+                } else chosen.replaceChildren();
+                for (const c of box.selection().channels.slice(start)) {
+                    const text = write(c);
+                    tag(chosen, text, () => change(selected.filter(n => n !== c)), 'Remove from ' + text);
+                }
             }
             advise();
         }
@@ -142,9 +234,22 @@
             if (save) {
                 busy = box.used = true;
                 every.disabled = input.readOnly = true;
-                const ok = await save({all: every.checked, channels: every.checked ? next.filter(team) : next});
-                busy = false;
-                every.disabled = input.readOnly = false;
+                const added = next.filter(c => !selected.includes(c)), dropped = selected.filter(c => !next.includes(c));
+                hide();  // the list would lie over the line that says what is being saved
+                box.setAttribute('aria-busy', 'true');
+                box.classList.add('saving');
+                hint.classList.add('is-pending');
+                hint.textContent = added.length === 1 && !dropped.length ? `Adding ${write(added[0])}…`
+                    : dropped.length === 1 && !added.length ? `Removing ${write(dropped[0])}…` : 'Saving…';
+                let ok = false;
+                try { ok = await save({all: every.checked, channels: every.checked ? next.filter(team) : next}); } finally {
+                    busy = false;
+                    every.disabled = input.readOnly = false;
+                    box.removeAttribute('aria-busy');
+                    box.classList.remove('saving');
+                    hint.classList.remove('is-pending');
+                    hint.textContent = '';
+                }
                 if (ok) {  // it stays open for the next channel; the list is drawn again in a moment
                     selected = next;
                     all = every.checked;
@@ -153,18 +258,20 @@
                     box.quiet();
                     return;
                 }
-                every.checked = false;
+                every.checked = all;  // the field shows again what the server has: the tick and the channels as they were
                 show();
-                input.focus();
-                search();
+                if (every.checked) every.focus();
+                else { input.focus(); search(); }
+                hint.textContent = 'Not saved. Try again.';
                 return;
             }
+            const previous = selected;
             selected = next;
             input.value = '';
-            show();
+            show(previous);
             box.dispatchEvent(new Event('change'));
             if (lookup.hidden && !every.checked) chosen.querySelector('button')?.focus();
-            else if (!every.checked) { input.focus(); hide(); }
+            else if (!every.checked) { input.focus(); if (open) search(); else hide(); }  // an open list drops what was chosen
         }
         every.onchange = () => {
             hide();
@@ -180,7 +287,7 @@
         input.onblur = hide;
         input.onkeydown = e => {
             if (e.isComposing || busy || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) return;  // Ctrl+Enter sends the form
-            if (e.key === 'Escape' && !options.hidden) {
+            if (e.key === 'Escape' && !options.hidden && !open) {  // an open list stays: Escape goes on to close the field
                 e.preventDefault();
                 e.stopPropagation();
                 hide();
@@ -209,5 +316,5 @@
         return box;
     }
 
-    window.ChannelPicker = { make, button, tag };
+    window.ChannelPicker = { make, button, tag, pending };
 })();

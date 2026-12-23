@@ -55,7 +55,7 @@ The receiver stores one record per line. Timestamps are in UTC.
     for folded in (True, False, True, False):
         desk.click('#side-rail-toggle')
         assert js("document.body.classList.contains('side-folded')") == folded
-        assert js("originalPane.isConnected && originalPane.checkVisibility() && originalPane.querySelector('table') !== null")
+        assert js("originalPane.isConnected && originalPane.checkVisibility({visibilityProperty: true}) && originalPane.querySelector('table') !== null")
         if folded and sys.argv[1:2] == ['--folded-shot']:
             Path(sys.argv[2]).write_bytes(base64.b64decode(room.call('Page.captureScreenshot', format='png')['data']))
     for width in (1440, 960, 1920, 1280):

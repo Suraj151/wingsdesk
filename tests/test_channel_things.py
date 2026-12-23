@@ -151,8 +151,9 @@ class ChannelThings(unittest.TestCase):
         state.summaries.write("general", "private", "maya")
         self.patch(mcp_bridge, "_authenticated_instance", lambda ctx: {"name": "claude", "identity_id": 1, "epoch": 1})
         self.patch(mcp_bridge, "_work_context", {(1, 1): ("shop", 0, "room")})
-        self.assertIn("restricted", mcp_bridge.chat_resync("claude", channel="general"))
-        self.assertIn("restricted", mcp_bridge.chat_summary("read", "claude", channel="general"))
+        only = "Error: this task works only in #shop. Use channel='shop'."
+        self.assertEqual(only, mcp_bridge.chat_resync("claude", channel="general"))
+        self.assertEqual(only, mcp_bridge.chat_summary("read", "claude", channel="general"))
         self.rename("shop", "store")
         self.assertEqual(mcp_bridge._work_context[1, 1][0], "store")
 

@@ -130,7 +130,7 @@ def shots(name):
                 page.js(f"document.documentElement.dataset.theme = '{theme}'; document.documentElement.style.colorScheme = '{'light' if theme == 'light' else 'dark'}'; scrollToBottom()")
                 time.sleep(.5)
                 wide = page.js("""[document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll('#channel-head > *, #input-row > *, dialog[open], #messages .message')]
-                    .filter(e => e.checkVisibility()).map(e => Math.round(e.getBoundingClientRect().right - innerWidth))]""")
+                    .filter(e => e.checkVisibility({visibilityProperty: true})).map(e => Math.round(e.getBoundingClientRect().right - innerWidth))]""")
                 assert page.js("!document.querySelector('dialog[open], #help-panel:not(.hidden)')"), f"something covers the {who} page"
                 assert max(wide) <= 0, f"{name} {who} {theme} {width} too wide: {wide}"
                 if SHOTS:
@@ -169,7 +169,7 @@ def invite():
 
 
 def join(link, name, taken):
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     put(ben, "#join-dialog input", link)
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
     put(ben, "#join-dialog .shared-card ~ label input", taken)
@@ -274,7 +274,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("looking at sharing switches nothing on", not list((maya.tmp / "data").glob("channel-sharing*")))
 
     # --- invite and join ---
-    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
+    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(maya, "#new-shared-dialog input", "launch")
     maya.js("document.querySelector('#new-shared-dialog input[value=claude]').click(); document.querySelector('#new-shared-dialog .primary').click()")
     maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
@@ -341,6 +341,12 @@ with LiveRoom() as maya, LiveRoom() as ben:
         if expected:
             actor.js(f"{ROWS}.find(e=>e.dataset.rawText?.endsWith({json.dumps(MARKER)})).querySelector('.reaction-counts button').click()")
             actor.wait("!!document.querySelector('.reaction-people li')", "shared reaction list")
+            # A late copy of the same reactions (the answer and the broadcast) redraws the row: the open list stays.
+            check("the reaction list stays open when the same reactions come again", actor.js(f"""(() => {{
+                const row = {ROWS}.find(e => e.dataset.rawText?.endsWith({json.dumps(MARKER)}));
+                MessageReactions.render(row, row._reactions);
+                return !!document.querySelector('.reaction-people:popover-open li');
+            }})()"""))
             actor.js("document.querySelector('.reaction-people li').click(); document.querySelector('.reaction-people button').click()")
             sees(actor, MARKER, f"e.querySelector('.reaction-counts').textContent === {json.dumps(expected)}")
     check("member and host see the same reaction counts and removals", True)
@@ -510,7 +516,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     # --- the agent is taken out of the channel and put back ---
     click = lambda text: maya.js(f"[...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === {text!r}).click()")
     ben.js(f"document.querySelector('#members-btn').click(); {row}.querySelector('button').click(); document.querySelector('#members-dialog').close()")
-    maya.wait("document.querySelector('#agent-requests').checkVisibility()", "asked again", 400)
+    maya.wait("document.querySelector('#agent-requests').checkVisibility({visibilityProperty: true})", "asked again", 400)
     maya.js("document.querySelector('#agent-requests .accept').click()")
     ben.wait("document.querySelector('#recipients-names').textContent === 'Everyone'", "allowed again", 600)
     maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog [data-manage=claude]').click()")
@@ -522,6 +528,16 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.wait("/can no longer use maya.claude/.test(document.querySelector('#toasts').textContent) && document.querySelector('#recipients-names').textContent !== 'Everyone'", "ben is told", 600)
     before = asked()
     maya.js("document.querySelector('#members-dialog').close()")
+    for writer, reader, recipient in ((ben, maya, "maya"), (maya, ben, "ben")):
+        writer.wait(f"Shared.otherParticipant()?.name === '{recipient}'", "just the two people", 600)
+        send(writer, "pair greeting " + recipient)
+        sees(reader, f"@{recipient} pair greeting {recipient}")
+        writer.js(FILE % ("picture-to-" + recipient))
+        writer.wait("pendingAttachments.length === 1", "uploaded without a caption")
+        send(writer, "")
+        for page in (writer, reader):
+            sees(page, f"@{recipient}", "e.querySelector('.msg-attachments img')?.naturalWidth === 40")
+
     for page, text in ((ben, "@claude are you still here"), (maya, "@claude not in this channel")):
         send(page, text)
         sees(ben if page is maya else maya, text)
@@ -530,6 +546,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click()")
     ben.wait(f"{ROWS}.some(e => e.classList.contains('system-msg') && /maya added maya.claude/.test(e.textContent))", "grey line", 600)
     maya.js("document.querySelector('#members-dialog').close()")
+    # The event and the updated member list travel separately.
+    ben.wait("Shared.offers().some(a => a.name === 'claude')", "Claude back in the roster", 600)
     check("put back: ben has to ask again", to() == "People only", to())
     check("the guest's message woke no agent", not (maya.tmp / "data" / f"{agent}_queue.jsonl").exists()
           or "Looks good" not in (maya.tmp / "data" / f"{agent}_queue.jsonl").read_text())

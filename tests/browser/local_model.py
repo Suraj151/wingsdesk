@@ -98,11 +98,11 @@ with tempfile.TemporaryDirectory() as folder:
                     maya.wait("Shared.canHost() && Shared.canJoin()", "the page knows what can be shared: before that, + makes a private channel", 400)
                     maya.wait("""(() => {
                         document.querySelector('#channel-add-menu')?.remove();
-                        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click();
+                        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click();
                         const ready = document.querySelectorAll('#channel-add-menu button').length === 3;
                         document.querySelector('#channel-add-menu')?.remove();
                         return ready; })()""", "a shared channel can be made")
-                    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
+                    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
                     put(maya, "#new-shared-dialog input", "launch")
                     maya.js("document.querySelector('#new-shared-dialog input[value=mymodel]').click(); document.querySelector('#new-shared-dialog .primary').click()")
                     maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as folder:
                     maya.js("document.querySelector('#invite-dialog .primary').click()")
                     maya.wait("!!window.__copied", "invite copied", 400)
                     maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-                    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+                    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
                     put(ben, "#join-dialog input", maya.js("__copied"))
                     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
                     put(ben, "#join-dialog .shared-card ~ label input", "ben")

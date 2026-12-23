@@ -41,6 +41,13 @@ class Channels(unittest.IsolatedAsyncioTestCase):
             set,
         )
         self.addAsyncCleanup(self.host.close)
+        # A port of its own, chosen by the system, as if saved by an earlier start: the fixed range from 8311 is shared
+        # with every other WingsDesk on this computer, which could take the port while the test closes and opens it again.
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        self.host.db.execute("INSERT INTO lan_listener VALUES(?,?)", (port, "0" * 32))
+        self.host.db.commit()
         self.guest = Guest(self.home / "guest", AsyncMock(), vault=Mock())
         self.addAsyncCleanup(self.guest.close)
 
@@ -459,6 +466,198 @@ class Channels(unittest.IsolatedAsyncioTestCase):
                     break
             self.assertEqual(self.host.lan.problem, dict(kind="port", port=port))
         await self.reported(None)
+
+
+    # A connection whose TLS handshake never finishes (a port scan, a computer that went away) made every stop of the
+    # listener wait uvicorn's graceful 2 s, and the lock with it. Found on 23 Dec 2026 with the nearby switch.
+    async def silent(self):
+        route = self.host.lan.route
+        reader, writer = await asyncio.open_connection(route.ip, route.port)
+        self.addCleanup(writer.close)
+        await asyncio.sleep(.05)
+
+    async def quickly(self, work, most=1):
+        started = asyncio.get_running_loop().time()
+        result = await work
+        took = asyncio.get_running_loop().time() - started
+        self.assertLess(took, most, f"took {took:.2f} s")
+        return result
+
+    def closed(self, route):
+        with socket.socket() as s:
+            return s.connect_ex((route.ip, route.port)) != 0
+
+    async def test_a_silent_connection_does_not_hold_a_network_change(self):
+        code = await self.invite()
+        await self.silent()
+        self.ips[:] = ["127.0.0.2"]
+        async with self.host.lan.lock:
+            await self.quickly(self.host.lan.ensure())
+        self.assertEqual(self.host.lan.route.ip, "127.0.0.2")
+        self.assertTrue(self.closed(network.Direct("127.0.0.1", self.host.lan.route.port)))
+        with patch.object(network, "discover", return_value=[self.host.lan.route]):
+            self.assertEqual((await self.guest.preview(code))["channel"], "alpha")
+
+    async def test_a_silent_connection_does_not_hold_closing(self):
+        await self.invite()
+        route = self.host.lan.route
+        await self.silent()
+        await self.quickly(self.host.lan.close())
+        self.assertTrue(self.closed(route))
+        from wingsdesk.sharing import host
+        self.assertEqual(host.LINGERING, set(), "nothing is left running")
+
+    async def test_a_silent_connection_does_not_hold_sharing_off_and_on(self):
+        code = await self.invite()
+        route = self.host.lan.route
+        await self.silent()
+        self.host.cancel("alpha", self.host.invites("alpha")["invites"][0]["id"])   # nothing is shared any more
+        await self.quickly(self.look())             # what the monitor does: nothing to share, so the port closes
+        self.assertTrue(self.closed(route))
+        again = await self.quickly(self.invite())   # and shares again on the same port
+        self.assertEqual(self.host.lan.route.port, route.port)
+        self.assertEqual((await self.guest.preview(again))["channel"], "alpha")
+        with self.assertRaises(SharedError):
+            await self.guest.preview(code)
+
+    async def test_a_silent_connection_does_not_hold_a_member_who_joins_or_leaves(self):
+        await self.invite("beta")
+        await self.silent()
+        bob = await self.quickly(self.joined(), 3)   # joins while the silent connection is open
+        msg = await self.guest.post(bob.key, "hello", "one")
+        self.assertEqual(msg["message"]["sender"], "Bob")
+        route = self.host.lan.route
+        self.host.revoke("alpha", bob.member_id, cancel_invites=True)
+        for ticket in self.host.invites("beta")["invites"]:
+            self.host.cancel("beta", ticket["id"])
+        await self.until(lambda: bob.heard)
+        self.host.lan.until = 0                       # the minute for the member's second question has passed
+        await self.silent()
+        await self.quickly(self.look())
+        self.assertTrue(self.closed(route))
+        self.assertIsNone(self.host.lan.task)
+
+    async def test_stopped_while_the_listener_starts(self):
+        """Closed while uvicorn was still starting: it skips its shutdown then. The port must be closed all the same,
+        and the sockets only after the listener has stopped, or its shutdown fails on them."""
+        from wingsdesk.sharing import host
+        tasks, real_run, real_startup = [], host.Listener.run_on, host.Listener.startup
+
+        def run_on(server, sockets):
+            tasks.append(real_run(server, sockets))
+            return tasks[-1]
+
+        async def never_ready(server, sockets=None):
+            await real_startup(server, sockets)
+            server.started = False      # as if it were still starting
+        with patch.object(host.Listener, "run_on", run_on), patch.object(host.Listener, "startup", never_ready):
+            starting = asyncio.create_task(self.host.lan.ensure())
+            await self.until(lambda: tasks)
+            await asyncio.sleep(.1)
+            starting.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await starting
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 5)
+        self.assertIsNone(tasks[0].exception())
+        self.assertIsNone(self.host.lan.task)
+        self.assertTrue(self.closed(network.Direct("127.0.0.1", self.host.one("SELECT port FROM lan_listener")[0])))
+        code = await self.invite()
+        self.assertEqual((await self.guest.preview(code))["channel"], "alpha", "and it starts again")
+
+
+    # Announcing on the network takes about 1.6 s and withdrawing 0.25 s (zeroconf). The monitor and the invitations held
+    # the lock while the announcement was withdrawn; now a worker of its own follows the last wanted announcement.
+    def slow_network(self, up=1.5, down=1.0):
+        """`up` and `down`: how long announcing and withdrawing take. The lock may be held for at most half of `down`:
+        code that withdraws under the lock holds it for all of `down`, or for what is left of `up` and then `down`."""
+        import time as clock
+        made = []
+        self.up, self.down = up, down
+
+        class Zc:
+            def __init__(self, service, ips, port):
+                if not isinstance(ips, list):   # as zeroconf: "choice must be a list or InterfaceChoice"
+                    raise TypeError("interfaces must be a list")
+                clock.sleep(up)
+                self.ips, self.port, self.live = tuple(ips), port, True
+                made.append(self)
+
+            def close(self):
+                clock.sleep(down)
+                self.live = False
+
+        self.enterContext(patch("wingsdesk.sharing.lan.advertise", Zc))
+        return made
+
+    async def announced(self):
+        """Until the announcement on the network is the one that is wanted."""
+        lan = self.host.lan
+        await self.until(lambda: not lan.announcer or lan.ad and lan.ad[0] == lan.wanted_ad and not lan.ad_job
+                         and not lan.ad_wake.is_set())
+
+    def matches(self, made):
+        """What is on the network is what the listener has: one announcement of its addresses, or none."""
+        live, lan = [z for z in made if z.live], self.host.lan
+        if lan.task:
+            self.assertEqual([(z.ips, z.port) for z in live], [(tuple(r.ip for r in lan.routes), lan.route.port)])
+        else:
+            self.assertEqual(live, [])
+
+    async def test_the_lock_is_not_held_while_announcing_or_withdrawing(self):
+        made = self.slow_network()
+        await self.quickly(self.invite(), self.up)
+        async with self.host.lan.lock:
+            await self.quickly(self.host.lan.stop(), self.down / 2)    # while it is still being announced
+        await self.announced()
+        self.matches(made)    # the monitor may have opened it again: the invitation is still there
+        await self.quickly(self.invite(), self.up)
+        await self.announced()
+        async with self.host.lan.lock:
+            await self.quickly(self.host.lan.stop(), self.down / 2)    # while it is withdrawn (1 s)
+        await self.quickly(self.invite(), self.up)               # and on again
+        await self.announced()
+        self.matches(made)
+
+    async def test_quick_network_changes_end_in_the_last_announcement(self):
+        made = self.slow_network(.5, 1.0)
+        await self.invite()
+        await self.announced()
+        for ips in (["127.0.0.2"], ["127.0.0.1", "127.0.0.2"], ["127.0.0.2"], ["127.0.0.1"], ["127.0.0.2"]):
+            self.ips[:] = ips
+            async with self.host.lan.lock:
+                await self.quickly(self.host.lan.ensure(), self.down / 2)
+            await asyncio.sleep(.05)
+        await self.announced()
+        self.matches(made)
+        self.assertEqual(self.host.lan.route.ip, "127.0.0.2")
+        self.assertLessEqual(len(made), 3, "changes made meanwhile are not announced one after another")
+
+    async def test_sharing_off_while_it_is_announced(self):
+        made = self.slow_network()
+        code = await self.invite()
+        self.host.cancel("alpha", self.host.invites("alpha")["invites"][0]["id"])
+        await self.quickly(self.look(), self.down / 2)                 # what the monitor does
+        await self.announced()
+        self.assertEqual([z.live for z in made], [False])
+        self.matches(made)
+        with self.assertRaises(SharedError):
+            await self.guest.preview(code)
+
+    async def test_closing_while_it_is_announced(self):
+        made = self.slow_network()
+        await self.invite()
+        await self.quickly(self.host.lan.close(), self.up + self.down + 1)
+        self.assertEqual([z.live for z in made], [False], "nothing stays on the network")
+        self.assertIsNone(self.host.lan.announcer)
+
+    async def test_closing_does_not_wait_for_a_network_that_hangs(self):
+        from wingsdesk.sharing import lan
+        made = self.slow_network(2, .1)
+        await self.invite()
+        with patch.object(lan, "CLOSING", .3), self.assertLogs(lan.log, "WARNING"):
+            await self.quickly(self.host.lan.close(), self.up / 2)
+        # The announcement that was still being made is withdrawn as soon as it is there.
+        await self.until(lambda: len(made) == 1 and not made[0].live)
 
 
 class Addresses(unittest.TestCase):
