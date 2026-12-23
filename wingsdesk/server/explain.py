@@ -74,6 +74,7 @@ def _load(config, key):
         row = db.execute("SELECT body FROM reviews WHERE id=?", (key,)).fetchone()
     report = json.loads(row[0]) if row else {}
     check(report.get("kind") == "file", "Explanation not found", 404)
+    reviews.still_open(config, report)
     root = workspaces.root(config, report["link_token"]) if "link_token" in report else reviews._known(config, report["root"])
     check(str(root) == report["root"], "Workspace folder changed. Ask for a fresh explanation.", 409)
     return report, root

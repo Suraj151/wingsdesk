@@ -200,11 +200,37 @@ class ClaudeOverviewTests(unittest.TestCase):
         self.fx.child("e555555555555", [{"type": "queue-operation"}], {"agentType": "Explore"})
         self.assertEqual(self.snap()["children"][0]["state"], "working")
 
-    def test_children_are_capped(self):
+    def test_finished_children_are_capped(self):
         self.fx.registry(status="busy")
         for i in range(co.MAX_CHILDREN + 5):
-            self.fx.child(f"a{i:012d}", [user()], {"agentType": "Explore"})
+            self.fx.child(f"a{i:012d}", [assistant("end_turn")], {"agentType": "Explore"})
         self.assertEqual(len(self.snap()["children"]), co.MAX_CHILDREN)
+
+    def test_every_unfinished_child_is_listed_past_the_cap(self):
+        # 20 busy, 24 waiting on their own background work, 30 finished: all 44 unfinished are listed.
+        self.fx.registry(status="busy")
+        wait = assistant("tool_use")
+        wait["message"]["content"] = [{"type": "tool_use", "name": "Yield", "input": {}}]
+        done = assistant("tool_use")
+        done["message"]["content"] = [{"type": "tool_use", "name": "SubagentHandback", "input": {"message": SECRET}}]
+        for i in range(30):
+            self.fx.child(f"f{i:012d}", [user(), done, user()], {"agentType": "Explore"})
+        for i in range(24):
+            self.fx.child(f"w{i:012d}", [user(), wait], {"agentType": "Explore"})
+        for i in range(20):
+            self.fx.child(f"b{i:012d}", [user(), assistant("tool_use")], {"agentType": "Explore"})
+        kids = self.snap()["children"]
+        states = [c["state"] for c in kids]
+        self.assertEqual(states.count("tool"), 20)
+        self.assertEqual(states.count("waiting"), 24)
+        self.assertLessEqual(len(kids), 44 + co.MAX_CHILDREN)
+        self.assertNotIn(SECRET, json.dumps(kids))
+
+    def test_scan_is_bounded(self):
+        self.fx.registry(status="busy")
+        for i in range(co.MAX_SCAN + 10):
+            self.fx.child(f"a{i:012d}", [user()], {"agentType": "Explore"})
+        self.assertEqual(len(self.snap()["children"]), co.MAX_SCAN)
 
     def test_no_text_or_arguments_leak(self):
         self.fx.registry(status="busy")

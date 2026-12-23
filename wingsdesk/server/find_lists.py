@@ -68,21 +68,40 @@ def sessions(context):
 
 
 def workspaces(context):
+    """Each own workspace once, with every channel it is shared in: deduplicated here, before find cuts pages."""
     from wingsdesk.server import workspaces as spaces
     if state.config is None or state.room_settings is None:
         return
     wanted = _channel(context)
     used = spaces.used(state.config)
+    rows, groups = [], {}
     for channel in state.room_settings.get('channels', []):
-        if (wanted and channel != wanted) or channel not in used or not _private(channel):
+        if channel not in used or not _private(channel):
             continue
-        for w in spaces.local(state.config, channel):
+        for w in spaces.local(state.config, channel):  # without those untagged from this channel
+            own = w.get('own_id')
+            if own in groups:
+                groups[own]['channel'].append(channel)
+                groups[own]['ids'][channel] = w['id']
+                continue
             folder = w.get('folder') or ''  # the folder's name, as the card shows it; the full path stays on this computer
-            yield dict(key=f"workspace:{channel}:{w['id']}", text=f"{w['name']}\n{folder}".strip(), name=w['name'],
-                       channel=channel, status='linked' if w.get('linked') else 'not linked', author='',
+            row = dict(key=f"workspace:own:{own}" if own else f"workspace:{channel}:{w['id']}", text=f"{w['name']}\n{folder}".strip(),
+                       name=w['name'], channel=[channel] if own else channel, status='linked' if w.get('linked') else 'not linked', author='',
                        timestamp=0, updated=0,
                        item=dict(id=w['id'], title=w['name'], name=w['name'], channel=channel, folder=folder or None,
                                  linked=bool(w.get('linked'))))
+            if own:
+                groups[own] = row
+                row['ids'] = {channel: w['id']}
+                row['item'].update(own_id=own, channels=row['channel'])
+            rows.append(row)
+    for row in rows:
+        ids = row.pop('ids', None)
+        if wanted and wanted not in (row['channel'] if ids else [row['channel']]):
+            continue
+        if ids and wanted:  # looked for in one channel: the result opens that channel's row
+            row['item'].update(channel=wanted, id=ids[wanted])
+        yield row
 
 
 def install():

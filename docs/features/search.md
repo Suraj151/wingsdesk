@@ -2,7 +2,7 @@
 
 Find a decision in local history, follow a file reference, or add context to a conversation without retyping it.
 
-## How to use it
+## Get started
 
 1. Press **Ctrl+Shift+F**. Search for a distinctive phrase in local messages and job discussions. Narrow by sender, date, code or attachments. While a workspace’s [files window](workspace-access.md#the-files-window) is in use, the same keys search in its files.
 2. Open a result. Click a linked file and line to review its location before opening VS Code. Click a linked commit hash to inspect the local summary.
@@ -54,4 +54,6 @@ Desktop setup and the macOS/Linux updater install Vosk and verify the [small Eng
 - **VS Code does not open.** Check its CLI is installed and that the file belongs to the registered project.
 - **Microphone unavailable.** Check microphone permission and the connection requirements above. If setup ran offline, rerun the installer to download the English model.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Privacy and data storage](privacy.md)
+[Search controls](../images/find-large.png)
+
+[All feature guides](../../README.md#feature-docs) · [Next guide · Privacy and data storage](privacy.md)

@@ -11,7 +11,7 @@ from panel_tools import check
 sys.path.insert(0, str(ROOT)); from wingsdesk.server import workspaces
 def state(room):
     return room.js(f"""(() => {{ const w = {WINDOW}; if (!w) return null;
-      return {{tabs: [...w.querySelectorAll('.workspace-tab-name')].map(b => b.textContent), search: w.querySelector('.workspace-find')?.value, searchOpen: !!w.querySelector('.workspace-find')?.checkVisibility(),
+      return {{tabs: [...w.querySelectorAll('.workspace-tab-name')].map(b => b.textContent), search: w.querySelector('.workspace-find')?.value, searchOpen: !!w.querySelector('.workspace-find')?.checkVisibility({{visibilityProperty: true}}),
               filter: w.querySelector('.wt-find')?.value, expanded: [...w.querySelectorAll('[role=treeitem][aria-expanded=true]')].map(e => e.dataset.path)}}; }})()""")
 def main():
   with LiveRoom(1400, 860) as room:
@@ -24,8 +24,8 @@ def main():
       room.js("WorkspaceUse.load()")
       def enter():
           room.js(f"Workspaces.open({json.dumps(made['id'])})")
-          room.wait("[...document.querySelectorAll('#workspace-list button')].some(b => b.textContent === 'Open files' && b.checkVisibility())", "open files", 400)
-          room.js("[...document.querySelectorAll('#workspace-list button')].find(b => b.textContent === 'Open files' && b.checkVisibility()).click()")
+          room.wait("[...document.querySelectorAll('#workspace-list button')].some(b => b.textContent === 'Open files' && b.checkVisibility({visibilityProperty: true}))", "open files", 400)
+          room.js("[...document.querySelectorAll('#workspace-list button')].find(b => b.textContent === 'Open files' && b.checkVisibility({visibilityProperty: true})).click()")
           files_ready(room, 2)
       enter()
       open_file(room, "README.md"); open_file(room, "notes.txt")

@@ -24,7 +24,7 @@ def ctrl_b(room):
 
 
 # Everything that says what the middle shows: open pages, windows, the job, the file, the channel, what is typed.
-VIEW = """JSON.stringify([activeChannel, [...document.querySelectorAll('#app-main > :is(aside, dialog)')].filter(e => !e.classList.contains('hidden') && e.checkVisibility()).map(e => e.id || e.className.replace(/\\s*with-chat/, '')),
+VIEW = """JSON.stringify([activeChannel, [...document.querySelectorAll('#app-main > :is(aside, dialog)')].filter(e => !e.classList.contains('hidden') && e.checkVisibility({visibilityProperty: true})).map(e => e.id || e.className.replace(/\\s*with-chat/, '')),
     [...document.querySelectorAll('dialog[open]')].map(d => d.id || d.className), board.openId, document.querySelector('.workspace-tab.active')?.textContent || '',
     document.querySelector('.workspace-views:not(.workspace-modes) [aria-pressed=true]')?.textContent || '', document.querySelector('.skill-field input')?.value || '', document.querySelector('#input').value])"""
 
@@ -49,7 +49,7 @@ def main():
             js(f"{row}.click()")
             wait(f"[...document.querySelectorAll('.workspace-views button')].some(b => b.textContent === '{view}')", view, 400)
             js(f"[...document.querySelectorAll('.workspace-views button')].find(b => b.textContent === '{view}').click()")
-        shown = lambda selector: wait(f"!!document.querySelector({json.dumps(selector)})?.checkVisibility()", selector, 300)
+        shown = lambda selector: wait(f"!!document.querySelector({json.dumps(selector)})?.checkVisibility({{visibilityProperty: true}})", selector, 300)
         places = {
             "chat": lambda: None,
             "chat with a message begun": lambda: js("document.querySelector('#input').value = 'half a sent'"),

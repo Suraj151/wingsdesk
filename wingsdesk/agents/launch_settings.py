@@ -142,6 +142,30 @@ def launch_marker(directory, registration):
         return Path(directory) / ("launch-mode-" + identity)
 
 
+def session_marker(directory, registration):
+    """The session ID one wrapper runs now ("" while a new session has none yet). A display hint only."""
+    identity = registration.get("identity_id") if registration else None
+    if isinstance(identity, str) and re.fullmatch("[a-f0-9]{32}", identity):
+        return Path(directory) / ("cli-session-" + identity)
+
+
+def selected_session(directory, registration):
+    """(session ID or "", time it was selected) or None when the wrapper published none."""
+    marker = session_marker(directory, registration)
+    try:
+        if not marker or marker.is_symlink():
+            return None
+        stat = marker.stat()
+        if stat.st_size > 80:
+            return None
+        sid = marker.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    if sid and not re.fullmatch(r"[A-Za-z0-9-]{8,64}", sid):
+        return None
+    return sid, stat.st_mtime
+
+
 def launch_args(directory, cli, args, *, registration=None):
     if cli not in MODES:
         return args

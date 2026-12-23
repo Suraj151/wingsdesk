@@ -10,8 +10,9 @@ Two entry points, both reading Claude Code's JSON on stdin:
       preserved. With no command it prints nothing.
 
   claude_telemetry_hook.py hook
-      Use for the Notification, PreToolUse, PostToolUse, UserPromptSubmit and
-      Stop hooks. It records whether the session is waiting for a permission
+      Use for the Notification, PreToolUse, PostToolUse, UserPromptSubmit,
+      Stop, SessionStart and PreCompact hooks. The last two tell the WingsDesk
+      wrapper that the agent may have lost its context. It records whether the session is waiting for a permission
       answer. It always exits 0 with no output, so it never blocks or alters
       a tool call.
 
@@ -146,6 +147,23 @@ def hook_fields(data: dict, now: float) -> dict | None:
     return None
 
 
+def context_lost(data: dict) -> None:
+    """SessionStart (startup, resume, clear, compact) or PreCompact: the agent may have lost what WingsDesk told it.
+    Leave one word where its wrapper looks (WINGSDESK_CONTEXT_FLAG), so the next prompt brings the full context."""
+    event = data.get("hook_event_name")
+    if event not in ("SessionStart", "PreCompact"):
+        return
+    flag = os.environ.get("WINGSDESK_CONTEXT_FLAG", "")
+    if not flag.endswith(".context-lost"):
+        return
+    source = data.get("source") if event == "SessionStart" else "precompact"
+    word = source if source in ("startup", "resume", "clear", "compact", "precompact") else "compact"
+    try:
+        Path(flag).write_text(word, "ascii")
+    except OSError:
+        pass
+
+
 def _session_id(data: dict) -> str | None:
     sid = data.get("session_id")
     return sid if isinstance(sid, str) and _SID.fullmatch(sid) else None
@@ -199,7 +217,9 @@ def main(argv: list[str]) -> int:
     try:
         if sid and mode == "statusline":
             record(sid, statusline_fields(data), now)
-        elif sid and mode == "hook":
+        if mode == "hook":
+            context_lost(data)
+        if sid and mode == "hook":
             fields = hook_fields(data, now)
             if fields:
                 record(sid, fields, now)

@@ -27,6 +27,12 @@ async def _send(event):
     if event.get("type") == "quick":
         from wingsdesk.server.routes import workspace_live
         return workspace_live.came(event["channel"], event["sender"], event["body"])
+    if event.get("type") == "channel_deleted":  # for this app: the host deleted a joined channel
+        from wingsdesk.server import workspace_teams
+        return workspace_teams.channel_gone(event["channel"])
+    if event.get("type") == "connected":  # for this app: the host of a joined channel answers again
+        from wingsdesk.server import workspace_teams
+        return workspace_teams.connected(event["channel"])
     if event.get("type") == "team_work":
         from wingsdesk.server.routes import team_work
         return team_work.changed(event["channel"])

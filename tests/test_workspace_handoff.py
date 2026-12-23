@@ -85,6 +85,38 @@ class SharedAgentTests(unittest.IsolatedAsyncioTestCase):
         rows[0]["shared_channel_id"] = "another room"
         refused(first, "in this channel")
 
+    async def test_in_the_own_users_copy_the_users_answer_ends_no_request(self):
+        """In asha's own copy, asha answering her agent ("only this once") keeps ben's request; ben's narrower rights count.
+        In someone else's copy it ends it (test_which_message_counts_as_a_request). Another person always ends it."""
+        people = {"owner": "suraj", "a": "asha", "b": "ben", "c": "carol"}
+        now, rows = time.time(), []
+
+        def say(member, text):
+            rows.append({"id": len(rows) + 1, "type": "chat", "text": text, "timestamp": now, "member_id": member, "kind": "person",
+                         "shared_channel_id": "room", "origin": "guest"})
+            return len(rows)
+        store = SimpleNamespace(get_since=lambda since, channel: [m for m in rows if m["id"] > since])
+        self.enterContext(patch.multiple(state, store=store, sharing=SimpleNamespace(rooms={"alpha": "room"})))
+        self.enterContext(patch.object(use, "who", lambda channel: ("room", "a", people)))
+        self.enterContext(patch.object(use, "in_channel", lambda inst, channel: True))
+        self.enterContext(patch.object(use, "may_ask", lambda inst, channel, member: True))
+        inst = dict(self.inst, name="claude")
+        bens = say("b", "@asha/claude change the total in #shop")
+        use.served("claude", "alpha", "b")
+        self.assertEqual(use.request("alpha", bens, "a", "claude"), "b")
+        say("a", "@claude only this once")
+        use.served("claude", "alpha", "a", True)
+        with self.assertRaisesRegex(ChangesError, "Somebody else asked"):
+            use.request("alpha", bens, "a", "claude")  # in another member's copy: ended
+        with patch.object(use, "registration", lambda inst: "claude:1"), patch.object(use.access(), "asker", lambda key: ("alpha", "a")):
+            self.assertEqual(use.asking_member(inst, "alpha", bens, own_copy=True), "b", "in her own copy: ben's request goes on")
+            with self.assertRaises(ChangesError):
+                use.on_request(inst, "alpha", bens)  # the letter path never keeps it
+        say("c", "@asha/claude read it to me")
+        with patch.object(use, "registration", lambda inst: "claude:1"), patch.object(use.access(), "asker", lambda key: ("alpha", "c")):
+            with self.assertRaisesRegex(ChangesError, "Somebody else asked"):
+                use.asking_member(inst, "alpha", bens, own_copy=True)
+
     async def test_only_the_request_the_agent_was_woken_for(self):
         self.enterContext(patch.object(use, "who", lambda channel: ("room", "owner", {"owner": "suraj", "a": "asha", "b": "ben"})))
         self.enterContext(patch.object(use, "in_channel", lambda inst, channel: True))

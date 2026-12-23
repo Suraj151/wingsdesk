@@ -2504,7 +2504,8 @@
     "guard"
    ],
    "params": {
-    "channel": "query <class 'str'> Query(PydanticUndefined)"
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "listing": "query <class 'bool'> Query(False)"
    },
    "status_code": null
   },
@@ -2683,6 +2684,34 @@
    "status_code": null
   },
   {
+   "path": "/api/workspace-use/summary",
+   "kind": "APIRoute",
+   "name": "summary_all",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/summary",
+   "kind": "APIRoute",
+   "name": "summary_some",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard"
+   ],
+   "params": {
+    "body": "body <class 'dict'> Body({})"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/workspace-use/undo",
    "kind": "APIRoute",
    "name": "undo",
@@ -2739,7 +2768,72 @@
     "guard"
    ],
    "params": {
-    "channel": "query <class 'str'> Query(PydanticUndefined)"
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "include_linked": "query <class 'bool'> Query(False)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/own",
+   "kind": "APIRoute",
+   "name": "own_list",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/own/{own_id}",
+   "kind": "APIRoute",
+   "name": "own_one",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "own_id": "path <class 'str'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/own/{own_id}/channels",
+   "kind": "APIRoute",
+   "name": "own_channels",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "own_id": "path <class 'str'> Path(PydanticUndefined)",
+    "body": "body <class 'wingsdesk.server.routes.overview.OwnChannels'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspaces/own/{own_id}/link",
+   "kind": "APIRoute",
+   "name": "own_link",
+   "methods": [
+    "PUT"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "own_id": "path <class 'str'> Path(PydanticUndefined)",
+    "body": "body <class 'wingsdesk.server.routes.overview.OwnFolder'> Body(PydanticUndefined)"
    },
    "status_code": null
   },
@@ -2896,17 +2990,21 @@
   }
  ],
  "middleware": [
-  "SecurityMiddleware"
+  "SecurityMiddleware",
+  "RespondAsync"
  ],
  "startup": [
   "startup",
   "startup",
+  "_startup",
   "startup",
   "open_shared_channels"
  ],
  "shutdown": [
   "end",
   "shutdown",
+  "release",
+  "install.<locals>.<lambda>",
   "install.<locals>.shutdown",
   "shutdown",
   "close_shared_channels"

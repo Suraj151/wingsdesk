@@ -50,13 +50,90 @@ async def get_active_rules(request: Request):
                 waiting = mcp_bridge.waiting_for(inst["name"], channel, handoffs=True, room=data.get("room"))
                 if waiting:
                     data["waiting"] = waiting
+            team_job = bool(job and mcp_bridge.shared_destination(channel))
+            text = await _catch_up_team_job(inst, channel, job) if team_job else _catch_up(inst["name"], channel, job, data.get("waiting"))
+            if text:
+                data["catch_up"] = text
+            from wingsdesk.server import catchup
+            data["first_here"] = catchup.last_seen(inst["name"], channel, job, shared=team_job) is None  # never read or wrote here
             if not data.get("room") and (text := mcp_bridge.expected(inst["name"], channel, job)):
                 data["expectations"] = text
+            if not data.get("room") and (hints := mcp_bridge.agent_hints(inst["name"], channel)):
+                data["hints"] = hints  # what the app learned about this agent (lane AH); never for team channels
             from wingsdesk.server.task_context import describe
             roles = mcp_bridge.get_all_roles()
             data["role"] = roles.get(inst["name"]) or roles.get(inst.get("base"), "")
             data["task"] = describe(inst, channel, job, data.get("room"), data.get("waiting"), shared_names, team)
     return JSONResponse(data)
+
+
+def _catch_up(name, channel, job, waiting):
+    """After time away (usage limit, stop, crash, restart, offline, long quiet): a few words to read the gap and sum it up."""
+    from wingsdesk.server import catchup, channel_agents, mcp_bridge, usage_pause
+    from wingsdesk.server.store import reserved_channel
+    if reserved_channel(channel):
+        return "" if job else _catch_up_as_guest(name, channel)
+    if not channel_agents.allowed(channel, name):
+        return ""
+    pause = getattr(state.agents, "pause", None)
+    paused_after = pause.agents.get(name, {}).get("released", 0) if isinstance(pause, usage_pause.UsagePause) else 0
+    covered = False
+    if waiting and not job:
+        with mcp_bridge._cursors_lock:
+            cursor = mcp_bridge._cursors.get(name, {}).get(channel)
+        mark = catchup.marks.get(name, channel)
+        covered = cursor is not None and mark is not None and cursor <= mark
+    return catchup.prompt(name, channel, job, store=state.store, jobs=state.jobs, paused_after=paused_after, covered=covered)
+
+
+async def _catch_up_team_job(inst, channel, job):
+    """A job of a team channel, hosted or joined: the host's numbers, asked through the shared route.
+
+    Asked as the member, not as the agent, so this look does not count as the agent reading the job (its [done] check).
+    The agent may be here at all: the shared route's "active" check for it ran just before. No message text is used."""
+    from wingsdesk.server import catchup
+    from wingsdesk.server.routes.channel_work import execute
+    from wingsdesk.server.store import reserved_channel
+    name = inst["name"]
+    mark = catchup.last_seen(name, channel, job, shared=True)
+    if mark is None:
+        return ""
+    try:
+        found = await execute(channel, "GET", f"jobs/{job}", {"since": mark})
+    except Exception:
+        return ""  # host away or job gone: no words rather than wrong ones
+    rows = [m for m in (found.get("messages") if isinstance(found, dict) else None) or []
+            if isinstance(m, dict) and type(m.get("id")) is int and m["id"] > mark]
+    me = "owner"
+    if reserved_channel(channel):
+        from wingsdesk.server.routes import shared
+        member = shared.guest.current(channel) if shared.guest else None
+        me = getattr(member, "member_id", None)
+    base = name.rsplit("-", 1)[0] if name.rsplit("-", 1)[-1].isdigit() else name
+
+    def own(m):
+        return (m.get("kind") == "agent" and m.get("member_id") == me
+                and (m.get("sender") or "").rsplit("/", 1)[-1].lower() in (name.lower(), base.lower()))
+    return catchup.prompt(name, channel, job, mirror=rows, own=own, shared=True)
+
+
+def _catch_up_as_guest(name, key):
+    """A team channel joined as a guest: the same words, from the host's messages this computer keeps (host numbers).
+
+    The read goes through the shared route (chat_read -> member tool, since_id), with its own permission checks."""
+    from wingsdesk.server import catchup
+    from wingsdesk.server.routes import shared
+    from wingsdesk.sharing.member_agents import READ_LIMIT
+    guest = shared.guest
+    member = guest.current(key) if guest else None
+    if member is None or getattr(member, "status", None) != "live":
+        return ""
+    base = name.rsplit("-", 1)[0] if name.rsplit("-", 1)[-1].isdigit() else name
+
+    def own(m):
+        return (m.get("kind") == "agent" and m.get("owner_member_id") == member.member_id
+                and (m.get("sender") or "").rsplit("/", 1)[-1].lower() in (name.lower(), base.lower()))
+    return catchup.prompt(name, key, mirror=list(member.messages.values()), own=own, read_max=READ_LIMIT)
 
 
 @routes.post("/api/rules/remind")

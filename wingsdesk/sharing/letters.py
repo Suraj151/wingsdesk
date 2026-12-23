@@ -32,6 +32,13 @@ class Letters:
                 DELETE FROM letters WHERE sender=OLD.id OR target=OLD.id;
                 DELETE FROM workspace_copies WHERE member=OLD.id;
             END;
+            -- A member took their own copy out of this channel (sharing/work.py): the name and its history stay.
+            -- had: the member had a copy when they took it out. Only those hide a name from the others.
+            CREATE TABLE IF NOT EXISTS workspace_off(room TEXT, workspace TEXT, member TEXT, had INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(room,workspace,member));
+            CREATE TRIGGER IF NOT EXISTS workspace_off_leave AFTER DELETE ON members BEGIN
+                DELETE FROM workspace_off WHERE member=OLD.id;
+            END;
         """)
 
     def members(self, room):
@@ -46,21 +53,42 @@ class Letters:
         raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
         with self.db:
             self.db.execute("DELETE FROM letters WHERE at<?", (time.time() - AGE,))
-            count, size = self.db.execute("SELECT count(*),coalesce(sum(length(body)),0) FROM letters WHERE room=? AND target=?",
-                                          (room, target)).fetchone()
-            own, own_size = self.db.execute("SELECT count(*),coalesce(sum(length(body)),0) FROM letters WHERE room=? AND target=? AND sender=?",
-                                            (room, target, sender)).fetchone()
-            # One member may take half of the box, so the others can still write.
-            if (len(raw) > SIZE or count >= WAITING or size + len(raw) > BYTES
-                    or own >= WAITING // 2 or own_size + len(raw) > max(BYTES // 2, SIZE)):
-                raise HTTPException(413, "Too much is waiting for this member")
-            # Never a number that was given before, also after this host went back to an older copy of its data: the other
-            # apps remember how far they read. So numbers follow the clock; AUTOINCREMENT alone would count again.
-            now = time.time()
-            last = self.db.execute("SELECT seq FROM sqlite_sequence WHERE name='letters'").fetchone()
-            number = max(int(now * 1000), last[0] + 1 if last else 1)
-            self.db.execute("INSERT INTO letters(id,room,sender,target,kind,body,at) VALUES(?,?,?,?,?,?,?)",
-                            (number, room, sender, target, kind, raw, now))
+            return self._put(room, sender, target, kind, raw)
+
+    def send_many(self, room, sender, targets, kind, body):
+        """The same letter to many members in ONE transaction (one commit, not one per member: on a disk each commit
+        waits for fsync, ~30 ms under load, and the caller runs on the event loop). -> the members it reached; a full
+        box is skipped, as send() refusing it would be."""
+        raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+        members, reached = self.members(room), []
+        with self.db:
+            self.db.execute("DELETE FROM letters WHERE at<?", (time.time() - AGE,))
+            for target in targets:
+                if target == sender or target not in members:
+                    continue
+                try:
+                    self._put(room, sender, target, kind, raw)
+                except HTTPException:  # that box is full
+                    continue
+                reached.append(target)
+        return reached
+
+    def _put(self, room, sender, target, kind, raw):
+        count, size = self.db.execute("SELECT count(*),coalesce(sum(length(body)),0) FROM letters WHERE room=? AND target=?",
+                                      (room, target)).fetchone()
+        own, own_size = self.db.execute("SELECT count(*),coalesce(sum(length(body)),0) FROM letters WHERE room=? AND target=? AND sender=?",
+                                        (room, target, sender)).fetchone()
+        # One member may take half of the box, so the others can still write.
+        if (len(raw) > SIZE or count >= WAITING or size + len(raw) > BYTES
+                or own >= WAITING // 2 or own_size + len(raw) > max(BYTES // 2, SIZE)):
+            raise HTTPException(413, "Too much is waiting for this member")
+        # Never a number that was given before, also after this host went back to an older copy of its data: the other
+        # apps remember how far they read. So numbers follow the clock; AUTOINCREMENT alone would count again.
+        now = time.time()
+        last = self.db.execute("SELECT seq FROM sqlite_sequence WHERE name='letters'").fetchone()
+        number = max(int(now * 1000), last[0] + 1 if last else 1)
+        self.db.execute("INSERT INTO letters(id,room,sender,target,kind,body,at) VALUES(?,?,?,?,?,?,?)",
+                        (number, room, sender, target, kind, raw, now))
         return {"id": number}
 
     def newest(self, room, member):
@@ -94,6 +122,13 @@ class Letters:
             self.db.execute("DELETE FROM workspace_copies WHERE room=? AND member=?", (room, member))
             self.db.executemany("INSERT INTO workspace_copies VALUES(?,?,?)", [(room, member, i) for i in set(ids) & known])
         return {"ok": True}
+
+    def hidden(self, room):
+        """{workspace: members who took their own copy out of this channel}. Somebody without a copy hides nothing."""
+        result = {}
+        for workspace, member in self.db.execute("SELECT workspace,member FROM workspace_off WHERE room=? AND had", (room,)):
+            result.setdefault(workspace, set()).add(member)
+        return result
 
     def copies(self, room):
         result = {}

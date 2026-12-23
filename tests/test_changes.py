@@ -2,8 +2,9 @@ import asyncio
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from wingsdesk.server import state
 from wingsdesk.server.routes import overview
@@ -167,7 +168,9 @@ class ChangesTests(unittest.TestCase):
         self.assertFalse(status["draft"])
 
     def test_local_only(self):
-        request = Mock(headers={"x-session-token": "test"})
+        # A slow collect (a busy machine) asks the request whether the page is still there: that call is awaited.
+        request = Mock(headers={"x-session-token": "test"}, is_disconnected=AsyncMock(return_value=False))
+        collect = changes.collect
         with patch.object(state, "session_token", "test"), patch.object(state, "config", self.config), \
                 patch.object(state, "registry", Mock(get_all=lambda: self.instances)):
             for host, token, code in [("remote", "test", 403), ("127.0.0.1", "", 403),
@@ -177,6 +180,12 @@ class ChangesTests(unittest.TestCase):
                 response = asyncio.run(overview.folder_changes(request, "a"))
                 self.assertEqual(response.status_code, code)
                 self.assertEqual(response.headers["cache-control"], "no-store")
+            # The same answer when collect is slower than one look at the connection, every time, not only under load.
+            slow = lambda *a, **k: (time.sleep(.6), collect(*a, **k))[1]
+            with patch.object(changes, "collect", slow):
+                response = asyncio.run(overview.folder_changes(request, "a"))
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(request.is_disconnected.await_count >= 1)
 
     def test_pages_across_tracked_untracked_and_ignored(self):
         (self.root / ".gitignore").write_text("private/\n")

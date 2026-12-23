@@ -9,7 +9,7 @@ import time
 from fastapi import HTTPException
 from wingsdesk.message_limits import MESSAGE_CHARS
 from wingsdesk.server.jobs import JobStore
-from wingsdesk.server.work_store import EditConflict, SaveError
+from wingsdesk.server.work_store import EditConflict, SaveError, in_order
 from wingsdesk.server.rules import MAX_TEXT_CHARS, RuleStore
 from wingsdesk.sharing.relay import targeted
 from wingsdesk.sharing.teamwork import sentence
@@ -50,6 +50,10 @@ def private_channel(data):
     if name and name not in state.room_settings["channels"]:
         raise HTTPException(404, "Unknown channel")
     return name
+
+
+# What a rule action leaves behind. A rule that is so already is left as it is: approving twice approves once.
+ALREADY = {"activate": "active", "draft": "draft", "deactivate": "archived", "delete": "archived", "restore": "active"}
 
 
 def rule_action(rules, actor, data, *, shared=False):
@@ -252,6 +256,10 @@ class HostedChannel(SharedChannel):
                 creator_id=actor.id, change=dict(action="edit" if edit else "delete", before=row))
             verb = "proposed a change to" if edit else "proposed removing"
         else:
+            rid = data.get("id")
+            before = self.rules.get(rid) if type(rid) is int and action in ALREADY else None
+            if before and not before.get("change") and before["status"] == ALREADY[action] and not actor.agent:
+                return before  # already so (a second click, or a request sent again): nothing to do, nothing to announce
             result = rule_action(self.rules, actor, data, shared=True)
             if action == "remind":
                 self.host.notice(channel, f"{actor.name} reminded agents of the channel rules.")
@@ -415,12 +423,48 @@ class HostedChannel(SharedChannel):
             return {"ok": True}
         with h.db:
             h.db.execute("DELETE FROM workspace_names WHERE id=? AND scope=?", (key, self.room))
-            for table in ("workspace_copies", "team_work", "team_met", "team_commits"):
+            for table in ("workspace_copies", "workspace_off", "team_work", "team_met", "team_commits"):
                 h.db.execute(f"DELETE FROM {table} WHERE room=? AND workspace=?", (self.room, key))
             h.team.moved(self.room)
         h.notice(channel, f"{actor.name} removed the workspace {row[0]} from this channel. Everyone’s files stay as they are.")
         self.change(channel)
         h.team_changed(channel)
+        return {"ok": True}
+
+    def own_off(self, channel, actor, key, off):
+        """A member takes their own copy out of this channel, or brings it back (workspace_teams.py). The name, its letters,
+        team work and everybody's permissions stay; the others no longer see this member's copy, and are told so."""
+        h = self.host
+        if actor.agent:
+            raise HTTPException(403, "Only a person can do this")
+        if type(off) is not bool:
+            raise HTTPException(422, "Invalid request")
+        row = h.one("SELECT name FROM workspace_names WHERE id=? AND scope=?", key, self.room)
+        if not row:
+            raise HTTPException(404, "Unknown workspace")
+        had = actor.id in h.letters.copies(self.room).get(key, [])
+        before = h.one("SELECT had FROM workspace_off WHERE room=? AND workspace=? AND member=?", self.room, key, actor.id)
+        if off and not had and not before:
+            raise HTTPException(409, "You have no copy of it in this channel")
+        with h.db:
+            if off:
+                changed = h.db.execute("INSERT OR IGNORE INTO workspace_off VALUES(?,?,?,?)", (self.room, key, actor.id, int(had))).rowcount
+                h.db.execute("DELETE FROM workspace_copies WHERE room=? AND workspace=? AND member=?", (self.room, key, actor.id))
+            else:
+                changed = h.db.execute("DELETE FROM workspace_off WHERE room=? AND workspace=? AND member=?",
+                                       (self.room, key, actor.id)).rowcount
+        if not changed and not had:
+            return {"ok": True}
+        if off:
+            # One transaction for every member (a full box is skipped: the list still shows it gone).
+            told = "owner" in h.letters.send_many(self.room, actor.id, sorted(h.letters.members(self.room) - {actor.id}),
+                                                  "removed", {"workspace": key})
+            h.notice(channel, f"{actor.name} took {actor.name}/{row[0]} out of this channel. Its history stays.")
+            if told:  # the others learn of their letters with the next sync: change() below
+                h.letter_came(channel)
+        else:
+            h.notice(channel, f"{actor.name} shares {actor.name}/{row[0]} in this channel again.")
+        self.change(channel)
         return {"ok": True}
 
     def team(self, channel, actor, method, path, data):
@@ -473,8 +517,14 @@ class HostedChannel(SharedChannel):
             if new:
                 self.change(channel)
                 return result
-            copies = self.host.letters.copies(self.room)
-            return [dict(w, copies=copies.get(w["id"], [])) for w in result]
+            copies, hidden = self.host.letters.copies(self.room), self.host.letters.hidden(self.room)
+
+            def shown(w):  # taken out by everybody who had it, and not by this member: not in this channel any more
+                off = hidden.get(w["id"])
+                return not off or actor.id in off or set(copies.get(w["id"], [])) - off
+            return [dict(w, copies=copies.get(w["id"], [])) for w in result if shown(w)]
+        if method == "POST" and (match := re.fullmatch(r"workspaces/([a-f0-9]{32})/off", path)):
+            return self.own_off(channel, actor, match[1], data.get("off"))
         if method in ("DELETE", "PATCH") and path.startswith("workspaces/"):
             new = data.get("name") if method == "PATCH" else None
             return self.edit_workspace(channel, actor, path.removeprefix("workspaces/"), new, method == "DELETE")
@@ -523,7 +573,12 @@ class HostedChannel(SharedChannel):
                     self.read[(actor.id, actor.agent, int(match[1]))] = time.time()
                     while len(self.read) > 2000:
                         del self.read[next(iter(self.read))]
-                return exists((self.jobs.get_messages if match[2] else self.jobs.get)(int(match[1])))
+                found = exists((self.jobs.get_messages if match[2] else self.jobs.get)(int(match[1])))
+                since = data.get("since") if isinstance(data, dict) else None
+                if type(since) is int and since >= -1:  # an agent catching up reads only what came after this number
+                    rows = [m for m in (found if match[2] else found.get("messages", [])) if m.get("id", -1) > since]
+                    found = rows if match[2] else dict(found, messages=rows)
+                return found
             raise HTTPException(404, "Unknown work item")
         if path == "rules" and method == "POST":
             result = self.shared_rule(channel, actor, data)
@@ -531,7 +586,8 @@ class HostedChannel(SharedChannel):
             status = data.get("status", "done")
             if status not in ("open", "done", "archived"):
                 raise HTTPException(422, "Invalid status")
-            result = self.jobs.create(
+            result = await in_order(
+                self.jobs.create,
                 field(data, "title", 120, True),
                 field(data, "type", 30) or "job",
                 self.room,
@@ -546,7 +602,7 @@ class HostedChannel(SharedChannel):
             ids = data.get("ordered_ids")
             if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
                 raise HTTPException(422, "Invalid order")
-            rows = self.jobs.reorder(field(data, "status", 12, True), ids)
+            rows = await in_order(self.jobs.reorder, field(data, "status", 12, True), ids)
             result = dict(ok=True, updated=len(rows))
         else:
             match = re.fullmatch(r"jobs/([0-9]{1,16})(?:/messages(?:/([0-9]{1,16})(/resolve|/react)?)?)?", path)
@@ -561,11 +617,11 @@ class HostedChannel(SharedChannel):
                         if job["status"] != "archived":
                             raise HTTPException(409, "Job is already open")
                         data = dict(status=job.get("previous_status", "done"))
-                    result = patch_job(self.jobs, jid, data, shared=True)
+                    result = await in_order(patch_job, self.jobs, jid, data, shared=True)
                 elif method == "DELETE":
                     if data.get("permanent"):
                         raise HTTPException(403, "Shared jobs can only be archived")
-                    result = self.jobs.update_status(jid, "archived", shared=True)
+                    result = await in_order(self.jobs.update_status, jid, "archived", shared=True)
                 else:
                     raise HTTPException(405)
                 verb = "edited"
@@ -597,12 +653,13 @@ class HostedChannel(SharedChannel):
                             raise HTTPException(422, "Say what you did, what you tested and what is not tested.")
                         kind = "suggestion" if word == "suggestion" else "result"
                     if kind == "result":
-                        outcome = self.jobs.report(jid, agent, self.read.get((actor.id, actor.agent, jid), 0.0))
+                        outcome = await in_order(self.jobs.report, jid, agent, self.read.get((actor.id, actor.agent, jid), 0.0))
                         if outcome == "closed":
                             raise HTTPException(409, "This job was removed. Nothing was sent.")
                         if outcome == "unread":
                             raise HTTPException(409, "Not sent: a person wrote in this job after you last read it. Read it, do what is missing, then report again.")
-                result = self.jobs.add_message(
+                result = await in_order(
+                    self.jobs.add_message,
                     jid,
                     actor.sender,
                     text,
@@ -620,7 +677,7 @@ class HostedChannel(SharedChannel):
                 if not agent and data.get("ask") is True:  # "Ask … to start" or "Not finished…"
                     people = {"owner": self.host.owner, **{r[0]: r[1] for r in self.host.db.execute("SELECT id,name FROM members WHERE room=?", (self.room,))}}
                     if asked := sorted({f"{people.get(mid, '')}/{name}" for mid, name, _ in self.targets(actor, text)}):
-                        self.jobs.ask(jid, asked)
+                        await in_order(self.jobs.ask, jid, asked)
                 if outcome == "ready":
                     self.host.notice(channel, f"Ready to check: “{' '.join(job['title'].split())}”. {agent} says it is finished.")
                 self.change(channel)
@@ -634,10 +691,10 @@ class HostedChannel(SharedChannel):
                 if method == "DELETE" and not match[3]:
                     if not actor.owner and (msg.get("member_id") != actor.id or msg.get("kind") == "agent"):
                         raise HTTPException(403, "Only the author or host can delete a message")
-                    result = exists(self.jobs.delete_message(jid, idx))
+                    result = exists(await in_order(self.jobs.delete_message, jid, idx))
                     self.host.files.purge("room=? AND uid=?", (self.room, "job:" + msg["uid"]))
                 elif method == "POST" and match[3] == "/react":
-                    reactions, error = self.jobs.react(jid, idx, actor.name, data.get("emoji"))
+                    reactions, error = await in_order(self.jobs.react, jid, idx, actor.name, data.get("emoji"))
                     if error:
                         raise HTTPException(422 if error == "not an emoji" else 404, error)
                     result = dict(reactions=reactions)
@@ -645,7 +702,7 @@ class HostedChannel(SharedChannel):
                     resolution = data.get("resolution", "dismissed")
                     if resolution not in ("accepted", "dismissed"):
                         raise HTTPException(422, "Invalid resolution")
-                    done = exists(self.jobs.resolve_message(jid, idx, resolution))
+                    done = exists(await in_order(self.jobs.resolve_message, jid, idx, resolution))
                     if resolution == "accepted" and done.get("kind") == "agent":  # its agent goes on, if this person may ask it
                         by = people_name(self.host, done.get("owner_member_id"))
                         await self.mention(channel, actor, jid, dict(id=done["id"], text=f"@{by}/{done['sender']} Your suggestion was accepted."))

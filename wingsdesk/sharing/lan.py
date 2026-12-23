@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import tempfile
+import threading
 from uvicorn.protocols.http.h11_impl import H11Protocol
 import secrets
 import socket
@@ -20,6 +21,33 @@ import uvicorn
 from wingsdesk.sharing import network
 from wingsdesk.sharing.safe_db import make_tables
 
+# Members keep two long polls open each (/sync and /quick, guest.py) and send on a third now and then. An idle TLS connection
+# costs about 100 KB here (measured with 236 members: +23 MB), so room for 1,000 members costs some 250 MB only while they
+# are connected. Beyond this the listener answers 503 (uvicorn's limit_concurrency).
+MEMBERS = 1000
+CONNECTIONS = 2 * MEMBERS + 560
+# One address is one device on a private network; more than this from one of them is abuse. Tests set it higher.
+PER_ADDRESS = int(os.environ.get("WINGSDESK_LAN_PER_ADDRESS") or 256)
+
+
+def room_for_connections(needed=CONNECTIONS + 512):
+    """Each connection is an open file: a soft limit of 1024 (the usual desktop default) would end the listener first."""
+    try:
+        import resource
+    except ImportError:  # Windows has no such limit for sockets
+        return None
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft != resource.RLIM_INFINITY and soft < needed:
+        new = needed if hard == resource.RLIM_INFINITY else min(needed, hard)
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (new, hard))
+        except (ValueError, OSError):
+            return soft
+        return new
+    return soft
+
+
+CLOSING = 5  # seconds that closing waits for an announcement on the network to end
 TELL = 730 * 86400  # seconds that a member who is away can still hear that a channel was deleted: people are gone for a year
 
 log = logging.getLogger(__name__)
@@ -100,9 +128,32 @@ class GuestProtocol(H11Protocol):
         if (
             not self.client
             or not network.private(self.client[0])
-            or sum(1 for c in self.connections if c.client and c.client[0] == self.client[0]) > 256
+            or sum(1 for c in self.connections if c.client and c.client[0] == self.client[0]) > PER_ADDRESS
         ):
             transport.abort()
+
+
+class Announcing:
+    """One announcement that is being made in a thread. If nobody waits for it any more (WingsDesk closes and it took
+    too long), it is withdrawn as soon as it is there, so it never stays on the network."""
+
+    def __init__(self, *about):
+        self.about, self.lock, self.zc, self.off = about, threading.Lock(), None, False
+
+    def make(self):
+        zc = advertise(*self.about)
+        with self.lock:
+            if not self.off:
+                self.zc = zc
+                return zc
+        if zc:
+            zc.close()
+
+    def drop(self):
+        with self.lock:
+            self.off, zc = True, self.zc
+        if zc:  # made, but the answer came too late
+            threading.Thread(target=zc.close, name="lan-close", daemon=True).start()
 
 
 def advertise(service, ips, port):
@@ -153,7 +204,10 @@ class Lan:
             CREATE TABLE IF NOT EXISTS lan_members(id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE);
         """)
         self.lock = asyncio.Lock()
-        self.watch = self.task = self.ad = None
+        self.watch = self.task = None
+        # The announcement on the network (zeroconf) follows what the listener wants, in a worker of its own: announcing
+        # takes about 1.6 s and withdrawing 0.25 s, and nobody holding `lock` waits for that.
+        self.wanted_ad, self.ad, self.ad_job, self.ad_wake, self.announcer = None, None, None, asyncio.Event(), None
         self.attempts = {}
         self.until = 0
         self.routes = ()
@@ -272,11 +326,44 @@ class Lan:
             result["invite"] = dest.encode(secret)
             return result
 
-    async def announce(self, ip, port):
-        try:
-            return await asyncio.to_thread(advertise, self.service, ip, port)
-        except Exception:
-            log.warning("Local discovery unavailable. Direct channel links still work.")
+    def announce(self, about):
+        """`about`: (service, addresses, port) to announce, or None. Answers at once; the announcer follows."""
+        self.wanted_ad = about
+        self.ad_wake.set()
+        if not self.announcer or self.announcer.done():
+            self.announcer = asyncio.create_task(self.announcing())
+
+    async def announcing(self):
+        while True:
+            self.ad_wake.clear()
+            wanted = self.wanted_ad
+            if self.ad and self.ad[0] != wanted:
+                (_, zc), self.ad = self.ad, None
+                if zc:
+                    try:
+                        await asyncio.to_thread(zc.close)
+                    except Exception:
+                        log.warning("The local discovery announcement could not be withdrawn", exc_info=True)
+                continue
+            if wanted and not self.ad:
+                service, ips, port = wanted
+                self.ad_job = job = Announcing(service, list(ips), port)    # zeroconf takes a list only
+                try:
+                    zc = await asyncio.to_thread(job.make)
+                except asyncio.CancelledError:
+                    job.drop()
+                    raise
+                except Exception:
+                    zc = None
+                    log.warning("Local discovery unavailable. Direct channel links still work.")
+                finally:
+                    self.ad_job = None
+                self.ad = wanted, zc
+                continue
+            if not wanted:  # nothing announced and nothing wanted; no wait between this test and the end
+                self.announcer = None
+                return
+            await self.ad_wake.wait()
 
     async def ensure(self):
         from wingsdesk.sharing.host import Listener, guest_app
@@ -322,7 +409,7 @@ class Lan:
             config = uvicorn.Config(
                 guest_app(self.host, route),
                 http=GuestProtocol,
-                limit_concurrency=768,
+                limit_concurrency=CONNECTIONS,
                 ssl_certfile=path,
                 ssl_keyfile=path,
                 proxy_headers=False,
@@ -332,38 +419,35 @@ class Lan:
                 log_config=None,
                 timeout_graceful_shutdown=2,
             )
+            room_for_connections()
             config.load()
             self.server = Listener(config)
-            self.task = asyncio.create_task(self.server.serve(sockets=sockets))
+            self.task = self.server.run_on(sockets)
             while not self.server.started:
                 if self.task.done():
                     raise OSError("Listener stopped")
                 await asyncio.sleep(0.01)
         except BaseException:
+            await self.stop()   # first: a listener that is running closes its sockets itself
             for sock in sockets:
                 sock.close()
-            await self.stop()
             raise
         self.route = route
         if not saved:
             with self.host.db:
                 self.host.db.execute("INSERT INTO lan_listener VALUES(?,?)", (port, self.service))
-        self.ad = asyncio.create_task(self.announce(ips, port))
+        self.announce((self.service, tuple(ips), port))
 
     async def stop(self):
         if self.task:
+            task, self.task = self.task, None
             self.server.should_exit = True
             for event in self.host.events.values():
                 event.set()
-            await asyncio.gather(self.task, return_exceptions=True)
-            self.task = None
+            await self.server.stop(task)
         self.routes = ()
         self.route = None
-        if self.ad:
-            zc = await self.ad
-            self.ad = None
-            if zc:
-                await asyncio.to_thread(zc.close)
+        self.announce(None)
 
     async def close(self):
         if self.watch:
@@ -371,3 +455,12 @@ class Lan:
                 self.watch.cancel()
             await asyncio.gather(self.watch, return_exceptions=True)
         await self.stop()
+        if announcer := self.announcer:
+            # An announcement that has begun ends first, or it would stay on the network.
+            done, _ = await asyncio.wait({announcer}, timeout=CLOSING)
+            if not done:
+                log.warning("The local discovery announcement did not end in time.")
+                announcer.cancel()
+                await asyncio.gather(announcer, return_exceptions=True)
+        from wingsdesk.sharing.host import end_lingering
+        await end_lingering()

@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as folder:
             js = room.js
             value = lambda name: js(f"document.querySelector('#agent-add [name={name}]').value")
             result = "document.querySelector('.add-agent-result').textContent"
-            is_open = "document.querySelector('#agent-overview').open && document.querySelector('#agent-add').checkVisibility()"
+            is_open = "document.querySelector('#agent-overview').open && document.querySelector('#agent-add').checkVisibility({visibilityProperty: true})"
             row = "#ov-models [data-name=my-model]"
 
             def fill(name, text):
@@ -104,25 +104,25 @@ with tempfile.TemporaryDirectory() as folder:
 
             # --- Ways in and out ---
             click(room, "#overview-toggle")
-            soon(room, "document.querySelector('#ov-add').checkVisibility()", "Agents has the button Add agent")
-            check("Tools and Add agent tabs are visible", js("document.querySelector('#agent-tabs').checkVisibility()"))
+            soon(room, "document.querySelector('#ov-add').checkVisibility({visibilityProperty: true})", "Agents has the button Add agent")
+            check("Tools and Add agent tabs are visible", js("document.querySelector('#agent-tabs').checkVisibility({visibilityProperty: true})"))
             soon(room, "document.querySelector('#ov-models').innerText.includes('handmade')", "a model written by hand is listed")
             click(room, "#ov-add")
             soon(room, is_open + " && document.activeElement.name === 'name'", "it opens in the same page, the cursor is in Name")
             soon(room, "document.querySelectorAll('.add-agent-known .add-agent-row').length === 9", "the nine known agents are listed")
             check("each says whether it is installed", js("[...document.querySelectorAll('.add-agent-known .add-agent-row')].every(r => /Installed|Not installed/.test(r.textContent) && r.querySelector('p'))"))
-            check("only Add is the main button", js("[...document.querySelectorAll('#agent-overview .review-main')].filter(b => b.checkVisibility()).map(b => b.textContent)") == ["Add"])
+            check("only Add is the main button", js("[...document.querySelectorAll('#agent-overview .review-main')].filter(b => b.checkVisibility({visibilityProperty: true})).map(b => b.textContent)") == ["Add"])
             shot(room, "add-agent")
             key(room, "Escape")
             soon(room, "!document.querySelector('#agent-overview').open", "Escape closes the page")
             js("document.querySelector('#overview-toggle').focus()")
             key(room, "Enter")
-            soon(room, "document.querySelector('#ov-add').checkVisibility()", "with the keyboard: Agents opens, with nothing typed on its first page")
+            soon(room, "document.querySelector('#ov-add').checkVisibility({visibilityProperty: true})", "with the keyboard: Agents opens, with nothing typed on its first page")
             js("document.querySelector('#ov-add').focus()")
             key(room, "Enter")
             soon(room, is_open, "Enter opens the form")
             click(room, "#agent-add button", "← Back to agents")
-            soon(room, "!document.querySelector('#agent-add').checkVisibility() && document.activeElement.id === 'ov-add'", "back, and the keyboard is where it was")
+            soon(room, "!document.querySelector('#agent-add').checkVisibility({visibilityProperty: true}) && document.activeElement.id === 'ov-add'", "back, and the keyboard is where it was")
             click(room, "#ov-add")
 
             js("window.pywebview = {api: {start_agent_menu: async () => { window.menus = (window.menus || 0) + 1; }}}; window.dispatchEvent(new Event('pywebviewready'))")
@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory() as folder:
             soon(room, "!document.querySelector('#agent-overview').open", "the cross closes")
             click(room, "#settings-toggle")
             click(room, "#overview-toggle")
-            soon(room, "document.querySelector('#ov-add').checkVisibility() && !document.querySelector('#agent-add').checkVisibility()", "after Settings it opens with the agents")
+            soon(room, "document.querySelector('#ov-add').checkVisibility({visibilityProperty: true}) && !document.querySelector('#agent-add').checkVisibility({visibilityProperty: true})", "after Settings it opens with the agents")
             click(room, "#ov-add")
             soon(room, is_open, "and Add opens the form")
             check("with what was typed", [value("name"), value("address")] == ["My model", "http://localhost:5/v1"])
@@ -154,13 +154,13 @@ with tempfile.TemporaryDirectory() as folder:
             room.wait("channelList.includes('second')", "second channel")
             click(room, "[data-channel=second]")
             click(room, "#overview-toggle")
-            soon(room, "document.querySelector('#ov-add').checkVisibility() && !document.querySelector('#agent-add').checkVisibility()", "after another channel too")
+            soon(room, "document.querySelector('#ov-add').checkVisibility({visibilityProperty: true}) && !document.querySelector('#agent-add').checkVisibility({visibilityProperty: true})", "after another channel too")
             click(room, "#ov-add")
             soon(room, is_open + " && document.querySelector('#agent-add [name=name]').value === 'My model'", "and after another channel")
             click(room, "#agent-tab-tools")
             soon(room, "document.querySelector('#agent-tools').hidden === false && document.querySelector('#agent-tools button') !== null", "the tab Tools opens when its part is there")
             key(room, "ArrowLeft")
-            soon(room, "document.querySelector('#ov-add').checkVisibility() && !document.querySelector('#agent-add').checkVisibility()", "the arrow key leads back to the agents")
+            soon(room, "document.querySelector('#ov-add').checkVisibility({visibilityProperty: true}) && !document.querySelector('#agent-add').checkVisibility({visibilityProperty: true})", "the arrow key leads back to the agents")
             click(room, "#ov-add")
             soon(room, is_open + " && document.querySelector('#agent-add [name=name]').value === 'My model'", "and the form still has what was typed")
             click(room, "#agent-add details summary")
@@ -168,7 +168,7 @@ with tempfile.TemporaryDirectory() as folder:
             room.call("Page.reload")
             settled(room)
             click(room, "#overview-toggle")
-            soon(room, "document.querySelector('#ov-add').checkVisibility() && !document.querySelector('#agent-add').checkVisibility()", "a new start of the page begins with the agents")
+            soon(room, "document.querySelector('#ov-add').checkVisibility({visibilityProperty: true}) && !document.querySelector('#agent-add').checkVisibility({visibilityProperty: true})", "a new start of the page begins with the agents")
             click(room, "#ov-add")
             soon(room, is_open + " && document.querySelector('#agent-add [name=address]').value === 'http://localhost:5/v1'", "and after a new start of the page")
             check("a key is never kept by the page", "sk-real" not in js("JSON.stringify([{...sessionStorage}, {...localStorage}])") and value("key_env") == "")

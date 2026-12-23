@@ -2,7 +2,7 @@
 
 Review a specific operation requested by a local agent. A teammate’s chat reply, a role and a shared review are separate from your computer’s permission controls.
 
-## How to use it
+## Get started
 
 1. On Ubuntu, open **Approvals** at the bottom left and select **Pair** to review requests in the app. Confirm in the system password window. Pairing lasts up to eight hours and ends when the server restarts. If you prefer to answer requests in a terminal, open **WingsDesk → Terminals** and skip pairing.
 2. Click **Approvals** when its counter shows a pending request. If you see **Review privately**, open it to inspect the details.
@@ -33,4 +33,4 @@ effect the next time that agent starts.
 - **Approval in terminal.** Open the named [agent terminal](terminals.md). On macOS and Windows use the terminal for approval decisions. Claude Code may ask about room hooks on first launch.
 - **Permission change unavailable.** Wait until the agent is idle and its prompt is empty. Check the currently reported mode before proceeding.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Agent terminals and alerts](terminals.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Agent terminals and alerts](terminals.md)

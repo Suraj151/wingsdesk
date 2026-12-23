@@ -106,7 +106,7 @@ def running(desk, claude, codex):
         check("failed start keeps goal", not desk.sees(BAR) and desk.js("document.querySelector('#session-goal-input').value") == "Decide " + HTML)
     desk.net(None)
     desk.click((MODAL + " button", "Start session"), times=2)
-    desk.wait(f"document.querySelector('{BAR}').checkVisibility()", "the bar shows")
+    desk.wait(f"document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "the bar shows")
     time.sleep(.3)
     session = active(desk)
     check("one session, no complaint", len(desk.api("sessions/active-all")) == 1 and not desk.js("__said.length"), desk.js("__said"))
@@ -141,7 +141,7 @@ def running(desk, claude, codex):
     codex.tool("chat_send", channel="general", message="Yes, because")
     desk.wait(f"document.querySelector('#session-bar .session-waiting').textContent === 'Waiting for {claude.name}'", "the answer goes on with it")
     desk.open()
-    desk.wait(f"document.querySelector('{BAR}').checkVisibility() && document.querySelector('#session-bar .session-phase').textContent.includes('2 of 4: Opening')", "there after loading the page again")
+    desk.wait(f"document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}}) && document.querySelector('#session-bar .session-phase').textContent.includes('2 of 4: Opening')", "there after loading the page again")
 
 
 def ending(desk):
@@ -163,7 +163,7 @@ def ending(desk):
     desk.net("(m, p) => p.endsWith('/end') ? new Promise(done => setTimeout(done, 300)) : null")
     desk.click(end)
     desk.click("#session-end-confirm .session-inline-confirm-yes", times=2)
-    desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "ended")
+    desk.wait(f"!document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "ended")
     time.sleep(.6)
     desk.net(None)
     check("on the server too, and a double click is no problem", active(desk) is None and not desk.js("__said.length"), desk.js("__said"))
@@ -175,7 +175,7 @@ def elsewhere(desk, claude):
         desk.wait(f"channelList.includes('{name}')", name)
     start = lambda channel: desk.api("sessions/start", "POST", {"template_id": "planning", "channel": channel, "cast": {"planner": claude.name, "challenger": claude.name, "synthesiser": claude.name}, "started_by": "asha"})
     first = start("one")["id"]
-    desk.wait(f"document.querySelector('{BAR}').checkVisibility()", "a session in another channel is shown")
+    desk.wait(f"document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "a session in another channel is shown")
     check("with its place, not its end button", desk.text(BAR + " .session-template") == "Session active in #one" and desk.text(BAR + " .session-phase") == "Planning" and not desk.sees("#session-end-btn"), desk.text(BAR))
     second = start("two")["id"]
     desk.wait("document.querySelector('#session-bar .session-template').textContent === '2 sessions active elsewhere'", "two of them")
@@ -187,14 +187,14 @@ def elsewhere(desk, claude):
     desk.wait("document.querySelector('#session-jump-btn').textContent === 'Go to #uno'", "the bar knows the new name")
     desk.click("#session-jump-btn")
     desk.wait("activeChannel === 'uno'", "the button leads there")
-    desk.wait("document.querySelector('#session-bar .session-template').textContent === 'Planning' && document.querySelector('#session-end-btn').checkVisibility()", "with its bar")
+    desk.wait("document.querySelector('#session-bar .session-template').textContent === 'Planning' && document.querySelector('#session-end-btn').checkVisibility({visibilityProperty: true})", "with its bar")
     time.sleep(.4)
     check("the session goes on in the renamed channel", desk.sees(BAR) and (active(desk, "uno") or {}).get("id") == first, active(desk, "uno"))
     claude.tool("chat_send", channel="uno", message="Step one")
     desk.wait("document.querySelector('#session-bar .session-phase').textContent.startsWith('Step 2 of 4')", "and takes its turns")
     desk.api(f"sessions/{first}/end", "POST")
     desk.js("switchChannel('general')")
-    desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "no session left")
+    desk.wait(f"!document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "no session left")
 
 
 def drafts(desk, claude, codex):
@@ -290,7 +290,7 @@ def drafts(desk, claude, codex):
     cast_to(desk, "writer", claude.name)
     cast_to(desk, "judge", codex.name)
     desk.click((MODAL + " button", "Start session"))
-    desk.wait(f"document.querySelector('{BAR}').checkVisibility() && document.querySelector('#session-bar .session-template').textContent === 'Short story'", "runs")
+    desk.wait(f"document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}}) && document.querySelector('#session-bar .session-template').textContent === 'Short story'", "runs")
     check("with its cast and goal", active(desk)["cast"] == {"writer": claude.name, "judge": codex.name} and active(desk)["goal"] == "A tale")
     # An earlier turn was cancelled. Reply to the new phase, as the prompt requests.
     latest = desk.api("messages?channel=general&limit=1")[-1]["id"]
@@ -300,7 +300,7 @@ def drafts(desk, claude, codex):
     desk.wait(f"document.querySelector('#session-bar .session-waiting').textContent === 'Waiting for {claude.name}'", "second turn")
     claude.tool("chat_send", channel="general", message="The final text")
     desk.click("#session-accept-btn")
-    desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "complete")
+    desk.wait(f"!document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "complete")
     desk.wait("document.querySelector('#messages .message.session-output .msg-text')?.textContent.includes('The final text')", "its result is marked")
     desk.js("document.querySelector('#timeline').scrollTop = 0; document.querySelectorAll('.session-output').forEach(e => e.classList.remove('session-output')); 0")
     desk.click("#messages .session-output-link")
@@ -326,10 +326,10 @@ def custom(desk, claude):
     check("also while casting", desk.js(attributes) == 0 and [r for r, _ in casts(desk)] == ["r" + QUOTES, "two"], casts(desk))
     desk.fill("#session-goal-input", "Try it")
     desk.click((MODAL + " button", "Start session"))
-    desk.wait(f"document.querySelector('{BAR}').checkVisibility()", "it runs all the same")
+    desk.wait(f"document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "it runs all the same")
     check("with its real roles", set(active(desk)["cast"]) == {"r" + QUOTES, "two"})
     desk.api(f"sessions/{active(desk)['id']}/end", "POST")
-    desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "ended")
+    desk.wait(f"!document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "ended")
     check("nothing in it ran", desk.js("__hit") == 0, desk.js("__hit"))
 
     # --- The id an agent gives a template ---
@@ -344,7 +344,7 @@ def custom(desk, claude):
     # --- Deleting ---
     desk.js("switchChannel('two')")
     draft(claude, template("Side play"), channel="two")
-    side = f"[...document.querySelectorAll('{DRAFT}')].find(d => d.dataset.channel === 'two' && d.checkVisibility())"
+    side = f"[...document.querySelectorAll('{DRAFT}')].find(d => d.dataset.channel === 'two' && d.checkVisibility({{visibilityProperty: true}}))"
     desk.wait(f"!!{side}", "a draft in another channel")
     desk.click((buttons, "Save Template"))
     desk.wait(f"{side}.querySelector('.session-draft-btn-save').textContent === 'Saved'", "saved too")
@@ -402,11 +402,11 @@ def phone(desk):
     check("so does the cast", not desk.fits(everything) and desk.js(f"(d => d.scrollWidth <= d.clientWidth)(document.querySelector('{MODAL}'))"), desk.fits(everything))
     desk.fill("#session-goal-input", "Decide")
     desk.click((MODAL + " button", "Start session"))
-    desk.wait(f"document.querySelector('{BAR}').checkVisibility()", "started from a phone")
+    desk.wait(f"document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "started from a phone")
     desk.click("#session-end-btn")
     check("and the bar with its question", not desk.fits(BAR + " *"), desk.fits(BAR + " *"))
     desk.click("#session-end-confirm .session-inline-confirm-yes")
-    desk.wait(f"!document.querySelector('{BAR}').checkVisibility()", "ended from a phone")
+    desk.wait(f"!document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}})", "ended from a phone")
     desk.room.resize(1280, 800)
 
 

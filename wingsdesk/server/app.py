@@ -50,6 +50,7 @@ app.router.on_startup.append(sharing.startup)
 app.router.on_startup.append(team_work.startup)
 app.router.on_shutdown.append(workspace_live.end)  # what was typed is saved before the channels close
 app.router.on_shutdown.append(sharing.shutdown)
+app.router.on_shutdown.append(workspaces.release)  # the held connection of workspaces.sqlite3, last
 app.include_router(uploads.routes)
 app.include_router(history.routes)
 app.include_router(messages.routes)
@@ -160,6 +161,10 @@ def configure(cfg: dict, session_token: str = ""):
         online_checker=lambda: set(state.registry.get_active_names()) if state.registry else set(),
     )
     state.agents = AgentTrigger(state.registry, data_dir=data_dir)
+    from wingsdesk.server.usage_pause import UsagePause
+    state.agents.pause = UsagePause(data_dir)
+    from wingsdesk.server import agent_profile
+    agent_profile.attach(state, data_dir)  # what the app learns about each agent, for its context
     from wingsdesk.server import mcp_bridge
     mcp_bridge.on_read = _schedule_status
     def queued(name, channel):

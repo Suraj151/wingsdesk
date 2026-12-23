@@ -1,7 +1,7 @@
 """Only synthetic Codex rollouts are used here."""
 import json
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -95,6 +95,173 @@ class CodexOverviewTests(unittest.TestCase):
         self.assertIn("probe", kid["name"])
         self.assertEqual(kid["state"], "idle")
         self.assertIsInstance(kid["updated"], (int, float))
+
+    def kids(self):
+        return sorted(k["state"] for k in self.snapshot().get("children", []))
+
+    def test_worker_lifecycle_from_recorded_events(self):
+        parent, _ = self.session()
+        # Startup: a fresh worker is working.
+        _, a = self.session(parent=parent, name="a")
+        _, b = self.session(parent=parent, name="b")
+        self.assertEqual(self.kids(), ["working", "working"])
+        # Waiting: an open wait call is waiting, an open command is a tool.
+        self.append(a, "response_item", type="function_call", call_id="w", name="wait", arguments=CREDENTIAL)
+        self.append(b, "response_item", type="function_call", call_id="x", name="exec", arguments=CREDENTIAL)
+        self.assertEqual(self.kids(), ["tool", "waiting"])
+        self.append(a, "response_item", type="function_call_output", call_id="w", output=CREDENTIAL)
+        self.append(a, "response_item", type="function_call", call_id="v", name="wait_agent", arguments="{}")
+        self.assertEqual(self.kids(), ["tool", "waiting"])
+        # Completion and interruption both finish a worker.
+        self.append(a, "event_msg", type="task_complete", last_agent_message=PROMPT)
+        self.append(b, "event_msg", type="turn_aborted", reason="interrupted")
+        self.assertEqual(self.kids(), ["idle", "idle"])
+        # Reconnect / follow-up: the same worker starts a new turn and counts again.
+        self.append(b, "event_msg", type="task_started", turn_id="b2")
+        self.assertEqual(self.kids(), ["idle", "working"])
+
+    def test_known_zero_workers_is_an_empty_list(self):
+        parent, _ = self.session()
+        self.assertEqual(self.snapshot()["children"], [])
+        _, a = self.session(parent=parent)
+        self.append(a, "event_msg", type="task_complete")
+        self.assertEqual(self.kids(), ["idle"])
+
+    def test_live_session_started_days_ago_is_found(self):
+        old = self.home / "sessions" / (self.now - timedelta(days=4)).strftime("%Y/%m/%d")
+        old.mkdir(parents=True)
+        self.folder = old
+        parent, path = self.session()
+        self.folder = self.home / "sessions" / self.now.strftime("%Y/%m/%d")
+        self.session(parent=parent)
+        out = self.snapshot()
+        self.assertEqual(out["state"], "working")
+        self.assertEqual([k["state"] for k in out["children"]], ["working"])
+
+    def aged(self, days, **kw):
+        """A session whose rollout sits in the folder of the day `days` ago, like a long-running one."""
+        saved = self.folder, self.now
+        self.now = saved[1] - timedelta(days=days)
+        self.folder = self.home / "sessions" / self.now.strftime("%Y/%m/%d")
+        self.folder.mkdir(parents=True, exist_ok=True)
+        try:
+            return self.session(**kw)
+        finally:
+            self.folder, self.now = saved
+
+    def picked(self, sid, selected=0.0):
+        out = self.overview.snapshot(self.cwd, session=(sid, selected))
+        self.assertNotIn(PROMPT, json.dumps(out))
+        return out
+
+    def forget(self):
+        for table in (self.overview._found, self.overview._missed, self.overview._adopted):
+            table.clear()
+
+    def test_known_session_is_found_at_any_age_with_its_recent_workers(self):
+        for days in (0, 2, 3, 4, 6, 7, 8, 30, 400):
+            with self.subTest(days=days):
+                self.forget()
+                sid, path = self.aged(days)
+                self.session(parent=sid, name="w%d" % days)      # its worker started today
+                out = self.picked(sid)
+                self.assertEqual(out["state"], "working")
+                self.assertEqual(len(out["children"]), 1)
+                self.append(path, "event_msg", type="task_complete")
+                self.assertEqual(self.picked(sid)["state"], "idle")
+
+    def test_unknown_id_keeps_the_dated_scan(self):
+        sid, _ = self.aged(3)
+        self.assertEqual(self.snapshot()["state"], "working")      # no marker: scan as before
+        self.forget()
+        old, _ = self.aged(8)
+        self.overview._identity.cache_clear()
+        for path in self.home.glob("sessions/*/*/*/*%s.jsonl" % sid):
+            path.unlink()
+        self.assertEqual(self.snapshot(), {})                      # beyond the scan without an ID
+        self.assertEqual(self.picked(old)["state"], "working")     # with the ID it is found
+
+    def test_selected_but_missing_id_never_borrows_another_session(self):
+        other, _ = self.session()
+        self.session(parent=other)
+        self.assertEqual(self.picked(str(uuid4())), {})
+        self.assertEqual(self.snapshot()["state"], "working")      # the other session is there
+
+    def test_cached_path_survives_a_date_change_and_is_not_searched_again(self):
+        sid, _ = self.aged(9)
+        self.assertEqual(self.picked(sid)["state"], "working")
+        later = date.today() + timedelta(days=1)
+        class Tomorrow(date):
+            @classmethod
+            def today(cls):
+                return later
+        with patch.object(self.overview, "date", Tomorrow), \
+             patch.object(Path, "glob", autospec=True, side_effect=Path.glob) as glob:
+            self.assertEqual(self.picked(sid)["state"], "working")
+        patterns = [call.args[1] for call in glob.call_args_list]
+        self.assertFalse([p for p in patterns if sid in p], patterns)   # no search for the ID
+
+    def test_removed_file_is_searched_again_and_a_moved_one_found(self):
+        sid, path = self.aged(10)
+        self.assertEqual(self.picked(sid)["state"], "working")
+        path.unlink()
+        self.assertEqual(self.picked(sid), {})
+        moved = self.home / "sessions" / "2020" / "01" / "02" / path.name
+        moved.parent.mkdir(parents=True)
+        self.append(moved, "session_meta", id=sid, cwd=str(self.cwd), source="cli", timestamp=self.now.isoformat())
+        self.append(moved, "event_msg", type="task_started")
+        self.assertEqual(self.picked(sid), {})                     # within RETRY: no new search
+        self.overview._missed.clear()
+        self.assertEqual(self.picked(sid)["state"], "working")
+
+    def test_new_session_is_picked_up_once_codex_writes_it_and_old_one_is_ignored(self):
+        old, _ = self.session()                                    # the session before the switch
+        self.session(parent=old)
+        selected = datetime.now(timezone.utc).timestamp() + 60     # chosen "New session" after it
+        self.assertEqual(self.picked("", selected), {})            # no rollout yet: nothing shown
+        self.now = datetime.fromtimestamp(selected + 1, timezone.utc)
+        new, path = self.session()
+        out = self.picked("", selected)
+        self.assertEqual((out["state"], out["children"]), ("working", []))
+        self.assertEqual(self.overview._adopted[self.cwd, selected], new)
+        self.append(path, "event_msg", type="task_complete")
+        self.assertEqual(self.picked("", selected)["state"], "idle")
+
+    def test_switching_sessions_in_one_folder_follows_the_selected_id(self):
+        a, pa = self.aged(12)
+        b, pb = self.aged(1)
+        self.session(parent=a, name="a1")
+        self.session(parent=b, name="b1")
+        self.session(parent=b, name="b2")
+        self.append(pb, "event_msg", type="task_complete")
+        self.assertEqual((self.picked(a)["state"], len(self.picked(a)["children"])), ("working", 1))
+        self.assertEqual((self.picked(b)["state"], len(self.picked(b)["children"])), ("idle", 2))
+        self.assertEqual((self.picked(a)["state"], len(self.picked(a)["children"])), ("working", 1))
+
+    def test_overview_reads_the_wrapper_marker(self):
+        from wingsdesk.agents import overview
+        from wingsdesk.desktop.sessions import publish_session
+        from wingsdesk.agents.launch_settings import session_marker
+        old, _ = self.aged(20)
+        recent, path = self.session()
+        self.append(path, "event_msg", type="task_complete")
+        instance = dict(base="codex", registered_at=self.now.timestamp(), identity_id="b" * 32)
+        cfg = {"server": {"data_dir": str(self.home)}, "agents": {"codex": {"command": "codex", "cwd": str(self.cwd)}}}
+        def row():
+            return overview.collect(cfg, {"codex": instance}, {"codex": {"available": True}})["agents"][0]
+        marker = session_marker(self.home, instance)
+        publish_session(marker, old)
+        self.overview._identity.cache_clear()
+        self.assertEqual(row()["state"], "working")
+        self.assertTrue(self.overview._found[old].name.endswith(f"-{old}.jsonl"))
+        publish_session(marker, recent)
+        self.assertEqual(row()["state"], "idle")
+        publish_session(marker, str(uuid4()))
+        self.assertNotIn("children", row())
+        marker.write_text("../../etc", encoding="ascii")
+        self.assertIn("children", row())  # a bad marker counts as none: the dated scan as before
+        marker.unlink()
+        self.assertIn("children", row())
 
     def test_usage_keeps_context_separate_from_totals_and_weekly_from_short_limit(self):
         _, path = self.session()

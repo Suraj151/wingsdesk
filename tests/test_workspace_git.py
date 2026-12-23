@@ -149,7 +149,10 @@ class GitWindow(unittest.TestCase):
             self.assertEqual(error.exception.status_code, 403)
 
     def test_status_refresh_and_dirty_submodule_do_not_change_staged_content(self):
-        from submodule_fixture import nested, git
+        try:
+            from .submodule_fixture import nested, git
+        except ImportError:
+            from submodule_fixture import nested, git
         self.root = nested(self.root.parent)
         workspaces.link(self.data, self.link, self.root)
         sub = self.root / "apps/firmware"

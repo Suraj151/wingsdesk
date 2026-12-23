@@ -34,7 +34,9 @@ _SECRET = re.compile(r"(?i)token|password|secret|api.?key|bearer|credential|\bsk
 
 # Account switches can put a branch title inside Claude's top divider.
 _BRANCH = r"[─━]+[ \t]+.*\(Branch\)[ \t]*[─━]+"
-_DIVIDER = re.compile(rf"^(?:[─━]{{5,}}.*|{_BRANCH})$", re.M)
+# A named session puts its name at the left of the same rule: " #general | Private… ─". Seen 2026-12-23.
+_TITLED = r"[^\n]*\S[ \t]+[─━]+"
+_DIVIDER = re.compile(rf"^(?:[─━]{{5,}}.*|{_BRANCH}|{_TITLED}(?=\n❯))$", re.M)
 
 
 def ask(pane):
@@ -69,7 +71,8 @@ def signed_out(provider, pane):
 
 def ready(provider, pane):
     """Is the message box there? Then the agent can be written to, whatever its answers say."""
-    lines = [line.strip() for line in pane.rstrip().splitlines() if line.strip()][-14:]
+    # Claude lists its background tasks below the box (up to six lines and "↓ n more"), so it looks further up.
+    lines = [line.strip() for line in pane.rstrip().splitlines() if line.strip()][-(24 if provider == "claude" else 14):]
     mark = {"claude": "❯", "codex": "›"}.get(provider)
     for n, line in enumerate(lines):
         if not mark or not re.match(mark + r"(?:\s|$)", line):
@@ -79,7 +82,7 @@ def ready(provider, pane):
         # After an account switch Claude can interrupt the upper rule with
         # a branch title. Require the lower rule too, so a menu is not an input.
         if (provider == "claude" and 0 < n < len(lines) - 1
-                and re.fullmatch(_BRANCH, lines[n - 1])
+                and (re.fullmatch(_BRANCH, lines[n - 1]) or re.fullmatch(_TITLED, lines[n - 1]))
                 and re.fullmatch(r"[─━]{5,}", lines[n + 1])):
             return True
         if provider == "codex" and not re.match(r"›\s*\d+\.", line) and not any(re.match(r"\d+\.\s", x) for x in lines[n + 1:]):

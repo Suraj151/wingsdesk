@@ -18,7 +18,7 @@ def row(name):
 
 
 def names(page, of=ROW):
-    return page.js(f"[...document.querySelectorAll('{of}')].filter(e => e.checkVisibility()).map(e => e.querySelector('span').textContent)")
+    return page.js(f"[...document.querySelectorAll('{of}')].filter(e => e.checkVisibility({{visibilityProperty: true}})).map(e => e.querySelector('span').textContent)")
 
 
 def channels(room):
@@ -38,7 +38,7 @@ def said(page, name, text="hello"):
     click(page, "#input")
     write(page, text)
     key(page, "Enter")
-    soon(page, f"[...document.querySelectorAll('.message')].some(m => m.checkVisibility() && m.dataset.channel === '{name}' && m.innerText.includes('{text}'))", f"'{text}' stands in #{name}")
+    soon(page, f"[...document.querySelectorAll('.message')].some(m => m.checkVisibility({{visibilityProperty: true}}) && m.dataset.channel === '{name}' && m.innerText.includes('{text}'))", f"'{text}' stands in #{name}")
 
 
 def open_row(page, name):
@@ -135,7 +135,7 @@ with LiveRoom() as room:
     key(room, "Enter")
     soon(room, "channelList.includes('drawings') && document.querySelector('.channel-sidebar-row.active')?.dataset.channel === 'drawings'", "the open channel is renamed and stays open")
     check("the server renamed it in place", channels(room) == ["general", "drawings", "plans"], channels(room))
-    soon(room, "[...document.querySelectorAll('.message')].some(m => m.checkVisibility() && m.innerText.includes('hello'))", "its messages are still shown")
+    soon(room, "[...document.querySelectorAll('.message')].some(m => m.checkVisibility({visibilityProperty: true}) && m.innerText.includes('hello'))", "its messages are still shown")
     check("stored messages moved along", any(m["channel"] == "drawings" and m["text"] == "hello" for m in api(room, "/api/messages")))
     said(room, "drawings", "after the rename")
     rename_box(room, "drawings")
@@ -154,7 +154,7 @@ with LiveRoom() as room:
     soon(room, "channelList.includes('ideas')", "a rename elsewhere arrives")
     time.sleep(.3)
     check("somebody reading it stays in the renamed channel", room.js("activeChannel") == "ideas", room.js("activeChannel"))
-    check("and sees its messages", room.js("[...document.querySelectorAll('.message')].some(m => m.checkVisibility() && m.innerText.includes('in plans'))"))
+    check("and sees its messages", room.js("[...document.querySelectorAll('.message')].some(m => m.checkVisibility({visibilityProperty: true}) && m.innerText.includes('in plans'))"))
 
     # --- something changes while a name is being typed ---
     rename_box(room, "drawings")

@@ -16,7 +16,7 @@
         return b;
     }
     async function request(path, values) {
-        const r = await fetch('/api/agent-tools' + path, {
+        const r = await (window.Held?.fetch || fetch)('/api/agent-tools' + path, {
             method: values ? 'POST' : 'GET', cache: 'no-store',
             headers: {'X-Session-Token': window.SESSION_TOKEN, 'Content-Type': 'application/json'},
             body: values && JSON.stringify(values)

@@ -85,6 +85,18 @@ window.pressable = function (el) {
     return el;
 };
 
+/** A window that closes on a click beside it, as a modal in VS Code or Slack: only one single click that began and ended
+    beside it. The second click of the double click that opened the window lands beside it too, and keeps it open; so does a
+    press that began inside (selecting text, dragging) and was let go beside it. `beside(e)`: is this click beside the window. */
+window.closeOnClickBeside = function (box, close, beside = e => e.target === box) {
+    let began = false;
+    box.addEventListener('pointerdown', e => { began = beside(e); });
+    box.addEventListener('click', e => {
+        if (e.detail < 2 && began && beside(e)) close(e);
+        began = false;
+    });
+};
+
 /** A list is drawn anew: afterwards the keyboard is on the same button of the same row again, or else at the start of that row.
     `row` is the attribute that names a row, `start` what is the start of a row. Returns what to call after drawing. */
 window.keepPlace = function (list, row, start = 'button') {
@@ -102,6 +114,102 @@ window.keepPlace = function (list, row, start = 'button') {
             || [...now.querySelectorAll(start)].find(seen))?.focus({ preventScroll: true });
     };
 };
+
+/** Waiting for the app, everywhere the person waits for it: every request goes through window.fetch, so this is where all
+ *  pages meet. As VS Code's progress bar and Slack's busy button:
+ *  1. A change the person started (any request but a read, sent while a pressed button is the person's last act) makes that
+ *     button busy (aria-busy, and clicks on it do nothing) until the answer is there: a second click can't do it twice.
+ *  2. A request the person waits for that takes longer than 300 ms shows a thin bar at the top of the window.
+ *  3. After 10 s: "Still working. The other computer is slow." with Cancel, and Retry for a read.
+ *  Requests the page makes by itself (polls, reads after a message from the server) stay quiet: the person didn't ask. */
+window.Waiting = (() => {
+    const SLOW = 300, STILL = 10000;
+    const QUIET = /\/api\/(overview|version_check|heartbeat|owner\/|workspace-use\/live\/pull)/;
+    let pressed = null, waits = 0, bar = null, slowTimer = 0;
+    // A busy button takes no click (also Enter and Space on it, which click). Registered first, so it runs before the others.
+    document.addEventListener('click', e => {
+        const b = e.target.closest?.('[data-waiting]');
+        if (b) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+        pressed = e.target.closest?.('button, [role=button], summary, a[href]') || null;
+    }, true);
+    document.addEventListener('keydown', e => { if (!['Enter', ' '].includes(e.key)) pressed = null; }, true);  // typing is another act
+    function show(on) {
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'app-progress';
+            bar.setAttribute('role', 'progressbar');
+            bar.setAttribute('aria-label', 'Working…');
+            bar.hidden = true;
+            document.body.append(bar);
+        }
+        bar.hidden = !on;
+    }
+    function begin() {
+        waits++;
+        if (waits === 1) slowTimer = setTimeout(() => show(true), SLOW);
+        return () => { if (--waits === 0) { clearTimeout(slowTimer); show(false); } };
+    }
+    function hold(button) {
+        if (!button || button.dataset.waiting) return () => {};
+        const before = button.getAttribute('aria-busy');
+        button.dataset.waiting = '1';
+        button.setAttribute('aria-busy', 'true');
+        return () => {
+            delete button.dataset.waiting;
+            if (before === null) button.removeAttribute('aria-busy'); else button.setAttribute('aria-busy', before);
+        };
+    }
+    function still(read, retry, cancel) {
+        const notice = document.createElement('div');
+        notice.className = 'toast toast--visible app-still';
+        notice.setAttribute('role', 'status');
+        const button = (label, act) => Object.assign(document.createElement('button'), { type: 'button', className: 'review-plain', textContent: label, onclick: act });
+        notice.append('Still working. The other computer is slow. ', ...(read ? [button('Retry', retry)] : []), ' ', button('Cancel', cancel));
+        (window.toastStack?.() || document.querySelector('dialog:modal') || document.body).appendChild(notice);
+        return () => notice.remove();
+    }
+    const native = window.fetch;
+    window.fetch = function (input, init = {}) {
+        const url = String(input?.url ?? input), method = String(init?.method || input?.method || 'GET').toUpperCase();
+        if (!navigator.userActivation?.isActive || QUIET.test(url)) return native.call(this, input, init);
+        const read = method === 'GET' || method === 'HEAD';
+        const own = init?.signal;
+        const release = [begin(), hold(!read && pressed?.isConnected ? pressed : null)];
+        let control, stillOff = () => {}, timer = 0, unhook = () => {};
+        const attempt = () => {
+            control = new AbortController();
+            unhook();
+            if (own?.aborted) control.abort(own.reason);
+            else if (own) {  // taken off again when the answer is there: a signal kept by its page must not collect them
+                const pass = () => control.abort(own.reason);
+                own.addEventListener('abort', pass, { once: true });
+                unhook = () => own.removeEventListener('abort', pass);
+            }
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                stillOff = still(read, () => { stillOff(); retried = true; control.abort(); }, () => { stillOff(); control.abort(new DOMException('Cancelled', 'AbortError')); });
+            }, STILL);
+            const { signal } = control;  // a cancelled wait ends at once, whatever the layer below does with the signal
+            let off;
+            const stopped = new Promise((_, fail) => {
+                const end = () => fail(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+                signal.addEventListener('abort', end, { once: true });
+                off = () => signal.removeEventListener('abort', end);
+            });
+            return Promise.race([native.call(window, input, { ...init, signal }), stopped]).finally(off);
+        };
+        let retried = false;
+        const run = async () => {
+            for (;;) {
+                retried = false;
+                try { return await attempt(); } catch (error) { if (!retried) throw error; }
+                finally { clearTimeout(timer); stillOff(); }
+            }
+        };
+        return run().finally(() => { unhook(); release.forEach(off => off()); });
+    };
+    return { busy: () => waits > 0 };
+})();
 
 // Keep the original button contents and accessible name, including icons and shortcuts.
 window.Busy = (() => {
@@ -155,8 +263,8 @@ window.Busy = (() => {
         const now = document.activeElement, at = used.around[0].row;
         if (performance.now() > used.until) return stop();
         if (at.isConnected && (now === at || at.disabled)) return;  // its answer has not come yet
-        if (now && now !== document.body && now.checkVisibility()) return stop();
-        const step = used.around.find(s => s.box.isConnected && s.box.checkVisibility() && first(s.box));
+        if (now && now !== document.body && now.checkVisibility({ visibilityProperty: true })) return stop();  // the keyboard is somewhere one sees: nothing to repair
+        const step = used.around.find(s => s.box.isConnected && s.box.checkVisibility({ visibilityProperty: true }) && first(s.box));
         if (!step) return;
         if (step.box === document.body && usable(document.getElementById('input'))) {  // a window closed with everything in it
             stop();
@@ -172,8 +280,11 @@ window.Busy = (() => {
     }
     document.addEventListener('pointerdown', stop, true);
     document.addEventListener('keydown', e => {
-        // A key that is held down presses a button once, also the one that took the place of the button before.
-        if (e.repeat && (e.target === given || (e.key === 'Enter' || e.key === ' ') && e.target.closest?.('button, a, summary, [role=button]'))) { e.preventDefault(); return; }
+        // A key that is held down presses a button once, also the one that took the place of the button before. Enter in a
+        // form's text field sends the form (HTML implicit submission): held down, it sends it once too, also after the
+        // page moved the keyboard into the field (a refusal that points at the field to fix).
+        if (e.repeat && (e.target === given || (e.key === 'Enter' || e.key === ' ') && e.target.closest?.('button, a, summary, [role=button]')
+            || e.key === 'Enter' && e.target.form && e.target.matches?.('input'))) { e.preventDefault(); return; }
         if (e.repeat) return;
         given = null;
         stop();

@@ -12,7 +12,7 @@ In a short window, WingsDesk can fold **Skills** to keep **Workspaces** in view.
 
 ![Skills between Jobs and Sessions in the left panel](../images/skills-sidebar.png)
 
-## How to use it
+## Get started
 
 1. In the left panel, click **+** beside **Skills** (below **Jobs**, above **Sessions**). In a narrow window, or with the channels in the top bar, use the star button at the top ([picture](../images/skills-narrow.png)).
 2. Write a **Name** (small letters, digits and hyphens; spaces become hyphens as you type), one line of **Description** and the **Instructions** in Markdown. Choose **All channels**, or turn it off, type a channel name and pick it from the list. Repeat this for each channel where the skill can be used. It is the same field as in Rules. Click **Make skill**.
@@ -30,7 +30,7 @@ Each card has **View**, **Edit** and **Delete**. Delete asks first; a deleted sk
 
 If someone changes the skill in another window while you edit it, **Save** says so and keeps your words, so nothing is lost. A skill you have not saved yet waits for you when you leave the page: open **+** or **Edit** again and go on. **Cancel** throws it away. If the skill you are reading is deleted elsewhere, the page says so.
 
-![One skill: its description, channels, author, Edit and Delete, and the instructions](../images/skill-view.png)
+![A skill in the Skills list](../images/skill-view.png)
 
 ## Skills that agents suggest
 
@@ -40,7 +40,7 @@ When the same work is asked for again and again, an agent can suggest turning it
 
 The `chat_skills` tool has three actions: `list` (the skills of the channel, with their descriptions), `read` (the instructions of one skill) and `propose` (a suggestion that waits for a person). A message that names a skill tells the agent how to read it.
 
-## Limits of this first version
+## Limits
 
 - Skills belong to your private channels. Team channels don't have skills yet.
 - Names: up to 64 characters. Description: up to 300 characters. Instructions: up to 100,000 characters.

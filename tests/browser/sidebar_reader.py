@@ -29,7 +29,7 @@ with LiveRoom(1280, 800) as room:
     js("window.original=document.querySelector('.workspace-preview');original.scrollTop=160")
 
     def kept(action):
-        assert js("activeChannel==='general' && original.isConnected && original.checkVisibility() && original.scrollTop===160"), action
+        assert js("activeChannel==='general' && original.isConnected && original.checkVisibility({visibilityProperty: true}) && original.scrollTop===160"), action
         print('PASS', action)
 
     for group in ('channel-sidebar-list', 'session-dock-list', 'side-skill', 'side-job', 'side-workspace'):

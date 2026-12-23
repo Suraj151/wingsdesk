@@ -12,7 +12,7 @@ from panel_tools import Agent, Desk, check
 from side_lists import call
 
 OPEN = "[...document.querySelectorAll('#app-main > aside:not(.hidden)')].map(e => e.id).join()"
-shown = lambda s: f"!!document.querySelector({json.dumps(s)})?.checkVisibility()"
+shown = lambda s: f"!!document.querySelector({json.dumps(s)})?.checkVisibility({{visibilityProperty: true}})"
 value = lambda s: f"document.querySelector({json.dumps(s)}).value"
 JOBS = f"{shown('#jobs-list-view')} && !board.openId"
 RULES = f"{value('#rule-search')} === '' && {value('#rule-filter')} === '' && document.querySelectorAll('#rules-list .rule-card').length === 2"
@@ -57,9 +57,9 @@ def main(steps=60, seed=20261220):
                 (go(".workspace-add"), shown("#workspace-name"))]),
         }
         LEAVE = {
-            "Back to chat": lambda page: desk.js(f"[...document.querySelectorAll('#{page} .page-back')].find(b => b.checkVisibility())?.click()"),
-            "the cross": lambda page: desk.js(f"[...document.querySelectorAll('#{page} .page-close')].find(b => b.checkVisibility())?.click()"),
-            "Escape": lambda page: (desk.js(f"[...document.querySelectorAll('#{page} .page-back')].find(b => b.checkVisibility()).focus()"), desk.key("Escape")),
+            "Back to chat": lambda page: desk.js(f"[...document.querySelectorAll('#{page} .page-back')].find(b => b.checkVisibility({{visibilityProperty: true}}))?.click()"),
+            "the cross": lambda page: desk.js(f"[...document.querySelectorAll('#{page} .page-close')].find(b => b.checkVisibility({{visibilityProperty: true}}))?.click()"),
+            "Escape": lambda page: (desk.js(f"[...document.querySelectorAll('#{page} .page-back')].find(b => b.checkVisibility({{visibilityProperty: true}})).focus()"), desk.key("Escape")),
             "another page": lambda page: desk.js(f"document.querySelector('{'#settings-toggle' if page != 'settings-page' else '#rules-toggle'}').click()"),
             "the channel": lambda page: desk.js("document.querySelector('.channel-sidebar-row.active').click()"),
         }
@@ -112,10 +112,12 @@ def main(steps=60, seed=20261220):
         desk.js("document.querySelector('#ov-add').click()")
         check("also after loading the page again", desk.js(value("#agent-add input")) == "My own model")
         put("#agent-add input", "")
-        desk.js("document.querySelector('#side-workspace [aria-label=\"New workspace\"]') ? 0 : 0; Workspaces.create()")
+        desk.js("document.querySelector('[aria-label=\"New workspace\"]').click()")  # the left panel's +, as a person starts one
         desk.wait(shown("#workspace-name"), "the form for a workspace")
         put("#workspace-name", "half a name")
         desk.js("closePages()")
+        # The closed page keeps the half name (it is only out of sight), so loading the page again would lose it: chat.js asks first.
+        check("a reload asks first while a closed page holds typed words", desk.js("writingElsewhere()"))
         enter("changes-panel")
         first("changes-panel", "with something typed for a new workspace")
         desk.js("document.querySelector('.workspace-add').click()")
@@ -125,7 +127,7 @@ def main(steps=60, seed=20261220):
         desk.js("closePages()")
 
         # A link to one place leads there, also when the page stood somewhere else.
-        desk.js(f"openJobConversation({job})")
+        desk.js(f"openJobFromBreadcrumb({job})")  # what the line about a job in the chat does
         desk.wait(f"{shown('#jobs-conversation-view')} && board.openId === {job}", "the job itself")
         desk.js("SettingsDialog.open('shortcuts')")
         desk.wait("document.querySelector('[data-cat=shortcuts]').getAttribute('aria-selected') === 'true'", "that part of Settings")

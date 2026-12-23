@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from wingsdesk.server import state, workspaces
-from wingsdesk.server.broadcast import _broadcast
+from wingsdesk.server.broadcast import Coalesce, _broadcast
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.routes import channel_work, shared, sharing
 from wingsdesk.server.store import reserved_channel
@@ -32,7 +32,10 @@ def who(channel):
     host = state.sharing
     if not host or channel not in host.rooms:
         raise HTTPException(404, "Unknown team channel")
-    return host.rooms[channel], "owner", {m["member_id"]: m["name"] for m in host.info(channel)["members"]}
+    if channel not in host.settings["channels"]:  # as host.info() refused it
+        raise HTTPException(404, "Unknown channel")
+    room = host.rooms[channel]
+    return room, "owner", host.roster(room)  # read-only, kept by the host until the members change (MC22)
 
 
 def whose(channel):
@@ -64,8 +67,30 @@ def access():
 
         async def announce(event):
             await _broadcast(json.dumps(event))
-        _access = Access(folder, Gate(folder), workspaces.entries, channel_work.execute, who, announce, latest, whose, asked)
+        _access = Access(folder, Gate(folder), workspaces.entries, channel_work.execute, who, Coalesce(announce), latest, whose, asked)
     return _access
+
+
+def scope(channel):
+    """The scope of this channel's links in workspaces.sqlite3, as workspaces.entries() writes them. KeyError: not shared."""
+    if reserved_channel(channel):
+        try:
+            member = shared.guest.current(channel)
+        except (SharedError, AttributeError):
+            raise KeyError(channel) from None
+        return f"guest:{channel}:{member.channel_id}:{member.member_id}"
+    host = state.sharing
+    if not host or not host.rooms.get(channel):
+        raise KeyError(channel)
+    return "host:" + host.rooms[channel]
+
+
+def shared_channels():
+    """Every shared channel of this person: hosted and joined."""
+    host = state.sharing
+    names = [c for c in host.rooms] if host else []
+    names += [c["key"] for c in (shared.guest.channels() if shared.guest else [])]
+    return list(dict.fromkeys(names))
 
 
 def letters(channel):
@@ -120,17 +145,27 @@ def only_own(inst, channel):
 REQUEST = 24 * 3600  # how long a member's message counts as their request
 
 
-def on_request(inst, channel, number):
-    """For an agent that several people may ask: {agent, message} for the app of the copy's owner, which looks at it again."""
+def asking_member(inst, channel, number, own_copy=False):
+    """The member whose request this agent works on now, named by message `number`: the one way to know for whom an agent
+    acts. Who wrote the message is not enough: it must ask this agent, and the agent must be working on it now.
+    `own_copy`: in its own user's copy. There that user's words in between (an answer such as "only this once") don't end
+    the member's request: the user owns the copy and its history, and the member's narrower rights still count. Anywhere
+    else they do, so that the copy's owner never sees a request in her name that the agent's user redirected since."""
     if not in_channel(inst, channel) or type(number) is not int or number <= 0:
         raise ChangesError(422, "Others can ask you too, so say in for_message which message of this channel asks for it: one in "
                            "which a person wrote to you.")
     me = who(channel)[1]
-    by = request(channel, number, me, inst["name"])
-    if access().asker(registration(inst)) != (channel, by):  # somebody asked in a job or in another channel meanwhile
+    by = request(channel, number, me, inst["name"], keep_own=True) if own_copy else request(channel, number, me, inst["name"])
+    if access().asker(registration(inst)) not in ((channel, by), *([(channel, me)] if own_copy else [])):  # somebody else asked meanwhile
         raise ChangesError(403, "You are not working on that message now. The person has to ask again.")
     if by != me and not may_ask(inst, channel, by):
         raise ChangesError(403, "This person may not ask you here.")
+    return by
+
+
+def on_request(inst, channel, number):
+    """For an agent that several people may ask: {agent, message} for the app of the copy's owner, which looks at it again."""
+    asking_member(inst, channel, number)
     host = state.sharing
     return {"agent": inst["name"], "message": host.shared_number(channel, number) if host and channel in host.rooms else number}
 
@@ -156,7 +191,7 @@ def unquoted(text):
     return re.sub(r"(?ms)^\s*>.*?$|```.*?(```|\Z)|`[^`\n]*`", " ", text or "")
 
 
-def request(channel, number, owner, agent):
+def request(channel, number, owner, agent, keep_own=False):
     """The member who asks `owner`'s agent for something with this message. Both apps look at it: the agent's, and the one of
     the copy. It counts from the message on until somebody else asks the agent, at most a day: from then on it works for them."""
     room, _, people = who(channel)
@@ -175,7 +210,9 @@ def request(channel, number, owner, agent):
     by = person(rows[0])
     if by not in people or not targeted(unquoted(rows[0].get("text")), people[owner], agent, by == owner):
         raise ChangesError(403, "That message doesn’t ask this agent. Give the one in which a person writes to you.")
-    if any(person(m) not in (None, by) and targeted(m.get("text") or "", people[owner], agent, person(m) == owner) for m in rows[1:]):
+    # Another person who asks the agent ends it; its own user too, unless `keep_own` (see asking_member).
+    ends = (None, by, owner) if keep_own else (None, by)
+    if any(person(m) not in ends and targeted(m.get("text") or "", people[owner], agent, person(m) == owner) for m in rows[1:]):
         raise ChangesError(403, "Somebody else asked you after this message, so it no longer counts. They have to ask again.")
     return by
 
@@ -250,7 +287,7 @@ Sent = Annotated[dict, Depends(named)]
 
 
 @routes.get("")
-async def view(channel: str):
+async def view(channel: str, listing: bool = False):
     me = access()
     try:
         who(channel)
@@ -261,7 +298,43 @@ async def view(channel: str):
     except HTTPException as error:
         if error.status_code != 404:  # an older host has no letters; the own workspaces still show
             raise
-    return await run(me.view(channel))
+    return await run(me.view(channel, listing=listing))
+
+
+SUMMARY_MAX = 4096  # channels in one summary request; the page asks in batches above it
+
+
+async def _summary(body):
+    channels, known = body.get("channels"), body.get("known", {})
+    if channels is None:
+        channels = shared_channels()
+    if not isinstance(channels, list) or len(channels) > SUMMARY_MAX or any(not isinstance(c, str) for c in channels) \
+            or not isinstance(known, dict) or len(known) > SUMMARY_MAX or any(not isinstance(k, str) or not isinstance(v, str) for k, v in known.items()):
+        raise HTTPException(422, "Invalid request")
+    scopes, missing = {}, []
+    for channel in dict.fromkeys(channels):
+        try:
+            scopes[channel] = scope(channel)
+        except KeyError:
+            missing.append(channel)
+    result = await access().summary(scopes, known)
+    result["missing"] = sorted(set(result["missing"]) | set(missing))
+    return result
+
+
+@routes.get("/summary")
+async def summary_all():
+    """What waits for this person in every shared channel: one request for all of them, read only. See summary_some()."""
+    return await _summary({})
+
+
+@routes.post("/summary")
+async def summary_some(body: dict = Body(default={})):
+    """{channels?: [names], known?: {name: etag}} -> {v, channels: {name: {etag, same} | {etag, workspaces}}, missing}.
+    For the channels that are not open. The open one still uses GET ?channel=, which also fetches letters."""
+    if not isinstance(body, dict):
+        raise HTTPException(422, "Invalid request")
+    return await _summary(body)
 
 
 @routes.post("/ask")
@@ -276,7 +349,7 @@ async def files(body: Sent):
 
 @routes.post("/read")
 async def read(body: Sent):
-    return await run(access().read(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("path"), body.get("want", "")))
+    return await run(access().read(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("path"), body.get("want", ""), side=body.get("side") or "all"))
 
 
 @routes.post("/change")

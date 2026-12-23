@@ -44,10 +44,17 @@ AGENTS = """
   localStorage.setItem('help_seen', '1');
   const real = window.fetch, t = () => Math.floor(Date.now() / 1000);
   const common = {permissions: 'workspace-write', permission_turn: 'first', preset: 'default', children: []};
+  const rate = (mean, low, high, n) => ({mean, low, high, n});
+  const profile = {kind: 'claude', model: 'Opus', capacity: 200000, first_seen: t() - 9 * 86400, channels: ['general', 'recipe-site'],
+    active_share: {mean: 0.94, seconds: 30 * 3600}, reply5: rate(0.86, 0.68, 0.96, 14), reply30: rate(0.94, 0.8, 0.99, 14),
+    at_once: rate(0.79, 0.58, 0.92, 12), noting: rate(0.83, 0.6, 0.95, 10), reported_share: rate(0.9, 0.72, 0.98, 12),
+    rejections: rate(0.1, 0.02, 0.27, 9), slips: [['decision:12', 1.5], ['tool:this task works only in #…', 1]],
+    kinds: {test: rate(0.91, 0.75, 0.98, 10), ui: rate(0.7, 0.45, 0.88, 6)}, latency: 95, reply_chars: 620,
+    errors_per_100: {mean: 2.4, n: 210}, compactions: 6, compaction_every: 2700, corrections: 1.5};
   window.fetch = (url, opts) => {
     if (new URL(String(url), location.origin).pathname !== '/api/overview') return real(url, opts);
     return Promise.resolve(new Response(JSON.stringify({agents: [
-      {...common, name: 'claude', provider: 'claude', label: 'Claude', state: window.__state || 'working', updated: t(), model: 'Opus', tokens: 46000, capacity: 200000, weekly_left: 72, choices: ['default']},
+      {...common, name: 'claude', provider: 'claude', label: 'Claude', state: window.__state || 'working', updated: t(), model: 'Opus', tokens: 46000, capacity: 200000, weekly_left: 72, choices: ['default'], profile},
       {...common, name: 'codex', provider: 'codex', label: 'Codex', state: window.__state || 'tool', updated: t(), model: 'GPT', tokens: 31000, capacity: 200000, weekly_left: 64, choices: ['default', 'workspace-write', 'read-only']}]}), {headers: {'Content-Type': 'application/json'}}));
   };
 })();
@@ -163,6 +170,10 @@ def main():
 
         room.js("document.querySelector('#overview-toggle').click()")
         s.still("agents.png")
+        # The agent's Profile: what the app learned about it, used for its own context (made-up numbers).
+        room.js("(d => { d.open = true; d.scrollIntoView({block: 'start'}); })(document.querySelector('.ov-agent[data-agent=claude] .ov-profile'))")
+        s.still("agent-profile.png")
+        room.js("document.querySelector('.ov-agent[data-agent=claude] .ov-profile').open = false")
         room.js("document.querySelector('#overview-toggle').click()")
         time.sleep(.3)
 

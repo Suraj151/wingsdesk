@@ -35,7 +35,7 @@
             items: () => window.tagWorkspaces().flatMap(w => {
                 const id = String(w.id), copies = window.WorkspaceUse?.copies(id) || [], mine = w.linked || !copies.length;
                 const row = { id, act: () => Workspaces.open(w.id) }, on = open('changes-panel') && Workspaces.current() === id, seen = member => window.WorkspaceWindow?.shows(id, member);
-                const go = member => () => window.WorkspaceUse?.enter(id, member);  // its files, or else its card
+                const go = member => otherwise => window.WorkspaceUse?.enter(id, member, otherwise);  // its files, or else its card
                 const hot = !!window.WorkspaceUse?.waiting(id);
                 const note = [hot && 'Needs you', terminals(window.WorkspaceTerminal?.shellCount(activeChannel, id) || 0)].filter(Boolean).join(' · ');
                 return [...(mine ? [{ ...row, go: go('me'), name: w.name, on: on || seen('me'), shown: seen('me'), note, hot }] : []),
@@ -92,7 +92,8 @@
                 name.append(badge);
             }
             if (item.shown) name.dataset.shown = '';  // its window is open: a click on it must not close and build it again
-            name.onclick = () => { if (item.go?.()) return; if (kind === 'skill') return item.act(); if (!closeReader()) return; list.show(); item.act(); };
+            const card = () => { if (!closeReader()) return; list.show(); item.act(); };
+            name.onclick = () => { if (item.go?.(card)) return; if (kind === 'skill') return item.act(); card(); };
             row.append(name);
             return row;
         });

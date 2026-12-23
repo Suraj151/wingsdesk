@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def add_notifications(rules, existing=None):
     command = shlex.join([sys.executable, "-B", str(ROOT / "claude_telemetry_hook.py"), "hook"])
-    for name in ("Notification", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "StopFailure"):
+    for name in ("Notification", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "StopFailure",
+                 "SessionStart", "PreCompact"):
         entry = {"hooks": existing["hooks"] if existing else
                  [{"type": "command", "command": command, "timeout": 5}]}
         if name == "Notification":

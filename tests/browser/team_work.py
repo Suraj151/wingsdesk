@@ -42,8 +42,8 @@ def shot(page, name):
 
 
 def click(page, text, within="document"):
-    page.wait(f"[...({within})?.querySelectorAll('button') || []].some(b => b.textContent === {json.dumps(text)} && b.checkVisibility() && !b.disabled)", "button " + text, 400)
-    page.js(f"[...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility()).click()")
+    page.wait(f"[...({within})?.querySelectorAll('button') || []].some(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}) && !b.disabled)", "button " + text, 400)
+    page.js(f"[...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}})).click()")
 
 
 def put(page, selector, text):
@@ -101,11 +101,11 @@ def joined(maya, ben):
     maya.wait("Shared.canHost() && Shared.canJoin()", "the page knows what can be shared: before that, + makes a private channel", 400)
     maya.wait("""(() => {
         document.querySelector('#channel-add-menu')?.remove();
-        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click();
+        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click();
         const ready = document.querySelectorAll('#channel-add-menu button').length === 3;
         document.querySelector('#channel-add-menu')?.remove();
         return ready; })()""", "a shared channel can be made")
-    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
+    maya.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(maya, "#new-shared-dialog input", "launch")
     maya.js("document.querySelector('#new-shared-dialog .primary').click()")
     maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
@@ -115,7 +115,7 @@ def joined(maya, ben):
     maya.js("document.querySelector('#invite-dialog .primary').click()")
     maya.wait("!!window.__copied", "invite copied", 400)
     maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     put(ben, "#join-dialog input", maya.js("__copied"))
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview", 400)
     put(ben, "#join-dialog .shared-card ~ label input", "ben")
@@ -234,7 +234,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("trying changed nothing in the folder", before == after)
     ben.js("Changes.toggle(false)")
     ben.js("[...document.querySelectorAll('#messages .team-look')].at(-1).click()")
-    ben.wait(f"!!{card}?.checkVisibility()", "from the grey line to the commit", 400)
+    ben.wait(f"!!{card}?.checkVisibility({{visibilityProperty: true}})", "from the grey line to the commit", 400)
     ben.js("document.querySelector('dialog[open]').close(); Changes.toggle(true)")
     click(maya, "Review with my agent", card)
     check("the request is prepared, not sent", f"please review commit {commit[:7]}" in maya.js("document.querySelector('#input').value"))
@@ -253,7 +253,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
         maya.js(AUDIT)
         bad = maya.js("__audit('#changes-panel')")
         if bad:
-            print("wide:", maya.js("[...document.querySelectorAll('body *')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.tagName + '#' + e.id + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right)).slice(0, 12)"))
+            print("wide:", maya.js("[...document.querySelectorAll('body *')].filter(e => e.checkVisibility({visibilityProperty: true}) && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.tagName + '#' + e.id + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right)).slice(0, 12)"))
         check(f"the panel fits at {size[0]}", not bad, bad)
     for room in (maya, ben):
         check("no server errors", "Traceback" not in (room.log() if callable(getattr(room, "log", None)) else ""))

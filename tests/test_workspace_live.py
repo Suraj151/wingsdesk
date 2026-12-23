@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from wingsdesk.server import workspaces
 from wingsdesk.server.changes import ChangesError
-from wingsdesk.server.live_text import WIDE, LiveText, apply, between, over, units
+from wingsdesk.server.live_text import WIDE, LiveText, apply, between, over, shaped, units
 from wingsdesk.server.workspace_gate import Gate
 from wingsdesk.server import workspace_live
 from wingsdesk.server.workspace_live import Live, mark
@@ -46,7 +46,7 @@ class Editor:
         at = min(at, size)
         gone = min(gone, size - at)
         self.number += 1
-        self.sent.append(dict(id=f"{self.client}{self.number:04}", changes=[at, [gone, *text.split("\n")], size - at - gone]))
+        self.sent.append(dict(id=f"{self.client}{self.number:04}", changes=shaped([at, [gone, *text.split("\n")], size - at - gone])))
 
     def take(self, updates):
         for u in updates:
@@ -71,25 +71,26 @@ class Editor:
         return await self.app.page("room", op, dict(data, doc=self.doc, client=self.client))
 
     async def push(self):
-        if not self.sent:
-            return
-        got = await self.ask("push", version=self.version, updates=self.sent[:100])
-        if got.get("stale"):
+        # As the page does (code-editor.js): "stale" (its own last updates had not come back yet, or another editor wrote at
+        # the same place) means pull, then send what is still unconfirmed again, 100 ms later.
+        for _ in range(50):
+            if not self.sent:
+                return
+            got = await self.ask("push", version=self.version, updates=self.sent[:100])
+            if not got.get("stale"):
+                return
             await self.pull()
+            await asyncio.sleep(.1)
+        raise AssertionError("an edit was refused as stale 50 times")
 
     async def pull(self):
         self.take((await self.ask("pull", since=self.version))["updates"])
 
 
 def over_after(theirs, own):
-    """`theirs` moved over `own`, with `theirs` first where both wrote at one place."""
-    a, b = over(theirs, own), over(own, theirs)
-    # Both orders must give one text: take it from the one that is known to be right.
-    size = sum(p if type(p) is int else p[0] for p in own)
-    raw = ("\u0001" * size).encode(WIDE)
-    want = apply(apply(raw, theirs, 10**6), b, 10**6)
-    mine = apply(raw, own, 10**6)
-    return a if apply(mine, a, 10**6) == want else between(mine.decode(WIDE), want.decode(WIDE)) or [units(mine.decode(WIDE))]
+    """`theirs` moved over `own`, with `theirs` first where both wrote at one place: the editor's
+    theirs.map(own, true), which live_text.over now ports exactly (mc19)."""
+    return over(theirs, own, True)
 
 
 class TextTest(unittest.TestCase):
@@ -493,6 +494,41 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
         self.maya.known.clear()
         with self.assertRaises(ChangesError, msg="without access not even one's own"):
             await two.ask("feedback", do="open", id=bens["id"])
+
+    def slow_feedback(self, then=None):
+        """The discussion of a file is read slowly (a busy disk): an open waits there with the file already in by_path."""
+        read, loop, done = self.gate.feedback, asyncio.get_running_loop(), []
+
+        def slow(*args, **kwargs):
+            if then and not done:
+                done.append(loop.call_soon_threadsafe(then))  # once: the open that tries again finds it as it is
+            time.sleep(.6)  # three looks of the watch
+            return read(*args, **kwargs)
+        return patch.object(self.gate, "feedback", slow)
+
+    async def typed_reaches_the_disk(self, then=None):
+        (self.file.parent / "b.txt").write_text("b\n")
+        other = Editor(self.maya, "mayaother")
+        await other.open("b.txt")  # another open file: the watch runs while a.txt opens
+        one = Editor(self.maya, "mayamaya")
+        with self.slow_feedback(then):
+            await one.open()
+        one.type(0, 0, "typed ")
+        self.assertEqual(await one.ask("push", version=one.version, updates=one.sent), {"ok": True})
+        await self.until(lambda: self.file.read_text() == "typed one\ntwo\n", "what was typed is saved")
+        await one.ask("leave")
+        await other.ask("leave")
+        await self.until(lambda: not self.maya.files, "forgotten after the last window")
+
+    async def test_typing_is_saved_when_the_watch_looks_while_the_file_opens(self):
+        await self.typed_reaches_the_disk()
+
+    async def test_typing_is_saved_when_the_file_is_forgotten_while_it_opens(self):
+        def forget():  # any way a file is forgotten meanwhile (a moved folder: stays), not only the watch
+            file = self.maya.by_path.get((str(self.file.parent), "a.txt"))
+            if file:
+                self.maya.forget(file)
+        await self.typed_reaches_the_disk(forget)
 
     async def test_closing_saves_and_forgets(self):
         one = Editor(self.maya, "mayamaya")

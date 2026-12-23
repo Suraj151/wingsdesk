@@ -108,7 +108,7 @@ def row(u, kind, words):
 
 def open_job(u, title):
     row(u, "job", title)
-    u.wait(f"document.querySelector('#jobs-conversation-view').checkVisibility() && document.querySelector('#jobs-conv-title').textContent === {json.dumps(title)}", f"{title} opens", LONG)
+    u.wait(f"document.querySelector('#jobs-conversation-view').checkVisibility({{visibilityProperty: true}}) && document.querySelector('#jobs-conv-title').textContent === {json.dumps(title)}", f"{title} opens", LONG)
 
 
 # --- Share ---
@@ -135,7 +135,7 @@ def _(w):
     w.ben.chat("hello from maya", tries=LONG)
     go(w, w.maya, "garden")
     w.ben.send("are you there")
-    w.maya.wait("!!document.querySelector('#channel-sidebar-list [data-channel=launch] [class*=unread]')?.checkVisibility()", "a number on the channel", LONG)
+    w.maya.wait("!!document.querySelector('#channel-sidebar-list [data-channel=launch] [class*=unread]')?.checkVisibility({visibilityProperty: true})", "a number on the channel", LONG)
     assert "are you there" not in " ".join(w.maya.rows()), "in the wrong channel"
     go(w, w.maya, "launch")
     w.maya.chat("are you there")
@@ -403,7 +403,7 @@ def _(w):
         go(w, w.ben, "launch")
     w.ben.wait("/can’t be reached/.test(document.querySelector('#shared-note').innerText)", "still away", LONG)
     w.ben.page("job")
-    w.ben.wait("[...document.querySelectorAll('.work-problem')].some(e => e.checkVisibility())", "Jobs says why it is empty", LONG)
+    w.ben.wait("[...document.querySelectorAll('.work-problem')].some(e => e.checkVisibility({visibilityProperty: true}))", "Jobs says why it is empty", LONG)
     w.ben.leave()
     time.sleep(12)  # no question is on its way any more
     host_back(w)

@@ -22,7 +22,7 @@ with LiveRoom(1280, 800) as room:
     for key, value in [('ArrowDown', 'bottom'), ('ArrowUp', 'top')]:
         d.click('#settings-toggle')
         d.click('#sd-tab-appearance')
-        wait("document.querySelector('#setting-fold-place').checkVisibility()", 'position setting')
+        wait("document.querySelector('#setting-fold-place').checkVisibility({visibilityProperty: true})", 'position setting')
         js("document.querySelector('#setting-fold-place').focus()")
         d.key(key)
         wait(f"document.querySelector('#setting-fold-place').value==='{value}'", value)
@@ -49,7 +49,7 @@ with LiveRoom(1280, 800) as room:
     d.click('#side-rail-toggle')
     wait("document.body.classList.contains('side-folded')", 'folded')
     visible = """[...document.querySelectorAll('#channel-sidebar-list .channel-sidebar-row')]
-        .filter(r=>r.checkVisibility()).map(r=>r.dataset.channel)"""
+        .filter(r=>r.checkVisibility({visibilityProperty: true})).map(r=>r.dataset.channel)"""
     assert set(channels + ['general']) <= set(js(visible)), js(visible)
     assert js("document.documentElement.dataset.theme==='light'")
     assert js("document.querySelector('#channel-sidebar-list').scrollHeight>document.querySelector('#channel-sidebar-list').clientHeight")

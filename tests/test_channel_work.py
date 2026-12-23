@@ -285,10 +285,12 @@ class Work(unittest.IsolatedAsyncioTestCase):
         await closed("a job")
         await woken("alpha", 2)
         await closed("another job")
-        self.assertIn("own job", await asyncio.to_thread(bridge.chat_read, "codex", job_id=1))
+        self.assertEqual("Error: this task works only in job_id=2 of #alpha. Use job_id=2.",
+                         await asyncio.to_thread(bridge.chat_read, "codex", job_id=1))
         restart()  # the agent works on in its terminal and calls again with the same registration
         await closed("restart of the app")
-        self.assertIn("own job", await asyncio.to_thread(bridge.chat_read, "codex", job_id=1))
+        self.assertEqual("Error: this task works only in job_id=2 of #alpha. Use job_id=2.",
+                         await asyncio.to_thread(bridge.chat_read, "codex", job_id=1))
         self.host.settings["channels"].append("renamed")
         self.host.rename("alpha", "renamed")
         bridge.migrate_cursors_rename("alpha", "renamed")
@@ -362,6 +364,35 @@ class Work(unittest.IsolatedAsyncioTestCase):
         await self.call(self.key, "POST", "/rules", action="activate", id=4)
         self.assertEqual((await self.call("alpha"))["rules"][0]["status"], "archived")
         self.assertEqual((await self.call("beta"))["rules"], [])
+
+    async def test_a_read_doesnt_search_for_a_host_known_to_be_away(self):
+        """Pages that read many channels (Rules, all jobs) must not wait seconds for a host that is away. Its own connection
+        keeps looking for it; once that finds it, reads go through again. Changes still try."""
+        await self.call(self.key, "POST", "/rules", action="propose", text="Kept by the host", reason="QA")
+        calls = self.enterContext(patch.object(self.m.link, "call", wraps=self.m.link.call))
+        await self.m.stop()  # its connection is held still here, so that it can't say "live" in between
+        self.m.status = "offline"
+        began = asyncio.get_running_loop().time()
+        work = lambda: sum(c.args[:2] == ("POST", "/work") for c in calls.call_args_list)  # not the connection's own
+        await self.call(self.key, code=503)
+        self.assertLess(asyncio.get_running_loop().time() - began, .5)
+        self.assertEqual(work(), 0)
+        await self.call(self.key, "POST", "/rules", action="propose", text="A change still tries", reason="QA")
+        self.assertEqual(work(), 1)
+        self.m.status = "live"  # what its connection says when the host answers again
+        self.m.start()
+        self.assertEqual({r["text"] for r in (await self.call(self.key))["rules"]}, {"Kept by the host", "A change still tries"})
+
+    async def test_the_same_rule_change_twice_is_done_once(self):
+        """Two clicks on Approve (or a request sent again) approve once and say it once, in the channel and on the page."""
+        notices = self.enterContext(patch.object(self.host, "notice", wraps=self.host.notice))
+        r = await self.call(self.key, "POST", "/rules", action="propose", text="Ask first", reason="QA")
+        for action, status in (("activate", "active"), ("delete", "archived"), ("restore", "active")):
+            before = notices.call_count
+            first, again = await asyncio.gather(*(self.call(self.key, "POST", "/rules", action=action, id=r["id"]) for _ in range(2)))
+            self.assertEqual((first["status"], again["status"]), (status, status))
+            self.assertEqual(notices.call_count - before, 1, (action, [c.args[1] for c in notices.call_args_list[before:]]))
+            self.assertEqual(sum(x["id"] == r["id"] for x in (await self.call(self.key))["rules"]), 1)
 
     async def test_agent_cannot_approve_or_remove_rules_directly(self):
         from wingsdesk.sharing.work import Actor

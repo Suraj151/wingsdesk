@@ -42,11 +42,15 @@ from wingsdesk.sharing.lan import Damaged, GuestProtocol, free, identity
 
 log = logging.getLogger(__name__)
 SERVICE = "_wingsdesk-near._tcp.local."
+# A closed group on the network (tests set one per run): only computers with the same group see each other, so a test
+# never finds, or invites, a real WingsDesk on the same network. Empty for everybody else.
+GROUP = os.environ.get("WINGSDESK_NEARBY_GROUP", "")[:32]
 PIN = re.compile(r"[0-9a-f]{64}")
 CODE = re.compile(r"WD1_[A-Za-z0-9_-]{60,4000}")
 SENDING, VALID = 60, 900     # seconds: between the steps above, and to answer the invitation
 PEOPLE, WAITING, OUT = 100, 8, 20
 AGAIN, SLEPT = 30, 20        # seconds: between two announcements, and a gap that means that the computer slept
+CHECK, RETRY, CLOSING = 5, 30, 5   # seconds: between two looks at name and network, after a failure, and to end at closing
 ASKS, ASK_TIME = 5, 300     # invitations from one address in this many seconds
 REPLY = 16 * 1024
 
@@ -141,6 +145,28 @@ def advertise(service, ips, port, about):
     return Ad(service, ips, port, about)
 
 
+class Announcing:
+    """One announcement that is being made in a thread. If nobody waits for it any more (WingsDesk closes and it took
+    too long), it is withdrawn as soon as it is there, so it never stays on the network."""
+
+    def __init__(self, *about):
+        self.about, self.lock, self.ad, self.off = about, threading.Lock(), None, False
+
+    def make(self):
+        ad = advertise(*self.about)
+        with self.lock:
+            if not self.off:
+                self.ad = ad
+                return ad
+        ad.close()
+
+    def drop(self):
+        with self.lock:
+            self.off, ad = True, self.ad
+        if ad:  # made, but the answer came too late
+            threading.Thread(target=ad.close, name="nearby-close", daemon=True).start()
+
+
 def browse(finder):
     """Runs in its own thread while somebody looks at the list."""
     from zeroconf import IPVersion, ServiceBrowser, ServiceStateChange, Zeroconf
@@ -222,7 +248,7 @@ class Finder:
             except ValueError:
                 continue
         with self.lock:
-            if text(b"v") != "1" or not PIN.fullmatch(pin) or not name or not routes:
+            if text(b"v") != "1" or text(b"g") != GROUP or not PIN.fullmatch(pin) or not name or not routes:
                 self.rows.pop(service, None)
             elif service in self.rows or len(self.rows) < PEOPLE:
                 self.rows[service] = dict(id=pin, name=name, device=line(text(b"d"), 40) or "", routes=routes[:3])
@@ -374,9 +400,8 @@ class Nearby:
         self.members, self.joined = members, joined
         self.finder = Finder()
         self.incoming, self.outgoing, self.hits = {}, {}, {}
-        self.lock = asyncio.Lock()
-        self.settings_lock = asyncio.Lock()
-        self.visibility_request = 0
+        self.visibility_request, self.closing = 0, False
+        self.wake, self.idle = asyncio.Event(), asyncio.Event()
         self.me = self.server = self.task = self.ad = self.watch = None
         self.hosts, self.shown, self.problem = set(), None, None
         # `open`: one-time codes that are out, code -> channel. After a crash nobody follows them, so they are ended at the next start.
@@ -499,44 +524,80 @@ class Nearby:
     # --- Being found ---
 
     async def start(self):
+        self.closing = False
         if self.saved["open"] and not self.outgoing:
             for code, channel in list(self.saved["open"].items()):
                 self.end_code(code, channel)
             self.save()
-        if self.saved["visible"] and (not self.watch or self.watch.done()):
+        self.wanted()
+
+    def wanted(self):
+        """The network follows what was asked last, in the background. One worker opens and closes the port and the
+        announcement, so no request waits for the network or for a lock, and quick changes of mind end in the last one."""
+        self.idle.clear()
+        self.wake.set()
+        if self.saved["visible"] and not self.closing and (not self.watch or self.watch.done()):
             self.watch = asyncio.create_task(self.keep_visible())
+
+    async def settled(self):
+        """Until the network shows what was asked last: for closing, and for tests."""
+        while (watch := self.watch) and not self.idle.is_set():
+            idle = asyncio.ensure_future(self.idle.wait())
+            try:
+                await asyncio.wait({watch, idle}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                idle.cancel()
+            if watch.done() and self.watch is watch:   # it failed: the next request starts another
+                self.watch = None
 
     async def keep_visible(self):
         told, last = time.monotonic(), time.time()
-        while self.saved["visible"]:
-            problem, wait = None, 5
+        while True:
+            self.wake.clear()
+            if not self.saved["visible"] or self.closing:
+                try:
+                    await self.stop()
+                except Exception:   # the announcement could not be withdrawn: it ends when its time runs out
+                    log.warning("Hiding on the network failed", exc_info=True)
+                if self.saved["visible"] and not self.closing:
+                    continue    # turned on again while it closed
+                # Nothing to wait for between this test and the end: a request that turns it on starts the next worker.
+                self.watch, changed, self.problem = None, self.problem is not None, None
+                if changed:
+                    self.changed()
+                return
+            problem, wait = None, CHECK
             try:
-                async with self.lock:
-                    if time.time() - last > SLEPT + wait:  # the network has forgotten this computer, and the sockets may be dead
-                        await self.stop()
-                    ad = self.ad
-                    await self.ensure()
-                    if self.ad is not ad:
-                        told = time.monotonic()
-                    elif ad and time.monotonic() - told >= AGAIN:
-                        # The first announcement may have been lost: Wi-Fi was not ready, or a Mac was still asking its
-                        # user whether WingsDesk may use the local network.
-                        told = time.monotonic()
-                        await asyncio.to_thread(self.ad.again)
+                if time.time() - last > SLEPT + wait:  # the network has forgotten this computer, and the sockets may be dead
+                    await self.stop()
+                ad = self.ad
+                await self.ensure()
+                if self.ad is not ad:
+                    told = time.monotonic()
+                elif ad and time.monotonic() - told >= AGAIN:
+                    # The first announcement may have been lost: Wi-Fi was not ready, or a Mac was still asking its
+                    # user whether WingsDesk may use the local network.
+                    told = time.monotonic()
+                    await asyncio.to_thread(ad.again)
             except SharedError as exc:
                 problem = str(exc)
-                async with self.lock:
-                    await self.stop()   # no name any more, or no network
+                await self.stop()   # no name any more, or no network
             except Exception:
-                problem, wait = "Teammates can’t find you at the moment. WingsDesk keeps trying.", 30
+                problem, wait = "Teammates can’t find you at the moment. WingsDesk keeps trying.", RETRY
                 if problem != self.problem:     # once, not at every try
                     log.warning("Being found on the network is not possible now. Retrying.", exc_info=True)
+            if self.wake.is_set():
+                continue    # asked for something else meanwhile: that first
             if problem != self.problem:
                 self.problem = problem
                 self.changed()
             self.tidy()
             last = time.time()
-            await asyncio.sleep(wait)
+            self.idle.set()
+            try:
+                await asyncio.wait_for(self.wake.wait(), wait)
+            except TimeoutError:
+                pass
 
     async def ensure(self):
         from wingsdesk.sharing.host import Listener
@@ -569,28 +630,36 @@ class Nearby:
                                     log_config=None, timeout_graceful_shutdown=2, timeout_keep_alive=30)
             config.load()
             self.server = Listener(config)
-            self.task = asyncio.create_task(self.server.serve(sockets=sockets))
+            self.task = self.server.run_on(sockets)
             while not self.server.started:
                 if self.task.done():
                     raise OSError("Listener stopped")
                 await asyncio.sleep(.01)
-            about = {"v": "1", "n": name, "d": self.saved["device"], "k": me.pin}
-            self.ad = await asyncio.to_thread(advertise, secrets.token_hex(8), used, port, about)
+            if self.wake.is_set():
+                return  # turned off, or another name, while the port opened: nothing is announced for that
+            about = {"v": "1", "n": name, "d": self.saved["device"], "k": me.pin, **({"g": GROUP} if GROUP else {})}
+            job = Announcing(secrets.token_hex(8), used, port, about)
+            try:
+                self.ad = await asyncio.to_thread(job.make)
+            except asyncio.CancelledError:
+                job.drop()
+                raise
         except BaseException:
+            await self.stop()   # first: a listener that is running closes its sockets itself
             for sock in sockets:
                 sock.close()
-            await self.stop()
             raise
         self.shown = shown
 
     async def stop(self):
-        ad, task, self.ad, self.task, self.shown = self.ad, self.task, None, None, None
+        ad, task, server, self.ad, self.task, self.shown = self.ad, self.task, self.server, None, None, None
         self.hosts = set()
-        if ad:
-            await asyncio.to_thread(ad.close)
-        if task:
-            self.server.should_exit = True
-            await asyncio.gather(task, return_exceptions=True)
+        try:
+            if ad:
+                await asyncio.to_thread(ad.close)
+        finally:
+            if task:
+                await server.stop(task)
 
     async def settings(self, visible=None, device=None):
         if visible is not None and type(visible) is not bool or device is not None and not isinstance(device, str):
@@ -604,19 +673,19 @@ class Nearby:
         if visible:
             self.own_name()
             await self.identity()
-        async with self.settings_lock:
-            if visible is not None and request != self.visibility_request:
-                return self.state()
-            return await self.apply_settings(visible, device)
+        if visible is not None and request != self.visibility_request:
+            return self.state()
+        return self.apply_settings(visible, device)
 
-    async def apply_settings(self, visible, device):
+    def apply_settings(self, visible, device):
+        """Kept and answered at once; the network follows in the background (`wanted`)."""
         before = self.saved["visible"], self.saved["device"]
         if device is not None:
             self.saved["device"] = line(device, 40) or ""
         if visible is not None:
             self.saved["visible"] = visible
         if visible is False:
-            await self.hide()   # first of all, whether or not it can be saved
+            self.hide()   # first of all, whether or not it can be saved
             self.save("Nobody can find you now, but this could not be saved. After a restart you may be visible again. Check the free disk space.")
             self.changed()
             return self.state()
@@ -626,26 +695,30 @@ class Nearby:
             self.saved["visible"], self.saved["device"] = before
             raise
         if self.saved["visible"]:
-            # At once, not at the next look: the page shows whether it worked.
-            await self.hide(forget=False)
-            await self.start()
+            self.wanted()   # at once, not at the next look: the page shows whether it worked
         self.changed()
         return self.state()
 
-    async def hide(self, forget=True):
-        if self.watch:
-            async with self.lock:   # never in the middle of opening the port
-                self.watch.cancel()
-            await asyncio.gather(self.watch, return_exceptions=True)
-            self.watch = None
-        async with self.lock:
-            await self.stop()
+    def hide(self, forget=True):
         self.problem = None
+        self.wanted()
         if forget:  # an invitation that is already here can still be answered
             self.incoming = {k: r for k, r in self.incoming.items() if r["state"] != "waiting"}
 
     async def close(self):
-        await self.hide(forget=False)
+        self.closing = True
+        self.wanted()
+        if watch := self.watch:
+            # An announcement that has begun ends first, or it would stay on the network.
+            done, _ = await asyncio.wait({watch}, timeout=CLOSING)
+            if not done:
+                log.warning("The announcement on the network did not end in time.")
+                watch.cancel()
+                await asyncio.gather(watch, return_exceptions=True)
+            self.watch = None
+        await self.stop()
+        from wingsdesk.sharing.host import end_lingering
+        await end_lingering()
         self.finder.until = 0
 
         async def end(row):

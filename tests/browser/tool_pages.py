@@ -55,7 +55,7 @@ with LiveRoom() as room:
                 "the same button": lambda b=button: click(room, b), "the open channel": lambda: click(room, ".channel-sidebar-row[data-channel=general], #channel-sidebar-list [data-channel=general]")}
         for way, act in ways.items():
             click(room, button)
-            soon(room, f"document.querySelector('{dialog}').checkVisibility() && !document.querySelector('{dialog}').matches(':modal')", f"{name}: opens as a page")
+            soon(room, f"document.querySelector('{dialog}').checkVisibility({{visibilityProperty: true}}) && !document.querySelector('{dialog}').matches(':modal')", f"{name}: opens as a page")
             check(f"{name}: its button is marked", room.js(f"document.querySelector('{button}').getAttribute('aria-current')") == "page")
             act()
             as_before(f"{name}, {way}")
@@ -114,9 +114,9 @@ with LiveRoom() as room:
             soon(room, f"document.querySelector('{dialog}').open", f"{name} at {width}")
             time.sleep(.3)
             shot(room, f"{name}-{width}")
-            wide = room.js(f"""[...document.querySelectorAll('{dialog} *')].filter(e => e.checkVisibility() && (r => r.width && (r.right > innerWidth + 1 || r.left < -1))(e.getBoundingClientRect())).map(e => e.id || e.className || e.tagName).slice(0, 4)""")
+            wide = room.js(f"""[...document.querySelectorAll('{dialog} *')].filter(e => e.checkVisibility({{visibilityProperty: true}}) && (r => r.width && (r.right > innerWidth + 1 || r.left < -1))(e.getBoundingClientRect())).map(e => e.id || e.className || e.tagName).slice(0, 4)""")
             check(f"{name} at {width}: nothing is cut off", not wide and room.js("document.documentElement.scrollWidth <= innerWidth"), wide)
-            check(f"{name} at {width}: there is a way back", room.js(f"document.querySelector('{dialog} .page-close').checkVisibility()"))
+            check(f"{name} at {width}: there is a way back", room.js(f"document.querySelector('{dialog} .page-close').checkVisibility({{visibilityProperty: true}})"))
             key(room, "Escape")
             soon(room, f"!document.querySelector('{dialog}').open", f"{name} at {width} closes")
     check("no page errors", room.js("window.__errors || []") == [], room.js("window.__errors"))

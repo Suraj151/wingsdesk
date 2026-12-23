@@ -2,7 +2,7 @@
 
 A workspace can be as big as your project: lakhs of files, many Git submodules, `node_modules` or build folders. WingsDesk never reads the whole folder at once, so a big project opens as quickly as a small one.
 
-## How to use it
+## Get started
 
 1. Create a [workspace](workspaces.md) for the project’s top folder, as for any other project.
 2. Click the workspace’s name in the left panel. [The files window](workspace-access.md#the-files-window) lists the top folder straight away.
@@ -24,7 +24,7 @@ Use **Find a file by name** (Ctrl+P) for names and paths. Select the magnifying 
 
 The Search box works like VS Code. **Aa** matches upper and lower case exactly, **ab** finds whole words only, and **.\*** searches with a regular expression. Alt+C, Alt+W and Alt+R turn them on and off while you type. If the regular expression is wrong, you see what is wrong instead of results. Click **…** under the box, at its right end, to choose **files to include** and **files to exclude**, separated by commas, for example `src/**, *.c` or `build/**`. Opening the filters puts the cursor in **files to include**. Press **Tab** to move the highlighted border to **files to exclude**. A name without `/` matches anywhere, and **files to exclude** wins. The words, **Aa**, **ab**, **.\***, the files to include or exclude and whether search was open stay with the workspace: go to another channel or reload, open the workspace again, and the search is as you left it, as in VS Code. If google-re2 is not installed, **.\*** is greyed out.
 
-![Search in all files: one box with Aa, ab and .*, and … under it for the files to include or exclude](../images/workspace-search.png)
+![Workspace search with include and exclude filters and one matching line](../images/workspace-search.png)
 
 Files that Git ignores, Git’s own folders, links and hidden files are never searched or listed, even if you include them.
 
@@ -44,4 +44,4 @@ The folder can be a Git project, a plain folder with several projects in it, or 
 - **A file isn’t found by Ctrl+P.** Check that Git doesn’t ignore it and that its name doesn’t start with a dot.
 - **Search shows only some results.** Type more of the words or a part of the path. Results come from the folders found first.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Change reviews and sharing](reviews.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Change reviews and sharing](reviews.md)

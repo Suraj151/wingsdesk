@@ -2,7 +2,7 @@
 
 Check who can read a message, which files leave your computer and what to keep when moving a room.
 
-## How to use it
+## Get started
 
 1. Check the channel before posting. Keep sensitive discussions in a private room. Only join a host you trust.
 2. Inspect an agent’s permissions and provider before asking it to read files. A locally hosted chat can still involve a remote AI service.
@@ -41,4 +41,4 @@ The archive contains attachment references. Back up the upload directory separat
 - **Files missing after import.** Restore the uploads as well as the history archive.
 - **Unsure what a request permits.** Review it in [Approvals](approvals.md). A message or attachment cannot grant permission on your computer.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Chat and channels](chat.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Chat and channels](chat.md)

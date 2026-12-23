@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from wingsdesk import channel_name, usernames
 from wingsdesk.sharing import safe_db
-from wingsdesk.server import channel_agents, channels, refs, state
+from wingsdesk.server import channel_agents, channels, refs, respond_async, state
 from wingsdesk.server.store import reserved_channel
 from wingsdesk.server.broadcast import _broadcast, _progress, broadcast_clear, broadcast_settings, broadcast_status, broadcast_todo_update
 from wingsdesk.server.dispatch import _handle_new_message
@@ -114,9 +114,11 @@ async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     writer = _attach_page_writer(websocket)
     ws_clients.add(websocket)
+    page = respond_async.attach(websocket.query_params.get("page"), websocket)  # told when its slow answers are ready
     try:
         await _serve_page(websocket)
     finally:
+        respond_async.detach(page, websocket)
         ws_clients.discard(websocket)
         websocket._page_writer_stop()
         try:
@@ -635,7 +637,8 @@ async def _serve_page(websocket: WebSocket):
                 if running:
                     state.session_engine.end_session(running["id"], "its channel was deleted")
                 state.room_settings["channels"].remove(name)
-                channels.delete(name)
+                channels.delete_live(name)
+                await asyncio.to_thread(channels.delete_files, name)  # files and databases: never on the loop
                 from wingsdesk.server.session_setup import mark_deleted
                 for card in mark_deleted() if state.session_store else []:
                     await _broadcast(json.dumps({"type": "message_update", "message": card}))

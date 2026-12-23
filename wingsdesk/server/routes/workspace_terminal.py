@@ -19,11 +19,49 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from wingsdesk.server import gate, state, workspaces
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.routes import workspace_use
+from wingsdesk.server.workspace_live import removed_text, worded
 
 routes = APIRouter()
 MAX_SESSIONS = 16
 AHEAD = 512 * 1024
-_active = set()
+_active = {}  # WebSocket -> Opened, once its link is known (None before)
+
+
+class Opened:
+    """A terminal opened through the link of one channel: it closes when that link loses its access."""
+
+    def __init__(self, channel, link):
+        self.channel, self.link, self.why = channel, link, ""
+        self.loop, self.stop = asyncio.get_running_loop(), asyncio.Event()
+
+    def end(self, why):
+        if not self.why:
+            self.why = why
+            self.loop.call_soon_threadsafe(self.stop.set)
+
+
+def access_removed(channel, token):
+    """For workspaces.access_removed_hooks: the terminals of this link end, those of the same folder in other channels stay."""
+    for opened in list(_active.values()):
+        if opened and opened.link == token:
+            opened.end(removed_text(channel))
+
+
+MOVED = "The folder of this workspace moved. Open a new terminal for the new folder."
+
+
+def folder_moved(channel, token, old, new):
+    """For workspaces.folder_moved_hooks (Choose folder… in one channel, or the whole group from its own page): a shell
+    started in the old folder must not go on as if it were the workspace. Terminals of other links stay."""
+    for opened in list(_active.values()):
+        if opened and opened.link == token:
+            opened.end(MOVED)
+
+
+if access_removed not in workspaces.access_removed_hooks:
+    workspaces.access_removed_hooks.append(access_removed)
+if folder_moved not in workspaces.folder_moved_hooks:
+    workspaces.folder_moved_hooks.append(folder_moved)
 
 
 def authorized(ws):
@@ -151,7 +189,8 @@ class Session:
                 raise ValueError
 
 
-async def run(ws, folder):
+async def run(ws, folder, opened=None):
+    """`opened`: when its access ends, the shell ends and the terminal says why."""
     master, slave = os.openpty()
     process = None
     tasks = []
@@ -164,7 +203,11 @@ async def run(ws, folder):
             os.close(slave)
         session = Session(ws, master)
         tasks = [asyncio.create_task(session.output()), asyncio.create_task(session.receive())]
+        if opened:
+            tasks.append(asyncio.create_task(opened.stop.wait()))
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if opened and opened.why:
+            raise HTTPException(403, opened.why)
         for task in done:
             task.result()
         code = await asyncio.wait_for(process.wait(), 2)
@@ -206,19 +249,25 @@ async def workspace_terminal(ws: WebSocket):
             raise HTTPException(400, "The workspace terminal requires Linux or macOS.")
         if len(_active) >= MAX_SESSIONS:
             raise HTTPException(409, "16 terminals are open across your workspaces. Close a terminal tab first.")
-        _active.add(ws)
+        _active[ws] = None
         q = ws.query_params
         channel, key, owner = (q.get(k, "") for k in ("channel", "workspace", "owner"))
         if owner not in ("me", workspace_use.whose(channel)[1]):
             raise HTTPException(403, "Open your own local copy to use a terminal.")
         link = await workspace_use.access().linked(channel, key)
+        if await asyncio.to_thread(workspaces.is_off, link):
+            raise HTTPException(403, removed_text(channel))
+        opened = _active[ws] = Opened(channel, link)
         folder = await asyncio.to_thread(workspaces.root, state.config, link)
-        await run(ws, folder)
+        if opened.why:
+            raise HTTPException(403, opened.why)
+        await run(ws, folder, opened)
     except WebSocketDisconnect:
         return
     except (HTTPException, ChangesError, OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:
         text = exc.detail if isinstance(exc, HTTPException) else "Terminal unavailable. Check the workspace folder and reopen it."
+        text = worded(ws.query_params.get("channel", ""), text)  # also a sentence of the Gate: with the channel's name
         await ws.send_json({"type": "error", "text": text})
     finally:
-        _active.discard(ws)
+        _active.pop(ws, None)
     await ws.close()

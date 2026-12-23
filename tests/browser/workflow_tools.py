@@ -25,6 +25,12 @@ def same(what, got, want):
     assert got == want, f"{what}: expected {want!r}, got {got!r}"
 
 
+# What moved the page in the last 3 s (the browser's layout-shift entries): which parts, from where to where.
+SHIFTS = """new Promise(done => { const seen = []; const o = new PerformanceObserver(l => seen.push(...l.getEntries()));
+    o.observe({type: 'layout-shift', buffered: true}); setTimeout(() => { o.disconnect(); const now = performance.now();
+    const name = n => !n ? '?' : n.nodeType !== 1 ? n.nodeName : n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (typeof n.className === 'string' && n.className ? '.' + n.className.trim().split(/\\s+/).slice(0, 3).join('.') : '');
+    done('; moved in the last 3 s: ' + JSON.stringify(seen.filter(e => now - e.startTime < 3000).map(e => ({at: Math.round(e.startTime), parts: e.sources.map(s => `${name(s.node)} ${Math.round(s.previousRect.y)}->${Math.round(s.currentRect.y)} h${Math.round(s.previousRect.height)}->${Math.round(s.currentRect.height)}`)})))); }, 50); })"""
+
 class User(Desk):
     """Somebody at one WingsDesk window. Everything here that acts uses the mouse or the keyboard."""
 
@@ -71,10 +77,10 @@ class User(Desk):
         assert not self.sees("#app-main > aside:not(.hidden)"), "a page is open that nobody opened"
 
     def chat(self, words, what=None, tries=200):
-        self.wait(f"[...document.querySelectorAll('#messages > .message')].some(e => e.checkVisibility() && (e.innerText || e.textContent).includes({json.dumps(words)}))", what or f"in the chat: {words}", tries)
+        self.wait(f"[...document.querySelectorAll('#messages > .message')].some(e => e.checkVisibility({{visibilityProperty: true}}) && (e.innerText || e.textContent).includes({json.dumps(words)}))", what or f"in the chat: {words}", tries)
 
     def rows(self):
-        return self.js("[...document.querySelectorAll('#messages > .message')].filter(e => e.checkVisibility()).map(e => e.innerText || e.textContent)")
+        return self.js("[...document.querySelectorAll('#messages > .message')].filter(e => e.checkVisibility({visibilityProperty: true})).map(e => e.innerText || e.textContent)")
 
     def to(self):
         return self.text("#recipients-names")
@@ -90,7 +96,7 @@ class User(Desk):
         before = self.js("document.querySelector('#input').getBoundingClientRect().top")
         self.click("#input")
         assert self.js("document.activeElement.id") == "input", "the click into the message box went elsewhere: " + self.js(
-            f"`${{document.activeElement.tagName}}.${{document.activeElement.className}}, the box was at {before}, is at ${{document.querySelector('#input').getBoundingClientRect().top}}`")
+            f"`${{document.activeElement.tagName}}.${{document.activeElement.className}}, the box was at {before}, is at ${{document.querySelector('#input').getBoundingClientRect().top}}`") + self.js(SHIFTS)
         self.js("document.activeElement.select()")
         self.key("Backspace")
         if self.js("!!document.querySelector('#tag-menu:not(.hidden), #mention-menu:not(.hidden), #slash-menu:not(.hidden)')"):
@@ -141,7 +147,7 @@ class User(Desk):
         panel, button = PAGES[kind]
         if self.js(f"document.querySelector('#{panel}').classList.contains('hidden')"):
             self.click(f"#side-{kind} .side-more" if self.sees(f"#side-{kind} .side-more") else button)
-        self.wait(f"document.querySelector('#{panel}').checkVisibility()", f"the page with every {kind}")
+        self.wait(f"document.querySelector('#{panel}').checkVisibility({{visibilityProperty: true}})", f"the page with every {kind}")
 
     def leave(self):
         """Back to chat."""
@@ -155,7 +161,7 @@ class User(Desk):
 
     def message(self, words):
         """The selector of the newest message with these words."""
-        number = self.js(f"[...document.querySelectorAll('#messages > .message')].filter(e => e.checkVisibility() && (e.innerText || e.textContent).includes({json.dumps(words)})).at(-1)?.dataset.id ?? null")
+        number = self.js(f"[...document.querySelectorAll('#messages > .message')].filter(e => e.checkVisibility({{visibilityProperty: true}}) && (e.innerText || e.textContent).includes({json.dumps(words)})).at(-1)?.dataset.id ?? null")
         assert number is not None, f"no message with {words!r}"
         return f"#messages > .message[data-id='{number}']"
 

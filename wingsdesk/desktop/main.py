@@ -222,7 +222,7 @@ class Server:
             if is_chat(self.port, self.data) and all(listening(p) for p in self.mcp):
                 threading.Thread(target=self._monitor, args=(self.child, self.stopping), daemon=True).start()
                 return
-            time.sleep(0.15)
+            time.sleep(0.03)  # a refused probe costs well under a millisecond; the window opens as soon as it can
         raise StartupError("The chat and the agent connections took too long to start. Open WingsDesk again.")
 
     def _monitor(self, child, stopping):

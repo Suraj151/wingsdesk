@@ -12,6 +12,7 @@ from collections import deque
 import socket
 import sqlite3
 import time
+from types import MappingProxyType
 
 from fastapi import FastAPI, UploadFile, Form, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -19,6 +20,8 @@ from fastapi.responses import JSONResponse
 from typing import Annotated
 from pydantic import Field
 import uvicorn
+
+from wingsdesk.server.calm_server import Calm
 
 from wingsdesk.message_limits import MESSAGE_BYTES, MESSAGE_CHARS
 from wingsdesk.usernames import NAME, WORDS, agent_names, normalized, numbered_agent
@@ -74,7 +77,10 @@ def digest(value):
     return sha256(value.encode()).digest()
 
 
-class Listener(uvicorn.Server):
+LINGERING = set()  # listeners whose port is closed and whose requests are answered, still ending in the background
+
+
+class Listener(Calm):
     # The outer desktop server owns process signals.
     def install_signal_handlers(self):
         pass
@@ -82,6 +88,39 @@ class Listener(uvicorn.Server):
     @contextmanager
     def capture_signals(self):
         yield
+
+    def run_on(self, sockets):
+        task = asyncio.create_task(self.serve(sockets=sockets))
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())  # it may end unwatched (`stop`)
+        return task
+
+    async def stop(self, task):
+        """Until the port is closed and every request is answered. uvicorn also waits, up to its graceful timeout, for
+        connections whose TLS handshake never finished (a port scan, a computer that went away): they carry no request,
+        so they end in the background, or at closing (`end_lingering`). Such a connection that finishes its handshake
+        later reaches an app whose routes and names no longer match it, or the new listener's app on the same port."""
+        self.should_exit = True
+        while not task.done():
+            live, servers = self.server_state, getattr(self, "servers", None)
+            if servers and not any(s.is_serving() for s in servers) and not live.connections and not live.tasks:
+                LINGERING.add(task)
+                task.add_done_callback(LINGERING.discard)
+                return
+            await asyncio.sleep(.02)
+        # Stopped before it had started (uvicorn then skips its shutdown): its ports are closed here, or the event loop
+        # would keep watching their sockets, and a later listener on the same file number would never hear anything.
+        for server in getattr(self, "servers", ()):
+            server.close()
+
+
+async def end_lingering():
+    """At closing. What still ends in the background only waits for connections without a request: it is ended now."""
+    loop = asyncio.get_running_loop()
+    LINGERING.difference_update([task for task in LINGERING if task.get_loop().is_closed()])   # tests: one loop after another
+    tasks = [task for task in LINGERING if task.get_loop() is loop]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class Host:
@@ -101,6 +140,13 @@ class Host:
         self.db = sqlite3.connect(sound(path, "team channels"))
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
+        # Write-ahead log, as workspaces.sqlite3 (workspaces.wal): an action in a team channel commits here two to four
+        # times, and with the rollback journal each commit synced the journal and the file. synchronous stays FULL: a
+        # commit is on the disk when it returns. The side files -wal and -shm belong to it (safe_db.sound checks them).
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError as error:  # read-only, or locked by another program: it works as before
+            log.warning("channel-sharing.sqlite3 stays without a write-ahead log: %s", error)
         make_tables(self.db, """
             CREATE TABLE IF NOT EXISTS rooms(
                 id TEXT PRIMARY KEY, channel TEXT UNIQUE, shared_from INTEGER, revision INTEGER DEFAULT 1);
@@ -136,7 +182,8 @@ class Host:
         self.work_changed=lambda channel,version:None
         self.letter_came=lambda channel:None
         self.quick_came=lambda channel,sender,body:None
-        self.quick=quick.Quick(self.letters.members,lambda room,sender,body:self.quick_came(next((c for c,r in self.rooms.items() if r==room),None),sender,body))
+        self._roster = {}  # room -> read-only {member ID: name} with the owner, see roster(); one per room
+        self.quick=quick.Quick(self.roster,lambda room,sender,body:self.quick_came(next((c for c,r in self.rooms.items() if r==room),None),sender,body))
         self.team_changed=lambda channel:None
         self.db.execute("CREATE TABLE IF NOT EXISTS work_versions(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, version INTEGER)")
         self.lan = Lan(self, Path(directory) / "network")
@@ -184,6 +231,22 @@ class Host:
         if event:
             event.set()
 
+    def roster(self, room):
+        """{member ID: name} of a room, the owner included, read-only. Every live message to a window asks who is in the
+        channel (Quick.send, who(), the look of every open window): with W windows that was a members query of W rows per
+        message, O(W x W) per edit (MC22). Kept in memory and dropped by every change of the members (roster_changed)."""
+        names, owner = self._roster.get(room), self.owner
+        if names is None or names["owner"] != owner:  # one mapping per room, replaced when the owner's name changes
+            names = dict(self.db.execute("SELECT id,name FROM members WHERE room=?", (room,)))
+            names["owner"] = owner
+            names = self._roster[room] = MappingProxyType(names)
+        return names
+
+    def roster_changed(self):
+        """Somebody joined or left, or a channel went: read again on the next ask. Called right after the commit, before
+        any notice or callback (policy.changed, team_changed) that may ask who is in the channel."""
+        self._roster.clear()
+
     def bump(self, room):
         self.db.execute("UPDATE rooms SET revision=revision+1 WHERE id=?", (room,))
         self.notify(room)
@@ -209,6 +272,7 @@ class Host:
                 for row in self.db.execute("SELECT uid FROM feed WHERE room=?", (room,)):
                     self.messages.pop(row[0], None)
                 self.db.execute("DELETE FROM rooms WHERE id=?", (room,))
+            self.roster_changed()  # committed (its members went with the room), before the callbacks below
             self.selection.refresh()
             self.policy.refresh_permissions()
             self.notify(room)
@@ -371,6 +435,12 @@ class Host:
                         sha256).hexdigest()
 
     def join(self, data, *, lan=False):
+        try:
+            return self._join(data, lan=lan)
+        finally:
+            self.roster_changed()
+
+    def _join(self, data, *, lan=False):
         name = data.name
         member = secrets.token_hex(16)
         with self.db:
@@ -398,6 +468,7 @@ class Host:
             self.bump(room)
             if lan:
                 self.db.execute("INSERT INTO lan_members VALUES(?)", (member,))
+        self.roster_changed()  # committed: the notice and policy.changed below see the new member
         self.notice(result["channel"], f"{name} joined #{result['channel']}.")
         self.policy.changed(result["channel"])
         return dict(result, member_id=member, token=token)
@@ -426,6 +497,7 @@ class Host:
                 # Otherwise a removed person could rejoin with an invite that is still open.
                 self.db.execute("DELETE FROM invites WHERE room=?", (room,))
             self.bump(room)
+        self.roster_changed()
         self.lan.gone()
         self.relay.signals.get(room, {}).pop(member, None)
         self.quick.forget(room, member)
@@ -572,10 +644,10 @@ class Host:
             result["reactions"] = dict(msg["reactions"])
         return result
 
-    def rate(self, member, action, limit):
+    def rate(self, member, action, limit, window=60):
         bucket = self.rates.setdefault((member["id"], action), deque())
         now = time.monotonic()
-        while bucket and bucket[0] < now - 60:
+        while bucket and bucket[0] < now - window:
             bucket.popleft()
         if len(bucket) >= limit:
             raise HTTPException(429, "Please slow down")
@@ -900,6 +972,7 @@ def guest_app(host, route=None):
     async def quick_send(request: Request, body: dict):
         m = host.auth(request)
         host.rate(m, "quick", 1800)  # while typing about ten a second, with the pointer and what another file needs
+        host.rate(m, "quick_burst", 60, 2)  # and not all of a minute's at once: one member flooding slowed everybody's edits
         if not passes_on(body):
             raise HTTPException(422, "Invalid message")
         return host.quick.send(m["room"], m["id"], body)

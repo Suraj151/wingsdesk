@@ -32,13 +32,13 @@ with LiveRoom() as room:
                 && buttons[0].ariaLabel === 'Send' && buttons[1].ariaLabel === 'Schedule message'
                 && buttons[0].getBoundingClientRect().right < buttons[1].getBoundingClientRect().left
                 && buttons.every(b => !b.textContent.trim() && b.title && b.getAttribute('aria-label')
-                    && b.offsetWidth === 32 && b.offsetHeight === 32 && b.querySelector('svg').checkVisibility());
+                    && b.offsetWidth === 32 && b.offsetHeight === 32 && b.querySelector('svg').checkVisibility({visibilityProperty: true}));
         })()"""))
         desk.click('#schedule-btn')
         desk.wait("""(() => {
             const pop = document.querySelector('#schedule-popover');
             const r = pop.getBoundingClientRect();
-            return pop.checkVisibility() && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+            return pop.checkVisibility({visibilityProperty: true}) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
         })()""", f'schedule fits at {width}')
         desk.click('.sched-pop-cancel')
     desk.click('#format-toggle')

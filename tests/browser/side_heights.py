@@ -15,7 +15,7 @@ MEASURE = """(() => {
   const out = {}, side = document.querySelector('#side-scroll');
   for (const kind of ['skill', 'job', 'workspace']) {
     const box = document.querySelector('#side-' + kind), rows = box?.querySelector('.side-rows'), item = rows?.querySelector('.side-item');
-    if (!box || box.hidden || !item || !box.checkVisibility()) { out[kind] = null; continue; }
+    if (!box || box.hidden || !item || !box.checkVisibility({visibilityProperty: true})) { out[kind] = null; continue; }
     out[kind] = Math.round(rows.clientHeight / item.getBoundingClientRect().height * 10) / 10; out[kind + "Px"] = Math.round(item.getBoundingClientRect().height);
   }
   out.scrolls = side.scrollHeight > side.clientHeight + 1;
@@ -73,7 +73,7 @@ def owner_counts():
         m = desk.js(MEASURE)
         check("870: Skills opened by hand stays open, with no empty gap under it (the list padding only)", m["skillGap"] is not None and abs(m["skillGap"]) <= 8, m)
         check("870: and the last buttons still in sight", m["under"] and m["foot"], m)
-        check("870: Workspaces in sight", desk.js("document.querySelector('#side-workspace .side-item').checkVisibility()"))
+        check("870: Workspaces in sight", desk.js("document.querySelector('#side-workspace .side-item').checkVisibility({visibilityProperty: true})"))
         check("the folded heading says why", "Folded to make room" in desk.js("document.querySelector('[aria-controls=\"session-dock-list\"]').title"))
         room.resize(1280, 640); desk.js(settle); desk.js(settle)
         m = desk.js(MEASURE)
@@ -120,7 +120,7 @@ def main():
                 check(f"{w}x{h}: Settings and the last buttons stay in sight", m["foot"], m)
         room.resize(1280, 800)
         desk.js("document.body.classList.add('side-folded')")
-        desk.wait("document.querySelector('#side-workspace .side-item')?.checkVisibility()", "the round buttons")
+        desk.wait("document.querySelector('#side-workspace .side-item')?.checkVisibility({visibilityProperty: true})", "the round buttons")
         m = desk.js(MEASURE)
         print("folded", json.dumps(m))
         if "--look" not in sys.argv:

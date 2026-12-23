@@ -55,11 +55,26 @@ let ruleRows = [], readingBook = false, readAgain = false;
 const editingScopes = new Map(), ruleEdits = new Map();
 let drawnBook = '', rulePlace = null;  // rulePlace: the channel field of the filter
 
-async function refreshBook() {
-    if (!pageOpen()) return;
-    if (readingBook) { readAgain = true; return; }
+/** Read the book and draw it. The promise ends when what was asked for is on the page (also when a newer read took over). */
+let bookWaits = [];
+function refreshBook() {
+    if (!pageOpen()) return Promise.resolve();
+    const drawn = new Promise(resolve => bookWaits.push(resolve));
+    if (readingBook) { readAgain = true; return drawn; }
+    readBook();
+    return drawn;
+}
+async function readBook() {
     readingBook = true;
-    const warning = document.getElementById('rule-warning');
+    const warning = document.getElementById('rule-warning'), list = document.getElementById('rules-list');
+    // Nothing drawn yet: say that it is coming, as VS Code's lists do, instead of an empty page.
+    if (!drawnBook && list && !list.querySelector('.rules-loading')) {
+        const note = document.createElement('p');
+        note.className = 'rules-loading jobs-empty';
+        note.setAttribute('role', 'status');
+        note.append(Object.assign(document.createElement('span'), { className: 'loading-spinner', ariaHidden: 'true' }), ' Loading rules…');
+        list.replaceChildren(note);
+    }
     try {
         const response = await localRules.request('/book');
         if (!response.ok) throw new Error();
@@ -103,7 +118,9 @@ async function refreshBook() {
         console.warn('Loading rules', error);
     } finally {
         readingBook = false;
-        if (readAgain) { readAgain = false; refreshBook(); }
+        document.querySelector('#rules-list .rules-loading')?.remove();
+        if (readAgain && pageOpen()) { readAgain = false; readBook(); }
+        else { readAgain = false; for (const done of bookWaits.splice(0)) done(); }
     }
 }
 
@@ -150,7 +167,7 @@ function moveRule(r, action) {
 async function changeRule(team, action, id, fields = {}) {
     const owner = team ? RuleBook.of(team) : localRules;
     const ok = await owner.send(action, { id, ...fields });
-    if (ok) refreshBook();
+    if (ok) await refreshBook();  // the button stays busy until the rule has moved: a second click can't approve again
     return ok;
 }
 
@@ -171,6 +188,7 @@ function ruleTags(card, r) {
     const selected = rulePlaces(r);
     const all = !r.team && appliesEverywhere(r);
     const save = (places) => writeRule('/' + r.id + '/channels', places);
+    const ruleKey = 'rule:' + (ruleBook === localRules ? '' : window.activeChannel) + ':' + r.id;
     if (all) tags.append('All my channels');
     if (!all && !selected.length) tags.append('No channels');
     for (const c of selected) {
@@ -180,13 +198,13 @@ function ruleTags(card, r) {
         if (r.team || ['pending', 'archived'].includes(r.status)) {
             tag = ruleTag(tags, label);
         } else {
-            tag = ruleTag(tags, label, () => save({all, channels: selected.filter(n => n !== c)}), 'Remove from ' + ruleName(c));
+            tag = ruleTag(tags, label, () => save({all, channels: selected.filter(n => n !== c)}), 'Remove from ' + ruleName(c), ruleKey + '|' + c);
         }
         if (c === window.activeChannel) tag.classList.add('current');
         if (team?.status === 'changing') tags.append('In use: ' + team.text + ' → ' + (team.waiting_text || r.text));
         if (team?.waits && team.may_approve) {
             for (const [label, action] of [['Approve', 'activate'], ['Decline', 'delete']]) {
-                ruleButton(tags, label, () => changeRule(c, action, team.waits), label + ' in ' + ruleName(c));
+                ruleButton(tags, label, () => changeRule(c, action, team.waits), label + ' in ' + ruleName(c), ruleKey + '|' + action + ':' + c);
             }
         }
     }

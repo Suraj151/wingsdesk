@@ -5,6 +5,7 @@
     const LINE = /^(.+?)(?:’s agent ([\w-]+))? (changed|suggested a change to) (\d+) files? in (.+?)\/(.+)\.$/;
     const open = new Set();  // groups shown in full, by the id of their first line
     let soon = 0;
+    const later = new Set();  // file lines seen before their file could be looked up: asked again at the next refresh
 
     function line(row, msg) {
         if (msg.file) return file(row, msg);
@@ -12,15 +13,28 @@
         if (!m) return;
         const [, who, agent = '', verb, count, owner, name] = m;
         Object.assign(row.dataset, { workspaceLine: JSON.stringify([who, agent, verb, owner, name]), files: count });
-        if (owner === window.Shared?.me(row.dataset.channel || msg.channel)) {
-            const look = document.createElement('button');
-            look.type = 'button';
-            look.className = 'review-plain team-look';
-            look.textContent = verb === 'changed' ? 'See what changed' : 'Look at it';
-            look.onclick = () => window.WorkspaceUse.fromLine(name, who, verb === 'changed');
-            row.append(' ', look);
-        }
+        row.dataset.lineChannel = row.dataset.channel || msg.channel || '';
+        look(row);
         if (!soon) soon = requestAnimationFrame(fold);
+    }
+    /** The owner's button on a line. Lines drawn before the page knew who this person is in the channel (just after a
+     *  reload) get it as soon as that is known. */
+    function look(row) {
+        if (row.querySelector(':scope > .team-look:not(.line-fold)')) return;
+        const [who, , verb, owner, name] = JSON.parse(row.dataset.workspaceLine);
+        if (owner !== window.Shared?.me(row.dataset.lineChannel)) return;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'review-plain team-look';
+        b.textContent = verb === 'changed' ? 'See what changed' : 'Look at it';
+        b.onclick = () => window.WorkspaceUse.fromLine(name, who, verb === 'changed');
+        const fold = row.querySelector(':scope > .line-fold');
+        if (fold) fold.before(b, ' '); else row.append(' ', b);
+    }
+    /** Who is who in the channels changed (shared.js): the lines get the owner's buttons they lacked. */
+    function refresh() {
+        if (!soon) soon = requestAnimationFrame(fold);
+        for (const ask of [...later]) ask();
     }
 
     /** One line for each file: the newest. Who may open the file reads its name, and sees who changed what and when. */
@@ -29,12 +43,13 @@
         if (!m) return;
         row.dataset.workspaceFile = msg.file;
         if (!soon) soon = requestAnimationFrame(fold);
-        // Only a line somebody sees asks for its name.
-        const seen = new IntersectionObserver(async found => {
-            if (!found.some(f => f.isIntersecting)) return;
-            seen.disconnect();
+        // Only a line somebody sees asks for its name. Asked before the page knew the channel and its copies (just after a
+        // reload), the answer may be "nothing": the line asks again when they are known (refresh), as the owner's buttons do.
+        const ask = async () => {
+            later.delete(ask);
             const got = await window.WorkspaceUse?.fileOf(m[3], m[4], msg.file, where, m[2] === 'edited' ? 'Versions' : 'Discussion').catch(() => null);
-            if (!got || !row.isConnected) return;
+            if (!row.isConnected || row.querySelector(':scope > .team-look')) return;
+            if (!got) { later.add(ask); return; }
             const look = document.createElement('button');
             look.type = 'button';
             look.className = 'review-plain team-look';
@@ -42,6 +57,11 @@
             look.onclick = got.open;
             row.querySelector('.msg-text').textContent = `${m[1]} ${m[2]} ${got.path} in ${m[3]}/${m[4]}${m[5] || ''}.`;
             row.append(' ', look);
+        };
+        const seen = new IntersectionObserver(found => {
+            if (!found.some(f => f.isIntersecting)) return;
+            seen.disconnect();
+            ask();
         });
         seen.observe(row);
     }
@@ -77,6 +97,7 @@
         };
         for (const row of window.messageRows()) {
             const channel = row.dataset.channel, run = runs.get(channel), key = row.dataset.workspaceLine;
+            if (key) look(row);
             if (key && run?.[0].dataset.workspaceLine === key) { run.push(row); continue; }
             done(run);
             if (key) runs.set(channel, [row]); else runs.delete(channel);
@@ -84,5 +105,5 @@
         runs.forEach(done);
     }
 
-    window.WorkspaceLines = { line };
+    window.WorkspaceLines = { line, refresh };
 })();

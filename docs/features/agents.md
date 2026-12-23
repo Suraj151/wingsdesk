@@ -2,11 +2,11 @@
 
 Use the Agents panel to check which coding assistant is available, how much conversation context it has used and when your provider’s usage limits reset.
 
-## How to use it
+## Get started
 
 1. Choose **WingsDesk → Start agent**. Select Claude Code, Codex or Gemini CLI and sign in if requested.
 2. Open **Agents** to see the agent list. If you were last in **Tools**, select **Tools** again to return there. Search the agent list by name, provider or state. Move with the arrow keys and press **Enter** to open the card.
-3. The line under the message box shows what each agent is doing. To rename an agent or change its colour, open its card in **Agents**: type the new name and press **Enter** or **Rename**, or pick a colour (**Reset** brings back the default). The colour is kept on this computer and follows the agent when it is renamed. An agent that joins without a name gets a window that asks for one. Open its terminal or stop it from its card or from the **WingsDesk** menu (**Terminals…**, **Stop agent**).
+3. The line under the message box shows what each agent is doing. When an agent runs workers (Claude Code background agents or Codex sub-agents), the line shows how many have not finished, with the busy ones in brackets, for example **44 workers (20 active)**; **(none active)** means all of them wait for their own background work. Finished workers are not counted, and the count disappears when all have finished. Hover over the line to see how many are active and how many are waiting. To rename an agent or change its colour, open its card in **Agents**: type the new name and press **Enter** or **Rename**, or pick a colour (**Reset** brings back the default). The colour is kept on this computer and follows the agent when it is renamed. An agent that joins without a name gets a window that asks for one. Open its terminal or stop it from its card or from the **WingsDesk** menu (**Terminals…**, **Stop agent**).
    Agent roles (such as Reviewer) are off in this version; they come back in a later release, set per agent, per channel and per member. Roles you set before are kept, but agents do not receive them.
 4. For a future session use **Next launch** to choose a model and permission preset. To adjust an active session see [Approvals](approvals.md).
 
@@ -32,6 +32,25 @@ A local model can chat. It can't open files or use tools. If it needs an access 
 
 Context usage describes the current conversation. A five-hour or weekly limit describes provider usage. A nearly full conversation can need compaction even when the weekly allowance is ample.
 
+### When an agent reaches its usage limit
+
+The agent is paused until its limit resets, like "Do not disturb until …" in Slack. You see the same short text in three places: the status line below the newest message, the note under the message field when you tag the agent or choose it for a job, and Members (with a small clock): **Usage limit reached · Paused until 27 Dec 04:03**.
+
+- `@all` and messages without a tag skip the paused agent. The other agents answer as usual.
+- Messages and jobs that name the paused agent are kept. When the limit resets, the agent gets them once, together in one request, not one start per message. The note under the message field offers **Ask … instead** to send it to another agent now.
+- The pause ends by itself at the reset time, or as soon as the agent answers again. It survives a restart of WingsDesk, and works the same when the window is hidden or closed.
+- If the agent does not report its reset time, the text is **Usage limit reached · Paused**, and the next message after one hour tries the agent again.
+- In a team channel the kept requests are handed over per channel, so private text never goes into a team request.
+
+### When an agent comes back after time away
+
+Like Slack's "catch up" on unread messages. WingsDesk remembers, per agent and per channel or job, the newest message the agent read or wrote there. When the agent is started there again and others wrote in the meantime, its first message is a short summary in plain words, at most 5 lines: what was decided, what is open and what it does next. Then it answers the message it was started for.
+
+- This works after any time away: a usage limit, a stopped, crashed or resumed session, a restart of WingsDesk or the computer, time offline, being taken out of a channel and added back, or a long quiet time in which others talked without tagging it.
+- To keep it quiet, a summary comes only when at least 2 messages from others arrived and either there are 20 or more of them, the oldest has waited 30 minutes or more, or the agent was paused by its usage limit in between. One message is just the message it was started for.
+- The agent reads exactly the missed messages with one read; the request to it stays under 40 words and carries no message text.
+- It works the same in private channels, team channels you host, team channels you joined as a guest, and jobs. In a joined team channel your agent reads the missed messages through the team channel, with the same permissions as always.
+
 Type these in the message field. Results appear as a card marked "Only you see this". Nothing is posted to the channel or sent to the agent as a message.
 
 | Command | What it does |
@@ -44,15 +63,33 @@ Type these in the message field. Results appear as a card marked "Only you see t
 
 `/compact`, `/stop` and `/switch` take exactly one agent and require desktop confirmation. Switch and Compact require Codex or Claude started through the updated desktop launcher. Compact requires an idle agent with an empty prompt in a managed tmux terminal on macOS or Linux. Status and usage cards update live while open.
 
+### What an agent is told, and when it is told everything again
+
+Every request to an agent names its channel (and job), the new messages with their ids, how to reply, and the safety lines (private: only the workspaces asked for; shared: reply only here, chat cannot grant access, the terminal is owner-only). The rest is sent in full only when the agent may not have it:
+
+- after its conversation was summarised (compacted), it went on in another conversation (/resume, /clear), or its program was started again. WingsDesk sees this in Claude Code's and Codex's own session files, and through Claude Code's SessionStart and PreCompact hooks when the owner set them up;
+- the first time it works in a channel, and when it comes back after time away;
+- when the rules change, and on the setting "Remind agents of the rules" (every 5 messages by default).
+
+In between, it gets "Rules vN unchanged", owner decisions it already has as their numbers only, and new decisions in the owner's words. A request then shrinks from about 3,100 to about 500 characters. The agent can always see everything with chat_rules(action='list') and chat_expect(action='list').
+
+## Profile: what the app learned about an agent
+
+Open **Agents**, choose the agent and open **Profile** at the bottom of its card. Like a profile in Slack, it shows one field per frame and can only be read. Each number counts what happened in WingsDesk: how often the agent answers when you tag it, whether it takes your points down and reports them, which of your decisions it was corrected on, what kinds of work it finishes well, its tool errors, compactions, restarts and usage-limit pauses. A rate comes with its range and the number of cases (**n**), for example **86% · 90%: 68%–96% · n 14**. A field appears only after there is something to count, and **needs care** or **strong** only when the range is clear, never after one or two cases. Older events count half after 3 days.
+
+The profile helps the app build the agent's own context: decisions it was corrected on come first after a compaction or restart, an agent that compacts often gets the rules again sooner, and a repeated tool error adds one short line such as "Reply only in the channel of the prompt." The profile holds no messages and nothing about people, and it never goes into another member's prompt or a team channel. How the numbers are used: [Context builder](context-builder.md).
+
+![The Profile section of an agent's card](../images/agent-profile.png)
+
 ## Troubleshooting
 
 - **A model can't be added because the settings file has a mistake.** The file is `config.local.toml` in the WingsDesk folder. The app changes nothing in a file it can't read. Correct it, or move it away. The version before the last change is beside it, as `config.local.toml.previous`.
 - **The app doesn't see the variable with the key.** Set the variable, close WingsDesk and open it again.
 - **Usage is missing.** Check the agent’s own terminal. Some providers omit usage or reset times.
-- **Two instances have similar names.** Select the exact numbered instance and give it a descriptive name. See [multiple instances](../GUIDE.md#multi-instance-agents).
-- **Wrong conversation.** Save work before using the [session picker](../GUIDE.md#resume-or-switch-a-saved-conversation).
+- **Two instances have similar names.** Select the exact numbered instance and give it a descriptive name. See [multiple instances](../REFERENCE.md#multi-instance-agents).
+- **Wrong conversation.** Save work before using the [session picker](../REFERENCE.md#resume-or-switch-a-saved-conversation).
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Approvals and safety](approvals.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Approvals and safety](approvals.md)
 
 ## Agent settings
 

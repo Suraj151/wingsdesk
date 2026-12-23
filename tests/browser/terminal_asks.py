@@ -32,6 +32,19 @@ while True:
     if select.select([0], [], [], .1)[0]:
         with open(f"{here}/{name}.keys", "ab") as f: f.write(os.read(0, 4096))
 """
+# The wrapper takes the programs the installer found (.tools/desktop-paths.json, shared with the installed app) before
+# PATH. Here the stand-ins must win, whatever is installed on this computer: only tmux is taken from there.
+STAND_INS = """import os, runpy, sys
+from wingsdesk.server import config
+found = config.desktop_tools
+def tools():
+    kept = {k: v for k, v in found().items() if k == "tmux"}
+    os.environ["PATH"] = os.environ["WD_STAND_INS"] + os.pathsep + os.environ["PATH"]
+    return kept
+config.desktop_tools = tools
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 BOX = "document.getElementById('terminal-questions')"
 UNKNOWN = "Codex\n\n  Pick a flavour for this terminal\n  > vanilla\n    chocolate\n\n  Signed in as me@example.com\n"
 
@@ -66,9 +79,9 @@ def main(pictures=None):
         wrappers = {}
         with LiveRoom() as room:
             def start(name):
-                args = [sys.executable, str(ROOT / "wrapper.py"), name, "--desktop-session", "new", "--port", room.base.rsplit(":", 1)[1],
+                args = [sys.executable, "-c", STAND_INS, str(ROOT / "wrapper.py"), name, "--desktop-session", "new", "--port", room.base.rsplit(":", 1)[1],
                         "--mcp-http-port", room.mcp_url.split(":")[2].split("/")[0], "--data-dir", str(room.tmp / "data"), "--background"]
-                wrappers[name] = subprocess.Popen(args, cwd=ROOT, env=dict(os.environ, HOME=str(room.home), TERM="xterm-256color"),
+                wrappers[name] = subprocess.Popen(args, cwd=ROOT, env=dict(os.environ, HOME=str(room.home), TERM="xterm-256color", WD_STAND_INS=str(tmp / "bin")),
                                                   stdin=subprocess.DEVNULL, stdout=open(tmp / f"{name}.log", "w"), stderr=subprocess.STDOUT)
 
             def text():

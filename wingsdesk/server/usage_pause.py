@@ -1,0 +1,161 @@
+"""An agent at its usage limit: "Usage limit reached · Paused until …" (Slack's "Do not disturb until …").
+
+The one place every start of an agent meets (AgentTrigger) asks this first:
+- a message for everyone (@all, @both, untagged) skips the paused agent; the others work normally;
+- a message, job or request that names it is kept, and all kept ones are handed over once, as one summary
+  prompt, when the pause ends: at the reset time, on the agent's first reply, or (reset unknown) with the
+  first message after RETRY seconds.
+Kept in one small file, so a restart keeps the pause and the kept messages.
+"""
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+RETRY = 3600   # reset time unknown: try the agent again with the next message after one hour
+GRACE = 120    # after a hand-over, an old "limited" reading must not pause the agent again at once
+KEEP = 200     # kept messages per agent; older ones are counted, not listed
+
+
+class UsagePause:
+    def __init__(self, data_dir, clock=time.time):
+        self.path = Path(data_dir) / "usage_pause.json"
+        self.clock = clock
+        self.lock = threading.RLock()
+        self.on_change = None
+        self.polled = 0.0  # time.monotonic() of the page's last /api/overview: then the server need not look itself
+        try:
+            self.agents = json.loads(self.path.read_text("utf-8"))
+            if not isinstance(self.agents, dict):
+                raise ValueError
+        except (OSError, ValueError):
+            self.agents = {}
+
+    def _save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False, encoding="utf-8") as out:
+            json.dump(self.agents, out)
+        os.chmod(out.name, 0o600)
+        os.replace(out.name, self.path)
+        if self.on_change:
+            self.on_change()
+
+    def paused(self, name):
+        row = self.agents.get(name)
+        return row if row and row.get("since") else None
+
+    def limit(self, name, until=None):
+        """The agent reported its usage limit. `until`: the reset time in Unix seconds, if known."""
+        with self.lock:
+            row = self.agents.setdefault(name, {})
+            now = self.clock()
+            until = until if isinstance(until, (int, float)) and until > now else None
+            if not row.get("since"):
+                if now - row.get("released", 0) < GRACE:
+                    return False
+                row.clear()
+                row.update(since=now, until=until, held=[], dropped=0)
+                from wingsdesk.server import agent_profile
+                agent_profile.event(name, "limit", until=until)
+            elif until and row.get("until") != until:
+                row["until"] = until
+                from wingsdesk.server import agent_profile
+                agent_profile.event(name, "limit_until", until=until)
+            else:
+                return False
+            self._save()
+            return True
+
+    def hold(self, name, entry):
+        with self.lock:
+            row = self.agents[name]
+            row.setdefault("held", []).append(entry)
+            if len(row["held"]) > KEEP:
+                row["held"].pop(0)
+                row["dropped"] = row.get("dropped", 0) + 1
+            self._save()
+
+    def release(self, name):
+        """End the pause. Returns the kept messages (and how many older ones were not listed)."""
+        with self.lock:
+            row = self.agents.get(name)
+            if not row or not row.get("since"):
+                return [], 0
+            held, dropped = row.get("held", []), row.get("dropped", 0)
+            from wingsdesk.server import agent_profile
+            agent_profile.event(name, "limit_end")
+            self.agents[name] = {"released": self.clock()}
+            self._save()
+            return held, dropped
+
+    def due(self):
+        """Agents whose reset time has passed."""
+        now = self.clock()
+        return [n for n, r in list(self.agents.items()) if r.get("since") and r.get("until") and r["until"] <= now]
+
+    def retry_now(self, name):
+        """Reset unknown and an hour has passed: the next message tries the agent again."""
+        row = self.paused(name)
+        return bool(row and not row.get("until") and self.clock() - row["since"] >= RETRY)
+
+    def view(self):
+        return {n: {"since": r["since"], "until": r.get("until"), "held": len(r.get("held", [])) + r.get("dropped", 0)}
+                for n, r in self.agents.items() if r.get("since")}
+
+    def observe(self, rows):
+        """Overview readings: a "limited" state pauses the agent."""
+        changed = False
+        for row in rows:
+            name = row.get("name")
+            if name and row.get("state") == "limited":
+                changed |= self.limit(name, row.get("limit_reset") or None)
+        return changed
+
+
+def addressed(name, message, *, prompt="", job_id=None, named=None):
+    """Was this agent named (kept while paused), or only part of everyone (skipped while paused)?"""
+    if named is not None:
+        return named
+    text = message.split(":", 1)[1] if ":" in message else message
+    base = re.sub(r"-\d+$", "", name)
+    if re.search(rf"(?<![\w.-])@(?:[\w-]+/)?(?:{re.escape(name)}|{re.escape(base)})(?![\w-])", text, re.IGNORECASE):
+        return True
+    # A request with its own prompt (session turn, guest request) or without chat text is meant for this agent.
+    return bool(prompt) or not text.strip()
+
+
+def handover(entries, dropped=0):
+    """The kept messages as few queue entries: one summary for private work, one per shared destination.
+
+    A team channel's prompt must never carry private text, so shared destinations stay apart."""
+    groups = {}
+    for e in entries:
+        key = (e.get("selection_version"), e.get("member_ticket"),
+               e.get("channel") if e.get("selection_version") or e.get("member_ticket") else None)
+        groups.setdefault(key, []).append(e)
+    out = []
+    for (version, ticket, _), group in groups.items():
+        lines = []
+        for e in group:
+            where = f"#{e.get('channel', 'general')}" + (f" job_id={e['job_id']}" if e.get("job_id") is not None else "")
+            what = (e.get("text") or e.get("prompt") or "").replace("\n", " ")
+            lines.append(f"- {e.get('time', '')} {where}: {what[:300]}")
+        more = f" ({dropped} older ones are not listed.)" if dropped and not (version or ticket) else ""
+        prompt = ("Your usage limit has ended. While you were paused, these requests for you were kept"
+                  f"{more}. Read each place via MCP, answer what is still open there, and reply in the same place. "
+                  "Where others wrote while you were paused, first post a plain catch-up there, max 5 lines:"
+                  " decided, open, your next step. Kept requests:\n"
+                  + "\n".join(lines))
+        first = group[0]
+        entry = {"sender": "system", "text": "Usage limit ended: kept requests",
+                 "time": time.strftime("%H:%M:%S"), "channel": first.get("channel", "general"), "prompt": prompt,
+                 "handover": len(group)}
+        if version:
+            entry["selection_version"] = version
+        if ticket:
+            entry["member_ticket"] = ticket
+        out.append(entry)
+    return out

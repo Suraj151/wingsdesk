@@ -350,6 +350,7 @@ class Membership:
         self.work_version = None
         self.letters = self.team = 0
         self.quick = None      # The loop that takes quick messages, with a host that has them
+        self.quick_wake = asyncio.Event()  # the host answers again: the loop asks at once, without its wait
 
     def public(self):
         return {**({"problem": "unreachable"} if self.silent else {}), "deleted": self.ended == "deleted",
@@ -514,6 +515,7 @@ class Membership:
         self.catching_up = reply.get("more",False) and not continuous
         self.channel, self.owner, self.members = reply["channel"], reply["owner"], reply["members"]
         self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
+        back = self.status != "live"
         self.allow_agents, self.agent_access, self.status = reply["allow_agents"], reply["agent_access"], "live"
         self.agent_images = reply.get("agent_images", False)
         self.own_delete = reply.get("own_delete", False)
@@ -555,6 +557,9 @@ class Membership:
         shown, self.team = self.team, reply.get("team") or 0
         if shown != self.team:
             await self.guest.send(dict(type="team_work",channel=self.key))
+        if back:  # the host is there (again): what waited for it goes now (workspace_teams.resend), and quick messages
+            self.quick_wake.set()  # are asked for at once: a restarted host can't send one to a member that never asked
+            await self.guest.send(dict(type="connected",channel=self.key))
         if reply.get("quick") and (self.quick is None or self.quick.done()):
             self.quick = asyncio.create_task(self.take_quick())
         if self.guest.local:
@@ -613,6 +618,8 @@ class Membership:
             # this port for a while must not be able to end a membership.
             self.status = "removed"
             self.ended = "deleted" if refused.status == 410 else "removed"
+            if self.ended == "deleted":  # this app's links for it go (workspace_teams.channel_gone)
+                asyncio.get_running_loop().create_task(self.guest.send(dict(type="channel_deleted", channel=self.key)))
             if self.guest.local:
                 self.guest.local.reset(self.key,True)
             self.messages.clear()
@@ -737,11 +744,22 @@ class Membership:
                 if not rows and time.monotonic() - began < 1:
                     await asyncio.sleep(1)  # a host that answers at once without news
             except (Refused, Offline):
-                await asyncio.sleep(retry_wait(delay, None))
+                if self.status != "live":  # a wake from before it went away again: it would only spin
+                    self.quick_wake.clear()
+                if not self.quick_wake.is_set():
+                    try:
+                        await asyncio.wait_for(self.quick_wake.wait(), retry_wait(delay, None))
+                    except asyncio.TimeoutError:
+                        pass
                 delay = min(delay * 2, 10)
             except Exception as error:
                 log.warning("A quick message was left out: %s", type(error).__name__)
                 await asyncio.sleep(1)
+            if self.quick_wake.is_set() and self.status == "live":
+                # Back after an absence: ask at once. A host that started anew knows the position is not its own and
+                # counts from its start again (quick.py), so the position stays: one it gave is never given twice.
+                self.quick_wake.clear()
+                delay = 1
 
     def start(self):
         if self.task is None or self.task.done():
@@ -765,6 +783,8 @@ class Guest:
     UNREACHABLE = "The person who shares this channel cannot be reached right now. Try again in a moment."
 
     REMOVED = "You are no longer in this channel."
+
+    DELETED = "This channel was deleted."
     USERNAME = usernames.RULE
 
     def __init__(self, data_dir, send, *, transport=None, vault=CredentialStore, picture=lambda: None):
@@ -1053,7 +1073,7 @@ class Guest:
     def current(self, key):
         member = self.get(key)
         if member.status == "removed":
-            raise SharedError(403, self.REMOVED)
+            raise SharedError(410, self.DELETED) if member.ended == "deleted" else SharedError(403, self.REMOVED)
         if member.doubt is not None:  # nothing goes out or is shown until the host has confirmed the membership
             raise SharedError(502, self.UNREACHABLE)
         return member

@@ -15,7 +15,7 @@ from panel_tools import Desk
 sys.path.insert(0, str(ROOT))
 from wingsdesk.server import workspaces  # noqa: E402
 
-CARDS = "[...document.querySelectorAll('#workspace-list .workspace')].filter(c => c.checkVisibility())"
+CARDS = "[...document.querySelectorAll('#workspace-list .workspace')].filter(c => c.checkVisibility({visibilityProperty: true}))"
 
 
 def check(what, good, more=""):

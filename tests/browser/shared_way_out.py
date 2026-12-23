@@ -27,12 +27,12 @@ def main():
         for unsure, words in ((True, "said that you are no member"), (False, "whether you are still in this channel")):
             now()
             now(status="offline", unsure=unsure)
-            room.wait("document.querySelector('#shared-note').checkVisibility()", "said")
+            room.wait("document.querySelector('#shared-note').checkVisibility({visibilityProperty: true})", "said")
             assert room.js("document.querySelector('#shared-forget').hidden"), "not for a short break"
             room.js("Date.before ??= Date.now; Date.now = () => Date.before() + 61000; 1")
             now(status="offline", unsure=unsure)
             assert words in room.js("document.querySelector('#shared-note').innerText"), room.js("document.querySelector('#shared-note').innerText")
-            assert room.js("document.querySelector('#shared-forget').checkVisibility()") and room.js("document.querySelector('#shared-forget').textContent") == "Leave channel"
+            assert room.js("document.querySelector('#shared-forget').checkVisibility({visibilityProperty: true})") and room.js("document.querySelector('#shared-forget').textContent") == "Leave channel"
             room.js("document.querySelector('#shared-forget').click(); 1")
             room.wait("[...document.querySelectorAll('#members-dialog button')].some(b => b.textContent === 'Leave channel')", "asks first")
             room.js("document.querySelector('#members-dialog').close(); Date.now = Date.before; 1")

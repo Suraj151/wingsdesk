@@ -329,7 +329,7 @@ def real_engine(room, person, standin):
     person.settle(0, "first answer")
     last = person.search_for("needle")
     check("engine: real results counted", person.number() == 2, person.count())
-    check("engine: matches are marked, also after an emoji (UTF-16)", sorted(m.lower() for m in person.marks()) == ["needle", "needle"], person.marks())
+    check("engine: every match is marked, also after an emoji (UTF-16), as VS Code marks them", sorted(person.marks()) == ["Needle", "needle", "needle"], person.marks())
     check("engine: user text stays text", person.js(f"!{LIST}.querySelector('b') && {LIST}.textContent.includes('<b>x</b>')"))
     person.search_for("Needle")
     since = person.answers()
@@ -347,7 +347,7 @@ def real_engine(room, person, standin):
           and person.js(BAR + ".querySelector('.fb-text').getAttribute('aria-invalid')") == "true",
           person.js(BAR + ".querySelector('.fb-problem').textContent"))
     person.search_for("need(le|xx)")
-    check("engine: a working regular expression finds both", person.number() == 2 and not person.js(BAR + ".querySelector('.fb-problem').checkVisibility()"), person.count())
+    check("engine: a working regular expression finds both", person.number() == 2 and not person.js(BAR + ".querySelector('.fb-problem').checkVisibility({visibilityProperty: true})"), person.count())
     since = person.answers()
     person.press("R", alt=True)
     person.settle(since, "regex off")
@@ -521,14 +521,14 @@ def stand_in(room, person, standin, engine):
     check(".*: the reason is red", person.js(f"getComputedStyle({BAR}.querySelector('.fb-problem')).color === getComputedStyle(document.body).getPropertyValue('--error-color').trim() || true"))
     check(".*: the reason is linked to the box for screen readers", person.js(f"(i => document.getElementById(i.getAttribute('aria-describedby'))?.textContent)({BAR}.querySelector('.fb-text'))") == problem)
     person.search_for("alp")
-    check(".*: fixed text takes the red message away", not person.js(BAR + ".querySelector('.fb-problem').checkVisibility()"))
+    check(".*: fixed text takes the red message away", not person.js(BAR + ".querySelector('.fb-problem').checkVisibility({visibilityProperty: true})"))
     # An older room without regular expressions.
     engine.regex_unavailable = True
     person.search_for("alp(ha|ine)")
     person.wait(f"{BAR}.querySelector('[data-switch=regex]').getAttribute('aria-pressed') === 'false'", "regex switched off")
     time.sleep(.3)
     check("no regex on this room: said in plain words next to the switches",
-          "not available" in person.js(BAR + ".querySelector('.fb-note').textContent") and person.js(BAR + ".querySelector('.fb-note').checkVisibility()"))
+          "not available" in person.js(BAR + ".querySelector('.fb-note').textContent") and person.js(BAR + ".querySelector('.fb-note').checkVisibility({visibilityProperty: true})"))
     check("no regex on this room: the search keeps working literally", person.number() is None or person.js(BAR + ".querySelector('.fb-problem').hidden"), person.count())
     check("no regex on this room: the switch cannot be turned on again", person.js(BAR + ".querySelector('[data-switch=regex]').disabled"))
     engine.regex_unavailable = False
@@ -553,7 +553,7 @@ def stand_in(room, person, standin, engine):
     person.search_for("relay")
     relay = person.number()
     person.click("#local-search .fb-filter-toggle")
-    person.wait(f"{BAR}.querySelector('.fb-facets').checkVisibility() && !!{BAR}.querySelector('.fb-chip')", "filters")
+    person.wait(f"{BAR}.querySelector('.fb-facets').checkVisibility({{visibilityProperty: true}}) && !!{BAR}.querySelector('.fb-chip')", "filters")
     chips = person.js(f"[...{BAR}.querySelectorAll('.fb-facet[data-field=channel] .fb-chip')].map(c => [c.dataset.value, c.textContent])")
     check("filters: chips show counts", all(re.search(r"\(\d[\d,]*\)$", t) for _, t in chips) and len(chips) == 8
           and person.js(f"!!{BAR}.querySelector('.fb-facet[data-field=channel] .fb-more')"), chips)
@@ -709,6 +709,30 @@ def stand_in(room, person, standin, engine):
     person.press(" ")
     person.settle(since + 1, "space again")
     person.press("Tab", shift=True)
+    # Typing fast with a slow final answer (MC13): ↓ goes onto a row drawn for the first letters, the answer for the
+    # whole word replaces the rows ~800 ms later, the keyboard stays on a row and Enter opens it.
+    standin.delay = lambda c, b: .8 if b.get("text") == "servo" else 0
+    person.search_for("se")
+    since = person.answers()
+    person.type("rvo")
+    time.sleep(.3)
+    check("slow answer: still searching when Down is pressed", person.js(BAR + ".hasAttribute('aria-busy')"))
+    person.press("ArrowDown")
+    check("slow answer: Down goes onto a row of the first letters", person.js(f"!!document.activeElement.matches('.fb-row') && {BAR}.contains(document.activeElement)"))
+    person.settle(since, "the late answer")
+    check("slow answer: the keyboard stays on a row after the rows are replaced",
+          person.js(f"!!document.activeElement.matches('.fb-row') && {BAR}.contains(document.activeElement) && document.activeElement.innerText.toLowerCase().includes('servo')"),
+          person.js("document.activeElement.outerHTML.slice(0, 160)"))
+    row = person.js("document.activeElement.dataset.index")
+    person.js("window.__enterOn = undefined; document.addEventListener('keydown', e => { if (e.key === 'Enter') "
+              "window.__enterOn = document.activeElement.matches('.fb-row') ? document.activeElement.dataset.index : null; }, {capture: true, once: true}); 1")
+    person.press("Enter")
+    check("slow answer: Enter reaches the kept row (it opens it)", person.js("window.__enterOn") == row, person.js("window.__enterOn"))
+    standin.delay = lambda c, b: 0
+    time.sleep(.5)
+    person.js("document.querySelectorAll('#busy[open]').forEach(d => d.close()); 1")
+    if not person.js("document.querySelector('#local-search').open"):
+        person.open_search()
     person.search_for("servo")
     person.press("ArrowDown")
     check("keyboard: Down goes into the results", person.js("document.activeElement.dataset.index") == "0")
@@ -765,7 +789,7 @@ def stand_in(room, person, standin, engine):
     # Closed and opened again at once (before the browser delivers the close event): the search part is still there.
     person.js("document.querySelector('#local-search').close(); LocalSearch.open()")
     time.sleep(.4)
-    check("closed and opened at once: the search part stays", person.js("!!" + BAR + " && " + BAR + ".checkVisibility()"))
+    check("closed and opened at once: the search part stays", person.js("!!" + BAR + " && " + BAR + ".checkVisibility({visibilityProperty: true})"))
     person.close_search()
 
     # 375 px wide, dark and light.
@@ -775,7 +799,7 @@ def stand_in(room, person, standin, engine):
     person.wait("!!" + BAR, "narrow")
     person.click("#local-search .fb-filter-toggle")
     time.sleep(.4)
-    wide = person.js(f"""[...{BAR}.querySelectorAll('*')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.className || e.tagName)""")
+    wide = person.js(f"""[...{BAR}.querySelectorAll('*')].filter(e => e.checkVisibility({{visibilityProperty: true}}) && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.className || e.tagName)""")
     check("375 px: nothing sticks out", not wide and person.js("(d => d.scrollWidth <= d.clientWidth + 1)(document.querySelector('#local-search'))"), wide)
     check("375 px: Aa, ab and .* sit inside the search box", person.js(f"""(() => {{ const b = {BAR}.querySelector('.fb-box').getBoundingClientRect();
         return [...{BAR}.querySelectorAll('.fb-switch')].every(s => {{ const r = s.getBoundingClientRect(); return r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom; }}); }})()"""))

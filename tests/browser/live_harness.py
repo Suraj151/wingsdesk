@@ -5,9 +5,11 @@ Never touches the user's room, data or desktop key. Use as a context manager:
     with LiveRoom() as room:
         room.js("1 + 1")
 """
+import fcntl
 import json
 import os
 import random
+import secrets
 import shutil
 import socket
 import subprocess
@@ -23,16 +25,44 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 given = set()
+# Two test runs at once could both find a port free before either server bound it (monkey_pages: two runs took 19300).
+# A run also locks the port: flock on one file per port, the same folder for every run whatever its TMPDIR. The lock
+# goes with the run, also when it dies.
+PORT_LOCKS = Path(os.environ.get("WD_PORT_LOCKS", "/tmp/wingsdesk-test-ports"))
+_locks = []
+
+
+def claim_port(port):
+    """True if the port is free and now this run's: nobody listens on it and no other test run has claimed it."""
+    if port in given:
+        return False
+    PORT_LOCKS.mkdir(exist_ok=True)
+    lock = open(PORT_LOCKS / str(port), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return False
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", port)) == 0:
+            lock.close()
+            return False
+    given.add(port)
+    _locks.append(lock)
+    return True
+
+
+# A closed group on the network for this test and every server it starts (see tests/__init__.py): no real WingsDesk
+# nearby is ever found or invited.
+os.environ.setdefault("WINGSDESK_NEARBY_GROUP", "test-" + secrets.token_hex(6))
 
 
 def free_port():
     """Below the range from which the system gives other programs theirs, so nobody takes it between this look and the start."""
     while True:
         port = random.SystemRandom().randrange(20000, 32000)
-        with socket.socket() as s:
-            if port not in given and s.connect_ex(("127.0.0.1", port)):
-                given.add(port)
-                return port
+        if claim_port(port):
+            return port
 
 
 class LiveRoom:
@@ -63,6 +93,12 @@ class LiveRoom:
                 if "error" in r:
                     raise RuntimeError(f"{method}: {r['error']}")
                 return r["result"]
+            if r.get("method") == "Page.javascriptDialogOpening":
+                # A native dialog ("Leave site?" before a reload with unsaved text, alert, confirm) stops the page and every
+                # input sent to it until somebody answers: answered as a person who goes on would, and kept in the events.
+                p = r.get("params", {})
+                print(f"native dialog {p.get('type')}: {p.get('message', '')[:120]!r}, answered OK", flush=True)
+                self.ws.send(json.dumps(dict(id=-self.seq, method="Page.handleJavaScriptDialog", params={"accept": True})))
             self.events.append(r)
 
     def js(self, expr):
@@ -71,15 +107,34 @@ class LiveRoom:
             raise AssertionError(r["exceptionDetails"].get("exception", {}).get("description") or r)
         return r["result"].get("value")
 
+    # The page is between two documents (a reload or a link): what is waited for is not there yet.
+    BETWEEN = ("Inspected target navigated or closed", "Execution context was destroyed", "Cannot find context with specified id")
+
+    def reload(self):
+        """Load the page again and wait for the new one: location.reload() only asks for it, and a check made just after
+        it may still read the old page, or the new one half built."""
+        self.js("window.__beforeReload = true; location.reload()")
+        self.wait("!window.__beforeReload && document.readyState === 'complete' && typeof historyLoading !== 'undefined' && !historyLoading", "the page loaded again", 600)
+
     def wait(self, expr, what, tries=200):
         for _ in range(tries):
-            if self.js(expr):
-                return
+            try:
+                if self.js(expr):
+                    return
+            except (RuntimeError, AssertionError) as error:
+                if not any(b in str(error) for b in self.BETWEEN):
+                    raise
             time.sleep(.05)
         seen = self.js("[...document.querySelectorAll('dialog[open], .toast')].map(e => e.innerText).join(' | ').slice(0, 500)")
         # What the page was waiting for: requests without an answer, refused ones, and the state of its connection.
         net = self.js("""JSON.stringify({ws: typeof ws === 'undefined' ? null : ws?.readyState, host: window.Shared?.canHost(), now: Math.round(performance.now()), hidden: document.hidden,
             asked: performance.getEntriesByType('resource').filter(e => e.initiatorType === 'fetch').slice(-14).map(e => `${e.name.split('/').slice(3).join('/').slice(0, 50)} ${Math.round(e.startTime)}+${Math.round(e.duration)} ${e.responseStatus}`)})""")
+        if '"ws":1' not in net and getattr(self, "server", None):
+            # The page lost its connection: was it the server (exit code, last lines of its log) or the page?
+            err = getattr(self, "server_err", None)
+            tail = err.read_text(errors="replace")[-1500:] if err and err.exists() else ""
+            net += f" server={'running' if self.server.poll() is None else 'exited ' + str(self.server.returncode)} log: {tail!r}"
+            net += " ws events: " + json.dumps([e.get("method") for e in self.events if "webSocket" in str(e.get("method")) and "Frame" not in str(e.get("method"))][-6:])
         raise AssertionError(f"{what}: {expr}" + (f" [on the page: {seen!r}]" if seen else "") + f" {net}")
 
     def resize(self, width, height):
@@ -124,8 +179,9 @@ class LiveRoom:
                                             f"--user-data-dir={self._profile.name}", "--no-first-run",
                                             "--js-flags=--expose-gc", "about:blank"], stderr=subprocess.DEVNULL)
             port_file = Path(self._profile.name) / "DevToolsActivePort"
-            for _ in range(100):
-                if port_file.exists():
+            # Chrome writes the file in two steps: the port and then its path. Read it only once both lines are there.
+            for _ in range(300):
+                if port_file.exists() and len(port_file.read_text().splitlines()) >= 2:
                     break
                 time.sleep(.1)
             dport = int(port_file.read_text().splitlines()[0])
@@ -201,11 +257,12 @@ class LiveRoom:
                 self.chrome.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.chrome.kill()
-        self.server.terminate()
-        try:
-            self.server.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.server.kill()
+        if getattr(self, "server", None):  # absent when the server never started: keep that error, not this one
+            self.server.terminate()
+            try:
+                self.server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.server.kill()
         self._profile.cleanup()
         self._tmp.cleanup()
 
@@ -213,7 +270,27 @@ class LiveRoom:
 # --- The window of a workspace (static/workspace-window.js), used like a person uses it ---
 
 WINDOW = "document.querySelector('.workspace-window')"
-OPENED = f"[...({WINDOW}?.querySelectorAll('.workspace-file') || [])].find(f => f.checkVisibility())"  # several are open, one is seen
+OPENED = f"[...({WINDOW}?.querySelectorAll('.workspace-file') || [])].find(f => f.checkVisibility({{visibilityProperty: true}}))"  # several are open, one is seen
+
+
+COVERED = "document.getElementById('app-main').matches('.page-open:not(.beside)')"  # a page over the whole width hides the chat
+
+
+def reach(page, within):
+    """Brings the place of a button into view when it is out of sight, as a person would before pressing it. A page over
+    the whole width covers the chat with the requests under its messages: its Back button says that something waits, and
+    the person goes back. The Workspaces side page is opened from the top bar."""
+    where = page.js(f"(e => !e || e.checkVisibility({{visibilityProperty: true}}) ? '' : e.closest('#changes-panel') ? 'workspaces' : e.closest('#app-main > :not(aside)') ? 'chat' : '')({within})")
+    if where == "chat" and page.js(COVERED):
+        back = "[...document.querySelectorAll('.page-back')].find(b => b.checkVisibility({visibilityProperty: true}))"
+        page.wait(f"/request waits|you have an answer/.test({back}?.textContent)", "the Back button tells that something waits in the chat")
+        page.js(f"{back}.click()")
+        page.wait(f"!({COVERED})", "the chat is shown again")
+    elif where == "workspaces" and page.js("document.getElementById('changes-panel').classList.contains('hidden')"):
+        page.js("document.querySelector('#changes-toggle').click()")
+        page.wait("!document.getElementById('changes-panel').classList.contains('hidden')", "the Workspaces page is open")
+
+
 EDITOR = "(async () => { const {EditorView} = await import('/static/vendor/codemirror.js?v=3'); const c = (%s)?.querySelector('.workspace-place .cm-content'), v = c && EditorView.findFromDOM(c); %s })()"
 
 
@@ -227,6 +304,36 @@ def find_files(page, words, part="Files"):
     got = page.js(f"Object.fromEntries([...{WINDOW}.querySelectorAll('[role=tree][aria-label=\"{part}\"] [role=treeitem]')].map(e => [e.dataset.path, e.dataset.status || '']))")
     page.js(f"(() => {{ const i = {WINDOW}.querySelector('.wt-find'); i.value = ''; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
     return got
+
+
+class Held:
+    """Requests whose address matches stay unanswered until release(): one slow address on a real server (CDP Fetch), for
+    clicks that come before an answer, as on a slow computer just after a reload. Use: with Held(page, "*/api/x?*") as h:"""
+
+    def __init__(self, page, *patterns):
+        self.page, self.patterns, self.done = page, patterns, set()
+
+    def __enter__(self):
+        self.page.call("Fetch.enable", patterns=[{"urlPattern": p, "requestStage": "Request"} for p in self.patterns])
+        return self
+
+    def waiting(self):
+        """The ids of the requests held now."""
+        self.page.call("Runtime.evaluate", expression="0")  # takes in the events that came meanwhile
+        return [e["params"]["requestId"] for e in self.page.events if e.get("method") == "Fetch.requestPaused"
+                and e["params"]["requestId"] not in self.done]
+
+    def release(self):
+        for request in self.waiting():
+            self.done.add(request)
+            try:
+                self.page.call("Fetch.continueRequest", requestId=request)
+            except RuntimeError:  # its page went away meanwhile
+                pass
+        self.page.call("Fetch.disable")
+
+    def __exit__(self, *exc):
+        self.release()
 
 
 def open_file(page, path, part="Files", twice=True, tries=400):

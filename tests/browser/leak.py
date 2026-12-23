@@ -51,6 +51,43 @@ def sample(room):
             "listeners": int(m.get("JSEventListeners", 0)), "detached": max(0, n_heap - n_dom)}
 
 
+_net = {"seen": 0, "pending": set(), "held": set(), "last": 0.0}
+
+
+def settled(room, quiet=.3, limit=20):
+    """Waits until the page has asked for nothing for `quiet` seconds and drawn two frames since. What a panel loads when
+    it is first opened (the agents page: /api/overview) must be in before the first sample, or its rows, drawn once and
+    kept, count as growth per round: seen once on the spare, agents +191 nodes over 20 rounds while busy."""
+    end = time.time() + limit
+    while True:
+        room.js("1")  # brings in the CDP events that came meanwhile
+        for e in room.events[_net["seen"]:]:
+            m, p = e.get("method"), e.get("params", {})
+            if m == "Network.requestWillBeSent" and p.get("type") not in ("EventSource", "WebSocket") and p["request"]["url"].startswith("http"):
+                _net["pending"].add(p["requestId"]); _net["last"] = time.time()
+            elif m in ("Network.loadingFinished", "Network.loadingFailed") and p.get("requestId") in _net["pending"]:
+                _net["pending"].discard(p["requestId"]); _net["last"] = time.time()
+            elif m == "Network.responseReceived":
+                # A slow answer comes as 202 with an address (static/held.js), and the page asks there again a little later:
+                # between the two nothing is open, but the answer is still to come.
+                r = p.get("response", {})
+                where = {k.lower(): v for k, v in (r.get("headers") or {}).items()}.get("location", "")
+                if r.get("status") == 202:
+                    # held.js never reads a 202's body, and Chrome then sends no loadingFinished for it: the headers are the end.
+                    _net["pending"].discard(p.get("requestId")); _net["last"] = time.time()
+                if r.get("status") == 202 and "/api/held/" in where:
+                    _net["held"].add(where.rsplit("/", 1)[-1]); _net["last"] = time.time()
+                elif "/api/held/" in r.get("url", "") and r.get("status") != 202:
+                    _net["held"].discard(r["url"].split("?")[0].rsplit("/", 1)[-1]); _net["last"] = time.time()
+        _net["seen"] = len(room.events)
+        if not _net["pending"] and not _net["held"] and time.time() - _net["last"] >= quiet:
+            room.js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            return
+        if time.time() > end:
+            raise AssertionError(f"the page kept loading for {limit} s: {len(_net['pending'])} requests open, {len(_net['held'])} held answers to come")
+        time.sleep(.05)
+
+
 def check(name, a, b, rounds, limits):
     per = {k: (b[k] - a[k]) / rounds for k in a}
     bad = [f"{k} +{per[k]:.3f}/round (limit {limits[k]})" for k in limits if per[k] > limits[k]]
@@ -90,9 +127,11 @@ def main():
                 room.js(f"(() => {{ {close_js}; }})()")
             for _ in range(5):
                 cycle()
+            settled(room)
             a = sample(room)
             for _ in range(ROUNDS):
                 cycle()
+            settled(room)
             b = sample(room)
             check(f"open/close {label}", a, b, ROUNDS, {"heap_mb": 0.01, "nodes": 2, "listeners": 0.5, "detached": 0.5})
             e = errors(room)

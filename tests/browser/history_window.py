@@ -198,7 +198,10 @@ def exercise(ws, url):
         time.sleep(.03)
     time.sleep(.3)
     assert 80 <= js(shown) <= 130, (js(shown), js("[autoScroll, liveRows, historyLoading, deleteMode, document.activeElement.outerHTML.slice(0,80), getSelection().isCollapsed]"))
-    assert js("everywhere('.message[data-id]').length + [...undrawnMessages.values()].flat().length") == 1369
+    # At most 600 parked rows per channel stay in memory; older ones come back from the server page by page.
+    kept = js("everywhere('.message[data-id]').length + [...undrawnMessages.values()].flat().length")
+    parked_rows = js("parkedMessages.querySelectorAll(':scope > .message[data-channel=general]').length")
+    assert kept == 1369 or (kept < 1369 and parked_rows == 600), (kept, parked_rows)
     assert js("parkedMessages.contains(messageRow(1001)) && !messageRow(1001).querySelector('.msg-actions, .bubble-copy, .convert-job-pill')")
     assert js(gap) <= 2 and js("autoScroll"), js(gap)
     # Not while older messages are being read, and not rows with selected text or keyboard focus.
@@ -238,6 +241,31 @@ def exercise(ws, url):
         assert js("(() => { const some = look(); everywhere('.message').forEach(e => { e._drawnWith = ''; }); recolorMessages(); return some === look(); })()"), step
     assert not js("window.testErrors.length"), js("window.testErrors")
     print('PASS redrawing only the recoloured rows looks the same as redrawing all', flush=True)
+
+    # The parts of a message keep their order however its row came to be: drawn new, parked and shown again, edited or
+    # reacted to while parked. A fresh row: its text, the reaction counts, its tools, then the lines added under it.
+    parts = "(id => [...messageRow(id).querySelector('.chat-bubble').children].map(c => c.classList[0]).filter(c => c !== 'reaction-people').join(' '))"
+    js("""window.mine = (id, text, reactions) => ({id, channel:'general', type:'chat', sender:'user', timestamp:1900000000 + id, time:'12:00',
+            text, metadata:{asked:[]}, reactions});
+        scrollToBottom(true); autoScroll = true;
+        deliver({type:'message', data: mine(95000, 'first')}); deliver({type:'reaction', id: 95000, reactions: {test: '👍'}});
+        deliver({type:'message', data: mine(95001, 'second')}); deliver({type:'reaction', id: 95001, reactions: {test: '👍'}});""")
+    fresh = js(f"{parts}(95000)")
+    assert fresh.endswith("msg-text reaction-counts convert-job-pill bubble-copy ask-line"), fresh
+    assert js(f"{parts}(95001)") == fresh, js(f"{parts}(95001)")
+    js(live.replace("1700600000", "1900100000") % (95010, 95210))
+    time.sleep(.2)
+    assert js("parkedMessages.contains(messageRow(95000)) && parkedMessages.contains(messageRow(95001))")
+    js("""deliver({type:'reaction', id: 95000, reactions: {test: '😂', claude: '👍'}});
+        deliver({type:'edit', message: mine(95001, 'second, changed', {test: '👍'})});""")
+    for row in (95000, 95001):
+        js(f"scrollToMessage({row})")
+        wait(f"!parkedMessages.contains(messageRow({row}))")
+        assert js(f"{parts}({row})") == fresh, (row, js(f"{parts}({row})"), fresh)
+    js("deliver({type:'message', data: mine(95300, 'third', {test: '👍'})})")
+    assert js(f"{parts}(95300)") == fresh, js(f"{parts}(95300)")
+    assert not js("window.testErrors.length"), js("window.testErrors")
+    print('PASS a parked, edited or reacted-to row shows its parts in the same order as a fresh one', flush=True)
 
 
 if __name__ == '__main__':

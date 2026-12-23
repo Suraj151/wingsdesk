@@ -61,7 +61,7 @@ def main():
             time.sleep(.3)
             if desk.js("document.querySelector('#side-job').hidden"):
                 desk.click('[aria-controls="side-job"]')
-                desk.wait("document.querySelector('#side-job .side-name').checkVisibility()", "Jobs reopened")
+                desk.wait("document.querySelector('#side-job .side-name').checkVisibility({visibilityProperty: true})", "Jobs reopened")
             rows = desk.js("[...document.querySelectorAll('.side-list')].filter(l => l.querySelector('.side-item')).map(l => l.querySelector('.side-rows').clientHeight - l.querySelector('.side-item').offsetHeight)")
             check(f"one full row in a low window, {size} px, height {height}", rows and min(rows) >= 0, rows)
             check("Settings stays in sight", desk.js(f"{seen}('#settings-toggle')"))

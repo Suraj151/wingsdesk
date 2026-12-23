@@ -22,7 +22,7 @@
         return e;
     }
     async function getJSON(url) {
-        const r = await fetch(url, { headers: headers(), cache: 'no-store', signal: AbortSignal.timeout(15000) });
+        const r = await (window.Held?.fetch || fetch)(url, { headers: headers(), cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
     }
@@ -40,9 +40,9 @@
         top.append(h, close);
         const body = el('div', 'help-body');
         d.append(top, body);
-        d.addEventListener('click', e => {  // only beside the window: a click on its own empty edge keeps it, and what was typed
+        window.closeOnClickBeside(d, () => d.close(), e => {  // only beside the window: a click on its own empty edge keeps it, and what was typed
             const r = d.getBoundingClientRect();
-            if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
+            return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
         });
         document.body.append(d);
         return { d, body };
@@ -127,7 +127,7 @@
     async function docsLink(box) {
         let info;
         try { info = await getJSON('/api/app-info'); } catch (_) { return; }
-        const a = link('Open the documentation', info.url && info.url + '#detailed-feature-docs');
+        const a = link('Open the documentation', info.url && info.url + '#feature-docs');
         if (a) box.append(a);
     }
 

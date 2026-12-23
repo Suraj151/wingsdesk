@@ -37,6 +37,9 @@ def main():
         check("only the newest messages are drawn", drawn < 400, (loading, drawn))
         check("with the quote of an older message", "row 3" in (quote or ""), quote)
         room.wait("!historyLoading && undrawnMessages.size > 0", "history drawn")
+        # Measure switching to the newest rows in channels already read. Unread channels
+        # open at the first unread message instead (covered by unread_start.py).
+        room.js("ReadMarks.read('side'); ReadMarks.read('rare')")
         for channel in ("side", "general", "rare", "side", "general"):
             room.js(f"switchChannel('{channel}')")
             shown, moved = room.js(SHOWN), room.js("document.querySelector('#messages').childElementCount")

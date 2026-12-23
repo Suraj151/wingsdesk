@@ -93,6 +93,8 @@
             noun: ['result', 'results'], filters: true, escapeClears: true,
         }, options);
         const stateKey = o.key || o.collection;
+        // Which row is active is kept by the item's id, not by its node: new results redraw the rows (VS Code quick open).
+        const idOf = o.idOf || (item => item == null ? undefined : item.key ?? item.id ?? item.path ?? item.name);
         if (o.regexAvailable === false) for (const c of [o.collection, ...(o.scopes || []).map(x => x.value)]) off.set(c, true);
         let s = states.get(stateKey);
         if (!s) {
@@ -197,6 +199,7 @@
 
         // --- what is shown ---
         let items = [], next = null, total = null, facets = {}, facetMore = {};
+        let wantRow = false;  // ↓ pressed in the box before the first results: the first row gets the keyboard when they come
         let seq = 0, active = null, timer = 0, loading = false, startedAt = 0, rowHeight = 76, current = -1, destroyed = false;
         const rows = new Map();
 
@@ -251,6 +254,8 @@
 
         // The server runs one search at a time and answers 503 "busy" to the next: wait a moment and ask again.
         async function ask(cursor, signal) {
+            // One deadline covers the first request, any busy retries and reading the body.
+            signal = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
             for (let tries = 0; ; tries++) {
                 const answer = await askOnce(cursor, signal);
                 if (answer.response.status !== 503 || tries >= 8 || signal.aborted) return answer;
@@ -267,6 +272,7 @@
             });
             let data = null;
             try { data = await response.json(); } catch { data = null; }
+            signal.throwIfAborted();
             return {response, data};
         }
 
@@ -306,6 +312,10 @@
                     return fail(reason, response.status >= 400 && response.status < 500);
                 }
                 setProblem('');
+                // The rows drawn for the first letters go away now. A keyboard user on one of them (or one who pressed
+                // ↓ while it was still searching) stays on the same item, else on the same place, never on the page.
+                const onRow = list.contains(document.activeElement) && document.activeElement !== list;
+                const keep = current >= 0 ? idOf(items[current]) : undefined, was = current;
                 items = data.items;
                 next = data.next_cursor || null;
                 total = data.total || {value: items.length, exact: true};
@@ -320,6 +330,12 @@
                 draw();
                 if (o.filters) showFacets();
                 showCount();
+                if (onRow || wantRow) {
+                    const found = keep === undefined ? -1 : items.findIndex(item => idOf(item) === keep);
+                    if (items.length) focusRow(found >= 0 ? found : Math.max(0, Math.min(was, items.length - 1)));
+                    else if (onRow) input.focus({preventScroll: true});
+                }
+                wantRow = false;
                 done(false, data);
                 near();
             } catch {
@@ -366,6 +382,8 @@
 
         function fail(text, invalid) {
             root.removeAttribute('aria-busy');
+            if (list.contains(document.activeElement)) input.focus({preventScroll: true});  // its rows go: back to the box
+            wantRow = false;
             items = []; next = null; total = null;
             clearRows();
             draw();
@@ -663,6 +681,7 @@
         input.addEventListener('keydown', e => {
             if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) search(true); }  // Enter held down searches once
             else if (e.key === 'ArrowDown' && items.length) { e.preventDefault(); focusRow(Math.max(0, current)); }
+            else if (e.key === 'ArrowDown' && root.hasAttribute('aria-busy')) { e.preventDefault(); wantRow = true; }
             else if (e.key === 'Escape' && input.value && o.escapeClears) {
                 // In a list on a page the first Escape empties the box. In a window Escape closes the window, as before.
                 e.preventDefault();

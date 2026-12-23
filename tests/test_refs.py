@@ -8,7 +8,10 @@ from wingsdesk.sharing import guest
 
 class Refs(unittest.TestCase):
     def setUp(self):
-        for name, value in dict(jobs=SimpleNamespace(list_all=lambda: [dict(id=4, title="Login  job")]),
+        import tempfile
+        data = tempfile.TemporaryDirectory()  # a tag looked up as a file opens the workspaces: in this folder, never the source tree
+        self.addCleanup(data.cleanup)
+        for name, value in dict(config={"server": {"data_dir": data.name}},jobs=SimpleNamespace(list_all=lambda: [dict(id=4, title="Login  job")]),
                                 rules=SimpleNamespace(list_all=lambda: [dict(id=2, text="Be kind")]),
                                 room_settings={"channels": ["general", "launch"]}).items():
             p = patch.object(state, name, value)
@@ -38,7 +41,7 @@ class Refs(unittest.TestCase):
 
     def test_agents_read_what_a_tag_means(self):
         message = dict(id=1, sender="u", text="#simulator", type="chat", time="1", metadata=dict(refs=[dict(type="workspace", id="w1", name="Simulator", label="simulator")], asked=["x"]))
-        self.assertIn('"refs": [{"type": "workspace", "id": "w1"', mcp_bridge._serialize_messages([message]))
+        self.assertIn('"refs":[{"type":"workspace","id":"w1"', mcp_bridge._serialize_messages([message]))
         self.assertNotIn("refs", mcp_bridge._serialize_messages([dict(message, metadata=dict(asked=[]))]))
 
     def test_a_host_can_send_only_what_a_shared_channel_has(self):

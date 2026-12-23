@@ -37,7 +37,7 @@ with SkillsRoom() as room:
     for folded in (False,True):
         if folded:
             d.click('#side-rail-toggle')
-        order=js(r"""[...document.querySelectorAll('#channel-sidebar .side-fold')].filter(b=>b.checkVisibility()).map(b=>[b.textContent.trim().split(/\s/)[0],b.getBoundingClientRect().top])""")
+        order=js(r"""[...document.querySelectorAll('#channel-sidebar .side-fold')].filter(b=>b.checkVisibility({visibilityProperty: true})).map(b=>[b.textContent.trim().split(/\s/)[0],b.getBoundingClientRect().top])""")
         print('folded',folded,order,flush=True)
         names=[n for n,y in order]
         results.append(names == ['Channels', 'Workspaces', 'Jobs', 'Skills', 'Sessions'])

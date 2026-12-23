@@ -43,7 +43,7 @@ def main():
                 return {json.dumps(part)} === 'at the lower edge' ? [c.left + 14, c.bottom - 3] : [c.right - 12, b.top + b.height / 2]; }})()""")
             for kind in ("mousePressed", "mouseReleased"):
                 room.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
-            desk.wait(f"board.openId === {job} && document.querySelector('#jobs-conversation-view').checkVisibility()", f"a click {part} opens the job")
+            desk.wait(f"board.openId === {job} && document.querySelector('#jobs-conversation-view').checkVisibility({{visibilityProperty: true}})", f"a click {part} opens the job")
             back(desk)
         open_job(desk, job)
         says(desk, "No agent is running")

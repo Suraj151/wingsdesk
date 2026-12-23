@@ -1,6 +1,7 @@
 """Change review from end to end: a real agent call, a real Git folder, the real window. change_review_live.py [--shots FOLDER]"""
 import asyncio
 import base64
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -129,7 +130,8 @@ def main():
         js("document.querySelector('#tag-menu .tag-item').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true})); sendMessage()")
         room.wait("document.querySelector('#messages .msg-tag')?.title === 'Workspace: my-shop'", "the tag in the message")
         read = asyncio.run(show_changes(room.mcp_url, token, dict(sender="claude", channel="general"), "chat_read"))
-        check("the agent reads which workspace is meant", f'"type": "workspace", "id": "{space["id"]}", "name": "my-shop"' in read, read)
+        refs = [r for m in json.loads(read) for r in m.get("refs", [])]  # what the agent reads, however the JSON is spaced
+        check("the agent reads which workspace is meant", {"type": "workspace", "id": space["id"], "name": "my-shop", "label": "my-shop"} in refs, read)
         report = dict(title="One more", problem="p", fix="f", steps=[dict(title="t", path="shop.py", start=5, end=5, note="n")], channel="general")
         check("an unknown workspace is refused with the choices", "#my-shop" in asyncio.run(show_changes(room.mcp_url, token, dict(report, workspace="other"))))
         said = asyncio.run(show_changes(room.mcp_url, token, dict(report, workspace=space["id"])))

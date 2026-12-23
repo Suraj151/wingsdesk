@@ -95,12 +95,13 @@ def main():
 
         # A folder without Git: one small option, and the other buttons wait for it.
         room.wait("!!document.querySelector('.workspace')", "its card")
-        assert buttons(room) == ["×", "Open files", "Start change tracking", "Change folder…", "Unlink", "Rename…", "New workspace…"], buttons(room)
+        # "Edit channels": the person's own workspace can be put into more channels (the channel names on the card).
+        assert buttons(room) == ["Edit channels", "×", "Open files", "Start change tracking", "Change folder…", "Unlink", "Rename…", "New workspace…"], buttons(room)
         view = "[...document.querySelectorAll('.workspace .workspace-row button')].find(b => b.textContent === 'View changes')"
         assert room.js("document.querySelector('.workspace-title').innerText.includes('Yours')"), "whose it is"
-        assert room.js("!document.querySelector('.workspace-more').open && !document.querySelector('.workspace-folder').checkVisibility()"), "what is rarely needed is folded"
+        assert room.js("!document.querySelector('.workspace-more').open && !document.querySelector('.workspace-folder').checkVisibility({visibilityProperty: true})"), "what is rarely needed is folded"
         room.js("document.querySelector('.workspace-more summary').click()")
-        room.wait("document.querySelector('.workspace-folder').checkVisibility()", "More shows it")
+        room.wait("document.querySelector('.workspace-folder').checkVisibility({visibilityProperty: true})", "More shows it")
         assert room.js("!" + view + " && !document.querySelector('.workspace .workspace-row button').disabled"), "no View changes until tracking is on"
         assert not room.js("!!document.querySelector('#changes-panel .changes-error')")
         assert room.js("document.querySelector('.workspace-folder strong').textContent") == "plain", "which folder it is"
@@ -130,6 +131,8 @@ def main():
         long = "/home/maya/" + "long" * 30 + "/plain"
         room.js("window.__pick = {pick: 'p-long', name: 'plain', path: %s}" % json.dumps(long))
         room.js("[...document.querySelectorAll('.workspace-new button')].find(b => b.textContent === 'Choose folder…').click()")
+        # A change from elsewhere (another member, an agent) redraws the list at the same moment: the choice still shows.
+        room.js("Workspaces.refresh(); 1")
         room.wait("document.querySelector('.workspace-picked')?.textContent === %s" % json.dumps(long), "the whole path before creating")
         for width in (375, 1280):
             room.resize(width, 800)
@@ -160,6 +163,17 @@ def main():
         room.wait("document.querySelector('.workspace-picked')?.textContent === 'plain'", "the used folder")
         click(room, "Create")
         room.wait("document.querySelector('#workspace-list').innerText.includes('already belongs to your workspace helloworldapp')", "the folder is used")
+        # The same refusal while a change from elsewhere redraws the list: the refusal is not lost.
+        room.js("""window.__race = 0; window.oldFetch2 = window.fetch; window.fetch = (u, o) => {
+            const r = window.oldFetch2(u, o);
+            if (window.__race === 1 && String(u).startsWith('/api/workspaces?') && o?.method === 'GET') { window.__race = 2; setTimeout(() => Workspaces.refresh()); }
+            if (o?.method === 'POST') window.__race = 1;
+            return r; }; document.querySelector('#workspace-list p.review-warn-text').textContent = ''; 1""")
+        room.js("document.querySelector('#workspace-name').focus()")
+        click(room, "Create")
+        room.wait("window.__race === 2 && document.querySelector('#workspace-list').innerText.includes('already belongs to your workspace helloworldapp')", "the refusal stays after a redraw")
+        room.wait("!document.querySelector('.workspace-new button[type=submit]').disabled", "the form can be sent again")
+        room.js("window.fetch = window.oldFetch2; 1")
 
         click(room, "Start change tracking")
         room.wait("!document.querySelector('.workspace-start') && !!" + view, "tracking is on")
@@ -177,7 +191,7 @@ def main():
         assert "last commit" not in room.js("document.querySelector('#changes-body').textContent")
         click(room, "All workspaces", PANEL)
 
-        room.wait("!!document.querySelector('#workspace-name')?.checkVisibility()", "the form again")
+        room.wait("!!document.querySelector('#workspace-name')?.checkVisibility({visibilityProperty: true})", "the form again")
         choose(room, project)
         click(room, "Change…")
         room.wait("document.querySelector('.workspace-picked')?.textContent === 'project'", "the project")
@@ -211,7 +225,7 @@ def main():
         room.wait("document.querySelectorAll('.changes-file').length === 1", "its changes")
         assert room.js("document.querySelector('.changes-title h3').textContent") == "Changes in shop"
         assert room.js("document.querySelector('.workspace.active h3').textContent") == "shop"
-        assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility()).length") == 1, "only the chosen workspace"
+        assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility({visibilityProperty: true})).length") == 1, "only the chosen workspace"
         tall = room.js("""(() => { const p = document.querySelector('#changes-panel').getBoundingClientRect(), b = document.querySelector('#changes-panel .changes-diffbox').getBoundingClientRect(),
             left = ['#workspace-list', '.changes-listbox'].map(s => document.querySelector(s).getBoundingClientRect().right);
             return p.width < 680 || (Math.abs(p.bottom - b.bottom) < 2 && b.top - p.top < 60 && left.every(x => x <= b.left + 1)); })()""")
@@ -230,13 +244,15 @@ def main():
         assert not room.js("document.querySelectorAll('#messages .chat-bubble').length"), "nothing was sent"
         shot(room, "ask")
         room.js(f"{box}.value = ''; {box}.dispatchEvent(new Event('input', {{bubbles: true}}))")
-        # Every button lies inside the card it belongs to, and cards don't touch.
+        room.js("document.querySelector('#changes-toggle').click()")  # back to the workspaces, as a person does
+        room.wait(f"!{PANEL}.classList.contains('hidden') && !{PANEL}.getAnimations({{subtree: true}}).length", "the workspaces again, drawn in place")
+        # Every button lies inside the card it belongs to, and cards don't touch, in a column or side by side on a wide page.
         assert room.js("""(() => { const c = [...document.querySelectorAll('.workspace')].map(e => e.getBoundingClientRect());
-            return c.every((r, i) => !i || r.top - c[i - 1].bottom >= 8) && [...document.querySelectorAll('.workspace')].every(e => {
+            return c.every((r, i) => c.slice(0, i).every(q => Math.max(r.top - q.bottom, q.top - r.bottom, r.left - q.right, q.left - r.right) >= 8)) && [...document.querySelectorAll('.workspace')].every(e => {
                 const r = e.getBoundingClientRect(); return [...e.querySelectorAll('button')].every(b => { const q = b.getBoundingClientRect(); return q.left >= r.left && q.right <= r.right; }); }); })()""")
-        room.js("document.querySelector('.changes-title button').click()")
+        room.js("document.querySelector('.changes-title button')?.click()")  # a page opened again starts at its list (page_start.py)
         room.wait("!document.querySelector('#changes-body').firstChild && !document.querySelector('.workspace.active')", "put away")
-        assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility()).length") == 3
+        assert room.js("[...document.querySelectorAll('.workspace, .workspace-add')].filter(e => e.checkVisibility({visibilityProperty: true})).length") == 3
         # The own files open in one window. Whatever is opened next takes its place, and never only closes it.
         own = "[...document.querySelectorAll('#workspace-list [aria-label=\"Workspace %s\"] button')].find(b => b.textContent === 'Open files')"
         name = f"[...document.querySelectorAll('.workspace-window')].map(w => w.querySelector('h2').textContent).join()"

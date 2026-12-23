@@ -49,7 +49,7 @@ def settled(page):
 def one(selector, text=None):
     """The visible element for a selector, or the one among them that says `text`."""
     pick = f"&& e.textContent.trim() === {json.dumps(text)}" if text is not None else ""
-    return f"[...document.querySelectorAll({json.dumps(selector)})].find(e => e.checkVisibility() {pick})"
+    return f"[...document.querySelectorAll({json.dumps(selector)})].find(e => e.checkVisibility({{visibilityProperty: true}}) {pick})"
 
 
 def place(page, selector, text=None, at=.5):
@@ -221,7 +221,7 @@ def choose(page, button, *files):
 
 def fits(page, selector, what):
     """Nothing of it is past the edge of the window."""
-    bad = page.js(f"""(() => {{ const out = []; for (const e of document.querySelectorAll({json.dumps(selector)})) {{ if (!e.checkVisibility()) continue;
+    bad = page.js(f"""(() => {{ const out = []; for (const e of document.querySelectorAll({json.dumps(selector)})) {{ if (!e.checkVisibility({{visibilityProperty: true}})) continue;
         const r = e.getBoundingClientRect(); if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1)
             out.push([e.className || e.id, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]); }}
         return out; }})()""")

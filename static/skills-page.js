@@ -282,16 +282,20 @@
                 : !wanted.all && !wanted.channels.length ? 'Choose at least one channel, or All channels.' : '';
             if (wrong) { said.textContent = wrong; said.hidden = false; return; }
             if (save.disabled) return;
-            save.disabled = true;
+            window.ChannelPicker.pending(save, true);  // the button shows a ring until the server answers; a second click sends nothing
+            picker.setAttribute('aria-busy', 'true');
+            said.hidden = true;  // an earlier error does not stay beside a new try
             try {
                 const done = await ask(s ? '/' + s.id : '', s ? 'PUT' : 'POST', wanted);
                 unsent.delete(mine);
                 load();
                 if (page) await view(done.id);
+                if (save.isConnected) { window.ChannelPicker.pending(save, false); picker.removeAttribute('aria-busy'); }
             } catch (err) {
+                window.ChannelPicker.pending(save, false);
+                picker.removeAttribute('aria-busy');
                 said.textContent = err.message;
                 said.hidden = false;
-                save.disabled = false;
                 save.focus();
             }
         };

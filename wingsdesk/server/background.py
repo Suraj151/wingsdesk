@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import threading
+import time as _time
 from pathlib import Path
 
 from wingsdesk.server import state
@@ -57,7 +58,7 @@ def _check_unread_mentions():
     from wingsdesk.server.mention_watch import reminder
     for name, channel in mcp_bridge.mentions.due(mcp_bridge.is_active):
         if state.agents.is_available(name):
-            state.agents.trigger_sync(name, channel=channel, prompt=reminder(channel), guest=True)
+            state.agents.trigger_sync(name, channel=channel, prompt=reminder(channel), guest=True, named=False)
     current = {}
     for name in state.registry.get_all_names():
         rows = mcp_bridge.mentions.unread(name)
@@ -67,6 +68,23 @@ def _check_unread_mentions():
         _shown_unread.clear()
         _shown_unread.update(current)
         _schedule_status()
+
+
+PAGE_FRESH = 10  # seconds: while a page polls /api/overview, its readings are used and nothing is read twice
+
+
+def _watch_limits():
+    """Usage limits without a page: read the same agent state as /api/overview, only while no page asks for it."""
+    from wingsdesk.server.usage_pause import UsagePause
+    pause = getattr(state.agents, "pause", None)
+    if not isinstance(pause, UsagePause):  # test doubles of the trigger
+        return
+    if _time.monotonic() - pause.polled >= PAGE_FRESH:
+        status = state.agents.get_status()
+        if any(row.get("available") for row in status.values()):
+            from wingsdesk.agents import overview
+            pause.observe(overview.collect(state.config, state.registry.get_all(), status)["agents"])
+    state.agents.release_due()  # usage limits whose reset time passed: one hand-over each
 
 
 def start(data_dir):
@@ -83,6 +101,10 @@ def start(data_dir):
 
         while True:
             _time.sleep(3)
+            try:
+                _watch_limits()
+            except Exception:
+                log.exception("Usage limit hand-over failed")
             # Recovery flags
             try:
                 for flag in _data_dir.glob("*_recovered"):

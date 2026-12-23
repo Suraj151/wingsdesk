@@ -96,7 +96,7 @@ with LiveRoom() as room:
 
     def job(i):
         js(f"openJobConversation({ids[i]})")
-        room.wait(f"board.openId === {ids[i]} && document.getElementById('jobs-conv-input-text').checkVisibility()", "job open")
+        room.wait(f"board.openId === {ids[i]} && document.getElementById('jobs-conv-input-text').checkVisibility({{visibilityProperty: true}})", "job open")
         time.sleep(.4)
     job(0)
     js(f"""(e => {{ e.focus(); e.value = {json.dumps(LONG)}; e.dispatchEvent(new Event('input', {{bubbles: true}}));

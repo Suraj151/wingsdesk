@@ -35,6 +35,7 @@ class FakeHost:
     def __init__(self):
         self.rooms, self.last, self.fault, self.cut = [], 0, None, False
         self.requests = []
+        self.quick = None  # sharing/quick.py when this host has quick messages (start_quick); None: an older host
         self.app = app = FastAPI()
         refuse = lambda status: JSONResponse({"detail": "SECRET detail"}, status)
 
@@ -106,7 +107,14 @@ class FakeHost:
                     **({} if room.agents is None else {"agent_access": [
                         dict(id=i, name=n, label=t, state=room.asked.get((member["member_id"], i), "none")) for i, n, t in room.agents]}),
                     "allow_agents": False, "revision": room.revision, "messages": rows[:100], "more": len(rows) > 100,
-                    "removed": [i for i, at in room.removed.items() if at > (revision or 0)]}
+                    "removed": [i for i, at in room.removed.items() if at > (revision or 0)], **({"quick": True} if self.quick else {})}
+
+        @app.get("/quick")
+        async def quick(request: Request, after: str = "", wait: int = 0):
+            room, member = find(request)
+            if not member or not self.quick:
+                return refuse(403 if self.quick else 404)
+            return await self.quick.take(room.id, member["member_id"], after, min(wait, 20), lambda: None)
 
         @app.post("/agents/{agent_id}/request")
         async def ask(request: Request, agent_id: str):
@@ -178,6 +186,12 @@ class FakeHost:
                 return refuse(403)
             self.remove(room, member["member_id"])
             return {"ok": True}
+
+    def start_quick(self):
+        """Quick messages, as the host keeps them in memory: called again, it is a host that started anew."""
+        from wingsdesk.sharing.quick import Quick
+        self.quick = Quick(lambda room: {"owner", *(m["member_id"] for r in self.rooms if r.id == room for m in r.people.values())},
+                           lambda *args: None)
 
     def room(self, *args):
         self.rooms.append(Room(*args))

@@ -14,7 +14,7 @@ def create(desk, name, start):
     (folder / 'sample.txt').write_text(name)
     desk.js(f"window.picked = {json.dumps(workspaces.pick(desk.room.tmp / 'data', folder))}; true")
     desk.click(start)
-    desk.wait("!!document.querySelector('#workspace-name, #workspace-list .workspace-add')?.checkVisibility()", "form or New workspace")
+    desk.wait("!!document.querySelector('#workspace-name, #workspace-list .workspace-add')?.checkVisibility({visibilityProperty: true})", "form or New workspace")
     if not desk.sees('#workspace-name'):
         # The + opens the form by itself a moment after the list: then the button is gone already.
         desk.js("document.querySelector('#workspace-list .workspace-add')?.click()")
@@ -40,7 +40,7 @@ def main():
         a.wait("!!agentConfig.claude", "agent ready")
         a.share('launch', 'claude')
         create(a, 'early', '#side-head-workspace .channel-sidebar-header-add')
-        b.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(x => x.checkVisibility()).click();document.querySelectorAll('#channel-add-menu button')[1].click()")
+        b.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(x => x.checkVisibility({visibilityProperty: true})).click();document.querySelectorAll('#channel-add-menu button')[1].click()")
         fill(b, '#join-dialog input', a.js('__copied'))
         b.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", 'host')
         fill(b, '#join-dialog .shared-card ~ label input', 'ben')

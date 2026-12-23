@@ -9,7 +9,7 @@ from page_tools import (Answer, api, check, choose, click, finish, fits, key, mo
                         soon, write)
 
 VIEWER = "#image-modal"
-SHOWN = "(() => { const m = document.querySelector('#image-modal'); return m && m.checkVisibility() ? [m.querySelector('.modal-counter').textContent, m.querySelector('img').naturalWidth > 0] : null; })()"
+SHOWN = "(() => { const m = document.querySelector('#image-modal'); return m && m.checkVisibility({visibilityProperty: true}) ? [m.querySelector('.modal-counter').textContent, m.querySelector('img').naturalWidth > 0] : null; })()"
 WAITING = "[...document.querySelectorAll('#attachments .attachment-preview')].map(p => p.querySelector('img')?.title ?? p.querySelector('.file-attachment-name').textContent)"
 
 
@@ -23,7 +23,7 @@ def drop(page, *files):
     for kind in ("dragEnter", "dragOver", "drop"):
         page.call("Input.dispatchDragEvent", type=kind, x=x, y=y, data=data)
         if kind == "dragOver":
-            check("a hint shows where to drop", page.js("document.querySelector('#dropzone').checkVisibility()"))
+            check("a hint shows where to drop", page.js("document.querySelector('#dropzone').checkVisibility({visibilityProperty: true})"))
 
 
 with LiveRoom() as room:
@@ -46,7 +46,7 @@ with LiveRoom() as room:
     check("the text box has the focus", room.js("document.activeElement.id") == "input")
     click(room, "#attachments img")
     counter(room, "", "a waiting picture opens on its own, without a number")
-    check("it is open and has a close button", room.js("document.querySelector('#image-modal .modal-x').checkVisibility()"))
+    check("it is open and has a close button", room.js("document.querySelector('#image-modal .modal-x').checkVisibility({visibilityProperty: true})"))
     check("no arrows for a single one", not room.js(f"!!{one('.modal-nav')}"))
     key(room, "Escape")
     check("Escape closes it", room.js(SHOWN) is None)
@@ -66,7 +66,7 @@ with LiveRoom() as room:
     check("and the box can send again", not room.js("document.querySelector('#send').disabled"))
     drop(room, files / "green.png", files / "plan.txt")
     soon(room, f"{WAITING}.length === 2", "dropped files wait too")
-    check("the hint is gone", not room.js("document.querySelector('#dropzone').checkVisibility()"))
+    check("the hint is gone", not room.js("document.querySelector('#dropzone').checkVisibility({visibilityProperty: true})"))
     click(room, "#input")
     write(room, "two files")
     key(room, "Enter")

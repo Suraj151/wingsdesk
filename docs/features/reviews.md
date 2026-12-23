@@ -2,7 +2,7 @@
 
 A change review connects an agent’s explanation to the lines changed in a Git working tree. Use it to check a fix before deciding whether to keep it.
 
-## How to use it
+## Get started
 
 1. Pick a [workspace](workspaces.md) and ask `@codex show the changes in #shop`. For a useful report, add “Explain the original bug, the fix, and which tests you ran.”
 2. While an agent makes a review you asked for, the line above the message box says **… is preparing the review…**. It changes when the review is ready, or when the agent stops or goes offline. Click **Open review** above the message box. To reopen it later, choose **Workspaces → Past reviews** in the same channel.
@@ -59,6 +59,6 @@ A review shows every changed file, also thousands of them, page by page, without
 - **Out of date.** Ask for a new review against the current files. If the folder was unlinked, restore the original link first.
 - **A file has no explanation.** Check the lines directly. A note for a different revision may no longer match them.
 - **Share fails.** For a size error, select fewer files. For an incomplete review, narrow the workspace to a relevant project folder and request a fresh review.
-- **Tests are listed.** These are agent reports. Check the result and the command, or [run the tests locally](../GUIDE.md#working-with-project-files-and-tests).
+- **Tests are listed.** These are agent reports. Check the result and the command, or [run the tests locally](../REFERENCE.md#working-with-project-files-and-tests).
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Team channels and members](members.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Team channels and members](members.md)

@@ -20,7 +20,7 @@ from live_harness import LiveRoom
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
 THEMES = ["default", "vscode", "midnight", "dimmed", "solarized", "nord", "light"]
 LABEL = "document.getElementById('recipients-names').textContent"
-NOTE = "document.getElementById('recipients-note').checkVisibility()"
+NOTE = "document.getElementById('recipients-note').checkVisibility({visibilityProperty: true})"
 CONTRAST = r"""
 (() => {
   const cv = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
@@ -29,7 +29,7 @@ CONTRAST = r"""
   const bad = [];
   let seen = 0;
   for (const e of document.querySelectorAll('#recipients-note, #recipients-names, #schedule-btn *, .ask-line *')) {
-    if (e.closest('svg') || !e.checkVisibility() || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
+    if (e.closest('svg') || !e.checkVisibility({visibilityProperty: true}) || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
     const layers = [];
     for (let p = e; p; p = p.parentElement) layers.unshift(getComputedStyle(p).backgroundColor);
     const bg = over(layers), fg = over([...layers, getComputedStyle(e).color]);

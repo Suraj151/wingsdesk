@@ -81,8 +81,9 @@ def exercise(ws, url):
         call('Page.navigate', url=url + '/')
         wait("!!window.testWS?.onmessage && !!window.HelpMenu && !!document.querySelector('#help-menu')")
         assert js("document.title") == "WingsDesk"
-        assert js("document.querySelector('.header-logo').getAttribute('src')") == "/static/wingsdesk.png"
-        assert js("document.querySelector('link[rel=icon]').getAttribute('href')") == "/static/wingsdesk.ico"
+        # The 24 px logo and the page icon use the 48 px picture (sharp at 2x); the 512 px one stays for the window and shortcuts.
+        assert js("document.querySelector('.header-logo').getAttribute('src').split('?')[0]") == "/static/wingsdesk-48.png"
+        assert js("document.querySelector('link[rel=icon]').getAttribute('href').split('?')[0]") == "/static/wingsdesk-48.png"
         js("deliver({type:'settings',data:{title:'Custom room',subtitle:'Lab'}})")
         assert js("document.title") == "Custom room - Lab"
         js("localStorage.removeItem('wingsdesk-dismissed-update')")

@@ -133,6 +133,8 @@ def main():
     data_dir = ROOT / config.get("server", {}).get("data_dir", "./data")
     mcp_bridge._CURSORS_FILE = data_dir / "mcp_cursors.json"
     mcp_bridge._load_cursors()
+    from wingsdesk.server import catchup
+    catchup.marks = catchup.Marks(data_dir / "catchup_marks.json")
     mcp_bridge._ROLES_FILE = data_dir / "roles.json"
     mcp_bridge._load_roles()
 
@@ -148,8 +150,8 @@ def main():
     logging.getLogger(__name__).info("MCP streamable-http on port %d, SSE on port %d", http_port, sse_port)
 
     # Mount static files
-    from fastapi.staticfiles import StaticFiles
     from fastapi.responses import HTMLResponse
+    from wingsdesk.server.static_assets import Assets, fingerprinted
 
     static_dir = ROOT / "static"
 
@@ -169,7 +171,7 @@ def main():
         # Inject the session token into the HTML so the browser client can use it.
         # This is safe: same-origin policy prevents cross-origin pages from reading
         # the response body, so only the user's own browser tab gets the token.
-        html = (static_dir / "index.html").read_text("utf-8")
+        html = fingerprinted((static_dir / "index.html").read_text("utf-8"), static_dir)
         injected = html.replace(
             "</head>",
             f'<script>window.__SESSION_TOKEN__="{session_token}";</script>\n</head>',
@@ -179,7 +181,7 @@ def main():
                             samesite="strict", path="/")
         return response
 
-    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    app.mount("/static", Assets(directory=str(static_dir)), name="static")
 
     # Capture the event loop for the store→WebSocket bridge
     @app.on_event("startup")
@@ -257,7 +259,8 @@ def main():
     # Compressing the chat history only costs time when the page is on this computer.
     # A request that is still open, such as the check for updates on a slow network, must not hold up closing the app:
     # the window waits 8 seconds and then ends the server by force.
-    server = uvicorn.Server(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl, timeout_graceful_shutdown=3,
+    from wingsdesk.server.calm_server import Calm
+    server = Calm(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl, timeout_graceful_shutdown=3,
                                            ws_per_message_deflate=host not in ("127.0.0.1", "localhost", "::1")))
     server.run(sockets=[sock])
 

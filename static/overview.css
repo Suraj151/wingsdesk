@@ -67,6 +67,11 @@
 .ov-line { font-size: 13px; margin: 8px 0; }
 .ov-agent details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
 .ov-agent summary { cursor: pointer; }
+.ov-profile-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.ov-field { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+.ov-field dt { font-size: 12px; color: var(--text-muted); }
+.ov-field dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ov-field small, .ov-profile-note { opacity: .75; overflow-wrap: anywhere; }
 .ov-help { margin: 16px 0 0; }
 @media (max-width: 620px) {
     #overview-toggle, #approvals-toggle, #rules-toggle { font-size: 12px; padding: 5px; }

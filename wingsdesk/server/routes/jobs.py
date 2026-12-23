@@ -8,9 +8,9 @@ from fastapi.responses import JSONResponse
 
 from wingsdesk.server import channel_agents, channels, state
 from wingsdesk.server.routes import job_copy
+from wingsdesk.server.work_store import in_order as _board
 
 routes = APIRouter()
-
 
 @routes.get("/api/jobs")
 async def get_jobs(channel: str = "", status: str = ""):
@@ -36,7 +36,8 @@ async def create_job(request: Request):
     anchor_msg_id = body.get("anchor_msg_id")
     assignee = body.get("assignee", "")
     job_body = body.get("body", "")
-    result = state.jobs.create(
+    result = await _board(
+        state.jobs.create,
         title=title, job_type=job_type, channel=channel,
         created_by=created_by, anchor_msg_id=anchor_msg_id,
         assignee=assignee, body=job_body,
@@ -68,7 +69,7 @@ async def update_job(job_id: int, request: Request):
     """Update a job's status, title, or assignee."""
     body = await request.json()
     from wingsdesk.sharing.work import patch_job
-    return patch_job(state.jobs,job_id,body)
+    return await _board(patch_job, state.jobs, job_id, body)
 
 
 @routes.post("/api/jobs/reorder")
@@ -79,7 +80,7 @@ async def reorder_jobs(request: Request):
     ordered_ids = body.get("ordered_ids", [])
     if not isinstance(ordered_ids, list) or len(ordered_ids) == 0:
         return JSONResponse({"error": "ordered_ids required"}, status_code=400)
-    updated = state.jobs.reorder(status=status, ordered_ids=ordered_ids)
+    updated = await _board(state.jobs.reorder, status=status, ordered_ids=ordered_ids)
     return {"ok": True, "updated": len(updated)}
 
 
@@ -102,8 +103,8 @@ async def post_job_message(job_id: int, request: Request):
     if not text and not attachments:
         return JSONResponse({"error": "text or attachments required"}, status_code=400)
     msg_type = body.get("type", "chat")
-    msg = state.jobs.add_message(job_id, sender, text,
-                           attachments=attachments, msg_type=msg_type)
+    msg = await _board(state.jobs.add_message, job_id, sender, text,
+                       attachments=attachments, msg_type=msg_type)
     if msg is None:
         return JSONResponse({"error": "job not found"}, status_code=404)
 
@@ -120,7 +121,7 @@ async def post_job_message(job_id: int, request: Request):
                 targets.append(t)
         targets = [t for t in dict.fromkeys(targets) if channel_agents.allowed(channel, t)]
         if body.get("ask") is True:  # "Ask … to start" or "Not finished…"
-            state.jobs.ask(job_id, sorted(t for t in targets if state.agents.is_available(t)))
+            await _board(state.jobs.ask, job_id, sorted(t for t in targets if state.agents.is_available(t)))
 
         chat_msg = f"{sender}: {text}" if text else ""
         for target in targets:
@@ -138,7 +139,7 @@ async def post_job_message(job_id: int, request: Request):
 @routes.delete("/api/jobs/{job_id}/messages/{msg_id}")
 async def delete_job_message(job_id: int, msg_id: int):
     """Soft-delete a message in a job thread."""
-    result = state.jobs.delete_message(job_id, msg_id)
+    result = await _board(state.jobs.delete_message, job_id, msg_id)
     if result is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     return {"ok": True, **result}
@@ -155,7 +156,7 @@ async def resolve_job_message(job_id: int, msg_index: int, request: Request):
     msgs = job.get("messages", [])
     if msg_index < 0 or msg_index >= len(msgs):
         return JSONResponse({"error": "invalid message index"}, status_code=400)
-    msg = state.jobs.resolve_message(job_id,msg_index,resolution)
+    msg = await _board(state.jobs.resolve_message, job_id, msg_index, resolution)
     if msg is None:
         return JSONResponse({"error":"Message no longer available"},status_code=409)
 
@@ -166,7 +167,7 @@ async def resolve_job_message(job_id: int, msg_index: int, request: Request):
         if state.agents.is_available(agent_name):
             await state.agents.trigger(agent_name,
                                  message=f"Your suggestion was accepted: {msg.get('text', '')}",
-                                 channel=channel, job_id=job_id)
+                                 channel=channel, job_id=job_id, named=True)
 
     return {"ok": True, "resolution": resolution}
 
@@ -178,9 +179,9 @@ async def delete_job(job_id: int, request: Request):
     if permanent:
         if problem := await job_copy.before_delete(job_id):
             return JSONResponse({"error": problem}, status_code=409)
-        result = state.jobs.delete(job_id)
+        result = await _board(state.jobs.delete, job_id)
     else:
-        result = state.jobs.update_status(job_id, "archived")
+        result = await _board(state.jobs.update_status, job_id, "archived")
     if result is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     return result

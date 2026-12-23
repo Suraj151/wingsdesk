@@ -2,7 +2,7 @@
 
 In a team channel you can ask for access to another member’s copy of a project. Its owner decides what you may do and can change or end it at any time.
 
-## How to use it
+## Get started
 
 1. Both join the same [team channel](members.md). The owner links a folder to the [workspace](workspaces.md).
 2. Open **Workspaces**. Teammates’ copies appear under the workspace as `maya/shop`. Click **Ask for access**. The card then says **Waiting for maya to give permission.**
@@ -119,6 +119,8 @@ You can ask a teammate’s agent about your own workspace, for example `@asha/cl
 | You or the teammate | What the teammate may do |
 | Another member who may ask the agent | Only what both of them may do |
 
+The agent sees what the window shows: the files, what changed (staged and not staged, each with its lines), Go to file, Search and a file’s versions. Hidden files stay hidden. It never gets the terminal.
+
 With **Suggest edits** for one of them, you are asked before a file changes. **Versions** shows who asked, for example “asha/claude, asked by ben”.
 
 - Your app checks the message that asks. Quoted and older requests don’t count.
@@ -137,4 +139,4 @@ Everyone in the channel sees short grey lines for requests, decisions and change
 - **A name is not accepted.** Write the folder and the name, for example `notes/todo.txt`. A folder that doesn’t exist yet is made when the file is written. Names that start with a dot, look like a password or key, or are ignored by Git can’t be used.
 - **Windows.** **Open files** for your own folder, and opening it to teammates, currently work on Linux and macOS. On Windows you can still use a teammate’s workspace.
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)

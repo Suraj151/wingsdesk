@@ -103,7 +103,12 @@ FAKE = r"""
     if (/\/avatars\//.test(path)) return reply({error: 'No picture'}, 404);
     if (path === '/api/sharing') return reply({channels: Object.values(F.hosted).map(h => JSON.parse(JSON.stringify(h)))});
     const [, , , name, what, id] = path.split('/');
-    if (what === 'invites' && method === 'GET') return reply({invites: F.invites, port: 8311, network: '192.168.1.0/24'});
+    if (what === 'invites' && method === 'GET') {
+      const snapshot = reply({invites: F.invites, port: 8311, network: '192.168.1.0/24'});
+      if (F.holdList) await new Promise(resolve => F.releaseList = resolve);
+      return snapshot;
+    }
+    if (what === 'invites' && method === 'DELETE' && F.refuseCancel) return reply({error: 'Invite unavailable'}, 404);
     if (what === 'invites' && method === 'DELETE') { F.invites = F.invites.filter(i => i.id !== id); return reply({ok: true}); }
     if (what === 'invites') {
       F.hosted[name] ??= {channel: name, channel_id: 'x', shared: true, agent_tags: true, shared_from: F.sharedFrom, owner: username, allow_agents: false, access: [],
@@ -138,7 +143,7 @@ CONTRAST = r"""
   let seen = 0;
   const root = document.querySelector('dialog[open], #channel-add-menu') || document;
   for (const e of root.querySelectorAll('#channel-head *, #shared-note *, .shared-dialog *, dialog.shared-dialog *, .help-item, .help-item *, .shared-from *, .msg-owner, .person-avatar')) {
-    if (!e.checkVisibility() || e.disabled || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
+    if (!e.checkVisibility({visibilityProperty: true}) || e.disabled || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
     const layers = [];
     for (let p = e; p; p = p.parentElement) layers.unshift(getComputedStyle(p).backgroundColor);
     const [a, b] = [lum(over(layers)), lum(over([...layers, getComputedStyle(e).color]))].sort((x, y) => y - x), ratio = (a + .05) / (b + .05);
@@ -213,7 +218,7 @@ with LiveRoom() as room:
     room.wait("document.querySelectorAll('#messages .message.self').length === 1", "local message")
 
     # --- Channels on the left unless someone chose otherwise; a narrow window has the top bar ---
-    side = "[document.querySelector('#channel-sidebar').checkVisibility(), document.querySelector('#channel-bar').checkVisibility(), document.querySelector('#setting-channel-sidebar').value].join()"
+    side = "[document.querySelector('#channel-sidebar').checkVisibility({visibilityProperty: true}), document.querySelector('#channel-bar').checkVisibility({visibilityProperty: true}), document.querySelector('#setting-channel-sidebar').value].join()"
     check("channels are in the left panel by default", room.js(side) == "true,false,sidebar", room.js(side))
     room.resize(480, 800)
     room.wait(side + " === 'false,true,top'", "top bar in a narrow window")
@@ -243,9 +248,9 @@ with LiveRoom() as room:
     room.wait("/not a complete invite/.test(document.querySelector('#join-dialog').textContent)", "wrong invite")
     put(room, "#join-dialog input", "http://127.0.0.1:9/#old")
     room.wait("/expired, was cancelled or was already used/.test(document.querySelector('#join-dialog').textContent)", "used invite")
-    check("no username before a good invite", not room.js("document.querySelectorAll('#join-dialog input')[1].checkVisibility()"))
+    check("no username before a good invite", not room.js("document.querySelectorAll('#join-dialog input')[1].checkVisibility({visibilityProperty: true})"))
     put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
-    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility()", "preview")
+    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility({visibilityProperty: true})", "preview")
     card = room.js("document.querySelector('.shared-card').innerText")
     check("preview shows channel and host", "# general" in card and "Hosted by asha" in card, card)
     name = "#join-dialog .shared-card ~ label input"
@@ -261,11 +266,11 @@ with LiveRoom() as room:
         {ticks}[0].checked = true; name.value = 'quick';
         i.value = 'http://127.0.0.1:9/#other'; i.dispatchEvent(new Event('input'));
         d.querySelector('.primary').click();
-        return [!name.checkVisibility(), {ticks}.some(t => t.checked), __fake.calls.slice(calls).some(c => /join$/.test(c[1]))];
+        return [!name.checkVisibility({{visibilityProperty: true}}), {ticks}.some(t => t.checked), __fake.calls.slice(calls).some(c => /join$/.test(c[1]))];
     }})()""")
     check("a changed code hides the old channel, unticks the agents and cannot join", fast == [True, False, False], fast)
     put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
-    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility()", "preview of the second code")
+    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility({visibilityProperty: true})", "preview of the second code")
     put(room, name, "asha")
     room.wait("/asha is already used in this channel/.test(document.querySelector('#join-dialog').textContent)", "taken again")
     room.js("document.querySelector('#join-dialog .shared-error .shared-link').click()")
@@ -284,7 +289,7 @@ with LiveRoom() as room:
     room.wait("/identity does not match/.test(document.querySelector('#join-dialog').innerText) && document.activeElement === document.querySelector('#join-dialog input')", "another computer: said at the code")
     put(room, "#join-dialog input", "")
     put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
-    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility()", "preview again")
+    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility({visibilityProperty: true})", "preview again")
     put(room, name, "ben")
     room.js("document.querySelector('#join-dialog .primary').click()")
     room.wait(f"activeChannel === '{KEY}' && {ACTIVE}.length > 90", "joined channel open")
@@ -360,7 +365,7 @@ with LiveRoom() as room:
 
     # --- Sending ---
     check("what does not work here is hidden, with a reason", room.js(
-        "['session-new','session-new-top','recipients-note','schedule-btn','clear-chat-btn'].every(i => !document.getElementById(i).checkVisibility()) && /only in your own channels/.test(document.querySelector('#shared-note').textContent)"))
+        "['session-new','session-new-top','recipients-note','schedule-btn','clear-chat-btn'].every(i => !document.getElementById(i).checkVisibility({visibilityProperty: true})) && /only in your own channels/.test(document.querySelector('#shared-note').textContent)"))
     count = room.js(f"{ACTIVE}.length")
     send(room, "Hello @asha")
     room.wait(f"{ACTIVE}.length === {count + 1} && document.querySelector('#input').value === ''", "sent message")
@@ -391,10 +396,10 @@ with LiveRoom() as room:
     shot(room, "offline-1280")
     # --- The host stays away, or somebody else answers at its address ---
     note = "document.querySelector('#shared-note').innerText"
-    check("no new code is asked for in a short break", not room.js("document.querySelector('#shared-reconnect').checkVisibility()"))
+    check("no new code is asked for in a short break", not room.js("document.querySelector('#shared-reconnect').checkVisibility({visibilityProperty: true})"))
     room.js("window.__now = Date.now; Date.now = () => __now() + 61000; __fake.list()")
     check("after a minute: what to check, and a way to enter a new code", "same network" in room.js(note)
-          and room.js("document.querySelector('#shared-reconnect').checkVisibility()"), room.js(note))
+          and room.js("document.querySelector('#shared-reconnect').checkVisibility({visibilityProperty: true})"), room.js(note))
     for width in (1280, 360):
         room.resize(width, 800)
         time.sleep(.2)
@@ -402,7 +407,7 @@ with LiveRoom() as room:
     room.resize(1280, 800)
     room.js("Date.now = __now; __fake.problem = 'identity'; __fake.list()")
     check("another computer is named as such, at once", "Another computer answered instead of asha’s. Nothing was sent to it" in room.js(note)
-          and room.js("document.querySelector('#shared-reconnect').checkVisibility()"), room.js(note))
+          and room.js("document.querySelector('#shared-reconnect').checkVisibility({visibilityProperty: true})"), room.js(note))
     room.js("document.querySelector('#shared-reconnect').click()")
     put(room, "#reconnect-dialog input", "wrong")
     room.js("document.querySelector('#reconnect-dialog .primary').click()")
@@ -465,7 +470,7 @@ with LiveRoom() as room:
     put(room, "#input", "")
 
     # --- Using the host's agent: ask, wait, allowed, and the same "To:" rule as at home ---
-    check("no note while the host shares no agents", not room.js("document.querySelector('#recipients-note').checkVisibility()"))
+    check("no note while the host shares no agents", not room.js("document.querySelector('#recipients-note').checkVisibility({visibilityProperty: true})"))
     room.js("__fake.access = [{id: 'a1', name: 'codex', label: 'Codex', state: 'none'}]; __fake.list()")
     hint = "document.querySelector('#shared-note-text')"
     shot(room, "members-hint")
@@ -481,7 +486,7 @@ with LiveRoom() as room:
     check("offline agent", not room.js(hint + ".querySelector('button') !== null"))
     room.js("__fake.access[0].online=true; __fake.list()")
     to = lambda: room.js("document.querySelector('#recipients-names').textContent")
-    check("not allowed yet: people only", room.js("document.querySelector('#recipients-note').checkVisibility()") and to() == "People only", to())
+    check("not allowed yet: people only", room.js("document.querySelector('#recipients-note').checkVisibility({visibilityProperty: true})") and to() == "People only", to())
     send(room, "to people")
     room.wait(f"{ACTIVE}.at(-1).dataset.rawText === 'to people'", "sent without a tag")
     room.js("document.querySelector('#shared-note-text button').click()")
@@ -510,6 +515,11 @@ with LiveRoom() as room:
     room.wait(f"document.querySelector('#message-{KEY}-390')?.classList.contains('system-msg')", "grey line")
     check("a grey line has no name, reply or copy", room.js(f"(e => !e.querySelector('button, .msg-sender, .avatar') && e.textContent.trim())(document.querySelector('#message-{KEY}-390'))") == "asha removed asha/codex from this channel")
     to_text = lambda text: room.js(f"(w => [Recipients.address({json.dumps(text)}, w), w.names.join()])(Recipients.current({json.dumps(text)}))")
+    room.js("__fake.savedMembers = __fake.members; __fake.members = [__fake.members[0]]; __fake.access = []; __fake.list()")
+    check("two people address the other member", to_text("hi") == ["@asha hi", ""], to_text("hi"))
+    send(room, "pair greeting")
+    room.wait(f"{ACTIVE}.at(-1).dataset.rawText === '@asha pair greeting'", "guest sends to host")
+    room.js("__fake.members = __fake.savedMembers; __fake.access = __fake.kept; __fake.list()")
     check("no name: everyone, with the allowed agent", to() == "Everyone" and to_text("hi") == ["@all hi", "asha/codex"], [to(), to_text("hi")])
     check("a person tagged: no agent", to_text("@asha hi") == ["@asha hi", ""], to_text("@asha hi"))
     check("the agent tagged", to_text("@codex hi") == ["@codex hi", "asha/codex"], to_text("@codex hi"))
@@ -602,6 +612,8 @@ with LiveRoom() as room:
     room.js("__fake.mine.shift(); __fake.list()")
     room.wait("!document.querySelector('#members-dialog').innerText.includes('codex-2')", "old session gone")
     room.js("document.querySelector('#members-dialog .add-agent').click()")
+    # The question is drawn after the list's answer: wait for it instead of reading it in the same moment.
+    room.wait("(document.querySelector('#ask-once')?.innerText || '').includes('only if you trust the host')", "the question about the host", 200)
     check("adding one first says that the host is trusted", "only if you trust the host" in room.js(asked) and not room.js("__fake.mine[0].added"))
     shot(room, "guest-add-1280")
     room.js("document.querySelector('#ask-once .review-main').click()")
@@ -695,7 +707,7 @@ with LiveRoom() as room:
         room.js("document.querySelector('#local-search').close()")
     else:
         room.js("document.querySelector('#local-search [name=q]').value = 'marker'; document.querySelector('#local-search form').requestSubmit()")
-        check("search finds messages on the page", "of 1 in loaded messages" in room.js("document.querySelector('#local-search p').textContent") and not room.js("document.querySelector('#local-search details').checkVisibility()"))
+        check("search finds messages on the page", "of 1 in loaded messages" in room.js("document.querySelector('#local-search p').textContent") and not room.js("document.querySelector('#local-search details').checkVisibility({visibilityProperty: true})"))
         room.js("document.querySelector('#local-search section button').click()")
     room.js("document.querySelector('#members-btn').click()")
     listed = room.js("document.querySelector('#members-dialog').innerText")
@@ -713,7 +725,7 @@ with LiveRoom() as room:
     room.js("switchChannel('general')")
     room.js("__fake.say(__fake.make(500, 'asha', 'While you were away'))")
     check("unread count on the joined tab only", room.js("[...document.querySelectorAll('.channel-tab')].map(t => t.querySelector('.channel-unread-dot')?.textContent || '').join()") == ",1")
-    check("local composer is back", room.js("document.querySelector('#schedule-btn').checkVisibility() && document.querySelector('#shared-note').hidden && /Type a message/.test(document.querySelector('#input').placeholder)"))
+    check("local composer is back", room.js("document.querySelector('#schedule-btn').checkVisibility({visibilityProperty: true}) && document.querySelector('#shared-note').hidden && /Type a message/.test(document.querySelector('#input').placeholder)"))
     room.js(f"switchChannel('{KEY}')")
     check("unread message is there", last(room) == "While you were away")
     room.js(f"__fake.push({{type: 'shared_removed', key: '{KEY}', ids: [500]}})")
@@ -734,9 +746,9 @@ with LiveRoom() as room:
 
     # --- Hosting ---
     room.js("document.querySelector('#members-btn').click()")
-    check("general explains itself", "#general stays private" in room.js("document.querySelector('#members-dialog').innerText") and not room.js("document.querySelector('#invite-btn').checkVisibility()"))
+    check("general explains itself", "#general stays private" in room.js("document.querySelector('#members-dialog').innerText") and not room.js("document.querySelector('#invite-btn').checkVisibility({visibilityProperty: true})"))
     check("the members window makes no channels", not room.js("!!document.querySelector('#members-dialog .primary')"))
-    room.js("document.querySelector('#members-dialog').close(); [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
+    room.js("document.querySelector('#members-dialog').close(); [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[2].click()")
     put(room, "#new-shared-dialog input", "launch")
     check("no agent is ticked", room.js("[...document.querySelectorAll('#new-shared-dialog .choose-agents input')].map(t => t.value + t.checked).join()") == "claudefalse")
     room.js("document.querySelector('#new-shared-dialog .choose-agents input').click()")
@@ -778,17 +790,27 @@ with LiveRoom() as room:
     room.wait("/secret2$/.test(__copied)", "second invite")
     check("chosen limits are sent", room.js("JSON.stringify(__fake.calls.findLast(c => c[0] === 'POST' && /invites$/.test(c[1]))[2])") == '{"uses":5,"expires_in":86400}')
     room.wait("document.querySelectorAll('#invite-dialog .member-row').length === 2", "two open invites")
-    room.js("document.querySelector('#invite-dialog .member-row button').click()")
-    room.wait("document.querySelectorAll('#invite-dialog .member-row').length === 1", "cancelled")
+    room.js("__fake.refuseCancel = true; document.querySelector('#invite-dialog .member-row button').click()")
+    room.wait("document.querySelector('#invite-dialog').textContent.includes('Invite unavailable')", "refused")
+    check("failed cancellation keeps both invites", room.js("document.querySelectorAll('#invite-dialog .member-row').length === 2"))
+    room.js("__fake.refuseCancel = false; __fake.holdList = true; document.querySelector('#invite-dialog .member-row button').click()")
+    room.wait("!!__fake.releaseList", "refresh waiting after confirmed cancellation")
+    room.wait("document.querySelectorAll('#invite-dialog .member-row').length === 1 && !document.querySelector('#toasts .loading-spinner')",
+              "cancel completes before list refresh")
+    room.js("__fake.holdList = false; document.querySelector('#invite-dialog .member-row button').click()")
+    room.wait("!document.querySelector('#invite-dialog .member-row') && __fake.invites.length === 0", "both cancelled")
+    room.js("__fake.releaseList()")
+    room.js("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    check("an older answer cannot restore a cancelled invite", not room.js("!!document.querySelector('#invite-dialog .member-row')"))
     room.js("document.querySelector('#invite-dialog').close()")
-    room.wait("document.querySelector('#invite-btn').checkVisibility()", "Invite button on a shared channel")
+    room.wait("document.querySelector('#invite-btn').checkVisibility({visibilityProperty: true})", "Invite button on a shared channel")
     room.js("""__fake.hosted.launch.members.push({member_id: 'g1', name: 'asha', role: 'member', agents: []});
         __fake.push({type: 'message', data: {id: 9001, sender: 'asha', text: 'Hi from outside', type: 'chat', channel: 'launch', time: '10:00:00', timestamp: Date.now() / 1000, origin: 'guest', member_id: 'g1', metadata: {asked: []}}})""")
     room.wait("document.querySelector('#members-count').textContent === '3'", "guest counted")
     check("a guest on the host's page: badge, letter, no role or Ask buttons", room.js(
         "(e => !!e.querySelector('.away-badge') && e.querySelector('.person-avatar').textContent === 'A' && !e.querySelector('.bubble-role, .ask-line'))(document.getElementById('message-9001'))"))
     check("Shared from here sits between older and shared messages", room.js(
-        "(l => l.previousElementSibling.dataset.rawText === 'Private, before sharing' && l.nextElementSibling.dataset.id === '9001' && l.checkVisibility())(document.querySelector('.shared-from'))"))
+        "(l => l.previousElementSibling.dataset.rawText === 'Private, before sharing' && l.nextElementSibling.dataset.id === '9001' && l.checkVisibility({visibilityProperty: true}))(document.querySelector('.shared-from'))"))
     shot(room, "host-1280")
 
     # --- The host writes to a person: no @all in front, no agent asked (two agents run in this test) ---
@@ -837,7 +859,7 @@ with LiveRoom() as room:
     ask_host = "Object.assign(__fake.hosted.launch, {requests: [{id: 'r1', member_id: 'g1', member: 'asha', agent_id: 'a1', agent: 'Claude'}], access: []}); __fake.push({type: 'sharing_changed', channel: 'launch'})"
     room.js("switchChannel('general')")
     room.js(ask_host)
-    room.wait("document.querySelector('#agent-requests').checkVisibility()", "request shown in another channel too")
+    room.wait("document.querySelector('#agent-requests').checkVisibility({visibilityProperty: true})", "request shown in another channel too")
     words = room.js("document.querySelector('#agent-requests').innerText")
     check("who wants what, where", "asha wants to use Claude in #launch" in words and "accept only people you trust" in words, words)
     for width, height in ((1280, 800), (360, 740)):
@@ -849,7 +871,7 @@ with LiveRoom() as room:
     room.js("__fake.refuse = true; document.querySelector('#agent-requests .accept').click()")
     room.wait("/Asha left/.test(document.querySelector('#agent-requests').innerText) && !document.querySelector('#agent-requests .accept').disabled", "a problem is shown, and can be tried again")
     room.js("__fake.refuse = false; document.querySelector('#agent-requests .accept').click()")
-    room.wait("!document.querySelector('#agent-requests').checkVisibility()", "answered")
+    room.wait("!document.querySelector('#agent-requests').checkVisibility({visibilityProperty: true})", "answered")
     check("the answer was sent", room.js("JSON.stringify(__fake.calls.findLast(c => /decide$/.test(c[1]))[2])") == '{"id":"r1","allow":true}')
     room.js("switchChannel('launch'); document.querySelector('#members-btn').click()")
     manage = "document.querySelector('#members-dialog [data-manage=claude]')"
@@ -893,7 +915,7 @@ with LiveRoom() as room:
     check("no Ask buttons under it", not last(room, "!!e.querySelector('.ask-line')"))
     room.js("document.querySelector('#message-9001 .reply-btn').click()")
     check("a reply to a person is for that person", who("fine") == ["fine", True, ""] and room.js("document.querySelector('#recipients-names').textContent") == "asha", who("fine"))
-    check("and that is said", room.js("document.querySelector('#recipients-note').checkVisibility()"))
+    check("and that is said", room.js("document.querySelector('#recipients-note').checkVisibility({visibilityProperty: true})"))
     shot(room, "host-reply-person-1280")
     check("a name in the reply still asks an agent", who("@claude fine")[2] == "claude", who("@claude fine"))
     room.js("cancelReply()")
@@ -951,19 +973,19 @@ with LiveRoom() as room:
         for look in THEMES:
             theme(room, look)
             for state, opener in (("chat", "0"), ("members", "document.querySelector('#members-btn').click()"),
-                                  ("menu", "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click()"),
-                                  ("join", "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")):
+                                  ("menu", "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click()"),
+                                  ("join", "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")):
                 room.js(opener)
                 if state == "join":
                     put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
-                    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility()", "preview")
+                    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility({visibilityProperty: true})", "preview")
                     put(room, name, "asha")
                     room.wait("/already used/.test(document.querySelector('#join-dialog').textContent)", "taken")
                 time.sleep(.1)
                 found = room.js(CONTRAST)
                 assert found["seen"] and not found["bad"], f"{look} {width} {state}: {found}"
                 wide = room.js("""[document.documentElement.scrollWidth - innerWidth, document.querySelector('#timeline').scrollWidth - document.querySelector('#timeline').clientWidth,
-                    ...[...document.querySelectorAll('#channel-head > *, #input-row > *, dialog[open], #channel-add-menu')].filter(e => e.checkVisibility()).map(e => Math.round(e.getBoundingClientRect().right - innerWidth))]""")
+                    ...[...document.querySelectorAll('#channel-head > *, #input-row > *, dialog[open], #channel-add-menu')].filter(e => e.checkVisibility({visibilityProperty: true})).map(e => Math.round(e.getBoundingClientRect().right - innerWidth))]""")
                 assert max(wide) <= 0, f"{look} {width} {state} too wide: {wide}"
                 if look in ("default", "light", "nord"):
                     shot(room, f"{state}-{look}-{width}")

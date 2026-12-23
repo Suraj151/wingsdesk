@@ -10,6 +10,9 @@ import math
 import re
 import sqlite3
 import threading
+import unicodedata
+import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -43,7 +46,258 @@ def register(name, source, *, filters, sorts, facets=(), default='timestamp', ca
     _sources[name] = Collection(source, filters, tuple(sorts), tuple(facets), default, candidates)
 
 
+# VS Code searches with ripgrep, whose regex (Rust) reads \d \s \w \b as Unicode; re2 reads them as ASCII only. The
+# classes become their Unicode sets before re2 sees them (as in Rust's regex: \w = letters, marks, digits, connectors).
+_UNI = {'d': r'\p{Nd}', 'w': r'\pL\pM\p{Nd}\p{Nl}\p{Pc}\x{200C}\x{200D}',
+        's': r'\t\n\v\f\r \x{85}\x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}'}
+
+
+class _Edges(list):
+    repeated = nested = False
+
+
+def translate(pattern):
+    r"""(pattern for re2, word edges, crosses lines) as ripgrep reads the typed pattern:
+    - \d \w \s (and \D \W \S outside [...]) become Unicode classes;
+    - \b and \B become empty named groups (`_wdb<n>`), whose places the matcher checks with Unicode word letters,
+      as re2 has no Unicode \b; the word edges list says (name, True for \B);
+    - crosses lines: the pattern has \n, \r or \W, so it is matched against the whole file (VS Code's multiline search)."""
+    out, edges, crosses, i, n, depth = [], _Edges(), False, 0, len(pattern), 0
+    opened, repeated, counts = [], False, 0
+    while i < n:
+        c = pattern[i]
+        if c == '\\' and i + 1 < n:
+            e = pattern[i + 1]
+            if e == 'Q':  # literal up to \E
+                end = pattern.find('\\E', i + 2)
+                end = n if end < 0 else end + 2
+                out.append(pattern[i:end])
+                crosses |= '\n' in pattern[i:end] or '\r' in pattern[i:end]
+                i = end
+                continue
+            crosses |= e in 'nrW'  # as VS Code's isMultilineRegexSource: \n, \r or \W can take a line break
+            if e.lower() in _UNI and (depth == 0 or e.islower()):
+                body = _UNI[e.lower()]
+                out.append(body if depth else '[' + ('' if e.islower() else '^') + body + ']')
+            elif e in 'bB' and depth == 0:
+                name = '_wdb%d' % len(edges)
+                edges.append((name, e == 'B'))
+                out.append('(?P<%s>)' % name)
+            else:
+                out.append(c + e)
+            i += 2
+            continue
+        crosses |= c in '\n\r'
+        if c == '[':
+            if depth and pattern.startswith('[:', i):  # [:alpha:] inside a class
+                end = pattern.find(':]', i + 2)
+                if end >= 0:
+                    out.append(pattern[i:end + 2])
+                    i = end + 2
+                    continue
+            if depth == 0:
+                depth = 1
+                out.append(c)
+                i += 1
+                if i < n and pattern[i] == '^':
+                    out.append('^')
+                    i += 1
+                if i < n and pattern[i] == ']':  # a ] first is a plain ]
+                    out.append(']')
+                    i += 1
+                continue
+        elif c == ']' and depth:
+            depth = 0
+        elif c == '(' and not depth:
+            opened.append((len(edges), counts))
+        elif c == ')' and not depth and opened:
+            marks, before = opened.pop()
+            again = i + 1 < n and pattern[i + 1] in '*+?{'
+            # a \b inside a repeated group: re2 tells only where its last round passed it, so every round needs Python
+            repeated |= len(edges) > marks and again
+            # a repeat inside a repeat can make a backtracking search take for ever: such a pattern never goes to Python
+            edges.nested |= again and counts > before
+        elif c in '*+?{' and not depth and not (c == '?' and i and pattern[i - 1] == '('):
+            counts += 1
+        out.append(c)
+        i += 1
+    edges.repeated = repeated
+    return ''.join(out), edges, crosses
+
+
+def unicode_classes(pattern):
+    return translate(pattern)[0]
+
+
+def _wordy(ch):  # a word letter as in Rust's \w (the _UNI set): letters, marks, digits, letter numbers, connectors, joiners
+    cat = unicodedata.category(ch)
+    return cat[0] in 'LM' or cat in ('Nd', 'Nl', 'Pc') or ch in '\u200c\u200d'
+
+
+_ASCII_WORDY = bytes(1 if chr(b).isalnum() or b == 95 else 0 for b in range(128))
+
+
+def _edge(data, at):
+    """Whether UTF-8 byte offset `at` of data is a word edge (letters as in Rust's \\w)."""
+    def wordy(i, j):
+        b = data[i]
+        return _ASCII_WORDY[b] == 1 if b < 0x80 else _wordy(data[i:j].decode(errors='ignore')[:1] or ' ')
+    back = at - 1
+    while back > 0 and data[back] & 0xC0 == 0x80:
+        back -= 1
+    before = at > 0 and wordy(back, at)
+    after = at < len(data) and wordy(at, at + 4)
+    return before != after
+
+
+def _chars(data, spans):
+    """UTF-8 byte spans of data as str offsets, in one pass."""
+    out, last, chars = [], 0, 0
+    for start, end in spans:
+        chars += len(data[last:start].decode('utf-8', 'surrogatepass'))
+        width = len(data[start:end].decode('utf-8', 'surrogatepass'))
+        out.append((chars, chars + width))
+        chars, last = chars + width, end
+    return out
+
+
+# When a match fails its \b check, re2 cannot try the other ways the pattern could match at that place (an alternative
+# such as `col(?:o\b|ou)`). From there on the text goes to Python's re, which backtracks like Rust's leftmost-first
+# search and checks \b where it stands. The same pattern is written in Python's syntax, with Rust's Unicode classes
+# spelled out; a pattern that cannot be written so exactly (a script such as \p{Greek}, a flag in the middle) keeps re2.
+_PY_SETS = {}
+
+
+def _py_set(name):
+    """The code points of a Unicode set as a Python class body, built once on first use."""
+    if name not in _PY_SETS:
+        if name == 'w':
+            test = lambda ch: _wordy(ch)
+        elif name == 'd':
+            test = lambda ch: unicodedata.category(ch) == 'Nd'
+        elif name == 's':
+            spaces = set('\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000') | {chr(c) for c in range(0x2000, 0x200b)}
+            test = spaces.__contains__
+        elif name == 'edge':  # the letters of the whole-word option: \pL \pN _
+            test = lambda ch: ch == '_' or unicodedata.category(ch)[0] in 'LN'
+        else:  # a general category: L, Lu, N, ...
+            test = lambda ch, n=name: unicodedata.category(ch).startswith(n)
+        parts, start = [], None
+        for code in range(0x110000 + 1):
+            inside = code < 0x110000 and test(chr(code))
+            if inside and start is None:
+                start = code
+            elif not inside and start is not None:
+                parts.append('\\U%08x' % start if start == code - 1 else '\\U%08x-\\U%08x' % (start, code - 1))
+                start = None
+        _PY_SETS[name] = ''.join(parts)
+    return _PY_SETS[name]
+
+
+_CATEGORIES = {'L', 'Lu', 'Ll', 'Lt', 'Lm', 'Lo', 'M', 'Mn', 'Mc', 'Me', 'N', 'Nd', 'Nl', 'No', 'P', 'Pc', 'Pd', 'Ps', 'Pe',
+               'Pi', 'Pf', 'Po', 'S', 'Sm', 'Sc', 'Sk', 'So', 'Z', 'Zs', 'Zl', 'Zp', 'C', 'Cc', 'Cf', 'Co', 'Cn'}
+_POSIX = {'alnum': '0-9A-Za-z', 'alpha': 'A-Za-z', 'ascii': '\\x00-\\x7f', 'blank': '\\t ', 'cntrl': '\\x00-\\x1f\\x7f',
+          'digit': '0-9', 'graph': '!-~', 'lower': 'a-z', 'print': ' -~', 'punct': '!-/:-@\\[-`{-~', 'space': '\\t\\n\\v\\f\\r ',
+          'upper': 'A-Z', 'word': '0-9A-Za-z_', 'xdigit': '0-9A-Fa-f'}
+
+
+def python_pattern(pattern):
+    """The re2 pattern in Python's re syntax with the same meaning, or None where that cannot be exact."""
+    out, i, n, depth = [], 0, len(pattern), 0
+    word = lambda: '[' + _py_set('w') + ']'
+    while i < n:
+        c = pattern[i]
+        if c == '\\' and i + 1 < n:
+            e = pattern[i + 1]
+            i += 2
+            if e == 'Q':
+                end = pattern.find('\\E', i)
+                end = n if end < 0 else end
+                out.append(re.escape(pattern[i:end]))
+                i = end + 2
+                continue
+            if e in 'dwsDWS':
+                body = _py_set(e.lower())
+                if depth:
+                    if e.isupper():
+                        return None  # a negated set inside [...] has no exact spelling here
+                    out.append(body)
+                else:
+                    out.append('[' + ('' if e.islower() else '^') + body + ']')
+            elif e in 'bB' and not depth:
+                w = word()
+                out.append('(?:(?<=%s)(?!%s)|(?<!%s)(?=%s))' % (w, w, w, w) if e == 'b' else '(?:(?<=%s)(?=%s)|(?<!%s)(?!%s))' % (w, w, w, w))
+            elif e in 'pP':
+                if i < n and pattern[i] == '{':
+                    end = pattern.find('}', i)
+                    name, i = pattern[i + 1:end], end + 1
+                else:
+                    name, i = pattern[i:i + 1], i + 1
+                negate = (e == 'P') != name.startswith('^')
+                name = name.lstrip('^')
+                if name not in _CATEGORIES or (negate and depth):
+                    return None
+                body = _py_set(name)
+                out.append(body if depth else '[' + ('^' if negate else '') + body + ']')
+            elif e == 'x' and i < n and pattern[i] == '{':
+                end = pattern.find('}', i)
+                out.append('\\U%08x' % int(pattern[i + 1:end], 16))
+                i = end + 1
+            elif e == 'z':
+                out.append('\\Z')
+            elif e in 'Aafnrtvx.\\+*?()|[]{}^$#&-~ /':
+                out.append('\\' + e)
+            else:
+                return None  # \C, \pN, back-references and the rest
+            continue
+        if depth:
+            if pattern.startswith('[:', i):
+                end = pattern.find(':]', i)
+                name = pattern[i + 2:end].lstrip('^')
+                if name not in _POSIX or pattern[i + 2] == '^':
+                    return None
+                out.append(_POSIX[name])
+                i = end + 2
+                continue
+            if c == '[' or pattern.startswith(('&&', '--', '~~'), i):
+                return None  # nested classes and set operations
+            if c == ']':
+                depth = 0
+            out.append(c)
+            i += 1
+            continue
+        if c == '[':
+            depth = 1
+            out.append(c)
+            i += 1
+            if i < n and pattern[i] == '^':
+                out.append('^')
+                i += 1
+            if i < n and pattern[i] == ']':
+                out.append('\\]')
+                i += 1
+            continue
+        if c == '(' and pattern.startswith('(?', i):
+            if pattern.startswith('(?P<', i) or pattern.startswith('(?:', i):
+                pass
+            elif pattern.startswith('(?<', i):
+                out.append('(?P<')
+                i += 3
+                continue
+            else:
+                flags = re.match(r'\(\?([a-zA-Z-]*)([:)])', pattern[i:])
+                if not flags or set(flags.group(1)) - set('ims-') or (flags.group(2) == ')' and out):
+                    return None  # U, x, R or a flag that changes the rest of a group: Python reads them otherwise
+        if c == '{' and pattern.startswith('{,', i):
+            return None  # Python reads {,n} as a count, re2 as letters
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
 def matcher(query):
+    """locate(text) -> the first match (start, end), or None; locate.every(text) -> every match, in order, as VS Code
+    lists them (empty matches left out); locate.crosses: the regex has \\n, so it goes over a whole file, not a line."""
     term = query.get('text', '')
     if not isinstance(term, str) or len(term) > 512:
         raise Invalid('Search text must be at most 512 characters.')
@@ -51,7 +305,10 @@ def matcher(query):
         if type(query.get(flag, False)) is not bool:
             raise Invalid('Invalid search option.')
     if not term:
-        return lambda text: (0, 0)
+        none = lambda text: (0, 0)
+        none.every, none.crosses = (lambda text: []), False
+        return none
+    edges, crosses, repeated, nested, names, opts = [], False, False, False, [], None
     if query.get('regex'):
         if re2 is None:
             raise Invalid('Regex unavailable. Install google-re2 or turn off .* to search literally.')
@@ -59,28 +316,159 @@ def matcher(query):
         opts.case_sensitive = query.get('case', False)
         opts.log_errors = False
         opts.max_mem = 8 << 20
-        pattern = term
+        pattern, edges, crosses = translate(term)
+        if crosses:
+            pattern = '(?m)' + pattern  # ^ and $ at every line, as ripgrep's multiline mode
         if query.get('word'):
-            pattern = r'(?:^|[^\pL\pN_])(' + term + r')(?:$|[^\pL\pN_])'
+            pattern = r'(?:^|[^\pL\pN_])(' + pattern + r')(?:$|[^\pL\pN_])'
         try:
-            if query.get("word"):
-                # Validate first: an unfinished class could consume the closing boundary.
-                re2.compile(term, options=opts)
+            # Validate first: an unfinished class could consume the closing boundary; the error names the typed text.
+            re2.compile(term, options=opts)
             regex = re2.compile(pattern, options=opts)
         except re2.error as err:
             reason = err.args[0]
             raise Invalid('Invalid regex: ' + (reason.decode(errors='replace') if isinstance(reason, bytes) else str(reason)))
+        repeated, nested = edges.repeated, edges.nested
+        names = [name for name, _ in edges]
+        edges = [(regex.groupindex[name], inside) for name, inside in edges]
+        regex = re2.compile(pattern.encode(), options=opts)  # the same pattern on UTF-8 bytes: a long file is encoded once
     else:
         pattern = re.escape(term)
         if query.get('word'):
             pattern = r'(?<!\w)(' + pattern + r')(?!\w)'
         regex = re.compile(pattern, 0 if query.get('case') else re.IGNORECASE)
     group = 1 if query.get('word') else 0
+    utf8 = bool(query.get('regex'))
+    data_of = [None]  # the text being searched, as failing() reads it
+    exact = []  # the Python form of a pattern with \b or \B, made the first time re2's answer fails its check
 
-    def locate(text):
-        found = regex.search(text)
-        return found.span(group) if found else None
-    return locate
+    def failing(found):
+        """The \\b and \\B this match passed where the text has no word edge (or has one)."""
+        return frozenset(name for (g, inside), name in zip(edges, names) if found.start(g) >= 0 and _edge(data_of[0], found.start(g)) == inside)
+
+    def end_ok(found, data):
+        for g, inside in edges:
+            at = found.start(g)
+            if at >= 0 and _edge(data, at) == inside:
+                return False
+        return True
+
+    variants = {}
+
+    def variant(off):  # the pattern with the ways through these \b closed (an empty class never matches)
+        if off not in variants:
+            form = pattern
+            for name in off:
+                form = form.replace('(?P<%s>)' % name, '(?P<%s>[^\\x00-\\x{10FFFF}])' % name)
+            variants[off] = re2.compile(form.encode(), options=opts)
+        return variants[off]
+
+    def python():
+        if not exact:
+            form = None if nested else python_pattern(term)
+            if form is not None:
+                if query.get('word'):
+                    edge = _py_set('edge')
+                    form = '(?<![%s])(%s)(?![%s])' % (edge, form, edge)
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter('ignore')
+                        form = re.compile(form, (0 if query.get('case') else re.IGNORECASE) | (re.MULTILINE if crosses else 0))
+                except re.error:
+                    form = None
+            exact.append(form)
+        return exact[0]
+
+    def rest(text, at, first):
+        """Every match from str offset `at` on, by Python's re (see python_pattern)."""
+        form, spans = python(), []
+        while at <= len(text):
+            found = form.search(text, at)
+            if not found:
+                break
+            start, end = found.span(group)
+            if end > start:
+                spans.append((start, end))
+                if first:
+                    break
+                at = end
+            else:
+                at = found.start(0) + 1
+        return spans
+
+    def every(text, first=False):
+        data = text.encode('utf-8', 'surrogatepass') if utf8 else text
+        data_of[:] = [data]
+        found = regex.search(data)  # most lines hold no match: one quick look
+        if found is None:
+            return []
+        if not edges and not (utf8 and query.get('word')):  # nothing to check around a match: one pass
+            start, end = found.span(group)
+            if first and end > start:
+                return _chars(data, [(start, end)]) if utf8 else [(start, end)]
+            found_all = []
+            for found in regex.finditer(data):
+                start, end = found.span(group)
+                if end > start and not (utf8 and data[start] & 0xC0 == 0x80):
+                    found_all.append((start, end))
+                    if first:
+                        break
+            return _chars(data, found_all) if utf8 else found_all
+        found_all, at, touch = [], 0, False
+        while at <= len(data):
+            if at or found_all:  # the first look was done above
+                back = at
+                if touch:
+                    back = at - 1  # whole word: the letter that ended the last match may stand before the next one
+                    while back and data[back] & 0xC0 == 0x80:
+                        back -= 1
+                touch = False
+                found = regex.search(data, back)  # from there on, with what comes before still seen by ^, \b and the word edge
+                if found and back < at and found.start(group) < at:  # ^ at the very start: the same match again
+                    found = regex.search(data, at)
+                if not found:
+                    break
+            if edges and not repeated and end_ok(found, data):
+                start, end = found.span(group)
+                if end > start:  # the common case: every \b holds where re2 passed it
+                    found_all.append((start, end))
+                    if first:
+                        break
+                    at, touch = end, bool(utf8 and query.get('word'))
+                    continue
+            if edges and (repeated or failing(found)) and python() is not None:
+                # a \b failed (or sits in a repeated group): Python's re tries every other way from here, as ripgrep
+                done = _chars(data, found_all)
+                return done + rest(text, len(data[:found.start(0)].decode('utf-8', 'surrogatepass')), first and not done)[:1 if first else None]
+            off = frozenset()
+            while edges and failing(found) and len(off) < len(names):
+                # no exact Python form: try the pattern again at the same place without the ways through the failed \b
+                off |= failing(found)
+                again = variant(off).match(data, found.start(0))
+                if again is None:
+                    break
+                found = again
+            start, end = found.span(group)
+            if end > start and not failing(found):
+                found_all.append((start, end))
+                if first:
+                    break
+                at, touch = end, bool(utf8 and query.get('word'))  # whole word: the letter after a match may start the next
+            else:
+                at = max(found.start(0) + 1, at)
+                while utf8 and at < len(data) and data[at] & 0xC0 == 0x80:
+                    at += 1  # the next letter, not the middle of one
+        return _chars(data, found_all) if utf8 else found_all
+
+    def locate(text):  # the first match that holds a letter: an empty one (`a*` before `b`) is skipped, as in VS Code
+        if not utf8:  # typed words are never empty: the first match is the answer
+            found = regex.search(text)
+            return found.span(group) if found else None
+        found = every(text, True)
+        return found[0] if found else None
+    locate.every, locate.crosses = every, crosses
+    locate.query = dict(text=term, case=query.get('case', False), word=query.get('word', False), regex=query.get('regex', False))
+    return locate  # .query: for search_rg, which reads the files of a large folder in a child process
 
 
 def _number(value):
@@ -130,17 +518,25 @@ class _Reverse:
         return self.value == other.value
 
 
-def _hit(row, span):
+def _hit(row, span, every=None):
+    """One result: an excerpt around the first match, with every match inside it marked (UTF-16 units, as the page counts)."""
     start, end = span
     text = row['text']
     left = max(0, start - 70)
     prefix = '…' if left else ''
     excerpt = prefix + text[left:left + 320]
-    first = len((prefix + text[left:start]).encode('utf-16-le')) // 2
-    last = first + len(text[start:min(end, left + 320)].encode('utf-16-le')) // 2
+    units = lambda part: len(part.encode('utf-16-le')) // 2
+    marks = []
+    for a, b in (every(text) if every else [span]):
+        if b <= left or a >= left + 320:
+            continue
+        first = units(prefix + text[left:max(a, left)])
+        last = first + units(text[max(a, left):min(b, left + 320)])
+        if last > first:
+            marks.append([first, last])
     if left + 320 < len(text):
         excerpt += '…'
-    return dict(row['item'], key=row['key'], excerpt=excerpt, highlights=[[first, last]] if last > first else [])
+    return dict(row['item'], key=row['key'], excerpt=excerpt, highlights=marks)
 
 
 def execute(name, query, spec=None, cancelled=None, timeline=None):
@@ -223,7 +619,7 @@ def execute(name, query, spec=None, cancelled=None, timeline=None):
                 yield key, values, row, span
 
     hits = heapq.nsmallest(limit + 1, candidates(), key=lambda entry: entry[0])
-    return dict(items=[_hit(row, span) for _, _, row, span in hits[:limit]],
+    return dict(items=[_hit(row, span, locate.every) for _, _, row, span in hits[:limit]],
                 next_cursor=json.dumps([signature, hits[limit-1][1]]) if len(hits) > limit else None,
                 total=dict(value=total, exact=True),
                 facets={f: [dict(value=k, count=n) for k,n in c.most_common(50)] for f,c in counts.items()},
@@ -405,7 +801,7 @@ class Timeline:
             span = locate(row['text'])
             if span is None:
                 return None  # An edit raced this request.
-            items.append(_hit(row, span))
+            items.append(_hit(row, span, locate.every))
         cursor = json.dumps([signature, [-stamp, key]]) if start + limit < len(entries) else None
         return dict(items=items, next_cursor=cursor, total=dict(value=len(entries), exact=True),
                     facets=self.facets, facet_more=self.more)
@@ -415,6 +811,10 @@ def install(app, local, store_fn, jobs_fn):
     indexes = (Index(False), Index(True))
     timeline = Timeline((store_fn, jobs_fn), indexes)
     slot = threading.Lock()
+    # Searches run one at a time (the slot) in a thread of their own: never queued behind the app's other
+    # asyncio.to_thread work (Git, disk, databases) in the loop's shared default executor.
+    pool = ThreadPoolExecutor(1, thread_name_prefix="find")
+    app.router.on_shutdown.append(lambda: pool.shutdown(wait=False, cancel_futures=True))
     headers = {'Cache-Control': 'no-store'}
     filters = dict(channel='keyword', sender='keyword', tag='keyword', status='keyword',
                    timestamp='date', size='number', file='bool', code='bool')
@@ -462,7 +862,7 @@ def install(app, local, store_fn, jobs_fn):
         if body == {'probe': True}:
             return JSONResponse(dict(available=True, regex=re2 is not None), headers=headers)
         cancelled = threading.Event()
-        task = asyncio.create_task(asyncio.to_thread(run, collection, body, spec, cancelled))
+        task = asyncio.get_running_loop().run_in_executor(pool, run, collection, body, spec, cancelled)
         try:
             while not task.done():
                 done, _ = await asyncio.wait([task], timeout=.075)

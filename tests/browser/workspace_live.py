@@ -46,11 +46,11 @@ def shot(page, name):
 
 
 WINDOW = "document.querySelector('.workspace-window')"
-BOX = f"[...({WINDOW}?.querySelectorAll('.workspace-file') || [])].find(f => f.checkVisibility())"
+BOX = f"[...({WINDOW}?.querySelectorAll('.workspace-file') || [])].find(f => f.checkVisibility({{visibilityProperty: true}}))"
 
 
 def click(page, text, within="document"):
-    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent.trim().startsWith({json.dumps(text)}) && b.checkVisibility());
+    page.js(f"""(() => {{ const b = [...{within}.querySelectorAll('button')].find(b => b.textContent.trim().startsWith({json.dumps(text)}) && b.checkVisibility({{visibilityProperty: true}}));
         if (!b) throw new Error('no button ' + {json.dumps(text)}); b.click(); }})()""")
 
 
@@ -88,7 +88,7 @@ def open_file(page, path):
     page.js(f"""(() => {{ const i = {WINDOW}.querySelector('.wt-find'); i.value = {json.dumps(path)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()""")
     page.wait(f"!![...{WINDOW}.querySelectorAll('[role=tree][aria-label=Files] [role=treeitem]')].find(e => e.textContent.includes({json.dumps(path.split('/')[-1])}))", "the tree shows " + path, 300)
     page.js(f"[...{WINDOW}.querySelectorAll('[role=tree][aria-label=Files] [role=treeitem]')].find(e => e.textContent.includes({json.dumps(path.split('/')[-1])})).dispatchEvent(new MouseEvent('click', {{bubbles: true, detail: 2}}))")
-    page.wait(f"{BOX}?.dataset.path === {json.dumps(path)} && {BOX}.querySelector('.cm-content')?.checkVisibility()", path + " is open", 400)
+    page.wait(f"{BOX}?.dataset.path === {json.dumps(path)} && {BOX}.querySelector('.cm-content')?.checkVisibility({{visibilityProperty: true}})", path + " is open", 400)
 
 
 def share(maya, ben):
@@ -100,7 +100,7 @@ def share(maya, ben):
     api(maya, "settings", None)
     maya.wait("Shared.canHost() && Shared.canJoin()", "sharing is ready", 400)
     maya.wait("""(() => { document.querySelector('#channel-add-menu')?.remove();
-        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility())?.click();
+        [...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true}))?.click();
         return document.querySelectorAll('#channel-add-menu button').length === 3; })()""", "a shared channel can be made")
     maya.js("document.querySelectorAll('#channel-add-menu button')[2].click()")
     maya.js("(() => { const i = document.querySelector('#new-shared-dialog input'); i.value = 'launch'; i.dispatchEvent(new Event('input', {bubbles: true})); document.querySelector('#new-shared-dialog .primary').click(); })()")
@@ -110,7 +110,7 @@ def share(maya, ben):
     maya.js("document.querySelector('#invite-dialog .primary').click()")
     maya.wait("!!window.__copied", "invite copied", 400)
     maya.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     ben.js(f"(() => {{ const i = document.querySelector('#join-dialog input'); i.value = {json.dumps(maya.js('__copied'))}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
     ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
     ben.js("(() => { const i = document.querySelector('#join-dialog .shared-card ~ label input'); i.value = 'ben'; i.dispatchEvent(new Event('input', {bubbles: true})); document.querySelector('#join-dialog .primary').click(); })()")
@@ -227,7 +227,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
         ben.js("window.dispatchEvent(new Event('focus'))")
         ben.wait(f"!!{WINDOW}?.querySelector('.workspace-undone')", "recovery", 2400)
         check("unsaved text is never called saved", ben.js(f"{BOX}.querySelector('.workspace-state').textContent !== 'Saved'"))
-        check("draft still visible", ben.js(f"{field}.value === 'Keep this draft 📝' && {field}.checkVisibility()"))
+        check("draft still visible", ben.js(f"{field}.value === 'Keep this draft 📝' && {field}.checkVisibility({{visibilityProperty: true}})"))
         click(ben, "Put my text in", BOX)
         until(lambda: cart.read_text().count("guest offline") == 1, "recovered edit saved once", 40)
         ben.js(f"{field}.focus()")
@@ -269,7 +269,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
         ben.wait(f"{BOX}.querySelector('.workspace-state').textContent.includes('Not connected')", "unsent edit", 300)
         assert rights()["status"] == 200
         ben.wait(f"!{BOX}.querySelector('.cm-content').isContentEditable", "access revoked", 600)
-        check("draft remains available to copy", ben.js(f"{field}.value === 'Keep this draft 📝' && {field}.checkVisibility()"))
+        check("draft remains available to copy", ben.js(f"{field}.value === 'Keep this draft 📝' && {field}.checkVisibility({{visibilityProperty: true}})"))
         ben.js("window.fetch = window.__fetch; window.__copy = ''; copyChatContent = async t => { __copy = t; }")
         ben.wait(f"!!{BOX}.querySelector('.workspace-undone') && {field}.readOnly", "can recover", 400)
         click(ben, "Copy my text", BOX)
@@ -354,7 +354,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
     cursor(ben, at, at + len("return sum(i.price"))
     ben.js(f"{BOX}.querySelector('.file-feedback > .ff-form .ff-input').focus()")
     ben.call("Input.insertText", text="Count the pieces too? @ma")
-    ben.wait(f"{BOX}.querySelector('.ff-menu').checkVisibility() && {BOX}.querySelector('.ff-menu').innerText.includes('@maya')", "@ offers who may open the file", 100)
+    ben.wait(f"{BOX}.querySelector('.ff-menu').checkVisibility({{visibilityProperty: true}}) && {BOX}.querySelector('.ff-menu').innerText.includes('@maya')", "@ offers who may open the file", 100)
     press(ben, "Enter")
     press(ben, "Enter")
     maya.wait(f"{BOX}.querySelector('.workspace-views .news')?.textContent === 'Discussion 1'", "maya sees a mark for new feedback", 300)
@@ -371,7 +371,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
     check("it has neither the file nor the words", "cart" not in maya.js(f"{said}.innerHTML") and "pieces" not in maya.js(f"{said}.textContent"), maya.js(f"{said}.innerHTML"))
     maya.js(f"{BOX}.querySelector('.workspace-views').closest('.workspace-window').querySelector('.review-x').click()")
     maya.js(f"{said}.querySelector('.msg-tag').click()")
-    maya.wait(f"{WINDOW} && {BOX}?.dataset.path === 'src/cart.py' && {BOX}.querySelector('.ff-thread')?.checkVisibility()", "and one click opens the file with its discussion", 400)
+    maya.wait(f"{WINDOW} && {BOX}?.dataset.path === 'src/cart.py' && {BOX}.querySelector('.ff-thread')?.checkVisibility({{visibilityProperty: true}})", "and one click opens the file with its discussion", 400)
     shot(ben, "feedback")
     readable(ben, "the window with feedback")
     # Who closes a discussion: ben, who started it, and maya, whose workspace it is. Each sees who did it, and nobody else may.
@@ -442,7 +442,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
     ben.wait("[...document.querySelectorAll('#messages [data-workspace-file]')].some(r => /(edited|discussed) src\\/cart.py in maya\\/shop/.test(r.textContent) && /Who changed what|Open discussion/.test(r.textContent))", "with access the line has the name", 300)
     shot(ben, "line")
     ben.js("[...document.querySelectorAll('#messages [data-workspace-file] button')].at(-1).click()")
-    ben.wait(f"{BOX}?.dataset.path === 'src/cart.py' && ({BOX}.querySelectorAll('.workspace-versions button').length >= 2 || {BOX}.querySelector('.ff-thread')?.checkVisibility())", "and opens its versions or its discussion", 400)
+    ben.wait(f"{BOX}?.dataset.path === 'src/cart.py' && ({BOX}.querySelectorAll('.workspace-versions button').length >= 2 || {BOX}.querySelector('.ff-thread')?.checkVisibility({{visibilityProperty: true}}))", "and opens its versions or its discussion", 400)
     click(ben, "File", BOX)
 
     # --- The connection is interrupted while ben goes on writing ---
@@ -474,7 +474,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
         ben.resize(width, 800)
         want = 2 if width < 1000 else 6
         ben.wait(f"{WINDOW}.querySelectorAll('.workspace-faces .workspace-face').length === {want}", f"{want} pictures at {width}", 400)
-        check(f"Chat and close are there at {width}", ben.js(f"{WINDOW}.querySelector('.workspace-chat').checkVisibility() && {WINDOW}.querySelector('.review-x').checkVisibility()"))
+        check(f"Chat and close are there at {width}", ben.js(f"{WINDOW}.querySelector('.workspace-chat').checkVisibility({{visibilityProperty: true}}) && {WINDOW}.querySelector('.review-x').checkVisibility({{visibilityProperty: true}})"))
         outside = ben.js(f"[...{WINDOW}.querySelectorAll('.workspace-corner > button, .workspace-faces button')].filter(b => {{ const r = b.getBoundingClientRect(); return r.width < 20 || r.right > innerWidth || document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') !== b; }}).map(b => b.textContent)")
         check(f"pictures, Chat and close can be clicked at {width}", outside == [], outside)
         ben.js(f"{WINDOW}.querySelector('.workspace-face.more').click()")

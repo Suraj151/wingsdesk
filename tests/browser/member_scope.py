@@ -1,5 +1,6 @@
 """Two local installations, one shared channel and two distinct private channels."""
 import json
+import time
 from live_harness import LiveRoom
 from panel_tools import Agent, Desk
 
@@ -22,7 +23,7 @@ def main():
         agent = Agent(host, 'claude')
         maya.wait("!!agentConfig.claude", "agent online")
         maya.share('launch', 'claude')
-        ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+        ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
         fill(ben, '#join-dialog input', maya.js('__copied'))
         ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
         fill(ben, '#join-dialog .shared-card ~ label input', 'ben')
@@ -46,7 +47,14 @@ def main():
         for desk, name in ((maya, "maya"), (ben, "ben")):
             desk.go("general")
             desk.click("#side-job .side-more")
-            desk.until(lambda: sorted(desk.texts("#jobs-list .job-title")) == sorted([name + "-job", "team-job"]), "only accessible jobs")
+            # The team's job comes over the network for the guest: wait for the list itself, up to 30 s, and never
+            # accept the other computer's private job on the way.
+            want, other, seen, end = sorted([name + "-job", "team-job"]), ("ben" if name == "maya" else "maya") + "-job", [], time.time() + 30
+            while (got := sorted(desk.texts("#jobs-list .job-title"))) != want and time.time() < end:
+                seen.append(got)
+                time.sleep(.1)
+            assert not any(other in g for g in seen + [got]), (name, "saw the other private job", seen[-5:], got)
+            assert got == want, (name, "only accessible jobs", got, seen[-3:])
             desk.click((".job-title", "team-job"))
             desk.wait("board.channel === activeChannel && document.querySelector('#jobs-conv-title').textContent === 'team-job'", "right team board")
         ben.go("general")

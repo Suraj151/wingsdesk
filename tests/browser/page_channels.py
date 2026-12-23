@@ -11,7 +11,7 @@ from live_harness import LiveRoom
 from panel_tools import Agent, Desk, check
 from side_lists import call
 
-SPACES = "[...document.querySelectorAll('#workspace-list .workspace')].filter(c => c.checkVisibility()).map(c => [c.querySelector('h3').textContent, c.querySelector('.workspace-channel').textContent])"
+SPACES = "[...document.querySelectorAll('#workspace-list .workspace')].filter(c => c.checkVisibility({visibilityProperty: true})).map(c => [c.querySelector('h3').textContent, c.querySelector('.workspace-channel').textContent])"
 SIDE = "[...document.querySelectorAll('#side-%s .side-name span')].map(e => e.textContent)"
 # Each thing carries its channel in its name, so a wrong one is seen at once.
 HAVE = ["general", "shop", "empty"]
@@ -54,7 +54,7 @@ def main(steps=60, seed=1):
         def all_jobs():
             own = here()
             desk.click("#side-job .side-more")
-            desk.wait("!board.openId && document.querySelector('#jobs-list-view').checkVisibility() && !document.querySelector('#jobs-conversation-view').checkVisibility()", f"job list after {trail[-5:]}")
+            desk.wait("!board.openId && document.querySelector('#jobs-list-view').checkVisibility({visibilityProperty: true}) && !document.querySelector('#jobs-conversation-view').checkVisibility({visibilityProperty: true})", f"job list after {trail[-5:]}")
             rows = desk.js("""[...document.querySelectorAll('#jobs-list .job-card')].map(c =>
                 [c.querySelector('.job-title').textContent, c.querySelector('.workspace-channel').textContent])""")
             assert sorted(rows) == sorted([[f"job-{n}", f"#{n}"] for n in FULL]), (rows, trail[-5:])
@@ -71,7 +71,7 @@ def main(steps=60, seed=1):
         def agents():
             desk.js("closePages()")
             desk.click("#overview-toggle")
-            desk.wait("!!document.querySelector('#agent-list-view')?.checkVisibility()", f"agents after {trail[-5:]}")
+            desk.wait("!!document.querySelector('#agent-list-view')?.checkVisibility({visibilityProperty: true})", f"agents after {trail[-5:]}")
 
         def open_space():
             if here() in FULL:
@@ -82,7 +82,7 @@ def main(steps=60, seed=1):
             name = rnd.choice(FULL)
             all_jobs()
             desk.click((".job-title", f"job-{name}"))
-            desk.wait(f"activeChannel === '{name}' && board.openId === {jobs[name]} && document.querySelector('#jobs-conversation-view').checkVisibility()", "the job")
+            desk.wait(f"activeChannel === '{name}' && board.openId === {jobs[name]} && document.querySelector('#jobs-conversation-view').checkVisibility({{visibilityProperty: true}})", "the job")
 
         def chat():
             desk.js("closePages()")

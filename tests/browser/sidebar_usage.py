@@ -69,7 +69,7 @@ def main():
         d.wait("document.querySelector('#side-skill').hidden", "Skills automatically collapsed")
         d.js("document.querySelector('[aria-controls=side-skill]').focus()")
         d.key("Enter")
-        d.wait("document.querySelector('#side-skill .side-more').checkVisibility()", "Enter opens Skills")
+        d.wait("document.querySelector('#side-skill .side-more').checkVisibility({visibilityProperty: true})", "Enter opens Skills")
         for height in (1000, 480):
             room.resize(1280, height)
             d.js(settle)

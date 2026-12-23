@@ -1,5 +1,9 @@
 /* wingsdesk — dark theme / design tokens */
 
+/* The hidden attribute always hides, whatever display a class gives (as in normalize.css and Bootstrap's reboot):
+   a part hidden by the code must never stay on the screen and take clicks. */
+[hidden]:not([hidden="until-found"]) { display: none !important; }
+
 :root {
     /* --- Surfaces --- */
     --bg: #0f0f17;
@@ -133,9 +137,14 @@ body {
 }
 
 body, body.font-sans {
-    font-family: WingsEmoji, 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family: WingsEmoji, 'Segoe UI', system-ui, -apple-system, sans-serif;
     font-size: var(--fs-main);
 }
+
+/* One line height for every system font (as VS Code and Slack set theirs): `normal` is the font's own, 1.16 for DejaVu
+   Sans but 1.36 for Noto Sans, so rows, lists and dialogs grew with the computer's font and left the window. */
+body { line-height: 1.17; }
+:where(button, input, select, textarea) { line-height: inherit; }  /* the browser gives form fields `normal` again */
 
 body.font-mono {
     font-family: WingsEmoji, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
@@ -641,13 +650,18 @@ header h1 {
     font-size: 13px;
 }
 #connection-notice[hidden] { display: none; }
+/* Over a page: a strip right under the header that pushes the page down, like VS Code's "restart required" banner.
+   Over a modal dialog it floats in the same place, so the header's search and tools stay free. */
+#app > #connection-notice { margin: 0; flex: none; border-bottom: 1px solid var(--border); background: linear-gradient(var(--bg-subtle), var(--bg-subtle)), var(--bg); }
 #connection-notice:popover-open {
+    background: linear-gradient(var(--bg-subtle), var(--bg-subtle)), var(--bg);
     position: fixed;
-    inset: 12px 12px auto;
-    width: fit-content;
-    max-width: min(640px, calc(100vw - 24px));
-    margin: 0 auto;
-    border: 1px solid var(--border);
+    inset: var(--notice-top, 44px) 0 auto 0;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
     border-left: 3px solid var(--warning);
     visibility: visible !important;  /* also inside the part that an open page hides */
 }
@@ -3479,9 +3493,11 @@ a.file-attachment:hover { border-color: var(--accent); }
     animation: picker-in 0.15s ease-out;
 }
 .schedule-popover.hidden { display: none; }
-@media (max-height: 640px) {  /* a low window: it scrolls, its head with the × stays */
+@media (max-height: 640px) {  /* a low window: it scrolls, its head with the × and its Cancel and Schedule stay */
     .schedule-popover { max-height: calc(100dvh - 170px); overflow-y: auto; }
     .sched-pop-header { position: sticky; top: 0; z-index: 1; background: var(--bg-header); }
+    .sched-pop-footer { position: sticky; bottom: 0; z-index: 1; background: var(--bg-header); }
+    .schedule-popover .sched-pop-body { gap: 6px; }  /* a select keeps its font's own height (Chrome ignores line-height there) */
 }
 
 .sched-pop-header {
@@ -4635,7 +4651,10 @@ body :is(.channel-sidebar-header, .side-more, .session-dock-none, .session-dock-
 .msg-sender { font-size: calc(var(--fs-main) - 1px); }
 .msg-time, .msg-num { font-size: calc(var(--fs-main) - 3px); }
 
-.schedule-dialog #tag-menu { position: static; margin: 4px 0 0; max-height: min(180px, 30vh); box-shadow: none; }
+/* The # list lies over the dialog, right below the message box, and may reach past its edge while it is open: if it took
+   room, Save and Cancel would move away from the mouse when the box loses the focus and the list closes. */
+.schedule-dialog #tag-menu { top: auto; bottom: auto; left: 16px; right: 16px; margin: 4px 0 0; max-height: min(180px, 30vh); }
+.schedule-dialog:has(> #tag-menu:not(.hidden)) { overflow: visible; }
 .schedule-dialog textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .schedule-when { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .schedule-dialog :is(textarea, input, select) { min-height: 32px; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text); font: inherit; color-scheme: inherit; }
@@ -4678,6 +4697,19 @@ body :is(.channel-sidebar-header, .side-more, .session-dock-none, .session-dock-
 .channel-picker-options button[aria-selected=true] { background: var(--accent-hover); color: var(--accent-text); }
 .channel-picker-chosen { display: flex; flex-wrap: wrap; gap: 5px; }
 .channel-picker-chosen:empty, .channel-picker-hint:empty, .channel-picker-lookup[hidden], .channel-picker-options[hidden] { display: none; }
+/* A channel change waiting for the server (channel-picker.js `pending`), as Slack and GitHub labels show it:
+   the tag is dimmed, its × becomes a small ring, the line under the field says "Adding #x…". In the desktop app the ring
+   turns for up to 12 s (desktop.css: bounded count instead of an endless animation). */
+.channel-tag[aria-busy="true"] { opacity: .6; }
+.channel-picker.saving .channel-picker-lookup { opacity: .6; }
+button.is-pending { cursor: progress !important; }
+button.is-pending::before, .channel-picker-hint.is-pending::before {
+    content: ''; display: inline-block; box-sizing: border-box; width: 11px; height: 11px; margin-inline-end: 6px; vertical-align: -1px;
+    border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite;
+}
+.channel-tag button.is-pending { font-size: 0; }
+.channel-tag button.is-pending::before { margin: 0; }
+@media (prefers-reduced-motion: reduce) { button.is-pending::before, .channel-picker-hint.is-pending::before { animation: none; } }
 #rule-warning { padding: 6px 14px; color: var(--text); overflow-wrap: anywhere; }
 
 /* The agent pills left the top bar (owner, 2026-12-21): state shows under the message box,
@@ -4753,3 +4785,11 @@ body :is(.channel-sidebar-header, .side-more, .session-dock-none, .session-dock-
 .reaction-people ul { list-style: none; padding: 5px 0; margin: 0; border-top: 1px solid var(--border); max-height: 230px; overflow: auto; }
 .reaction-people bdi { overflow-wrap: anywhere; }
 .reaction-people li span { font-size: 20px; }
+
+/* Waiting for the app (core.js Waiting): a thin bar along the top, as VS Code's progress bar. */
+#app-progress { position: fixed; inset: 0 0 auto 0; height: 2px; z-index: 10000; overflow: hidden; pointer-events: none; }
+#app-progress::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 30%; background: var(--accent, #0e639c); animation: app-progress 1.2s ease-in-out infinite; }
+@keyframes app-progress { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { #app-progress::before { animation: none; width: 100%; opacity: .6; } }
+[data-waiting] { cursor: progress; opacity: .7; }
+.app-still { pointer-events: auto; }  /* it holds Retry and Cancel */

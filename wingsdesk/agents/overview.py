@@ -4,7 +4,7 @@ import time
 
 from wingsdesk.agents import codex_overview
 from wingsdesk.approvals import requests as approvals, terminal_asks
-from wingsdesk.agents.launch_settings import MODES as PRESETS, launch_args, launch_marker, read, save
+from wingsdesk.agents.launch_settings import MODES as PRESETS, launch_args, launch_marker, read, save, selected_session
 
 
 _still = terminal_asks.Still()
@@ -49,7 +49,11 @@ def collect(cfg, instances, status):
                         from wingsdesk.agents import claude_overview as adapter
                     else:
                         adapter = codex_overview
-                    row.update(adapter.snapshot(cwd, since=registered))
+                    if cli == "codex":
+                        picked = selected_session(directory, instances[name])
+                        row.update(adapter.snapshot(cwd, since=registered, session=picked))
+                    else:
+                        row.update(adapter.snapshot(cwd, since=registered))
                 except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
                     row["state"] = "unknown"
             if online and cli in ("claude", "codex", "gemini"):

@@ -163,7 +163,7 @@ class ExpectationStore(Store):
     def report_of(row, request):
         return next((x for x in row["reports"] if x["request"] == request), None)
 
-    def brief(self, channel, text, most=BRIEF, *, focused=False):
+    def brief(self, channel, text, most=BRIEF, *, focused=False, first=()):
         """The lasting decisions for the start of work, as one line, or "". Those that share words with the request come
         with the person's words. Of the others only when they apply: the agent sees that one fits, also without a shared word."""
         rows = self.lasting(channel)
@@ -175,12 +175,16 @@ class ExpectationStore(Store):
             when = asked & terms(r["when"])
             return len(when) * 2 + len((asked & terms(r["words"])) - when)
         rows.sort(key=lambda r: (fit(r), r["channel"] == channel, r["id"]), reverse=True)
-        if focused and asked:
+        if first:
+            # Decisions the agent was corrected on lead, newest correction first, whatever the request says.
+            order = {n: i for i, n in enumerate(first)}
+            rows.sort(key=lambda r: order.get(r["id"], len(order)))
+        if focused and (asked or first):
             # Keep the owner's wording. The full list remains available on demand.
             selected = []
             seen = set()
             for row in rows:
-                if not fit(row) or row["words"] in seen:
+                if not (fit(row) or row["id"] in first) or row["words"] in seen:
                     continue
                 line = f"[{row['id']}] {row['when']}{' (must stay)' if row['kind'] == 'keep' else ''}: “{row['words']}”"
                 if sum(map(len, selected)) + len(line) + 100 <= most:

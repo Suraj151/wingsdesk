@@ -5,7 +5,7 @@
     position: sticky; bottom: -16px; z-index: 1; box-sizing: border-box; height: 34px; margin: 4px -16px -16px; padding: 4px 26px 0;
     font-size: 12px; background: var(--bg); contain: layout style;
 }
-#activity-bar[hidden] { display: block; visibility: hidden; }
+#activity-bar[hidden] { display: block !important; visibility: hidden; }  /* keeps its place while empty: the one exception to [hidden] in style.css */
 .activity-typing { flex: 0 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-style: italic; }
 .activity-chip.theirs { cursor: default; }
 .activity-row { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; overflow: hidden; }
@@ -33,3 +33,7 @@
 }
 .activity-list .activity-chip { max-width: 100%; }
 @media (max-width: 599px) { .activity-time { display: none; } }
+
+/* Usage limit reached · Paused until …: the brief text in full, no running clock */
+.activity-chip.paused .activity-what { flex-shrink: 0; }
+.activity-chip.paused .activity-time { display: none; }

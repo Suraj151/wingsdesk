@@ -104,6 +104,8 @@ def paths(channel, q, workspace, most=60, deeper=12):
     if channel not in state.room_settings.get("channels", []) or state.sharing and channel in state.sharing.rooms:
         return [], None
     root = next((r for w, r in _linked(channel) if w == workspace), None)
+    if root is None and any(str(r["id"]) == workspace for r in workspaces(channel, untagged=True)):
+        raise HTTPException(403, no_access(channel))
     return browse(_paths(root), q, workspace, most, deeper)
 
 
@@ -122,6 +124,10 @@ async def shared_paths(channel, q, workspace, owner=""):
     else:
         from wingsdesk.server import state, workspaces
         row = next((w for w in await workspaces.entries(channel) if w["id"] == workspace), None)
+        from wingsdesk.server.workspace_gate import off_link, off_workspace
+        folder = workspaces.directory(state.config)
+        if await asyncio.to_thread(lambda: off_link(folder, row["link_id"]) if row else off_workspace(folder, workspace)):
+            raise HTTPException(403, no_access(channel))
         if not row or not row["linked"]:
             raise HTTPException(409, "This workspace has no folder on this computer.")
         names = await asyncio.to_thread(lambda: _paths(str(workspaces.root(state.config, row["link_id"]))))
@@ -187,14 +193,25 @@ def explain(tags, channel=None, number=None):
     return [dict(r, use=use[r["type"]](r)) if r["type"] in use and (r["type"] != "workspace" or r.get("file")) else r for r in tags]
 
 
-def workspaces(channel):
+def workspaces(channel, untagged=False):
+    """The channel's workspaces. Never one untagged from this channel (workspaces.local leaves them out): a # tag of it
+    is no tag, and its files can't be listed. `untagged`: only those, for the "no access" answer."""
     from wingsdesk.server import state
     try:
         from wingsdesk.server import workspaces as store
     except ImportError:
         return []
     room = state.sharing.rooms.get(channel) if state.sharing else None
-    return store.catalog(state.sharing.db, room) if room else store.local(state.config, channel)
+    if room:
+        return [] if untagged else store.catalog(state.sharing.db, room)
+    if untagged:
+        return [r for r in store.local(state.config, channel, hidden=True) if r.get("off")]
+    return store.local(state.config, channel)
+
+
+def no_access(channel):
+    from wingsdesk.server.workspace_gate import removed_text
+    return removed_text(channel)
 
 
 def of(msg):

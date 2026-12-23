@@ -353,7 +353,7 @@
         dialog.addEventListener('sd-open', function () {
             if (fetched || current !== 'about') return;
             fetched = true;
-            fetch('/api/version_check', { headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' } })
+            (window.Held && window.Held.fetch || fetch)('/api/version_check', { headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' } })
                 .then(function (r) { return r.ok ? r.json() : null; })
                 .then(function (d) {
                     if (!d) throw new Error('no data');

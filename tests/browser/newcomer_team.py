@@ -13,7 +13,7 @@ from wingsdesk.server import workspaces
 
 NAMES = "[...document.querySelectorAll('#members-dialog .member-name')].map(e => e.textContent)"
 ROWS = "[...document.querySelectorAll('.channel-sidebar-row')].map(e => e.innerText.replace(/\\s+/g, ' ').trim())"
-LINE = """(() => { const all = [...document.querySelectorAll('#messages > *')].filter(e => e.checkVisibility()), at = all.findIndex(e => e.matches('.shared-from'));
+LINE = """(() => { const all = [...document.querySelectorAll('#messages > *')].filter(e => e.checkVisibility({visibilityProperty: true})), at = all.findIndex(e => e.matches('.shared-from'));
     return at < 0 ? null : all.slice(at + 1).filter(e => e.dataset.rawText).map(e => e.dataset.rawText).join() })()"""
 
 
@@ -78,15 +78,16 @@ with LiveRoom() as maya, LiveRoom() as ben:
     write(ben, "hello @Pri")
     soon(ben, "document.querySelector('.mention-item')?.innerText.includes('Priya Sharma')", "the list offers Priya Sharma")
     key(ben, "Enter"); write(ben, "see this")
-    soon(ben, "document.querySelector('#input').value === 'hello @Priya Sharma see this' && !document.querySelector('.mention-item')?.checkVisibility()", "and puts the whole name in")
+    soon(ben, "document.querySelector('#input').value === 'hello @Priya Sharma see this' && !document.querySelector('.mention-item')?.checkVisibility({visibilityProperty: true})", "and puts the whole name in")
     key(ben, "Enter")
     for page, who in ((ben, "ben"), (maya, "Priya")):
         soon(page, "[...document.querySelectorAll('#messages .mention')].some(e => e.textContent === '@Priya Sharma')", f"the tag is the whole name for {who}", 10)
 
     # --- Shared from here ---
-    after = "hello @Priya Sharma see this,after two"
+    # With just two people here, a message without a tag goes to the other one (recipients.js, as tested in shared_live).
+    after = "hello @Priya Sharma see this,@Priya Sharma after two"
     say(ben, "after two")
-    maya.wait("messageRows().some(e => e.dataset.rawText === 'after two')", "both", 400)
+    maya.wait("messageRows().some(e => e.dataset.rawText === '@Priya Sharma after two')", "both", 400)
     soon(maya, f"{LINE} === {json.dumps(after)}", "the line stands above everything a member can read")
     maya.js("switchChannel('general')")
     maya.open_page(); settled(maya)

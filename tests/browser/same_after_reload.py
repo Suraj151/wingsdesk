@@ -30,9 +30,13 @@ SKIP = ("quit", "stop server", "restart", "sign out", "log out", "download", "ex
         "new window", "microphone", "voice", "clear", "hide channels", "channels: ")
 
 # What a person reads in the lists. Unread numbers differ by nature: a fresh page has read nothing.
+# The chat is read as it is drawn, also while a page over the whole width covers it: what the person finds on going back.
+# (A fresh page opens no page, so it would always show more.) Hence plain checkVisibility() for the session bar and messages.
 SEEN = """(() => {
     const text = e => { const c = e.cloneNode(true); c.querySelectorAll('.job-unread-dot, .unread-badge, .channel-unread').forEach(b => b.remove()); return c.textContent.replace(/\\s+/g, ' ').trim(); };
     const all = s => [...document.querySelectorAll(s)].map(text);
+    // An open "who reacted" list is what this person is looking at, not the channel's state: a fresh page has it closed.
+    const bare = e => { const c = e.cloneNode(true); c.querySelectorAll('.reaction-people').forEach(p => p.remove()); return c.textContent; };
     return {
         channel: activeChannel,
         channels: [...channelList].sort(),
@@ -41,7 +45,7 @@ SEEN = """(() => {
         session: document.querySelector('#session-bar').checkVisibility() ? text(document.querySelector('#session-bar .session-template')) : '',
         pins: document.querySelector('#pins-toggle')?.textContent.trim() || '',
         messages: [...document.querySelectorAll('#messages > .message')].filter(e => e.checkVisibility() && e.dataset.id && (e.dataset.channel || 'general') === activeChannel)
-            .map(e => e.dataset.id + ' ' + (e.querySelector('.msg-text, .chat-bubble')?.textContent || e.textContent).replace(/\\s+/g, ' ').replace(/\\d\\d:\\d\\d:\\d\\d|just now|\\d+ ?(s|min|m) ago/g, '').trim().slice(0, 60)).slice(-15),
+            .map(e => e.dataset.id + ' ' + bare(e.querySelector('.msg-text, .chat-bubble') || e).replace(/\\s+/g, ' ').replace(/\\d\\d:\\d\\d:\\d\\d|just now|\\d+ ?(s|min|m) ago/g, '').trim().slice(0, 60)).slice(-15),
     }; })()"""
 
 
@@ -95,7 +99,7 @@ def join(maya, ben):
     maya.api("overview")  # the entry for hosting comes with the first answer about sharing
     for p in (maya, ben):
         p.open(p.room)
-    add = "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click()"
+    add = "[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click()"
     entry = "document.querySelectorAll('#channel-add-menu button')"
     for p, n in ((maya, 3), (ben, 2)):
         p.room.wait(f"(() => {{ document.querySelector('#channel-add-menu')?.remove(); {add}; const n = {entry}.length; document.querySelector('#channel-add-menu')?.remove(); return n >= {n}; }})()", "channel menu")

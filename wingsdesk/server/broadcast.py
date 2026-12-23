@@ -11,18 +11,89 @@ from wingsdesk.server.settings import _page_settings
 
 # --- broadcasting ---
 
+SLOW = 10  # seconds a page may take to take one message; then it counts as gone (it connects again and reloads)
+
+
 async def _broadcast(raw_json: str):
-    """Send a pre-serialized JSON string to all WebSocket clients."""
-    dead = set()
-    for client in list(state.ws_clients):
+    """Send a pre-serialized JSON string to all WebSocket clients, to all of them at once: one by one, a page that hung
+    (a frozen window, a full socket) held up every other page and the request that made the change."""
+    clients = list(state.ws_clients)
+    if not clients:
+        return
+
+    async def one(client):
         try:
-            await client.send_text(raw_json)
+            await asyncio.wait_for(client.send_text(raw_json), SLOW)
+            return None
         except Exception:
-            dead.add(client)
+            return client
+    if len(clients) == 1:  # the usual case: no tasks
+        dead = {await one(clients[0])}
+    else:
+        dead = set(await asyncio.gather(*(one(c) for c in clients)))
+    dead.discard(None)
     state.ws_clients.difference_update(dead)
+    for client in dead:
+        try:
+            await asyncio.wait_for(client.close(code=1011), 1)
+        except Exception:
+            pass
 
 
 _progress = Activity(_broadcast)
+
+
+URGENT = ("removed", "rights")  # a permission ended or changed: never held back, never merged
+
+
+class Coalesce:
+    """News about many channels, sent as few events: {"type", "channel", "channels"}. The first event after a quiet
+    `window` goes out at once; what follows within the window goes out as ONE event at its end, every channel once.
+    An event with removed or rights set goes out at once and alone, and its channel leaves the waiting batch.
+    With 100+ channels a burst of changes is then two events instead of one per change and channel."""
+
+    def __init__(self, send, window=0.25):
+        self.send, self.window = send, window
+        self.waiting = {}  # type -> {channel: None}, in the order they came
+        self.timer, self.until, self.tasks, self.loop = None, 0.0, set(), None
+
+    async def __call__(self, event):
+        kind, channel = event.get("type"), event.get("channel")
+        if not isinstance(channel, str):
+            return await self.send(event)
+        if any(event.get(k) for k in URGENT):
+            self.waiting.get(kind, {}).pop(channel, None)
+            return await self.send(dict(event, channels=[channel]))
+        loop = asyncio.get_running_loop()
+        if self.timer is not None and self.loop is not loop:  # a timer of a loop that has ended never fires
+            self.timer, self.waiting, self.until = None, {}, 0.0
+        self.loop = loop
+        now = loop.time()
+        if self.timer is None and now >= self.until:  # quiet before: at once
+            self.until = now + self.window
+            return await self.send(dict(event, channels=[channel]))
+        self.waiting.setdefault(kind, {})[channel] = None
+        if self.timer is None:
+            self.timer = loop.call_later(max(0.0, self.until - now), self._flush)
+
+    def _flush(self):
+        self.timer = None
+        batches, self.waiting = {k: list(v) for k, v in self.waiting.items() if v}, {}
+        if not batches:
+            return
+        self.until = asyncio.get_running_loop().time() + self.window  # a steady stream stays one event per window
+        for kind, channels in batches.items():
+            task = asyncio.ensure_future(self.send({"type": kind, "channel": channels[0], "channels": channels}))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+
+    async def drain(self):
+        """Sends what waits now (tests, shutdown)."""
+        if self.timer:
+            self.timer.cancel()
+            self._flush()
+        if self.tasks:
+            await asyncio.gather(*list(self.tasks))
 
 
 async def broadcast(msg: dict):

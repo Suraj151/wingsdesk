@@ -36,7 +36,7 @@ class ReadPosition(unittest.TestCase):
         self.store.add("user", "@claude one")
         self.assertEqual(self.read(), ["@claude one"])
         self.store.add("user", "@claude two")
-        self.assertIn('"text": "@claude two"', self.send("answer one"))  # no second step to read it
+        self.assertIn('"text":"@claude two"', self.send("answer one"))  # no second step to read it
         self.assertEqual(self.read(), [])
 
     def test_many_missed_messages_are_read_separately(self):

@@ -1,18 +1,6 @@
 # Team channels and members
 
-## Manage agents in one channel
-
-Open **Members → Your agents** in a private or team channel. **Remove** takes an agent out of that channel and leaves it running elsewhere. **Add** puts it back. If you mention an excluded agent in a private channel, use **Add** above the draft before sending.
-
-Private channels initially include all agents. Once you remove one, only agents on that channel’s list are included. Add new agents explicitly, even if the list is empty.
-
-In a team channel, the host can remove a person or an agent. A member sees **Removed by the host** until the host allows the agent back. Restoring it still requires its owner to offer the agent and approve access.
-
-## Invite a teammate
-
-Bring a teammate into one project conversation while each person keeps their local files and controls access to their own coding agents.
-
-## How to use it
+## Get started
 
 1. On the same private network, the host chooses **+ → New team channel** and selects which agents to bring. Leave every box unchecked to start alone. Closing **Invite people** keeps your selection. You can add agents later in **Members**. The host can also share an existing channel other than `#general`.
 2. Teammates are visible by default after setting a name. They can turn off **Let teammates find me** in **Settings → General** or **+ → Join a team channel**. To invite someone later, click **Invite** beside **Members** at the top right. In narrow windows, look for the person with a plus sign. Only the host sees this button. Search by name or device nickname.
@@ -30,6 +18,18 @@ Bring a teammate into one project conversation while each person keeps their loc
 ![A teammate and their agent discussing a release in a team channel](../images/shared-channel.png)
 
 To work in a teammate’s files, see [Using a teammate’s workspace](workspace-access.md). To write in one file together, see [Who is working on what](team-work.md).
+
+## Manage agents in one channel
+
+Open **Members → Your agents** in a private or team channel. **Remove** takes an agent out of that channel and leaves it running elsewhere. **Add** puts it back. If you mention an excluded agent in a private channel, use **Add** above the draft before sending.
+
+Private channels initially include all agents. Once you remove one, only agents on that channel’s list are included. Add new agents explicitly, even if the list is empty.
+
+In a team channel, the host can remove a person or an agent. A member sees **Removed by the host** until the host allows the agent back. Restoring it still requires its owner to offer the agent and approve access.
+
+## Invite a teammate
+
+Bring a teammate into one project conversation while each person keeps their local files and controls access to their own coding agents.
 
 ## Limits and details
 
@@ -49,4 +49,4 @@ Only the status is sent to the channels you share. The app does not send which k
 - **Cannot reach an agent.** Check the owner-qualified name, the agent’s connection and your permission in **Members**.
 - **An invite went to the wrong person.** Cancel the code under **Invite → Open invites** and inspect the member list. Cancelling does not remove people already connected. See [team channel administration](../TEAM_ROOMS.md).
 
-[All feature guides](../../README.md#detailed-feature-docs) · [Next guide · Who is working on what](team-work.md)
+[All feature guides](../../README.md#feature-docs) · [Next guide · Who is working on what](team-work.md)

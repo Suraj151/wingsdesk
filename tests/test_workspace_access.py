@@ -1,5 +1,6 @@
 """Letters between members' apps, and what an owner's app does with them. The host is a small stand-in here."""
 import time
+import json
 import asyncio
 import sqlite3
 import tempfile
@@ -740,6 +741,172 @@ class AccessTest(unittest.TestCase):
             self.assertIn("too old", no.exception.detail)
         self.run_(work)
 
+    def committed(self):
+        from tests.submodule_fixture import git
+        (self.shop / "b.txt").write_text("".join(f"line {i}\n" for i in range(1, 31)))
+        (self.shop / "notes.txt").write_text("plain\n")
+        git(self.shop, "init", "-q")
+        git(self.shop, "add", "-A")
+        git(self.shop, "commit", "-qm", "one")
+        (self.shop / "b.txt").write_text("".join(("ten staged" if i == 10 else f"line {i}") + "\n" for i in range(1, 31)))
+        git(self.shop, "add", "b.txt")
+        (self.shop / "b.txt").write_text("".join(("ten staged" if i == 10 else "twenty later" if i == 20 else f"line {i}") + "\n" for i in range(1, 31)))
+        (self.shop / "notes.txt").write_text("plain\n-----BEGIN PRIVATE " + "KEY-----\nabc\n")
+        git(self.shop, "add", "notes.txt")
+        (self.shop / "notes.txt").write_text("plain twice\n")  # the key is only staged
+        (self.shop / "id_rsa").write_text("never\n")
+        return git
+
+    def test_a_member_sees_the_staged_and_unstaged_changes_of_the_owners_copy(self):
+        self.committed()
+
+        async def work(maya, ben, carol):
+            changes = lambda app, folder="": app.changes("launch", self.id, "owner", folder)
+            diff = lambda app, path, side="all", asked=None: app.read("launch", self.id, "owner", path, "changes", asked, side=side)
+            with self.assertRaises(HTTPException):
+                await changes(ben)
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            rows = {r["path"]: r for r in (await changes(ben))["changes"]}
+            self.assertEqual((rows["b.txt"]["staged"], rows["b.txt"]["unstaged"]), ("modified", "modified"))
+            self.assertNotIn("id_rsa", rows)
+            staged, unstaged, both = [(await diff(ben, "b.txt", side))["diff"] for side in ("staged", "unstaged", "all")]
+            self.assertTrue("+ten staged" in staged and "twenty" not in staged)
+            self.assertTrue("+twenty later" in unstaged and "+ten staged" not in unstaged)
+            self.assertTrue("+ten staged" in both and "+twenty later" in both)
+            for side in ("staged", "unstaged"):
+                with self.assertRaises(HTTPException) as no:
+                    await diff(ben, "notes.txt", side)
+                self.assertIn("not shared", no.exception.detail)
+            for side in ("staged", "unstaged", "all"):
+                with self.assertRaises(HTTPException):
+                    await diff(ben, "id_rsa", side)
+                with self.assertRaises((HTTPException, ChangesError)):
+                    await diff(carol, "b.txt", side)
+            with self.assertRaises(HTTPException):
+                await diff(ben, "b.txt", "index")
+            # The other views of the window: file names, text search and the kept versions.
+            self.assertEqual([f["path"] for f in (await ben.find("launch", self.id, "owner", "b.t"))["files"]], ["b.txt"])
+            found = await ben.search("launch", self.id, "owner", "TWENTY", {"case": False, "include": "*.txt"})
+            self.assertEqual([(f["path"], [r["line"] for r in f["lines"]]) for f in found["files"]], [("b.txt", [20])])
+            self.assertFalse((await ben.search("launch", self.id, "owner", "TWENTY", {"case": True}))["files"])
+            self.assertFalse((await ben.search("launch", self.id, "owner", "never"))["files"], "id_rsa is never read")
+            self.assertFalse((await ben.find("launch", self.id, "owner", "id_rsa"))["files"])
+            file = await ben.read("launch", self.id, "owner", "a.txt")
+            await ben.change("launch", self.id, "owner", [dict(path="a.txt", op="modify", version=file["version"], text="two\n")])
+            kept = await ben.versions("launch", self.id, "owner", "a.txt")
+            self.assertEqual(kept["versions"][0]["who"], ["ben"])
+            self.assertEqual((await ben.versions("launch", self.id, "owner", "a.txt", kept["versions"][-1]["id"]))["text"], "one\n")
+            with self.assertRaises(HTTPException):
+                await ben.versions("launch", self.id, "owner", "id_rsa")
+            # The owner's own copy: the same answers, without letters.
+            own = {r["path"] for r in (await changes(maya))["changes"]}
+            self.assertIn("b.txt", own)
+            self.assertIn("+ten staged", (await diff(maya, "b.txt", "staged"))["diff"])
+            await maya.answer("launch", self.id, "b", None)
+            for work in (changes(ben), diff(ben, "b.txt", "staged"), ben.find("launch", self.id, "owner", "b"),
+                         ben.search("launch", self.id, "owner", "line"), ben.versions("launch", self.id, "owner", "a.txt")):
+                with self.assertRaises(HTTPException):
+                    await work
+        self.run_(work)
+
+    def test_staged_diff_never_shows_lines_of_a_key(self):
+        """From reviewer MC9: a diff larger than 512 KB was cut to 3 lines around each change, and a change inside a key then
+        showed key lines without the BEGIN line. Each whole text that a side compares is looked at now."""
+        from tests.submodule_fixture import git
+        body = [f"MIIEsecret{i:04d}AAAAB3NzaC1yc2EAAAADAQABAAABAQ" for i in range(40)]
+        filler = "".join(f"filler line {i} " + "x" * 60 + "\n" for i in range(9000))  # > 512 KiB
+        key = lambda lines: "-----BEGIN RSA PRIVATE " + "KEY-----\n" + "\n".join(lines) + "\n-----END RSA PRIVATE " + "KEY-----\n"
+        (self.shop / "conf.txt").write_text(key(body) + filler)
+        (self.shop / "small.txt").write_text(key(body))
+        git(self.shop, "init", "-q")
+        git(self.shop, "add", "-A")
+        git(self.shop, "commit", "-qm", "one")
+        changed = list(body)
+        changed[20] = "CHANGED" + changed[20]
+        for name, rest in (("conf.txt", filler), ("small.txt", "")):
+            (self.shop / name).write_text(key(changed) + rest)
+            git(self.shop, "add", name)
+            (self.shop / name).write_text("cleaned\n")  # the working file is small and has no key
+        (self.shop / "large.txt").write_text(filler)
+        git(self.shop, "add", "large.txt")
+        git(self.shop, "commit", "-qm", "two", "--", "large.txt")
+        (self.shop / "large.txt").write_text(filler.replace("filler line", "line"))
+        git(self.shop, "add", "large.txt")
+        (self.shop / "large.txt").write_text("cleaned\n")
+
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            for name in ("conf.txt", "small.txt"):
+                for side in ("staged", "unstaged", "all"):
+                    with self.subTest(name, side=side), self.assertRaises(HTTPException) as no:
+                        got = await ben.read("launch", self.id, "owner", name, "changes", side=side)
+                        self.assertFalse([line for line in body if line in got["diff"]], "lines of a private key reached a member")
+                    self.assertIn("not shared", no.exception.detail, (name, side))
+            with self.assertRaises(HTTPException) as no:  # too large for a member, without a key: said, not cut
+                await ben.read("launch", self.id, "owner", "large.txt", "changes", side="staged")
+            self.assertIn("too large to show", no.exception.detail)
+            owner = await maya.read("launch", self.id, "owner", "large.txt", "changes", side="staged")
+            self.assertTrue(owner["cut"] and "-filler line 1 " in owner["diff"], "the owner gets the shorter diff")
+        self.run_(work)
+
+    def test_an_older_owners_app_says_it_cant_show_changes(self):
+        self.committed()
+
+        async def work(maya, ben, carol):
+            real, compare = maya.handle, maya.gate.compare
+
+            async def older(channel, room, member, kind, body, number=0):  # knows neither sides nor the newer views
+                body = {k: v for k, v in body.items() if k not in ("what", "side", "key")}
+                if body.get("want") != "changes":
+                    body.pop("want", None)
+                return await real(channel, room, member, kind, body, number)
+            maya.handle = older
+            maya.gate.compare = lambda *a, **k: {k2: v for k2, v in compare(*a[:3]).items() if k2 != "side"}
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            for work in (ben.changes("launch", self.id, "owner"), ben.read("launch", self.id, "owner", "b.txt", "changes", side="staged"),
+                         ben.read("launch", self.id, "owner", "b.txt", "changes", side="unstaged"),
+                         ben.find("launch", self.id, "owner", "b"), ben.search("launch", self.id, "owner", "line"),
+                         ben.versions("launch", self.id, "owner", "a.txt")):
+                with self.assertRaises(HTTPException) as no:
+                    await work
+                self.assertEqual(no.exception.detail, "The owner’s WingsDesk is older and can’t show changes yet.")
+            self.assertIn("+twenty later", (await ben.read("launch", self.id, "owner", "b.txt", "changes"))["diff"], "since the last commit it could")
+        self.run_(work)
+
+    def test_a_shared_agent_sees_changes_within_the_rights_of_who_asks(self):
+        self.committed()
+        said = {1: "owner", 2: "b", 3: "c"}
+
+        async def work(maya, ben, carol):
+            def request(channel, number, owner, agent):
+                if (owner, agent) != ("b", "bot") or number not in said:
+                    raise ChangesError(403, "That message doesn't ask this agent.")
+                return said[number]
+            maya.request, self.newest = request, 9
+            ask = lambda number: dict(agent="bot", message=number)
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            with self.assertRaises(HTTPException) as no:  # carol is in the channel and may not read
+                await ben.changes("launch", self.id, "owner", asked=ask(2))
+            self.assertIn("carol is in this channel", no.exception.detail)
+            await maya.answer("launch", self.id, "c", dict(self.RIGHTS, create=False, modify=False))
+            for number in said:
+                rows = {r["path"] for r in (await ben.changes("launch", self.id, "owner", asked=ask(number)))["changes"]}
+                self.assertEqual(rows, {"b.txt", "notes.txt"})
+                got = await ben.read("launch", self.id, "owner", "b.txt", "changes", ask(number), side="staged")
+                self.assertIn("+ten staged", got["diff"])
+                with self.assertRaises(HTTPException):
+                    await ben.read("launch", self.id, "owner", "notes.txt", "changes", ask(number), side="staged")
+                self.assertTrue((await ben.search("launch", self.id, "owner", "line 5", asked=ask(number)))["files"])
+            with self.assertRaises(HTTPException):
+                await ben.changes("launch", self.id, "owner", asked=ask(4))
+            # Carol's read is taken back: what she asks for ends, also for ben's agent.
+            await maya.answer("launch", self.id, "c", None)
+            for work in (ben.changes("launch", self.id, "owner", asked=ask(3)), ben.read("launch", self.id, "owner", "b.txt", "changes", ask(3), side="all"),
+                         ben.find("launch", self.id, "owner", "b", ask(3)), ben.versions("launch", self.id, "owner", "a.txt", "", ask(3))):
+                with self.assertRaises(HTTPException):
+                    await work
+        self.run_(work)
+
     def test_a_served_agent_is_remembered(self):
         app = self.apps["b"]
         self.assertFalse(app.has_served("x:1"))
@@ -805,6 +972,243 @@ class AccessTest(unittest.TestCase):
         self.assertFalse(review.get("files"), "the own work is nothing to look through")
         versions = self.apps["owner"].gate.versions(self.link, "a.txt")
         self.assertEqual([v["who"] for v in versions][0], ["maya"])
+
+
+class AgentToolTest(AccessTest):
+    """chat_workspace, the agent's way into the same views: ben's agent in maya's copy, and maya's agent for a member."""
+
+    def tool(self, app, me, writer=None, only_own=True):
+        from wingsdesk.server import mcp_bridge as bridge, state
+        from wingsdesk.server.routes import workspace_use as use
+        p = unittest.mock.patch
+        for target, what, value in ((bridge, "_authenticated_instance", lambda ctx: {"name": "bot"}), (bridge, "member_agent", lambda inst: False),
+                                    (bridge, "shared_destination", lambda channel: True), (bridge, "_work_context", {}),
+                                    (use, "access", lambda: app), (use, "who", lambda channel: ("r", me, PEOPLE)), (use, "whose", lambda channel: ("r", me, PEOPLE)),
+                                    (use, "in_channel", lambda inst, channel: True), (use, "only_own", lambda inst, channel: only_own),
+                                    (use, "writer", lambda channel, number: writer), (use, "may_ask", lambda inst, channel, member: True),
+                                    # who asks with which message, and whom the agent works for now: `self.by` and `self.working`
+                                    (use, "request", lambda channel, number, owner, agent, keep_own=False: getattr(self, "by", {}).get(number, writer)),
+                                    (use, "registration", lambda inst: "bot:1"),
+                                    (type(app), "asker", lambda app_, key: ("launch", getattr(self, "working", writer)))):
+            self.enterContext(p.object(target, what, value))
+
+        async def call(action, workspace, **kw):
+            with p.object(state, "_event_loop", asyncio.get_running_loop()):
+                got = await bridge.chat_workspace(action, "launch", workspace, **kw)
+            return got if got.startswith("Error") else json.loads(got)["result"]
+        return call
+
+    def test_the_agent_of_a_member_sees_changes_diffs_names_lines_and_versions(self):
+        self.committed()
+
+        async def work(maya, ben, carol):
+            call = self.tool(ben, "b")
+            self.assertIn("Error", await call("changes", "maya/shop"))  # nothing allowed yet
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            rows = {r["path"]: r for r in (await call("changes", "maya/shop"))["changes"]}
+            self.assertEqual((rows["b.txt"]["staged"], rows["b.txt"]["unstaged"]), ("modified", "modified"))
+            self.assertNotIn("id_rsa", rows)
+            staged = (await call("diff", "maya/shop", path="b.txt", side="staged"))["diff"]
+            self.assertTrue("+ten staged" in staged and "twenty" not in staged)
+            self.assertIn("+twenty later", (await call("diff", "maya/shop", path="b.txt", side="unstaged"))["diff"])
+            self.assertIn("+twenty later", (await call("diff", "maya/shop", path="b.txt"))["diff"])
+            self.assertIn("not shared", await call("diff", "maya/shop", path="notes.txt", side="staged"))
+            self.assertIn("Error", await call("diff", "maya/shop", path="id_rsa", side="unstaged"))
+            self.assertEqual([f["path"] for f in (await call("find", "maya/shop", words="b.t"))["files"]], ["b.txt"])
+            found = await call("search", "maya/shop", words="twenty", options={"word": True, "exclude": "a.txt"})
+            self.assertEqual([f["path"] for f in found["files"]], ["b.txt"])
+            self.assertIn("versions", await call("versions", "maya/shop", path="a.txt"))
+            self.assertIn("Error: action is", await call("terminal", "maya/shop"))
+        self.run_(work)
+
+    def test_the_agent_of_the_owner_works_with_the_rights_of_the_member_who_asks(self):
+        self.committed()
+
+        async def work(maya, ben, carol):
+            call = self.tool(maya, "owner", writer="b")
+            self.assertIn("Read access", await call("changes", "maya/shop", for_message=5))  # ben may not read: nothing
+            for action, kw in (("diff", dict(path="b.txt", side="staged")), ("find", dict(words="b")), ("search", dict(words="line")),
+                               ("versions", dict(path="a.txt"))):
+                self.assertIn("Read access", await call(action, "maya/shop", for_message=5, **kw))
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            rows = {r["path"] for r in (await call("changes", "maya/shop", for_message=5))["changes"]}
+            self.assertEqual(rows, {"b.txt", "notes.txt"})
+            self.assertIn("+ten staged", (await call("diff", "maya/shop", path="b.txt", side="staged", for_message=5))["diff"])
+            self.assertIn("not shared", await call("diff", "maya/shop", path="notes.txt", side="staged", for_message=5))
+            self.assertIn("Error", await call("diff", "maya/shop", path="id_rsa", for_message=5))
+            self.assertEqual([f["path"] for f in (await call("search", "maya/shop", words="ten staged", for_message=5))["files"]], ["b.txt"])
+            self.assertIn("files", await call("find", "maya/shop", words="b", for_message=5))
+        self.run_(work)
+
+
+    def test_discussions_of_the_owners_copy_need_the_asking_members_rights(self):
+        """From reviewer MC9: maya's agent, which others can ask, gave the discussions of maya's copy with maya's rights to
+        whoever asked. Now it needs the message, and the member who wrote it has to be able to read the files."""
+        from wingsdesk.server.routes import workspace_live as live_route
+        asked = []
+
+        class Live:
+            async def page(self, channel, kind, about):
+                asked.append((kind, dict(about)))
+                return {"files": [{"path": "a.txt", "items": [{"id": "1", "text": "the db password is in a.txt line 3"}]}]}
+
+        async def work(maya, ben, carol):
+            call = self.tool(maya, "owner", writer=None, only_own=False)
+            self.by, self.working = {5: "b", 6: "owner"}, "b"
+            plain = lambda got: got if isinstance(got, str) else "ok"
+            with unittest.mock.patch.object(live_route, "live", lambda: Live()):
+                for action, more in (("read", dict(path="a.txt")), ("discussion", {}), ("answer", dict(path="a.txt", message="1", note="x"))):
+                    for number in (0, 5):  # no message, and ben, who may not read
+                        with self.subTest(action, number=number):
+                            try:
+                                got = await call(action, "maya/shop", for_message=number, **more)
+                            except json.JSONDecodeError:
+                                got = "worked"
+                            self.assertTrue(plain(got).startswith("Error"), f"{action} worked with maya's rights: {got!r}")
+                self.assertFalse(asked, "nothing reached the discussions")
+                await maya.answer("launch", self.id, "b", self.RIGHTS)
+                await call("discussion", "maya/shop", for_message=5)
+                self.assertEqual(asked[-1][1].get("for"), "b", "ben's rights count, not maya's")
+                self.working = "c"  # carol asked since: ben's message no longer counts
+                self.assertTrue((await call("discussion", "maya/shop", for_message=5)).startswith("Error"))
+                self.working = "owner"
+                await call("discussion", "maya/shop", for_message=6)
+                self.assertNotIn("for", asked[-1][1], "maya asked her own agent")
+        self.run_(work)
+
+    def test_a_private_channel_needs_no_message_for_discussions(self):
+        """Only the owner is in a private channel: the window's "@claude" in a discussion, a chat card or a # tag lead the agent
+        here without a message number, also when the agent once worked for others elsewhere (only_own is False then)."""
+        from wingsdesk.server import mcp_bridge as bridge
+        from wingsdesk.server.routes import workspace_live as live_route
+        asked = []
+
+        class Live:
+            async def page(self, channel, kind, about):
+                asked.append((kind, dict(about)))
+                return {"files": [{"path": "a.txt", "items": [{"id": "1", "text": "milk?"}]}]}
+
+        async def work(maya, ben, carol):
+            call = self.tool(maya, "owner", writer=None, only_own=False)
+            self.working = None  # no request of anybody: in a team channel this is refused
+            with unittest.mock.patch.object(live_route, "live", lambda: Live()):
+                self.assertTrue((await call("discussion", "maya/shop")).startswith("Error"), "a team channel still needs the message")
+                with unittest.mock.patch.object(bridge, "shared_destination", lambda channel: False):
+                    got = await call("discussion", "maya/shop", path="a.txt")
+                    self.assertEqual(got[0]["path"], "a.txt")
+                    self.assertEqual((asked[-1][0], "for" in asked[-1][1]), ("talk", False), "the owner's own rights")
+                    try:
+                        await call("answer", "maya/shop", path="a.txt", message="1", note="Add bread.")
+                    except json.JSONDecodeError:
+                        pass  # a plain sentence: "Answered in the discussion."
+                    self.assertEqual((asked[-1][0], asked[-1][1]["text"], "for" in asked[-1][1]), ("say", "Add bread.", False))
+                    self.assertIn("Error", await call("read", "maya/shop", path="a.txt"), "other actions stay team-only")
+        self.run_(work)
+
+    def test_a_member_message_counts_only_while_the_agent_works_on_it(self):
+        """From reviewer MC9: maya's agent works for carol now, who may not read. An older message of ben, who may, must not
+        lend ben's rights to carol's request, for any action."""
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            call = self.tool(maya, "owner", writer="b", only_own=False)
+            self.working = "c"
+            for action, more in (("read", dict(path="a.txt")), ("files", dict(path="")), ("search", dict(words="one")), ("find", dict(words="a")),
+                                 ("changes", {}), ("diff", dict(path="a.txt")), ("versions", dict(path="a.txt")), ("discussion", {}),
+                                 ("change", dict(files=[dict(path="x.txt", op="create", version="", text="x\n")]))):
+                with self.subTest(action):
+                    got = await call(action, "maya/shop", for_message=1, **more)
+                    self.assertTrue(isinstance(got, str) and got.startswith("Error"), f"{action}: {str(got)[:120]}")
+            self.assertFalse((self.shop / "x.txt").exists())
+            self.working = "b"  # ben's request is the current one: ben's rights
+            self.assertEqual((await call("read", "maya/shop", path="a.txt", for_message=1))["text"], "one\n")
+            self.working = "owner"  # maya answered her agent in between ("ask me again"): ben's request still counts, with ben's rights
+            self.assertEqual((await call("read", "maya/shop", path="a.txt", for_message=1))["text"], "one\n")
+            await maya.answer("launch", self.id, "b", None)
+            self.assertIn("Read access", await call("read", "maya/shop", path="a.txt", for_message=1), "never maya's rights for ben")
+        self.run_(work)
+
+    def test_the_owners_own_current_message_gets_the_owners_rights(self):
+        """Owner decision #4047: the owner and the owner's agents have the owner's rights. A member gets the member's own,
+        and a message the agent is not working on now gets nothing."""
+        self.committed()
+
+        async def work(maya, ben, carol):
+            call = self.tool(maya, "owner", writer="owner", only_own=False)
+            self.working = "owner"  # maya asked her agent herself
+            self.assertIn("+ten staged", (await call("diff", "maya/shop", path="b.txt", side="staged", for_message=1))["diff"])
+            self.assertEqual((await call("read", "maya/shop", path="a.txt", for_message=1))["text"], "one\n")
+            self.assertIn("b.txt", {r["path"] for r in (await call("changes", "maya/shop", for_message=1))["changes"]})
+            self.assertEqual((await call("change", "maya/shop", for_message=1, files=[dict(path="mine.txt", op="create", version="", text="m\n")]))["status"], "applied")
+            self.assertEqual((self.shop / "mine.txt").read_text(), "m\n")
+            self.working = None  # no current request: refused
+            self.assertTrue((await call("read", "maya/shop", path="a.txt", for_message=1)).startswith("Error"))
+            self.by, self.working = {2: "b"}, "b"  # ben asks: ben's rights, and ben has none yet
+            self.assertIn("Read access", await call("read", "maya/shop", path="a.txt", for_message=2))
+            await maya.answer("launch", self.id, "b", dict(self.RIGHTS, create=False, modify=False))
+            self.assertEqual((await call("read", "maya/shop", path="a.txt", for_message=2))["text"], "one\n")
+            self.assertIn("only read", await call("change", "maya/shop", for_message=2, files=[dict(path="ben.txt", op="create", version="", text="b\n")]))
+            self.assertFalse((self.shop / "ben.txt").exists())
+        self.run_(work)
+
+    def test_the_live_window_filters_discussions_for_the_member(self):
+        """The other half: the owner's app gives an own agent working for ben only what ben may read."""
+        from wingsdesk.server.workspace_live import Live
+        (self.shop / "secret-notes.txt").write_text("x\n")
+
+        async def work(maya, ben, carol):
+            gate = maya.gate
+            gate.feedback(self.link, "a.txt", lambda items: {"i1": {"id": "i1", "at": 1, "text": "about a", "done": False, "from": None}})
+            gate.feedback(self.link, "secret-notes.txt", lambda items: {"i2": {"id": "i2", "at": 1, "text": "hidden", "done": False, "from": None}})
+
+            async def linked(channel, workspace):
+                return self.link
+            live = Live(gate, lambda channel: ("r", "owner", PEOPLE), linked, None, None)
+            talk = lambda **more: live.page("launch", "talk", dict(workspace=self.id, owner="me", **more))
+            self.assertEqual({f["path"] for f in (await talk())["files"]}, {"a.txt"}, "maya herself; a name like a key stays hidden for all")
+            with self.assertRaises(ChangesError):
+                await talk(**{"for": "b"})  # ben may not read
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            self.assertEqual({f["path"] for f in (await talk(**{"for": "b"}))["files"]}, {"a.txt"})
+            await maya.answer("launch", self.id, "b", None)
+            with self.assertRaises(ChangesError):
+                await talk(**{"for": "b"})  # taken back
+            with self.assertRaises(ChangesError):
+                await talk(**{"for": "nobody"})
+            with self.assertRaises(ChangesError):  # a letter from ben's app can't claim to be somebody else
+                await live.do("launch", "b", "talk", dict(workspace=self.id), "c")
+        self.run_(work)
+
+    def test_both_paths_give_the_same_answer_field_by_field(self):
+        """ben's agent asking maya's app by letter, and maya's own agent working for ben: the same rights, the same reply."""
+        self.committed()
+
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            file = await ben.read("launch", self.id, "owner", "a.txt")
+            await ben.change("launch", self.id, "owner", [dict(path="a.txt", op="modify", version=file["version"], text="two\n")])
+            old = maya.gate.versions(self.link, "a.txt")[-1]["id"]
+            asks = [("changes", {}), ("changes", dict(path="b.txt"))] + [("diff", dict(path="b.txt", side=side)) for side in ("staged", "unstaged", "all")] + [
+                ("diff", dict(path="notes.txt", side="all")), ("find", dict(words="txt")), ("search", dict(words="line 1", options={"include": "*.txt"})),
+                ("search", dict(words="l.ne [0-9]+", options={"regex": True})), ("versions", dict(path="a.txt")), ("versions", dict(path="a.txt", message=old)),
+                ("diff", dict(path="notes.txt", side="staged")), ("diff", dict(path="id_rsa")), ("versions", dict(path="id_rsa"))]
+            remote, local = self.tool(ben, "b"), None
+            by_letter = [await remote(action, "maya/shop", **kw) for action, kw in asks]
+            local = self.tool(maya, "owner", writer="b")
+            for_member = [await local(action, "maya/shop", for_message=5, **kw) for action, kw in asks]
+            for (action, kw), one, two in zip(asks, by_letter, for_member):
+                with self.subTest(action, **{k: str(v) for k, v in kw.items()}):
+                    self.assertEqual(type(one), type(two))
+                    if isinstance(one, str):
+                        self.assertTrue(one.startswith("Error") and two.startswith("Error"))
+                        continue
+                    self.assertEqual(sorted(one), sorted(two))
+                    for field in one:
+                        self.assertEqual(one[field], two[field], field)
+            self.assertTrue(all(isinstance(r, dict) for r in by_letter[:10]))
+            self.assertEqual(sorted(by_letter[6]["files"][0]), ["path", "repo_kind", "repo_path"])
+            self.assertEqual(sorted(by_letter[7]), ["cut", "files", "regex"])
+            self.assertTrue(by_letter[9]["kept"])
+        self.run_(work)
 
 
 class NamesTest(unittest.TestCase):

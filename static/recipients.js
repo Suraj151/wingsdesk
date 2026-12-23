@@ -137,18 +137,25 @@
         if (reply) return { kind, ...split(reply.names) };
         // A structured session gives agents turns; waking everyone would break them.
         if (inSession()) return { kind, session: true, names: [], missing: [] };
-        if (mode() === 'ask') return { kind, names: [], missing: [] };
-        if (mode() === 'last') {
+        const preference = mode();
+        if (preference === 'ask') return { kind, names: [], missing: [] };
+        if (preference === 'last') {
             const state = load(), here = names(own(state.last, activeChannel));
             return { kind, ...split(here.length ? here : state.lastAny) };
         }
-        return { kind, all: true, names: running(), missing: [] };
+        const live = running();
+        const other = live.length < 2 && window.Shared?.otherParticipant();
+        if (other && !other.agent) return { kind, note: true, people: [other.name], names: [], missing: [] };
+        if (other?.agent && live.length === 1) return { kind, names: live, missing: [] };
+        return { kind, all: true, names: live, missing: [] };
     }
 
-    /** The text to send, with the chosen agents tagged in front. */
+    /** Add the default recipient or the chosen agents before the message. */
     function address(text, who) {
-        if (who.kind === 'typed' || !who.names.length) return text;
-        const tags = who.all ? '@all' : who.names.map(n => '@' + (window.Shared?.agentTag(n) || n)).join(' ');
+        if (who.kind === 'typed') return text;
+        const person = who.kind === 'default' && who.people?.[0];
+        if (!person && !who.names.length) return text;
+        const tags = person ? '@' + person : who.all ? '@all' : who.names.map(n => '@' + (window.Shared?.agentTag(n) || n)).join(' ');
         // A code block, heading, list, quote or table only works at the start of a line.
         const block = /^(```|~~~|#{1,6}\s|[-*+>]\s|>|\||\d+[.)]\s)/.test(text);
         return (tags + (block ? '\n\n' : ' ') + text).trim();
@@ -213,6 +220,7 @@
         window.Shared?.endTyping();
         const who = current($('input').value.trim());
         window.Shared?.addHint(who.missing);
+        window.UsagePause?.note($('paused-note'), who.kind === 'command' || who.all ? [] : who.names, $('input'));
         const { text, more } = describe(who);
         // Everyone, a command and the names typed in the message need no note.
         const plain = who.kind === 'command' || (who.all && (!guest() || who.names.length > 0)) || (who.kind === 'typed' && !who.missing.length);
@@ -353,6 +361,7 @@
         render();
     }
 
+    document.addEventListener('usage-pause', () => renderInput());
     window.Recipients = { running,
         init, render, renderInput, agentsChanged, current, describe, address, sent, rename, renameChannel, addLine,
         replyTo(name, person) { reply = person ? { note: true, people: [person] } : name ? { names: [name] } : null; render(); },

@@ -2,6 +2,7 @@
 
 Run: ../../.tools/desktop-qt/bin/python channel_agent_tags.py
 """
+import json
 import random
 
 from live_harness import LiveRoom
@@ -21,7 +22,7 @@ with LiveRoom(1280, 800) as room:
         desk.wait(f"activeChannel === '{name}' && {TAGS} === '{','.join(sorted(agents))}' && Shared.agentsIn().sort().join() === {TAGS}", f"{why}: {name} has {agents or 'nobody'}")
 
     def team(name, ticked):
-        desk.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click()")
+        desk.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click()")
         desk.js("document.querySelectorAll('#channel-add-menu button')[2].click()")
         desk.fill("#new-shared-dialog input", name)
         for agent in ticked:
@@ -35,10 +36,65 @@ with LiveRoom(1280, 800) as room:
         team(name, inside[name])
         same(name, inside[name], "a new channel")
 
+    def addressed(text):
+        return desk.js(f"Recipients.address({text!r}, Recipients.current({text!r}))")
+
+    def matrix(recipient):
+        # Exercise the real composer without sending thousands of chat messages.
+        cases = []
+        for block in ("", "# ", "## ", "###### ", "- ", "* ", "+ ", "> ", "| ", "1. ", "12) ", "```js\n", "~~~\n"):
+            for body in ("hello", "é漢字", "🙂", "a\nb", "x" * 1024, "file.py", "foo + bar", "0"):
+                for explicit in ("", "@all ", "@claude ", "@codex ", "please @all "):
+                    text = explicit + block + body
+                    prefix = recipient + ("\n\n" if block else " ") if recipient and not explicit else ""
+                    cases.append([text, prefix + text])
+        result = desk.js("""(() => {
+            const cases = %s, start = performance.now();
+            for (const [text, expected] of cases) {
+                const got = Recipients.address(text, Recipients.current(text));
+                if (got !== expected) return {text, expected, got};
+            }
+            return {ms: performance.now() - start};
+        })()""" % json.dumps(cases, ensure_ascii=False))
+        check(f"{len(cases)} composer cases for {recipient or 'alone'}", "ms" in result, result)
+        print(result)
+
+    matrix("@" + desk.js("Shared.agentTag('claude')"))
+    check("team owner and one agent use the full name", addressed("hello") == "@" + desk.js("Shared.agentTag('claude')") + " hello")
+    check("explicit @all stays explicit", addressed("@all hello") == "@all hello")
+    desk.go("alone")
+    matrix("")
+    check("alone leaves the message alone", addressed("hello") == "hello")
+    desk.go("general")
+    matrix("@all")
+    check("two agents plus the sender", addressed("hello") == "@all hello")
+
     # Added and removed while the channel is open, from this window and from elsewhere
     desk.js("ws.send(JSON.stringify({type: 'channel_create', name: 'design'}))")
     desk.wait("channelList.includes('design')", "a private channel")
     inside["design"] = ["claude", "codex"]
+    desk.js("ws.send(JSON.stringify({type: 'channel_create', name: 'direct'}))")
+    desk.wait("channelList.includes('direct')", "private pair channel")
+    inside["direct"] = ["claude", "codex"]
+
+    def codex_in_pair(added):
+        desk.js("fetch('/api/channel-agents', {method: 'POST', headers: {'Content-Type':'application/json', "
+                "'X-Session-Token': SESSION_TOKEN}, body: JSON.stringify({channel: 'direct', agent: 'codex', "
+                "added: " + str(added).lower() + "})}).then(r => r.ok)")
+
+    desk.go("direct")
+    codex_in_pair(False)
+    same("direct", ["claude"], "only Claude left")
+    matrix("@claude")
+    check("private pair", addressed("hello") == "@claude hello")
+    check("explicit mention is preserved", addressed("@codex hello") == "@codex hello")
+    check("preserve markdown", addressed("> quote") == "@claude\n\n> quote")
+    desk.fill("#input", "pair test")
+    desk.key("Enter")
+    desk.wait("messageRows().some(m => m.dataset.rawText === '@claude pair test')", "private pair sent with Enter")
+    codex_in_pair(True)
+    same("direct", inside["direct"], "Codex returned")
+    check("back to everyone", addressed("hello") == "@all hello")
     desk.go("alone")
     desk.click("#members-btn")
     desk.js("[...document.querySelectorAll('#members-dialog button')].find(b => /^Add/.test(b.textContent)).click()")

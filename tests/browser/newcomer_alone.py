@@ -15,7 +15,7 @@ with LiveRoom() as me:
     soon(me, "document.querySelector('.hg-module')?.innerText.startsWith('Start an agent')", "the guide begins with starting an agent")
     said = me.js("[...document.querySelectorAll('.hg-module-title')].map(e => e.innerText).join()")
     check("and has people, workspaces, approvals and skills", all(w in said for w in ("Work with other people", "Workspaces", "Approvals", "Skills")), said)
-    soon(me, "/^https:.*#detailed-feature-docs$/.test(document.querySelector('.hg-docs a')?.href)", "its last line leads to the documentation")
+    soon(me, "/^https:.*#feature-docs$/.test(document.querySelector('.hg-docs a')?.href)", "its last line leads to the documentation")
     key(me, "Escape")
 
     # Nobody is there to answer.
@@ -42,7 +42,7 @@ with LiveRoom() as me:
     me.js("ws.send(JSON.stringify({type: 'channel_create', name: 'empty'})); FirstSteps")
     me.wait("channelList.includes('empty')", "an empty channel")
     me.js("switchChannel('empty')")
-    soon(me, "!!document.querySelector('.first-steps')?.checkVisibility() && !/“user”/.test(document.querySelector('.first-steps').innerText)", "with a name the first page no longer speaks of it")
+    soon(me, "!!document.querySelector('.first-steps')?.checkVisibility({visibilityProperty: true}) && !/“user”/.test(document.querySelector('.first-steps').innerText)", "with a name the first page no longer speaks of it")
     me.js("switchChannel('general'); SettingsDialog.open?.()")
     check("Settings speaks of everyone, not of a room", me.js(f"!/(?<!breathing )\\brooms?\\b/i.test([...document.querySelectorAll('dialog[open] :is(.sd-badge, .sd-note, .sd-help)')].map(e => e.textContent).join())"),
           me.js("[...document.querySelectorAll('dialog[open] :is(.sd-badge, .sd-note, .sd-help)')].map(e => e.textContent).filter(t => /(?<!breathing )\\broom/i.test(t))"))
@@ -72,7 +72,7 @@ with LiveRoom() as me:
     # The first job.
     me.js("document.querySelector('.channel-sidebar-header-add[title=\"New job\"]').click()")
     soon(me, "!!document.querySelector('.job-create-title')", "the form for a job")
-    check("the card that leads to the form is away while it is open", not me.js("document.querySelector('#jobs-list .sb-ghost-card')?.checkVisibility()"))
+    check("the card that leads to the form is away while it is open", not me.js("document.querySelector('#jobs-list .sb-ghost-card')?.checkVisibility({visibilityProperty: true})"))
     key(me, "Escape")
     soon(me, "(t => /click Create/.test(t) && !/choose an agent/.test(t))(document.querySelector('#jobs-list .sb-ghost-card').innerText)", "and is back afterwards, without a field that the form doesn't have")
     me.js("closePages()")
@@ -88,6 +88,6 @@ with LiveRoom() as me:
     soon(me, "!!activeSessionNow()", "with a goal it starts")
 
     me.resize(390, 740)
-    me.wait("document.querySelector('.header-right #rules-toggle')?.checkVisibility()", "Rules in the top bar")
+    me.wait("document.querySelector('.header-right #rules-toggle')?.checkVisibility({visibilityProperty: true})", "Rules in the top bar")
     check("on a phone Rules is a button like Agents", me.js(f"{FACE}('rules-toggle') === {FACE}('overview-toggle')"), me.js(f"{FACE}('rules-toggle') + ' / ' + {FACE}('overview-toggle')"))
 finish("newcomer_alone")

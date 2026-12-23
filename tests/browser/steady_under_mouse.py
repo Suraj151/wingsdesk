@@ -42,8 +42,8 @@ window.__plain = (x, y) => {  // what looks like nothing to press there, or null
 window.__layerOf = e => e.closest('[role=menu], [role=listbox], [role=dialog], .pill-popover, .schedule-popover, .bubble-role-picker, .help-menu, .mention-menu, #slash-menu, #mention-menu, #tag-menu');
 """
 # What is in front of the person, to compare before and after a click beside everything.
-STATE = r"""JSON.stringify([__open(), __sent.length, [...document.querySelectorAll('input, textarea, select')].filter(e => e.checkVisibility()).map(e => e.type === 'checkbox' ? e.checked : e.value),
-  [...document.querySelectorAll('[aria-expanded=true], [aria-selected=true], [aria-pressed=true]')].filter(e => e.checkVisibility()).map(__key)])"""
+STATE = r"""JSON.stringify([__open(), __sent.length, [...document.querySelectorAll('input, textarea, select')].filter(e => e.checkVisibility({visibilityProperty: true})).map(e => e.type === 'checkbox' ? e.checked : e.value),
+  [...document.querySelectorAll('[aria-expanded=true], [aria-selected=true], [aria-pressed=true]')].filter(e => e.checkVisibility({visibilityProperty: true})).map(__key)])"""
 PLAIN = r"""(() => {
   // A grid of places that look like nothing: no control, and the mouse is an arrow or a text cursor there.
   const out = [], seen = {};

@@ -42,12 +42,12 @@ def make(desk, title, status="done", channel="general", **more):
 
 def open_job(desk, job):
     desk.click(card(job) + " .job-title")
-    desk.wait("document.querySelector('#jobs-conversation-view').checkVisibility()", "job open")
+    desk.wait("document.querySelector('#jobs-conversation-view').checkVisibility({visibilityProperty: true})", "job open")
 
 
 def back(desk):
     desk.click(".jobs-back-btn")
-    desk.wait("document.querySelector('#jobs-list-view').checkVisibility()", "list again")
+    desk.wait("document.querySelector('#jobs-list-view').checkVisibility({visibilityProperty: true})", "list again")
 
 
 def creating(desk):
@@ -299,7 +299,7 @@ def deleting(desk):
     desk.click(("#job-state-row button", "Delete…"))
     desk.sure("Delete")
     desk.until(lambda: not desk.api("jobs"), "deleted from the open job")
-    desk.wait("document.querySelector('#jobs-list-view').checkVisibility()", "back in the list")
+    desk.wait("document.querySelector('#jobs-list-view').checkVisibility({visibilityProperty: true})", "back in the list")
 
 
 NOBODY = "Nobody, only a note"
@@ -330,7 +330,7 @@ def talking(desk, claude, codex):
     desk.click(".job-msg .reaction-counts button")
     desk.wait("document.querySelector('.reaction-people li bdi')?.textContent==='You'", "job reaction list")
     desk.key("Escape")
-    desk.wait("!document.querySelector('.reaction-people:popover-open') && document.querySelector('.job-msg').checkVisibility()", "Escape keeps job open")
+    desk.wait("!document.querySelector('.reaction-people:popover-open') && document.querySelector('.job-msg').checkVisibility({visibilityProperty: true})", "Escape keeps job open")
     desk.js("document.querySelector('.job-msg .reaction-options button').focus()")
     desk.key("Enter")
     desk.wait("!document.querySelector('.job-msg .reaction-counts')", "job reaction removed")
@@ -536,7 +536,7 @@ def files(desk, claude, job, other):
     desk.key("Enter")
     desk.wait(f"{shown} === 1", "attached")
     back(desk)
-    desk.wait("document.querySelector('#jobs-list-view').checkVisibility()", "list")
+    desk.wait("document.querySelector('#jobs-list-view').checkVisibility({visibilityProperty: true})", "list")
     open_job(desk, job)
     pick(note)
     desk.wait("document.querySelector('#job-attachment-status').textContent.startsWith('Uploading')", "progress")
@@ -581,12 +581,12 @@ def timeline(desk, claude):
     names = [t.removeprefix("New job: ") for t in desk.texts("#lastgroup .job-breadcrumb-link")]
     check("they open in the order they were made", [n.strip() for n in names] == ["One " + HTML, "Two", "Three"], names)
     desk.click(("#lastgroup .job-breadcrumb-link em", "Two"))
-    desk.wait("document.querySelector('#jobs-conv-title')?.checkVisibility() && document.querySelector('#jobs-conv-title').textContent === 'Two'", "a line opens its job")
+    desk.wait("document.querySelector('#jobs-conv-title')?.checkVisibility({visibilityProperty: true}) && document.querySelector('#jobs-conv-title').textContent === 'Two'", "a line opens its job")
     desk.click("#jobs-toggle")
     desk.click(("#lastgroup .job-breadcrumb-link em", "Three"))
-    desk.wait("document.querySelector('#jobs-conv-title').checkVisibility() && document.querySelector('#jobs-conv-title').textContent === 'Three'", "also with the panel closed")
+    desk.wait("document.querySelector('#jobs-conv-title').checkVisibility({visibilityProperty: true}) && document.querySelector('#jobs-conv-title').textContent === 'Three'", "also with the panel closed")
     desk.api(f"jobs/{third}?permanent=true", "DELETE")
-    desk.wait("document.querySelector('#jobs-list-view').checkVisibility()", "a job deleted by somebody else closes")
+    desk.wait("document.querySelector('#jobs-list-view').checkVisibility({visibilityProperty: true})", "a job deleted by somebody else closes")
     check("its line goes, the count is right", desk.text("#lastgroup .job-group-summary") == "2 jobs were added")
     desk.api(f"jobs/{second}?permanent=true", "DELETE")
     desk.wait("!document.querySelector('#lastgroup')", "one line needs no group")
@@ -595,11 +595,11 @@ def timeline(desk, claude):
     groups = "[...document.querySelectorAll('#messages .job-group')]"
     desk.wait(f"{groups}.length > 0", "lines after loading the page again")
     for n in range(desk.js(f"{groups}.length")):
-        if desk.js(f"{groups}[{n}].checkVisibility()"):
+        if desk.js(f"{groups}[{n}].checkVisibility({{visibilityProperty: true}})"):
             desk.js(f"{groups}[{n}].classList.add('expanded')")
-            said, seen = desk.js(f"[parseInt({groups}[{n}].innerText), [...{groups}[{n}].querySelectorAll('.job-breadcrumb')].filter(c => c.checkVisibility()).length]")
+            said, seen = desk.js(f"[parseInt({groups}[{n}].innerText), [...{groups}[{n}].querySelectorAll('.job-breadcrumb')].filter(c => c.checkVisibility({{visibilityProperty: true}})).length]")
             check("a group counts only the jobs that still exist", said == seen, (said, seen))
-    desk.wait(f"[...document.querySelectorAll('{crumb}')].some(c => c.textContent.includes('One') && c.checkVisibility())", "there after loading the page again")
+    desk.wait(f"[...document.querySelectorAll('{crumb}')].some(c => c.textContent.includes('One') && c.checkVisibility({{visibilityProperty: true}}))", "there after loading the page again")
     check("no line of a deleted job", not any(t.endswith(("Two", "Three")) for t in desk.texts(crumb)), desk.texts(crumb))
 
     # --- Lines of another channel ---
@@ -644,11 +644,11 @@ def proposals(desk, claude):
             desk.told(words, f"{button} that failed is said ({answer})")
             check(f"{button} that failed leaves the proposal", len(desk.texts("#messages .proposal-actions")) == 1)
     time.sleep(.3)
-    check("no reply to a proposal that is still one", not desk.js("!!document.querySelector('#reply-preview, .reply-preview')?.checkVisibility()"))
+    check("no reply to a proposal that is still one", not desk.js("!!document.querySelector('#reply-preview, .reply-preview')?.checkVisibility({visibilityProperty: true})"))
     desk.net("(m, p) => m === 'POST' ? new Promise(done => setTimeout(done, 400)) : null")
     desk.click("#jobs-toggle")
     desk.click(("#messages .proposal-actions button", "Accept"), times=2)
-    desk.wait("document.querySelector('#jobs-conversation-view').checkVisibility()", "accepting opens the job")
+    desk.wait("document.querySelector('#jobs-conversation-view').checkVisibility({visibilityProperty: true})", "accepting opens the job")
     time.sleep(.5)
     desk.net(None)
     jobs = desk.api("jobs")
@@ -664,7 +664,7 @@ def proposals(desk, claude):
     claude.tool("chat_propose_job", title="Third", body="x")
     desk.wait("document.querySelectorAll('#messages .proposal-actions').length === 1", "a third")
     desk.click(("#messages .proposal-actions button", "Request Changes"))
-    desk.wait("!document.querySelector('#messages .proposal-actions') && document.querySelector('#reply-preview, .reply-preview')?.checkVisibility()", "a reply to it starts")
+    desk.wait("!document.querySelector('#messages .proposal-actions') && document.querySelector('#reply-preview, .reply-preview')?.checkVisibility({visibilityProperty: true})", "a reply to it starts")
     desk.click("#jobs-toggle")
 
 

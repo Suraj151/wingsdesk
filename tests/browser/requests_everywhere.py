@@ -46,8 +46,8 @@ def api(page, path, body=None):
 
 
 def press(page, text, within):
-    page.wait(f"[...document.querySelectorAll('{within} button')].some(b => b.textContent === {json.dumps(text)} && b.checkVisibility())", f"the button {text}", 400)
-    page.js(f"[...document.querySelectorAll('{within} button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility()).click()")
+    page.wait(f"[...document.querySelectorAll('{within} button')].some(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}))", f"the button {text}", 400)
+    page.js(f"[...document.querySelectorAll('{within} button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}})).click()")
 
 
 def go(page, name):
@@ -111,7 +111,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     maya.wait("document.querySelector('#jobs-conv-messages, #jobs-conversation-view').innerText.includes('see the notes')", "the job is open", 200)
     maya.js("(i => { i.value = 'not sent yet'; i.dispatchEvent(new Event('input', {bubbles: true})); })(document.querySelector('#jobs-conv-input-text'))")
     invite = api(maya, "sharing/launch/invites", {"uses": 1, "agents": []})["invite"]
-    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
     put = lambda sel, text: ben.js(f"(() => {{ const i = document.querySelector({json.dumps(sel)}); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
     put("#join-dialog input", invite)
     ben.wait("/Hosted by/.test(document.querySelector('#join-dialog').innerText)", "preview", 400)
@@ -140,8 +140,11 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("the member opens its file", got == "pressure 4 bar", got)
     check("the older words of the channel stay private", "OLD PRIVATE WORDS" not in ben.js("document.querySelector('#messages').innerText") + json.dumps(jobs))
     maya.wait(f"JobBoard.of('launch').jobs.map(j => j.title).join() === 'Pump' && localBoard.jobs.map(j => j.title + j.channel).join() === 'Valvegeneral'", "the owner's page follows without a reload", 400)
-    pump = "[...document.querySelectorAll('.job-breadcrumb-link')].find(e => e.textContent.includes(%s) && e.checkVisibility())"
+    pump = "[...document.querySelectorAll('.job-breadcrumb-link')].find(e => e.textContent.includes(%s) && e.checkVisibility({visibilityProperty: true}))"
     unfold = "document.querySelector('.job-group:not(.expanded) .job-group-summary')?.click()"
+    # The open job covers the chat: the line about it is reached by going back to the chat first, as a person does.
+    back = "[...document.querySelectorAll('.page-back')].find(b => b.checkVisibility({visibilityProperty: true}))?.click()"
+    maya.js(back)
     maya.js(unfold)
     maya.wait(f"!!({pump % json.dumps('Pump')})", "the old line about it", 200)
     maya.js(f"{pump % json.dumps('Pump')}.click()")
@@ -153,6 +156,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.js(f"openJobFromBreadcrumb({job['id']})")
     ben.wait("document.querySelector('#jobs-conversation-view').innerText.includes('see the notes')", "ben reads the job", 300)
     look(ben, "job-member")
+    maya.js(back)
     maya.js(unfold)
     maya.wait(f"!!({pump % json.dumps('Valve')})", "the old line about the other one", 200)
     maya.js(f"{pump % json.dumps('Valve')}.click()")
@@ -167,7 +171,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     base = {"channel": key, "workspace": made["id"], "owner": "owner"}
     api(ben, "workspace-use/ask", base)
     told(maya, "ben wants to use your workspace shop", "launch", "launch")
-    maya.js("location.reload()")
+    maya.reload()
     maya.wait("typeof historyLoading !== 'undefined' && !historyLoading && !!window.WorkspaceUse", "loaded again", 400)
     told(maya, "ben wants to use your workspace shop", "launch", "launch")
     press(maya, "Open #launch", "#workspace-asks")

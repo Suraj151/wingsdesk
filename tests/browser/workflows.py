@@ -152,7 +152,7 @@ def _(w):
         assert u.sees("#connection-notice"), "the lost connection is said"
         same("the text is kept", u.js("document.querySelector('#input').value"), "written while away")
     u.drop_line(meanwhile)
-    u.wait("!document.querySelector('#connection-notice').checkVisibility()", "the notice goes away")
+    u.wait("!document.querySelector('#connection-notice').checkVisibility({visibilityProperty: true})", "the notice goes away")
     is_asked(w, ["claude", "codex"], lambda: u.key("Enter"))
     u.chat("written while away")
     same("“Press Send” goes away once it was sent", u.text("#attachment-status") or "", "")
@@ -262,13 +262,13 @@ def _(w):
     u.chat("Proposed job")
     card = u.message("Proposed job")
     u.click((card + " button", "Accept"))
-    u.wait("document.querySelector('#jobs-conversation-view').checkVisibility() && document.querySelector('#jobs-conv-title').textContent === 'Proposed job'", "the job opens")
+    u.wait("document.querySelector('#jobs-conversation-view').checkVisibility({visibilityProperty: true}) && document.querySelector('#jobs-conv-title').textContent === 'Proposed job'", "the job opens")
     u.leave()
     assert "Accepted" in u.text(card), u.text(card)
     listed_job(w, "Proposed job")
     u.start()
     assert "Accepted" in u.text(u.message("Proposed job").replace("data-id", "data-id")) or "New job" in u.text(u.message("Proposed job")), "still accepted after loading again"
-    buttons = u.js("[...document.querySelectorAll('#messages .proposal-accept')].filter(b => b.checkVisibility() && b.closest('.message').innerText.includes('Proposed job')).length")
+    buttons = u.js("[...document.querySelectorAll('#messages .proposal-accept')].filter(b => b.checkVisibility({visibilityProperty: true}) && b.closest('.message').innerText.includes('Proposed job')).length")
     same("no second Accept", buttons, 0)
 
 
@@ -284,7 +284,7 @@ def _(w):
     w.claude.tool("chat_propose_job", title="Useless job", body="Nothing", channel="general")
     u.chat("Useless job")
     u.click((u.message("Useless job") + " button", "Dismiss"))
-    u.wait("![...document.querySelectorAll('#messages .proposal-accept')].some(b => b.checkVisibility() && b.closest('.message').innerText.includes('Useless job'))", "dismissed")
+    u.wait("![...document.querySelectorAll('#messages .proposal-accept')].some(b => b.checkVisibility({visibilityProperty: true}) && b.closest('.message').innerText.includes('Useless job'))", "dismissed")
     assert not any(j["title"] in ("Vague job", "Useless job") for j in u.api("jobs")), "no job was made"
 
 
@@ -310,7 +310,7 @@ def _(w):
     u.hover(row)
     u.click(row + " .convert-job-pill")
     u.click((".convert-job-dialog button", "Cancel"))
-    u.wait("!document.querySelector('.convert-job-dialog').checkVisibility()", "cancelled")
+    u.wait("!document.querySelector('.convert-job-dialog').checkVisibility({visibilityProperty: true})", "cancelled")
     u.hover(row)
     u.click(row + " .convert-job-pill")
     is_asked(w, ["codex"], lambda: u.click((".convert-job-dialog button", "Convert")))
@@ -377,7 +377,7 @@ def _(w):
 # --- Work on a job ---
 
 def job_open(u, title):
-    u.wait(f"document.querySelector('#jobs-conversation-view').checkVisibility() && document.querySelector('#jobs-conv-title').textContent === {json.dumps(title)}", f"{title} opens")
+    u.wait(f"document.querySelector('#jobs-conversation-view').checkVisibility({{visibilityProperty: true}}) && document.querySelector('#jobs-conv-title').textContent === {json.dumps(title)}", f"{title} opens")
 
 
 @way(WORK, "open it from the left panel, ask the agent to start, it reports, close it")
@@ -497,7 +497,7 @@ def _(w):
     u.api(f"jobs/{job}", "PATCH", {"status": "archived"})
     u.api(f"jobs/{job}?permanent=true", "DELETE")
     u.hides("job", "Fresh name", "gone")
-    u.wait("!document.querySelector('#jobs-conversation-view').checkVisibility()", "the open job closes")
+    u.wait("!document.querySelector('#jobs-conversation-view').checkVisibility({visibilityProperty: true})", "the open job closes")
     u.leave()
 
 
@@ -573,7 +573,7 @@ def _(w):
     for text, button, status in (("Agent rule one", "Activate", "active"), ("Agent rule two", "Add to drafts", "draft"), ("Agent rule three", "Dismiss", None)):
         w.claude.tool("chat_rules", action="propose", rule=text, reason="because", channel="general")
         u.shows("rule", text + " Needs you", "waits for an answer")
-        u.wait("document.querySelector('#rules-badge').checkVisibility()", "a pending rule on the button")
+        u.wait("document.querySelector('#rules-badge').checkVisibility({visibilityProperty: true})", "a pending rule on the button")
         u.chat(text)
         u.click((u.message(text) + " button", button))
         u.wait(f"!document.querySelector(\"{u.message(text)} .proposal-accept\")", f"{button}: answered")
@@ -595,7 +595,7 @@ def _(w):
     u.page("rule")
     u.click(("#rules-list .rule-controls button", "View in chat"))
     time.sleep(.5)
-    can = u.js("[...document.querySelectorAll('button')].some(b => ['Approve', 'Activate'].includes(b.textContent.trim()) && b.checkVisibility() && (b.closest('.message, .rule-card')?.innerText || '').includes('Find me rule') && (r => r.top >= 0 && r.bottom <= innerHeight)(b.getBoundingClientRect()))")
+    can = u.js("[...document.querySelectorAll('button')].some(b => ['Approve', 'Activate'].includes(b.textContent.trim()) && b.checkVisibility({visibilityProperty: true}) && (b.closest('.message, .rule-card')?.innerText || '').includes('Find me rule') && (r => r.top >= 0 && r.bottom <= innerHeight)(b.getBoundingClientRect()))")
     u.shot("rule-from-left")
     assert can, "“View in chat” was clicked, but nothing on the screen answers it"
     u.leave()
@@ -686,7 +686,7 @@ def begin(u, name, goal, button="#session-new"):
     u.wait("document.activeElement.id === 'session-goal-input'", "ready for the goal")
     u.type(goal)
     u.click(("#session-launcher-modal button", "Start session"))
-    u.wait(f"document.querySelector('{BAR}').checkVisibility() && !document.querySelector('#session-launcher-modal')", "it runs")
+    u.wait(f"document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}}) && !document.querySelector('#session-launcher-modal')", "it runs")
 
 
 def stop(u):
@@ -741,7 +741,7 @@ def finish_session(w, goal):
     plan = {"name": "Two lines", "description": "One answer", "roles": ["writer"], "phases": [{"name": "Write", "participants": ["writer"], "prompt": "Write it", "is_output": True}]}
     w.claude.tool("chat_send", channel="general", message="A plan\n```session\n" + json.dumps(plan) + "\n```")
     card = "#messages .session-draft-card:not(.session-draft-superseded)"
-    u.wait(f"[...document.querySelectorAll('{card} button')].some(b => b.textContent === 'Run' && b.checkVisibility())", "the card")
+    u.wait(f"[...document.querySelectorAll('{card} button')].some(b => b.textContent === 'Run' && b.checkVisibility({{visibilityProperty: true}}))", "the card")
     u.click((card + " button", "Run"))
     u.wait("document.activeElement.id === 'session-goal-input'", "ready for the goal")
     u.type(goal)
@@ -749,7 +749,7 @@ def finish_session(w, goal):
     u.wait("!!activeSession", "it runs")
     agent = {"claude": w.claude, "codex": w.codex}[u.js("activeSession.current_agent")]
     agent.tool("chat_send", channel="general", message=f"The result about {goal}", reply_to=u.api("messages?channel=general&limit=1")[-1]["id"])
-    u.wait("document.querySelector('#session-accept-btn').checkVisibility()", "the result is ready")
+    u.wait("document.querySelector('#session-accept-btn').checkVisibility({visibilityProperty: true})", "the result is ready")
     assert "needs you" in u.text("#session-dock-count"), u.text("#session-dock-count")
     u.click("#session-accept-btn")
     u.wait("!activeSession", "accepted")
@@ -763,6 +763,8 @@ def _(w):
     u.wait("document.querySelector('#session-dock-list').innerText.includes('two socks')", "the result is listed by itself on the left")
     found = u.tags("two")
     assert any(kind == "Result" for kind, _ in found), f"# list: {found}"
+    if u.js("document.querySelector('#session-dock-list').hidden"):  # folded to make room: its heading opens it
+        u.click("#channel-sidebar .side-fold[aria-controls='session-dock-list']")
     u.click(("#session-dock-list .session-dock-past strong", "two socks"))
     u.click(("#session-launcher-modal button", "Make it a job"))
     is_asked(w, [u.js("document.querySelector('.convert-job-agent').value")], lambda: u.click((".convert-job-dialog button", "Convert")))
@@ -796,9 +798,9 @@ def _(w):
     made = {}
     u.drop_line(lambda: made.update(u.api("sessions/start", "POST", body)))
     assert made.get("id"), made
-    u.wait(f"document.querySelector('{BAR}').checkVisibility() && document.querySelector('#session-dock-list').innerText.includes('Planning')", "the new session is shown after reconnecting", 60)
+    u.wait(f"document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}}) && document.querySelector('#session-dock-list').innerText.includes('Planning')", "the new session is shown after reconnecting", 60)
     u.drop_line(lambda: u.api(f"sessions/{made['id']}/end", "POST"))
-    u.wait(f"!document.querySelector('{BAR}').checkVisibility() && document.querySelector('#session-dock-list').innerText.includes('No session is running')", "the ended one is gone after reconnecting", 60)
+    u.wait(f"!document.querySelector('{BAR}').checkVisibility({{visibilityProperty: true}}) && document.querySelector('#session-dock-list').innerText.includes('No session is running')", "the ended one is gone after reconnecting", 60)
 
 
 @way(SESSION, "the button above the chat in a narrow window")
@@ -814,7 +816,7 @@ def _(w):
 # --- Schedules ---
 
 def schedule_bar(u):
-    return u.js("document.querySelector('#schedules-bar').checkVisibility() ? document.querySelector('#schedules-count').textContent : null")
+    return u.js("document.querySelector('#schedules-bar').checkVisibility({visibilityProperty: true}) ? document.querySelector('#schedules-count').textContent : null")
 
 
 def clean_schedules(u):
@@ -830,7 +832,7 @@ def _(w):
     u.click("#schedule-btn")
     u.click("#sched-relative")
     u.click(".sched-pop-submit")
-    u.wait("document.querySelector('#schedules-bar').checkVisibility()", "it stands above the box")
+    u.wait("document.querySelector('#schedules-bar').checkVisibility({visibilityProperty: true})", "it stands above the box")
     same("the box is empty", u.js("document.querySelector('#input').value"), "")
     same("words", schedule_bar(u), '@claude "look at the build"')
     u.switch("side")
@@ -850,7 +852,7 @@ def _(w):
     assert schedule_bar(u), "Cancel keeps it"
     u.click(".schedule-delete-inline")
     u.click((".schedule-dialog button", "Delete"))
-    u.wait("!document.querySelector('#schedules-bar').checkVisibility()", "deleted")
+    u.wait("!document.querySelector('#schedules-bar').checkVisibility({visibilityProperty: true})", "deleted")
 
 
 @way(SCHEDULE, "with a # tag: the agent gets the tag")
@@ -905,7 +907,7 @@ def _(w):
     w.mend()
     u.switch("side")
     u.chat("late but sent", "sent after the start", 900)
-    u.wait("!document.querySelector('#schedules-bar').checkVisibility()", "and the bar is empty")  # the next event
+    u.wait("!document.querySelector('#schedules-bar').checkVisibility({visibilityProperty: true})", "and the bar is empty")  # the next event
     u.switch("general")
 
 
@@ -1025,9 +1027,12 @@ def _(w):
     u.js("ws.send(JSON.stringify({type: 'channel_delete', name: 'gone'}))")  # in another window
     u.wait("activeChannel === 'general' && !document.querySelector('#pins-list').innerText.includes('Pinned and gone')", "gone from the list")
     u.wait("document.querySelector('#pins-list').innerText.includes('No pinned messages')", "and the list says that it is empty", 60)
+    u.leave()  # the list covers the chat: the new message is read there, then the list is opened again
     w.codex.tool("chat_send", channel="general", message="Pinned elsewhere")
     u.chat("Pinned elsewhere")
     number = int(u.message("Pinned elsewhere").split("'")[1])
+    u.click("#pins-toggle")
+    u.wait("document.querySelector('#pins-list').innerText.includes('No pinned messages')", "the list again, still empty")
     from websockets.sync.client import connect
     def meanwhile():
         with connect(w.room.base.replace("http", "ws") + "/ws?token=" + u.js("SESSION_TOKEN"), max_size=None) as other:
@@ -1152,7 +1157,7 @@ def _(w):
     def number():
         u.click("#settings-toggle")
         settings(u)
-        u.click(("dialog[open] .sd-nav button", "General"))
+        u.click(("dialog[open] .sd-nav button", "Agents"))  # with "Messages without a name", since afdb75d
         return u.js("document.querySelector('#setting-hops').value")
     same("without a choice", number(), "100")
     for typed, kept in (("250", "250"), ("5000", "1000"), ("0", "1"), ("", "100")):

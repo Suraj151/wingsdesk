@@ -55,6 +55,7 @@ class Computer:
 
 class Base(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch.object(nearby, "GROUP", ""))  # the network is faked here: the real app's own setting
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.multiple(network, private=lambda ip: ip == ME, interfaces=lambda: [ME], hostname=lambda: "", discover=lambda name: []))
         self.enterContext(patch("wingsdesk.sharing.lan.advertise", return_value=None))
@@ -151,6 +152,7 @@ class Flow(Base):
         self.assertEqual(self.ads[-1][3]["n"], "ben")
         port = self.ads[-1][2]
         await self.ben.near.settings(False)
+        await self.ben.near.settled()
         self.assertIsNone(self.ben.near.task)
         with self.assertRaises(OSError):
             await asyncio.open_connection(ME, port)
@@ -469,6 +471,7 @@ class Interrupted(Base):
         with self.full(self.ben), self.assertRaises(SharedError) as told:
             await self.ben.near.settings(False)
         self.assertIn("After a restart", str(told.exception))
+        await self.ben.near.settled()
         self.assertFalse(self.ben.near.state()["visible"] or self.ben.near.task or self.ben.near.watch)
 
     async def test_not_visible_when_that_cannot_be_saved(self):
@@ -604,7 +607,7 @@ class VisibilityOrder(Base):
                     def close(self):
                         self.closed = True
 
-                with (patch.object(nearby, "advertise", Ad), patch.object(nearby, "AGAIN", .06),
+                with (patch.object(nearby, "advertise", Ad), patch.object(nearby, "AGAIN", .06), patch.object(nearby, "CHECK", .03),
                       patch.object(nearby.asyncio, "sleep", lambda s: pause(min(s, .03))),
                       patch.object(nearby.time, "time", lambda: clock() + offset)):
                     await self.visible(self.ben)
@@ -615,6 +618,7 @@ class VisibilityOrder(Base):
                     await pause(0)
                     release.set()
                     await asyncio.wait_for(off, 5)
+                    await asyncio.wait_for(near.settled(), 5)
                     offset += 3600
                     await pause(.15)
                     self.assertEqual(len(ads), 2 if wake else 1)
@@ -623,6 +627,187 @@ class VisibilityOrder(Base):
                     self.assertIsNone(near.ad)
                     self.assertIsNone(near.watch)
                     self.assertIsNone(near.task)
+
+
+class SlowNetwork(Base):
+    """Announcing and withdrawing take 2 s each here, as zeroconf on a busy network can. The switch answers at once;
+    the network follows in the background, to the last choice. Found on 23 Dec 2026: "Saving settings…" stayed up to 15 s."""
+    SLOW = 2
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.made, self.closed, self.announcing = [], [], threading.Event()
+        test = self
+
+        class Ad:
+            def __init__(self, service, ips, port, about):
+                test.announcing.set()
+                time.sleep(test.SLOW)
+                self.about, self.live = about, True
+                test.made.append(self)
+
+            def again(self):
+                pass
+
+            def close(self):
+                time.sleep(test.SLOW)
+                self.live = False
+                test.closed.append(self)
+        self.enterContext(patch.object(nearby, "advertise", Ad))
+        for one in (self.asha, self.ben):
+            await one.near.identity()   # made once, at the first start
+
+    def live(self):
+        return [ad for ad in self.made if ad.live]
+
+    def moves(self):
+        return len(self.made) + len(self.closed)
+
+    async def quick(self, one, *args):
+        started = time.monotonic()
+        answer = await one.near.settings(*args)
+        self.assertLess(time.monotonic() - started, .1, "the switch answers at once")
+        if args and args[0] is not None:
+            self.assertEqual(answer["visible"], args[0], "the answer shows what was chosen")
+        return answer
+
+    async def matches(self, one, visible):
+        near = one.near
+        await asyncio.wait_for(near.settled(), 4 * self.SLOW + 5)
+        self.assertEqual((near.saved["visible"], near.state()["visible"]), (visible, visible))
+        self.assertEqual((len(self.live()), bool(near.task), near.ad is not None), (int(visible), visible, visible))
+        if visible:
+            self.assertIs(near.ad, self.live()[0])
+        else:
+            self.assertIsNone(near.watch)
+            self.assertEqual(near.hosts, set())
+
+    async def test_the_switch_answers_at_once(self):
+        await self.quick(self.ben, True)
+        await self.matches(self.ben, True)
+        port = self.made[-1].about and int(next(iter(self.ben.near.hosts)).split(":")[1])
+        await self.quick(self.ben, False)
+        await self.quick(self.ben, True)    # while the announcement is withdrawn
+        await self.matches(self.ben, True)
+        await self.quick(self.ben, None, "laptop")
+        await self.matches(self.ben, True)
+        self.assertEqual(self.live()[0].about["d"], "laptop", "a new nickname is announced")
+        await self.quick(self.ben, False)
+        await self.matches(self.ben, False)
+        with self.assertRaises(OSError):
+            await asyncio.open_connection(ME, port)
+
+    async def test_ten_quick_changes_end_in_the_last(self):
+        for first in (True, False):     # from hidden to hidden, then from visible to visible
+            with self.subTest(first=first):
+                await self.matches(self.ben, not first)
+                before, wanted = self.moves(), first
+                for _ in range(10):
+                    await self.quick(self.ben, wanted)
+                    wanted = not wanted
+                    await asyncio.sleep(.05)
+                await self.matches(self.ben, not first)
+                self.assertLessEqual(self.moves() - before, 2, "quick changes of mind wait for one another, not for each")
+                await self.quick(self.ben, first)
+
+    async def test_two_windows_at_once(self):
+        import random
+        chosen, rng = [], random.Random(7)
+
+        async def window(device):
+            for _ in range(10):
+                visible = rng.random() < .5
+                chosen.append(visible)
+                await self.quick(self.ben, visible, device)
+                await asyncio.sleep(rng.random() * .15)
+        await asyncio.gather(window("one"), window("two"))
+        await self.matches(self.ben, chosen[-1])
+        if chosen[-1]:
+            self.assertEqual(self.live()[0].about["d"], self.ben.near.saved["device"])
+        await self.quick(self.ben, not chosen[-1])
+        await self.matches(self.ben, not chosen[-1])
+
+    async def test_hidden_while_it_is_announced(self):
+        await self.quick(self.ben, True)
+        await self.until(self.announcing.is_set)
+        port = int(next(iter(self.ben.near.hosts)).split(":")[1])
+        await self.quick(self.ben, False)
+        await self.matches(self.ben, False)
+        self.assertEqual((len(self.made), len(self.closed)), (1, 1), "the announcement that was under way is withdrawn")
+        with self.assertRaises(OSError):
+            await asyncio.open_connection(ME, port)
+        await asyncio.sleep(.3)
+        self.assertEqual(len(self.made), 1, "hidden is hidden")
+
+    async def test_a_silent_connection_does_not_hold_the_port(self):
+        """A connection without a TLS handshake (a port scan, a computer that went away) made uvicorn wait its graceful 2 s."""
+        self.SLOW = 0
+        await self.quick(self.ben, True)
+        await self.matches(self.ben, True)
+        port = int(next(iter(self.ben.near.hosts)).split(":")[1])
+        reader, writer = await asyncio.open_connection(ME, port)
+        started = time.monotonic()
+        await self.quick(self.ben, False)
+        await self.matches(self.ben, False)
+        self.assertLess(time.monotonic() - started, 1)
+        with self.assertRaises(OSError):
+            await asyncio.open_connection(ME, port)
+        writer.close()
+        await self.ben.near.close()
+        from wingsdesk.sharing import host
+        self.assertEqual(host.LINGERING, set(), "the old listener has ended by the time WingsDesk is closed")
+
+    async def test_closing_while_it_is_announced(self):
+        await self.quick(self.ben, True)
+        await self.until(self.announcing.is_set)
+        started = time.monotonic()
+        await self.ben.near.close()
+        self.assertLess(time.monotonic() - started, 2 * self.SLOW + 1)
+        self.assertEqual((self.live(), self.ben.near.watch, self.ben.near.task), ([], None, None))
+
+    async def test_closing_while_it_is_withdrawn(self):
+        await self.quick(self.ben, True)
+        await self.matches(self.ben, True)
+        await self.quick(self.ben, False)
+        await asyncio.sleep(.1)
+        await self.ben.near.close()
+        self.assertEqual((self.live(), self.ben.near.watch, self.ben.near.task), ([], None, None))
+
+    async def test_closing_does_not_wait_for_a_network_that_hangs(self):
+        await self.quick(self.ben, True)
+        await self.until(self.announcing.is_set)
+        started = time.monotonic()
+        with patch.object(nearby, "CLOSING", .3), self.assertLogs(nearby.log, "WARNING"):
+            await self.ben.near.close()
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertIsNone(self.ben.near.watch)
+        # The announcement that was still being made is withdrawn as soon as it is there.
+        await self.until(lambda: len(self.made) == 1 and not self.live(), 3 * self.SLOW + 2)
+
+    async def test_every_way_in(self):
+        """Startup, the network switched, the name changed, no network, sleep: all through the same worker."""
+        self.SLOW = .2
+        near = self.ben.near
+        near.saved["visible"] = True
+        with patch.object(nearby, "CHECK", .05):
+            started = time.monotonic()
+            await near.start()                      # WingsDesk starts with it on
+            self.assertLess(time.monotonic() - started, .1)
+            await self.matches(self.ben, True)
+            ips = [ME]
+            with patch.object(network, "interfaces", lambda: list(ips)):
+                ips.append("127.0.0.2")             # another network
+                await self.until(lambda: self.live() and self.live()[0].about and near.hosts and len(near.hosts) == 2, 5)
+                self.ben.name = "benny"              # renamed in the profile
+                await self.until(lambda: self.live() and self.live()[0].about["n"] == "benny", 5)
+                ips.clear()                          # no network
+                await self.until(lambda: near.problem and not self.live(), 5)
+                self.assertIn("private network", near.state()["problem"])
+                ips.append(ME)                       # back
+                await self.until(lambda: not near.problem and self.live(), 5)
+            await self.quick(self.ben, False)
+            await self.matches(self.ben, False)
+            self.assertIsNone(near.problem)
 
 
 class LostOnTheWay(Base):
@@ -676,7 +861,7 @@ class LostOnTheWay(Base):
                 self.closed = True
         real, ahead = time.time, [0]
         pause = asyncio.sleep
-        with (patch.object(nearby, "advertise", Ad), patch.object(nearby, "AGAIN", .1),
+        with (patch.object(nearby, "advertise", Ad), patch.object(nearby, "AGAIN", .1), patch.object(nearby, "CHECK", .05),
               patch.object(nearby.asyncio, "sleep", lambda s: pause(min(s, .05))),
               patch.object(nearby.time, "time", lambda: real() + ahead[0])):
             await self.ben.near.settings(True, "")
@@ -685,13 +870,42 @@ class LostOnTheWay(Base):
             await self.until(lambda: len(ads) == 2 and ads[1].told >= 1)
             self.assertTrue(ads[0].closed)
             await self.ben.near.settings(False, "")
+            await self.ben.near.settled()
             self.assertTrue(ads[1].closed)
             told = ads[1].told
             await pause(.3)
         self.assertEqual((len(ads), ads[1].told), (2, told), "hidden is hidden")
 
 
+class Groups(unittest.TestCase):
+    """A closed group (WINGSDESK_NEARBY_GROUP, set for every test run): only computers of the same group are listed, so a
+    test never finds, or invites, a real WingsDesk on the same network, and a real one never lists a test."""
+    GOOD = {b"v": b"1", b"n": b"ben", b"k": b"a" * 64}
+
+    def listed(self, group, about):
+        with patch.object(nearby, "GROUP", group), patch.object(network, "private", lambda ip: ip.startswith("10.")):
+            finder = Finder()
+            finder.seen("x", about, ["10.0.0.1"], 9000)
+            return [p["name"] for p in finder.people().values()]
+
+    def test_a_test_lists_only_its_own_group(self):
+        self.assertEqual(self.listed("test-a", self.GOOD | {b"g": b"test-a"}), ["ben"])
+        self.assertEqual(self.listed("test-a", self.GOOD | {b"g": b"test-b"}), [], "another test run")
+        self.assertEqual(self.listed("test-a", self.GOOD), [], "a real WingsDesk, without a group")
+        self.assertEqual(self.listed("test-a", self.GOOD | {b"g": b""}), [], "an empty group")
+
+    def test_the_real_app_never_lists_a_test(self):
+        self.assertEqual(self.listed("", self.GOOD), ["ben"])
+        self.assertEqual(self.listed("", self.GOOD | {b"g": b"test-a"}), [])
+
+    def test_every_test_process_has_a_group(self):
+        self.assertTrue(os.environ.get("WINGSDESK_NEARBY_GROUP", "").startswith("test-"), "tests/__init__.py sets it")
+
+
 class Words(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(nearby, "GROUP", ""))
+
     def test_names_from_the_network(self):
         for bad in ("", " ", "a" * 33, "a\u202eb", "a\x00", None, 5, "a\u200bb"):
             self.assertIsNone(line(bad), repr(bad))

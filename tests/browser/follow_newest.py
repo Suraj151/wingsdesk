@@ -32,7 +32,20 @@ def main():
             return f"#messages > .message[data-id='{desk.js(find)}'] button"
 
         def at_end(what):
+            """At the end once the page has settled. A slow computer may still be drawing or scrolling after 1.6 s:
+            wait for the end, then for two still frames; a page that stops short stays wrong and fails all the same."""
             time.sleep(1.6)
+            begun, before, still = time.monotonic(), None, time.monotonic()
+            while time.monotonic() - begun < 10:
+                gap, follows = desk.js(GAP)
+                if gap <= 8 and follows:
+                    return
+                now = desk.js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(JSON.stringify(" + GAP.strip() + ")))))")
+                if now != before or desk.js("document.getAnimations().some(a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity)"):
+                    before, still = now, time.monotonic()
+                elif time.monotonic() - still > 2:
+                    break  # still for 2 s and not at the end: nothing more is coming
+                time.sleep(.1)
             gap, follows = desk.js(GAP)
             assert gap <= 8 and follows, f"{what}: {gap} px from the end, follows: {follows}"
 

@@ -89,7 +89,7 @@ with LiveRoom() as room:
     assert js("q('.ff-thread > button').textContent") == "Done by Maya · Ben: @Maya Count the pieces too?"
     js("""api.destroy(); window.mine=false; window.api=FileFeedback.open(side,{path:'shop/cart.py',channel:activeChannel,
         items:[item],editor:ed,send:async()=>({ok:true}),mayClose:()=>mine})""")
-    shown = "[...side.querySelectorAll('.ff-header button')].filter(b=>b.checkVisibility()).map(b=>b.textContent).join()"
+    shown = "[...side.querySelectorAll('.ff-header button')].filter(b=>b.checkVisibility({visibilityProperty: true})).map(b=>b.textContent).join()"
     assert js(shown) == "Reply to thread"
     js("mine=true;api.update([item])")  # the rights came later than the discussion
     assert js(shown) == "Reply to thread,Mark done"

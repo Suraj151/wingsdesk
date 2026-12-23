@@ -181,6 +181,6 @@
 
     Hub.on('job_copy', e => { if (!busy && job()?.id === e.job_id) { making = false; load(); } });
     /** The agent works in the copy meanwhile: coming back to the window reads the number again. */
-    addEventListener('focus', () => { if (!busy && copy && !box().hidden && $('jobs-conversation-view').checkVisibility() && !document.getElementById('ask-once')) load(); });
+    addEventListener('focus', () => { if (!busy && copy && !box().hidden && $('jobs-conversation-view').checkVisibility({ visibilityProperty: true }) && !document.getElementById('ask-once')) load(); });
     window.JobCopy = { follow, start, load };
 })();

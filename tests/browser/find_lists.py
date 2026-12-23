@@ -15,7 +15,7 @@ from panel_tools import Desk, check
 
 
 def rows(desk, slot):
-    return desk.js(f"[...document.querySelectorAll('{slot} .fb-row')].filter(r => r.checkVisibility()).map(r => r.innerText.trim())")
+    return desk.js(f"[...document.querySelectorAll('{slot} .fb-row')].filter(r => r.checkVisibility({{visibilityProperty: true}})).map(r => r.innerText.trim())")
 
 
 def search(desk, slot, text):
@@ -39,13 +39,44 @@ def flip(desk, slot, name):
     desk.wait(f"!document.querySelector('{slot} .find-bar').hasAttribute('aria-busy')", "answer after " + name)
 
 
+SLOW = """(() => { const real = window.__fastFetch || (window.__fastFetch = window.fetch); window.__slowAsked = 0;
+    window.fetch = function (url, init) {
+        let text = null;
+        try { text = init && init.method === 'POST' && String(url).includes('/find') ? JSON.parse(init.body).text : null; } catch {}
+        if (text !== WORD) return real.call(this, url, init);
+        window.__slowAsked++;
+        return new Promise(done => setTimeout(done, 800)).then(() => real.call(this, url, init));
+    }; return 1; })()"""
+
+
+def fast_keys(desk, slot, first, rest, opened, what):
+    """Typing fast with a slow server (MC13): ↓ onto a row drawn for the first letters while the answer for the whole
+    word is ~800 ms late; that answer replaces the rows; the keyboard stays on a row and Enter opens it."""
+    desk.js(SLOW.replace("WORD", json.dumps(first + rest)))
+    try:
+        search(desk, slot, first)
+        desk.wait(f"!!document.querySelector('{slot} .fb-row')", f"{what}: rows for the first letters")
+        desk.type(rest)
+        desk.wait("window.__slowAsked > 0", f"{what}: the whole word is asked, slowly")
+        check(f"{what}: still searching when ↓ is pressed", desk.js(f"document.querySelector('{slot} .find-bar').hasAttribute('aria-busy')"))
+        desk.key("ArrowDown")
+        desk.wait(f"!document.querySelector('{slot} .find-bar').hasAttribute('aria-busy')", f"{what}: the late answer")
+        time.sleep(.1)
+        check(f"{what}: the keyboard stays on a row after the rows were replaced",
+              desk.js(f"!!document.activeElement?.matches('{slot} .fb-row')"), desk.js("document.activeElement?.outerHTML?.slice(0, 120)"))
+        desk.key("Enter")
+        desk.wait(opened, f"{what}: Enter opens it")
+    finally:
+        desk.js("window.fetch = window.__fastFetch || window.fetch; 1")
+
+
 def rules_page(desk):
     for text, channel in (("Run the Tests before a push", "general"), ("tests stay tough", "design"),
                           ("Use plain words in the UI", "design"), ("Nothing to see", "general")):
         desk.api("rules", "POST", {"action": "propose", "text": text, "channel": channel})
     desk.js("toggleRulesPanel()")
     desk.wait("document.querySelectorAll('#rules-list .rule-card').length === 4", "four rules in the list")
-    desk.wait("document.querySelector('#rule-find')?.checkVisibility() && !document.querySelector('#rule-search').checkVisibility()",
+    desk.wait("document.querySelector('#rule-find')?.checkVisibility({visibilityProperty: true}) && !document.querySelector('#rule-search').checkVisibility({visibilityProperty: true})",
               "the bar takes the place of the old search box")
     # The bar never takes the keyboard from the form for a new rule.
     desk.click("#rules-panel .jobs-create-btn")
@@ -72,12 +103,14 @@ def rules_page(desk):
     search(desk, "#rule-find", "^(use|nothing)")
     check(".*: a regular expression", count(desk, "#rule-find") == "2 rules", rows(desk, "#rule-find"))
     search(desk, "#rule-find", "(")
-    desk.wait("document.querySelector('#rule-find .fb-problem')?.checkVisibility()", "a bad expression is said")
+    desk.wait("document.querySelector('#rule-find .fb-problem')?.checkVisibility({visibilityProperty: true})", "a bad expression is said")
     check("the list is still there", len(desk.texts("#rules-list .rule-card")) == 4)
     flip(desk, "#rule-find", "regex")
     search(desk, "#rule-find", "plain")
     desk.click("#rule-find .fb-row")
     desk.wait("document.querySelector('#rules-list .rule-card.fl-flash')?.innerText.includes('plain words')", "a result shows its card")
+    desk.wait("!document.querySelector('#rules-list .rule-card.fl-flash')", "the flash of the click is over")
+    fast_keys(desk, "#rule-find", "pl", "ain", "document.querySelector('#rules-list .rule-card.fl-flash')?.innerText.includes('plain words')", "Rules")
     # The channel filter of the page goes with the search.
     desk.js("(f => { f.value = 'general'; f.dispatchEvent(new Event('change')); })(document.getElementById('rule-filter'))")
     search(desk, "#rule-find", "e")
@@ -95,7 +128,7 @@ def workspaces_page(desk):
         desk.api(f"workspaces?channel={channel}", "POST", {"name": name})
     desk.js("switchChannel('general'); PageStart['changes-panel'].show()")
     desk.wait("document.querySelectorAll('#workspace-list .workspace').length === 4", "four cards")
-    desk.wait("document.querySelector('#workspace-find')?.checkVisibility()", "the bar over All workspaces")
+    desk.wait("document.querySelector('#workspace-find')?.checkVisibility({visibilityProperty: true})", "the bar over All workspaces")
     search(desk, "#workspace-find", "o")
     check("all with an o", count(desk, "#workspace-find") == "3 workspaces", count(desk, "#workspace-find"))
     flip(desk, "#workspace-find", "case")
@@ -112,12 +145,16 @@ def workspaces_page(desk):
     flip(desk, "#workspace-find", "regex")
     search(desk, "#workspace-find", "mockups")
     check("its channel is beside it", "#design" in rows(desk, "#workspace-find")[0])
+    check("the name once (label), the channel and folder beside it (description)",
+          desk.js("document.querySelector('#workspace-find .fb-row .fb-title').textContent") == "mockups")
     desk.click("#workspace-find .fb-row")
     # As its own "Open in #design" button: that channel, the Workspaces page, its card on the screen.
     desk.wait("activeChannel === 'design' && !document.querySelector('#changes-panel').classList.contains('hidden')"
-              " && document.querySelector('#workspace-list [aria-label=\"Workspace mockups\"]')?.checkVisibility()",
+              " && document.querySelector('#workspace-list [aria-label=\"Workspace mockups\"]')?.checkVisibility({visibilityProperty: true})",
               "a result goes to its channel and its card")
     check("the bar is still there in the other channel", desk.sees("#workspace-find .fb-text"))
+    fast_keys(desk, "#workspace-find", "s", "hop", "activeChannel === 'general' && document.querySelector('#workspace-list [aria-label=\"Workspace shop\"]')?.checkVisibility({visibilityProperty: true})",
+              "All workspaces")
     desk.js("closePages()")
 
 
@@ -132,7 +169,7 @@ def sessions_list(desk):
         : null""")
     desk.js("SessionSetup.loadPast('general')")
     desk.wait("document.querySelectorAll('#session-dock-list .session-dock-past').length === 6", "six results on the left")
-    desk.wait("document.querySelector('#session-find')?.checkVisibility()", "a long list gets the bar")
+    desk.wait("document.querySelector('#session-find')?.checkVisibility({visibilityProperty: true})", "a long list gets the bar")
     search(desk, "#session-find", "nothing like this")
     check("the real engine answers: no sessions here", count(desk, "#session-find") == "0 sessions", count(desk, "#session-find"))
     for name in ("case", "word", "regex"):
@@ -144,6 +181,8 @@ def sessions_list(desk):
     check("one found", count(desk, "#session-find") == "1 session" and "Release notes" in rows(desk, "#session-find")[0])
     desk.click("#session-find .fb-row")
     desk.wait("document.querySelector('#session-launcher-modal[open] h2')?.textContent === 'Release notes'", "the result opens as its row does")
+    desk.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    fast_keys(desk, "#session-find", "rel", "ease", "document.querySelector('#session-launcher-modal[open] h2')?.textContent === 'Release notes'", "Sessions")
     desk.js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.__fakeSessions = false")
     # A redraw of the rows under it keeps the words and the keyboard.
     desk.click("#session-find .fb-text")
@@ -153,7 +192,7 @@ def sessions_list(desk):
     desk.key("Escape")
     desk.net(f"(m, p) => p.startsWith('/api/sessions/past') ? [200, {json.dumps(past[:2])}] : null")
     desk.js("SessionSetup.loadPast('general')")
-    desk.wait("document.querySelectorAll('#session-dock-list .session-dock-past').length === 2 && !document.querySelector('#session-find').checkVisibility()",
+    desk.wait("document.querySelectorAll('#session-dock-list .session-dock-past').length === 2 && !document.querySelector('#session-find').checkVisibility({visibilityProperty: true})",
               "a small list has no bar")
 
 

@@ -72,10 +72,13 @@ with LiveRoom() as room:
     desk.type("Written without a mouse")
     desk.key("Enter")
     wait("document.querySelectorAll('#messages .message').length === 1", "the message")
-    names = []
-    for _ in range(6):
+    # The reaction buttons stand after Delete in the same row: a few more presses, until all of them were reached.
+    names, wanted = [], ("Delete", "Pin", "Reply", "Convert to job")
+    for _ in range(16):
         desk.key("Tab", shift=True)
         names.append(js(FOCUS)["name"])
+        if all(any(w in n for n in names) for w in wanted):
+            break
     expect("Shift+Tab reaches the message's own buttons", all(any(w in n for n in names) for w in ("Delete", "Pin", "Reply", "Convert to job")), names)
     focus("#channel-sidebar-add")
     enter()

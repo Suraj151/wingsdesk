@@ -13,26 +13,30 @@
     let channel = '', chosen = null;
     const unfolded = new Set();
 
-    async function ask(method, path = '', body) {
-        const r = await fetch(`/api/workspaces${path}?channel=${encodeURIComponent(channel)}`, {
+    async function ask(method, path = '', body, own = false) {
+        const r = await fetch(`/api/workspaces${path}${own ? '' : '?channel=' + encodeURIComponent(channel)}`, {
             method, cache: 'no-store', body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } });
         const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(data.error || (typeof data.detail === 'string' && data.detail) || 'Workspaces are not available now. Try again.');
+        if (!r.ok) throw Object.assign(new Error(data.error || (typeof data.detail === 'string' && data.detail) || 'Workspaces are not available now. Try again.'), { status: r.status });
         return data;
     }
 
+    // Detached links retain history but are absent from the active channel set.
+    const attached = w => (w.channels || []).filter(place => !place.off);
     const tag = c => '#' + (window.Shared?.label(c) ?? c);
     /** The workspaces of all the other channels. The list of the open channel works without them. */
     async function elsewhere(mine) {
-        const r = await fetch('/api/workspaces/elsewhere?channel=' + encodeURIComponent(mine), { cache: 'no-store', headers: { 'X-Session-Token': SESSION_TOKEN } });
+        const r = await fetch('/api/workspaces/elsewhere?channel=' + encodeURIComponent(mine) + '&include_linked=true', { cache: 'no-store', headers: { 'X-Session-Token': SESSION_TOKEN } });
         return r.ok ? (await r.json()).workspaces : [];
     }
 
     /** Somebody answers a question or types a name in the list: drawing it again would throw that away. */
-    const busy = () => !!$('workspace-list').querySelector('.workspace-removal, .workspace-manage input')
+    const busy = () => !!$('workspace-list').querySelector('.workspace-picker, .workspace-removal, .workspace-manage input')
         || document.activeElement?.matches('#workspace-list :is(input:not([type=checkbox], [type=radio]), textarea, select)');
-    let later = 0, drawn = null, elsewhereOf = { channel: null, rows: [] };
+    let draw = 0, later = 0, drawn = null, elsewhereOf = { channel: null, rows: [] };
+    /** A draw somebody asked for (a choice, a result, its problem) that a newer one took over: the newer one draws it, never defers it. */
+    let asked = null;
     /** After a change from elsewhere. It waits until the person is ready. */
     function refresh() {
         clearTimeout(later);
@@ -40,15 +44,31 @@
     }
     /** Draws the list when the panel opens, and again after a change. Nothing runs while the panel is closed. */
     async function show(problem = '', quiet = false) {
-        const box = $('workspace-list'), mine = channel = activeChannel, typing = busy();
+        const turn = ++draw;
+        const box = $('workspace-list'), mine = channel = activeChannel;
+        let typing = busy();
         let workspaces = [], others = elsewhereOf.channel === mine ? elsewhereOf.rows : null;
-        if (drawn !== mine) { drawn = mine; keep(box); }     // never the cards of the channel before
-        const coming = elsewhere(mine).catch(() => []).then(rows => (elsewhereOf = { channel: mine, rows }).rows);
-        try { [{ workspaces }] = await Promise.all([ask('GET'), window.WorkspaceUse?.load(), window.TeamWork?.load()]); } catch (e) { problem ||= e.message; }
-        if (mine !== activeChannel) return;
+        if (drawn !== mine) { drawn = mine; asked = null; keep(box); }     // never the cards of the channel before
+        if (!quiet) asked = { typing, problem };
+        else if (asked) { quiet = false; typing = asked.typing; problem ||= asked.problem; }
+        // Opening the panel and selecting a workspace can both request a draw in the same turn.
+        await Promise.resolve();
+        if (mine !== activeChannel || turn !== draw) return;
+        const coming = elsewhere(mine).catch(() => []).then(rows => {
+            if (turn === draw) elsewhereOf = { channel: mine, rows };
+            return rows;
+        });
+        try {
+            // Shared access already reads the list. Private channels and older servers use the list endpoint.
+            const [access] = await Promise.all([window.WorkspaceUse?.load(true), window.TeamWork?.load()]);
+            if (mine !== activeChannel || turn !== draw) return;
+            workspaces = access?.listing ?? (await ask('GET')).workspaces;
+        } catch (e) { problem ||= e.message; }
+        if (mine !== activeChannel || turn !== draw) return;
         // A slow host must not hold up what is here. Only a channel without its own waits: what it shows depends on the others.
         if (!workspaces.length) others = await coming;
-        if (mine !== activeChannel) return;
+        if (mine !== activeChannel || turn !== draw) return;
+        asked = null;
         if (!problem) Tags.known(mine, workspaces);
         if (busy() && (quiet || !typing && !problem)) {  // also what was begun while this answer was on its way
             clearTimeout(later);
@@ -67,19 +87,29 @@
         };
         const native = window.pywebview?.api?.choose_workspace_folder;
         // One card for each workspace: what it is, what can be done now, the team's part, and its folder last.
+        const expanded = new Set([...box.querySelectorAll('.workspace-extra-channels[open]')]
+            .map(node => node.closest('.workspace').dataset.ownId));
+        const restore = card => {
+            if (expanded.has(card.dataset.ownId)) {
+                const more = card.querySelector('.workspace-extra-channels');
+                if (more) more.open = true;
+            }
+        };
         const labels = new Map();
         const cards = workspaces.map(w => {
             const id = String(w.id), card = el('section', 'workspace' + (id === chosen ? ' active' : ''));
             const change = () => run(async () => {
                 const got = await native();
                 if (!got) return;
-                await Busy.wait('Updating workspace…', ask('PUT', `/${encodeURIComponent(id)}/link`, { folder: got.pick }));
+                const grouped = !!w.own_id;
+                const path = grouped ? `/own/${encodeURIComponent(w.own_id)}/link` : `/${encodeURIComponent(id)}/link`;
+                await Busy.wait('Updating workspace…', ask('PUT', path, { folder: got.pick }, grouped));
                 window.WorkspaceTerminal?.forget(mine, id);
             });
             card.setAttribute('aria-label', `Workspace ${w.name}`);
             card.dataset.id = id;
             const head = el('div', 'workspace-head');
-            head.append(title(w.name, mine, w.linked ? 'Yours' : ''), removal(w, run, card));
+            head.append(title(w, mine, card, w.linked ? 'Yours' : ''), removal(w, run, card));
             card.append(head);
             const tools = el('div', 'workspace-row'), theirs = !w.linked && !!window.WorkspaceUse?.copies(id).length;
             if (w.linked) {
@@ -114,7 +144,7 @@
                 where.append(el('strong', '', w.folder || 'on this computer'));
                 if (w.link_id && !window.Shared?.is(mine)) labels.set(w.link_id, where);
                 foot.append(where);
-                if (native) foot.append(button('Change folder…', change));
+                if (native) foot.append(button(attached(w).length > 1 ? 'Change folder for all channels…' : 'Change folder…', change));
                 foot.append(button('Unlink', () => run(async () => { await Busy.wait('Updating workspace…', ask('DELETE', `/${encodeURIComponent(id)}/link`)); window.WorkspaceTerminal?.forget(mine, id); if (id === chosen) { chosen = null; Changes.workspace(null); } })));
                 foot.append(manage(w, run));
                 more.prepend(el('summary', '', 'More'));
@@ -128,7 +158,16 @@
             }
             return card;
         });
-        const far = (others || []).map(w => other(w, labels));
+        const distinct = rows => {
+            const seen = new Set(workspaces.map(w => w.own_id).filter(Boolean));
+            return rows.filter(w => {
+                if (!w.own_id) return true;
+                if (seen.has(w.own_id)) return false;
+                seen.add(w.own_id);
+                return true;
+            });
+        };
+        const far = distinct(others || []).map(w => other(w, labels));
         // Keep local paths out of the workspace objects used by chat and sharing.
         const resolve = window.pywebview?.api?.workspace_paths;
         const place = labels => {
@@ -139,21 +178,23 @@
                 }
             }).catch(() => {}); // Keep the folder name if the bridge is unavailable.
         };
+        cards.forEach(restore);
+        far.forEach(restore);
         place(labels);
         const wrong = el('p', 'review-warn-text', problem);
         wrong.setAttribute('role', 'status');
         const add = !cards.length && !far.length || making ? form(native, run) : button('New workspace…', create, 'review-plain workspace-add');
         const at = box.contains(document.activeElement) && document.activeElement, home = at && at.closest('section')?.getAttribute('aria-label');
         keep(box, ...cards, ...(far.length && !cards.length ? [el('p', 'workspace-about', `No workspace in ${tag(mine)} yet. These belong to other channels:`)] : []), ...far, ...(cards.length || far.length ? [] : [el('p', 'workspace-about', 'A workspace is a project. Give it a name and a folder, then ask in the chat: “@claude show the changes in #helloworldapp”.')]), add, wrong);
-        finder(mine, workspaces, others || []);
+        finder(mine, workspaces, distinct(others || []));
         if (workspaces.length) coming.then(rows => {
             if (!add.isConnected || JSON.stringify(rows) === JSON.stringify(others || [])) return;
-            const held = document.activeElement, found = new Map(), cards = rows.map(w => other(w, found));
-            if (held?.closest?.('.workspace-other')) return;    // the keyboard is on one of them: the next look has the news
+            const held = document.activeElement, found = new Map(), cards = distinct(rows).map(w => other(w, found));
+            if (box.querySelector('.workspace-other .workspace-picker, .workspace-other .workspace-extra-channels[open]') || held?.closest?.('.workspace-other')) return;    // the keyboard is on one of them: the next look has the news
             box.querySelectorAll('.workspace-other').forEach(c => c.remove());
             add.before(...cards);
             place(found);
-            finder(mine, workspaces, rows);
+            finder(mine, workspaces, distinct(rows));
         });
         if (at && !box.contains(document.activeElement)) {  // the keyboard stays where it was
             const same = [...box.querySelectorAll('button, input')].find(b => b.textContent === at.textContent && b.id === at.id && b.closest('section')?.getAttribute('aria-label') == home);
@@ -172,30 +213,196 @@
      *  this computer: while the list has any, or only a few cards, the list stays without the bar. */
     function finder(mine, own, others) {
         const all = [...own.map(w => ({ ...w, channel: mine })), ...others];
-        const away = all.some(w => window.Shared?.is(w.channel) || window.Shared?.host(w.channel));
+        const away = all.some(w => [w.channel, ...attached(w).map(x => x.channel)].some(c => window.Shared?.is(c) || window.Shared?.host(c)));
         window.FindLists?.attach($('workspace-find'), {
             collection: 'workspaces', key: 'all-workspaces', label: 'Search workspaces', placeholder: 'Search workspaces',
             listLabel: 'Workspaces found', noun: ['workspace', 'workspaces'], small: () => away || all.length <= 3, context: () => ({}),
             render(hit, row, { paint }) {
+                // Label and description, as in VS Code: the name once, its folder beside the channel. The search text is
+                // "name\nfolder", so the marks are split between the two.
+                const label = String(hit.name ?? ''), folder = String(hit.folder ?? ''), text = String(hit.excerpt ?? '');
+                const whole = text === (folder ? label + '\n' + folder : label);
+                const marks = whole ? (hit.highlights || []) : [];
+                const part = (from, to) => marks.filter(r => r[1] > from && r[0] < to).map(r => [Math.max(r[0], from) - from, Math.min(r[1], to) - from]);
                 const name = el('strong', 'fb-title');
-                paint(name, hit.excerpt ?? hit.name, hit.highlights);
-                row.append(name, el('small', 'fb-meta', [tag(hit.channel), hit.linked ? 'Folder: ' + (hit.folder || 'on this computer') : 'No folder yet'].join(' · ')));
+                paint(name, label, part(0, label.length));
+                const meta = el('small', 'fb-meta', tag(hit.channel) + ' · ');
+                if (hit.linked) {
+                    const where = el('span', 'fb-folder');
+                    paint(where, folder || 'on this computer', folder ? part(label.length + 1, label.length + 1 + folder.length) : []);
+                    meta.append('Folder: ', where);
+                } else meta.append('No folder yet');
+                row.append(name, meta);
             },
             onOpen: hit => go({ id: hit.id, channel: hit.channel }),
         });
     }
 
-    /** The name, and the channel it belongs to. */
-    function title(name, where, whose) {
+    /** Each owner group has a separate workspace id in each channel. */
+    // List rows contain only a sample for large groups. A PUT must compare the full active set.
+    async function allPlaces(w) {
+        const {workspace} = await ask('GET', `/own/${encodeURIComponent(w.own_id)}`, undefined, true);
+        if (workspace?.own_id !== w.own_id || workspace.channels_more || !Array.isArray(workspace.channels))
+            throw new Error('Could not load all channels. Reopen Workspaces and try again.');
+        return attached(workspace);
+    }
+
+    function title(w, where, card, whose) {
         const box = el('div', 'workspace-title');
-        box.append(el('h3', '', name), el('span', 'workspace-channel', tag(where)), ...(whose ? [el('span', 'workspace-may', whose)] : []));
+        box.append(el('h3', '', w.name), el('span', 'workspace-channel', tag(where)));
+        if (w.linked && w.own_id && w.can_tag !== false && attached(w).length) {
+            const visitButton = place => {
+                const visit = button(tag(place.channel), () => go(place), 'workspace-channel');
+                visit.title = 'Open in ' + tag(place.channel);
+                return visit;
+            };
+            const others = attached(w).filter(p => p.channel !== where);
+            for (const place of others.slice(0, 3)) box.append(visitButton(place));
+            const remaining = (w.channel_count ?? others.length + 1) - 4;
+            if (remaining > 0) {
+                const more = el('details', 'workspace-extra-channels');
+                more.append(el('summary', '', '+' + remaining + (remaining === 1 ? ' channel' : ' channels')));
+                const visible = new Set([where, ...others.slice(0, 3).map(p => p.channel)]);
+                more.ontoggle = async () => {
+                    if (!more.open || more.childElementCount > 1) return;
+                    const list = el('div', 'workspace-row', 'Loading channels…');
+                    more.append(list);
+                    try {
+                        const places = w.channels_more ? await allPlaces(w) : others;
+                        if (!more.isConnected) return;
+                        list.replaceChildren(...places.filter(p => !visible.has(p.channel)).map(visitButton));
+                    } catch (error) {
+                        list.remove();
+                        more.open = false;
+                        if (more.isConnected) showToast(error.message, 'error');
+                    }
+                };
+                box.append(more);
+            }
+            box.append(editChannels(w, card));
+        }
+        if (whose) box.append(el('span', 'workspace-may', whose));
         return box;
+    }
+
+    function editChannels(w, card) {
+        const origin = activeChannel;
+        card.dataset.ownId = w.own_id;
+        const toggle = button('Edit channels', open, 'review-plain workspace-edit-channels');
+        toggle.setAttribute('aria-expanded', 'false');
+        async function open() {
+            if (activeChannel !== origin || !card.isConnected) return;
+            const panel = el('div', 'workspace-picker');
+            panel.setAttribute('role', 'group');
+            panel.setAttribute('aria-label', 'Channels for ' + w.name);
+            const current = () => panel.isConnected && activeChannel === origin;
+            const note = el('p', 'review-warn-text');
+            note.setAttribute('role', 'status');
+            const close = () => {
+                panel.remove();
+                toggle.textContent = 'Edit channels';
+                toggle.removeAttribute('aria-label');
+                toggle.setAttribute('aria-expanded', 'false');
+                toggle.onclick = open;
+                toggle.focus();
+            };
+            panel.onkeydown = e => {
+                if (e.key !== 'Escape' || e.defaultPrevented || toggle.disabled) return;
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+            };
+            toggle.textContent = '×';
+            toggle.setAttribute('aria-label', 'Close channel picker');
+            toggle.setAttribute('aria-expanded', 'true');
+            toggle.onclick = close;
+            panel.append(note);
+            card.querySelector('.workspace-head').after(panel);
+            let places = attached(w);
+            if (w.channels_more) {
+                note.textContent = 'Loading channels…';
+                try {
+                    places = await allPlaces(w);
+                } catch (error) {
+                    if (current()) { close(); showToast(error.message, 'error'); }
+                    return;
+                }
+                if (!current()) return;
+                note.textContent = '';
+            }
+            const previous = places.map(p => p.channel);
+            const field = ChannelPicker.make({
+                // open: the list stays under the field. It takes room in the card, so if it closed when the field lost
+                // the focus, the card would get shorter under the mouse and a press on Save or Open files would miss.
+                virtual: true, open: true, all: false, channels: previous, label: '', names: window.channelNames, show: tag,
+                team: c => !!(window.Shared?.is(c) || window.Shared?.host(c)),
+                teamNote: 'Each team keeps its own access settings.', close,
+            });
+            const save = button('Save', submit, 'review-main');
+            const reload = button('Reload', () => { close(); show(); });
+            reload.hidden = true;
+            let confirmedSelection = null;
+            function reset() {
+                confirmedSelection = null;
+                save.textContent = 'Save';
+                note.textContent = '';
+                reload.hidden = true;
+            }
+            field.onchange = field.oninput = reset;
+            async function submit() {
+                if (toggle.disabled || !current()) return;
+                const { channels } = field.selection();
+                const problem = field.problem() || (!channels.length && 'Keep at least one channel.');
+                if (problem) { note.textContent = problem; return; }
+                const selected = new Set(channels);
+                const removed = previous.filter(c => !selected.has(c));
+                if (!removed.length && selected.size === previous.length) { close(); return; }
+                if (removed.length && confirmedSelection !== JSON.stringify(channels)) {
+                    note.textContent = 'Remove this workspace from ' + removed.map(tag).join(', ') + '? Members there will lose access.';
+                    save.textContent = 'Confirm removal';
+                    confirmedSelection = JSON.stringify(channels);
+                    return;
+                }
+                // VS Code style: the button that started it shows a ring, the field says it is busy, nothing can be sent twice.
+                panel.inert = toggle.disabled = true;
+                ChannelPicker.pending(save, true);
+                field.setAttribute('aria-busy', 'true');
+                const added = channels.filter(c => !previous.includes(c));
+                note.textContent = removed.length && !added.length ? 'Removing from ' + removed.map(tag).join(', ') + '…'
+                    : added.length && !removed.length ? 'Adding to ' + added.map(tag).join(', ') + '…' : 'Saving channels…';
+                try {
+                    const result = await ask('PUT', `/own/${encodeURIComponent(w.own_id)}/channels`, { channels, previous }, true);
+                    elsewhereOf = { channel: null, rows: [] };
+                    if (!current()) return;
+                    panel.remove();
+                    clearTimeout(later);
+                    const problems = (result.problems || []).map(p => tag(p.channel) + ' — ' + p.error);
+                    await show(problems.join(' '));
+                    if (activeChannel === origin && document.activeElement === document.body) {
+                        const same = [...$('workspace-list').querySelectorAll('.workspace')].find(c => c.dataset.ownId === String(w.own_id));
+                        same?.querySelector('.workspace-edit-channels')?.focus({ preventScroll: true });
+                    }
+                } catch (error) {
+                    ChannelPicker.pending(save, false);
+                    field.removeAttribute('aria-busy');
+                    if (!current()) return;
+                    reset();
+                    note.textContent = error.message;
+                    reload.hidden = error.status !== 409;
+                    panel.inert = toggle.disabled = false;
+                    save.focus();
+                }
+            }
+            panel.replaceChildren(field, save, note, reload);
+            field.focusPicker();
+        }
+        return toggle;
     }
     /** A workspace of another channel. What is done with it happens in that channel: its agents and members are there. */
     function other(w, labels) {
         const card = el('section', 'workspace workspace-other'), head = el('div', 'workspace-head'), tools = el('div', 'workspace-row');
         card.setAttribute('aria-label', `Workspace ${w.name} in ${tag(w.channel)}`);
-        head.append(title(w.name, w.channel));
+        head.append(title(w, w.channel, card));
         if (w.linked) tools.append(button('Open files', () => go(w, true), 'review-main'));
         tools.append(button(`Open in ${tag(w.channel)}`, () => go(w)));
         card.append(head, tools);
@@ -333,9 +540,12 @@
     }
     /** Another channel has its own workspaces. */
     function switched() {
-        window.WorkspaceUse?.load();
-        window.TeamWork?.load();
-        if ($('changes-panel').classList.contains('hidden') || channel === activeChannel) return;
+        if ($('changes-panel').classList.contains('hidden') || channel === activeChannel) {
+            window.WorkspaceUse?.load();
+            window.TeamWork?.load();
+            return;
+        }
+        // show() loads both for the newly selected channel.
         if (chosen || Changes._state.space?.job) { chosen = null; Changes.workspace(null); }
         show();
     }

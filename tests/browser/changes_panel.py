@@ -107,7 +107,7 @@ def main():
         room.js(OPEN % ("other", "other"))
         room.wait("document.querySelector('.changes-error')?.textContent.includes('doesn’t use Git')", "409 message")
 
-        assert room.js("document.querySelector('.changes-title .changes-refresh').checkVisibility()"), "can retry on error"
+        assert room.js("document.querySelector('.changes-title .changes-refresh').checkVisibility({visibilityProperty: true})"), "can retry on error"
         # Close the panel; phone layout covers the screen when open.
         room.js("document.querySelector('#changes-panel .page-back').click()")
         room.wait("document.querySelector('#changes-panel').classList.contains('hidden')", "panel hidden")

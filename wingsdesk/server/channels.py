@@ -26,14 +26,28 @@ def known(name):
     return name in state.room_settings.get("channels", []) or reserved_channel(name)
 
 
-def _files(act, *names):
-    """Workspaces and reviews have databases of their own. A damaged one must not stop the others."""
+RETRY = (.5, 2.0)  # _files: seconds before the 2nd and 3rd try of a database that was busy
+
+
+def _files(act, *names, sleep=None):
+    """Workspaces and reviews have databases of their own. A damaged one must not stop the others. A busy one ("database
+    is locked") is tried again; still failing it is logged as an error, and for a deleted channel tidy() finishes it
+    at the next start, so no link and no access of the gone channel stay behind."""
+    import time
     from wingsdesk.server import reviews, workspaces
     for part in (workspaces, reviews):
-        try:
-            getattr(part, act)(state.config, *names)
-        except (OSError, sqlite3.Error, RuntimeError):
-            log.exception("%s: %s failed", part.__name__, act)
+        for wait in (*RETRY, None):
+            try:
+                getattr(part, act)(state.config, *names)
+                break
+            except sqlite3.OperationalError:
+                if wait is None:
+                    log.error("%s: %s %s failed, finished at the next start", part.__name__, act, names, exc_info=True)
+                    break
+                (sleep or time.sleep)(wait)
+            except (OSError, sqlite3.Error, RuntimeError):
+                log.exception("%s: %s failed", part.__name__, act)
+                break
 
 
 def change_name(old, new):
@@ -92,13 +106,29 @@ def rename(old, new):
 def delete(name):
     """Messages, workspace names, reviews and the summary go with it. Jobs move to #general as they are, scheduled
     messages are paused there, so a person can use them again. Rules go to the archive."""
+    delete_live(name)
+    delete_files(name)
+
+
+def delete_live(name):
+    """The part of delete() that belongs to the event loop: the shared channels' own database and waiters, the activity
+    marks (timers on the loop), the router's and the mention watcher's memory. Quick: no files written here."""
     from wingsdesk.server import mcp_bridge
     from wingsdesk.server.broadcast import _progress
     _renamed.pop(name, None)
     if state.sharing:
         state.sharing.delete(name)
-    for store in (state.store, state.jobs, state.rules, state.skills, state.expectations, state.session_store, state.schedules, state.summaries, state.router,
-                  mcp_bridge.mentions, _progress):
+    for store in (state.router, mcp_bridge.mentions, _progress):
+        if store:
+            store.delete_channel(name)
+
+
+def delete_files(name):
+    """The part of delete() that writes files (messages, jobs, rules, ... and the workspace and review databases). Each
+    store has its own thread lock: run it in a thread (asyncio.to_thread), so a busy disk or database never holds up
+    the loop."""
+    from wingsdesk.server import mcp_bridge
+    for store in (state.store, state.jobs, state.rules, state.skills, state.expectations, state.session_store, state.schedules, state.summaries):
         if store:
             store.delete_channel(name)
     channel_agents.delete_channel(name)
@@ -114,3 +144,17 @@ def tidy():
             # With messages it was not deleted: the settings file is damaged, and the channel may come back.
             if not known(name) and not state.store.get_recent(1, channel=name):
                 store.delete_channel(name)
+    # A delete whose workspace database was busy to the end (_files): its links, and the access through them, go now.
+    # Only with the channel list read from settings.json: guessed from the messages (file missing or damaged), a channel
+    # that has workspaces but no messages would look gone.
+    if not settings.loaded:
+        return
+    from wingsdesk.server import workspaces
+    try:
+        left = workspaces.local_channels(state.config)
+    except (OSError, sqlite3.Error):
+        log.exception("workspaces: channels left behind not checked")
+        left = set()
+    for name in sorted(left):
+        if not known(name) and not state.store.get_recent(1, channel=name):
+            _files("delete_channel", name)

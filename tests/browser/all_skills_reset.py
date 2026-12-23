@@ -22,7 +22,7 @@ with SkillsRoom() as room:
     cards="#skills-page .skill-card"
     details="#skills-page .skill-view"
     def visible(selector):
-        return f"[...document.querySelectorAll({json.dumps(selector)})].filter(el=>el.checkVisibility())"
+        return f"[...document.querySelectorAll({json.dumps(selector)})].filter(el=>el.checkVisibility({{visibilityProperty: true}}))"
     def reset():
         d.click(all_link)
         wait(visible(cards)+".length===2", "both skill cards visible")

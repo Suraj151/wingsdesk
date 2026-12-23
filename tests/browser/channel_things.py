@@ -26,7 +26,7 @@ def main():
         for channel, words in (("general", "lunch"), ("shop", "orders"), ("shop", "stock")):
             desk.api("schedules", "POST", dict(prompt=words, targets=["claude"], spec="every 2h", channel=channel))
         wait("schedulesList.length === 3", "schedules")
-        bar = "document.querySelector('#schedules-bar').checkVisibility() ? document.querySelector('#schedules-count').textContent : null"
+        bar = "document.querySelector('#schedules-bar').checkVisibility({visibilityProperty: true}) ? document.querySelector('#schedules-count').textContent : null"
         check("only the open channel's scheduled message", js(bar) == '@claude "lunch"', js(bar))
         desk.go("shop")
         check("two in the other", js(bar) == "2 active", js(bar))
@@ -101,7 +101,7 @@ def main():
         check("its scheduled messages too", js(bar) == "3 active", js(bar))
         check("the same workspace", desk.api("workspaces?channel=store")["workspaces"][0]["id"] == made["id"])
         ws(type="message", text="to the old name", sender="user", channel="shop")
-        wait("[...document.querySelectorAll('.message')].some(m => m.checkVisibility() && m.textContent.includes('to the old name'))", "a message on its way arrives")
+        wait("[...document.querySelectorAll('.message')].some(m => m.checkVisibility({visibilityProperty: true}) && m.textContent.includes('to the old name'))", "a message on its way arrives")
 
         # --- deleted: a new channel of that name starts empty ---
         ws(type="channel_delete", name="store")

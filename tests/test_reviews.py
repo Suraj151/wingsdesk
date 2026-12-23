@@ -35,6 +35,10 @@ class Reviews(unittest.TestCase):
         saved = mark(key)
         self.assertEqual(reviews.get(*self.args, key)["files"][0]["review_key"], saved)
         self.assertEqual(mark(self.create()), saved)
+        settings = state.room_settings
+        if settings is not None:  # a review opens only while its channel exists
+            settings["channels"].append("other")
+            self.addCleanup(settings["channels"].remove, "other")
         self.assertNotEqual(mark(self.create(channel="other")), saved)
         self.file.write_text("edited\n")
         self.assertNotEqual(mark(key), saved)

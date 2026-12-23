@@ -21,7 +21,7 @@ def main():
         agent = Agent(host, 'claude')
         maya.wait("!!agentConfig.claude", "agent online")
         maya.share('launch', 'claude')
-        ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+        ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
         fill(ben, '#join-dialog input', maya.js('__copied'))
         ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
         fill(ben, '#join-dialog .shared-card ~ label input', 'ben')
@@ -66,7 +66,7 @@ def main():
         ben.js("document.querySelector('#all-channels-page').close()")
         # A second team channel, left for real from its card
         maya.share('second', 'claude')
-        ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility()).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+        ben.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
         fill(ben, '#join-dialog input', maya.js('__copied'))
         ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "second preview")
         fill(ben, '#join-dialog .shared-card ~ label input', 'ben')

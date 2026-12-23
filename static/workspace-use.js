@@ -17,6 +17,9 @@
     };
     const TICKS = { read: 'Read files', create: 'Create files', modify: 'Change files', delete: 'Delete files' };
     let data = { workspaces: [] }, channel = '', asked = '';  // asked: the channel, and whether it was known as shared then
+    let loadedAs = '';  // the channel, and whether it was shared, of what `data` holds
+    /** `data` is of the open channel as it is now: not of another one, and not from before the page knew it is shared (a reload). */
+    const current = () => loadedAs === `${activeChannel}|${!!shared()}`;
 
     /** The box a file is written in: the code editor, used like a text box. If it can't be loaded, a plain text box. */
     let editors = null;
@@ -54,7 +57,7 @@
         return '';
     }
     async function ask(path, body) {
-        const r = await fetch('/api/workspace-use' + path, { method: body ? 'POST' : 'GET', cache: 'no-store', body: body && JSON.stringify(body),
+        const r = await (window.Held?.fetch || fetch)('/api/workspace-use' + path, { method: body ? 'POST' : 'GET', cache: 'no-store', body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } }).catch(() => { throw new Error('WingsDesk can’t be reached. Check that it is running, then try again.'); });
         const got = await r.json().catch(() => ({}));
         if (!r.ok) throw Object.assign(new Error((typeof got.detail === 'string' && got.detail) || 'Not possible now. Try again.'), { status: r.status });
@@ -63,20 +66,27 @@
     const shared = () => window.Shared?.status(activeChannel) !== 'removed'
         && (window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel));
 
-    let soon = 0, again = 0, turns = 0;
+    let soon = 0, again = 0, turns = 0, retry = 3000;
     const grants = () => channel + JSON.stringify(data.workspaces.map(w => [w.id, w.copies.map(c => [c.member, c.state, c.rights])]));
     /** What waits for this person, and everyone's copies. Asked for when something changed, never on a timer. */
-    async function load() {
+    let newest = null;  // the load that counts now: one that a newer load took over ends with that newer one
+    function load(listing = false) {
+        return newest = loadNow(listing);
+    }
+    async function loadNow(listing) {
         const mine = activeChannel, turn = ++turns;  // an older answer must not replace a newer one
         asked = `${mine}|${!!shared()}`;
-        if (!shared()) { data = { workspaces: [] }; channel = mine; return bar(); }
+        if (!shared()) { data = { workspaces: [] }; channel = mine; loadedAs = `${mine}|false`; return bar(); }
         try {
-            const got = await ask('?channel=' + encodeURIComponent(mine));
-            if (mine !== activeChannel || turn !== turns) return;
+            const got = await ask('?channel=' + encodeURIComponent(mine) + (listing ? '&listing=true' : ''));
+            if (mine !== activeChannel) return;
+            if (turn !== turns) return newest;  // who waits for this load waits for the newer one: then the data is there
             const before = grants();
-            data = got;
+            data = { me: got.me, workspaces: got.workspaces };
+            retry = 3000;
             channel = mine;
-            farAsked.set(mine, (farAsked.get(mine) || 0) + 1);  // an older question about it no longer counts
+            loadedAs = `${mine}|true`;
+            batch?.delete(mine); etags.delete(mine);  // an older question about it no longer counts
             const waiting = waitsIn(got);
             if (waiting.length) far.set(mine, waiting); else far.delete(mine);  // shown once another channel is open
             if (grants() !== before) {
@@ -84,13 +94,20 @@
                 window.SideLists?.accessChanged?.();
             }
             WorkspaceWindow.current()?.refresh();
+            window.WorkspaceLines?.refresh();  // grey lines that asked before the copies were known
             bar();
             return got;
         } catch (e) {
-            if (mine !== activeChannel || turn !== turns) return;
+            if (mine !== activeChannel) return;
+            if (turn !== turns) return newest;
             if (channel !== mine) data = { workspaces: [] };
-            // Too many requests this minute: look again soon, or an old answer would stay on the screen.
-            if (e.status === 429) { clearTimeout(again); again = setTimeout(() => changed(mine), 3000); }
+            // Too many requests this minute, or the host of a shared channel is starting (5xx, as Tags.load): look again,
+            // more and more rarely, or an old or empty answer would stay on the screen. A new answer resets the wait.
+            if (e.status === 429 || e.status >= 500) {
+                clearTimeout(again);
+                again = setTimeout(() => changed(mine), retry);
+                retry = Math.min(retry * 2, 30000);
+            }
         }
         bar();
     }
@@ -109,34 +126,72 @@
 
     // --- The other channels: who waits for this person there. Shown in every channel until answered ---
 
-    const far = new Map(), farAsked = new Map(), farWaits = new Map();  // channel -> what waits | the newest question | a timer
+    const far = new Map(), etags = new Map(), pending = new Set();
     const isShared = name => !!name && window.Shared?.status(name) !== 'removed' && !!(window.Shared?.is(name) || window.Shared?.host(name));
     const sharedNames = () => [...(window.channelList || []), ...(window.Shared?.keys() || [])].filter(isShared);
     const waitsIn = got => got.workspaces.flatMap(w => [
         ...w.asks.map(a => ({ key: `ask ${w.id} ${a.member} ${a.at}`, title: `${a.name} wants to use your workspace ${w.name}`, words: a.note || 'You choose what is allowed.' })),
         ...w.requests.map(r => ({ key: `change ${w.id} ${r.id}`, title: `${r.name} suggests a change to ${w.name}`, words: r.note || count(r.files) }))]);
+    // One background request in flight. Events arriving during it form the next batch.
+    let timer = 0, batch = null;
     function farSoon(name, wait = 250) {
-        clearTimeout(farWaits.get(name));
-        farWaits.set(name, setTimeout(() => { farWaits.delete(name); lookFar(name); }, wait));
+        if (!isShared(name)) {
+            pending.delete(name);
+            batch?.delete(name);
+            etags.delete(name);
+            keepFar(name, []);
+            return;
+        }
+        pending.add(name);
+        if (!batch && !timer) timer = setTimeout(flush, wait);
     }
-    async function lookFar(name) {
-        if (name === activeChannel) return;
-        if (!isShared(name)) return keepFar(name, []);
-        const turn = (farAsked.get(name) || 0) + 1;
-        farAsked.set(name, turn);
+    async function flush() {
+        timer = 0;
+        batch = new Set();
+        for (const name of pending) {
+            pending.delete(name);
+            if (name !== activeChannel && isShared(name)) batch.add(name);
+            if (batch.size === 4096) break;
+        }
+        if (!batch.size) { batch = null; return; }
+        let delay = 250;
         try {
-            const got = await ask('?channel=' + encodeURIComponent(name));
-            if (farAsked.get(name) === turn) keepFar(name, waitsIn(got));
+            const channels = [...batch];
+            const known = Object.fromEntries(channels.filter(c => etags.has(c)).map(c => [c, etags.get(c)]));
+            const got = await ask('/summary', {channels, known});
+            if (got.v !== 1) return;
+            const missing = new Set(got.missing);
+            let changed = false;
+            for (const name of batch) {
+                if (name === activeChannel || !isShared(name) || pending.has(name)) continue;
+                if (missing.has(name)) {
+                    etags.delete(name);
+                    changed = keepFar(name, [], false) || changed;
+                    continue;
+                }
+                const row = got.channels[name];
+                if (!row || row.same) continue;
+                if (row.workspaces.length) etags.set(name, row.etag); else etags.delete(name);
+                changed = keepFar(name, waitsIn(row), false) || changed;
+            }
+            if (changed) { bar(); window.updateNeeds?.(); }
         } catch (e) {
-            if (farAsked.get(name) === turn && e.status === 429) farSoon(name, 3000);  // too many requests this minute
+            if (e.status === 429) {
+                delay = 3000;
+                for (const name of batch) pending.add(name);
+            }
+        } finally {
+            batch = null;
+            if (pending.size) timer = setTimeout(flush, delay);
         }
     }
-    function keepFar(name, list) {
+    function keepFar(name, list, redraw = true) {
+        if (!list.length && !far.has(name)) return false;
         const known = new Set((far.get(name) || []).map(w => w.key)), fresh = list.some(w => !known.has(w.key));
         if (list.length) far.set(name, list); else far.delete(name);
         if (fresh && window.soundEnabled && !document.hasFocus()) window.playNotificationSound?.('');
-        bar();
-        window.updateNeeds?.();
+        if (redraw) { bar(); window.updateNeeds?.(); }
+        return true;
     }
     /** What waits in a channel that isn't open, in words: for its mark in the list. */
     const waits = name => (far.get(name) || []).map(w => w.title);
@@ -150,7 +205,7 @@
     function followFar() {
         const now = new Set(sharedNames());
         for (const name of now) if (!farKnown.has(name) && name !== activeChannel) farSoon(name);
-        for (const name of farKnown) if (!now.has(name)) keepFar(name, []);
+        for (const name of farKnown) if (!now.has(name)) farSoon(name);
         farKnown = now;
     }
 
@@ -222,9 +277,9 @@
             out.push(row);
         }
         for (const c of w.copies) {
-            const row = line(`${c.name}/${w.name}`, { waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} denied access.`, moved: `${c.name} changed the folder. Ask for access to the new folder.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
+            const row = line(`${c.name}/${w.name}`, { removed: removedLabel(channel) + '. Ask for access.', waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} denied access.`, moved: `${c.name} changed the folder. Ask for access to the new folder.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
             if (c.state === 'allowed' && c.rights?.read) row.append(button('Open files', () => files(w, c), 'review-main'));
-            if (['none', 'declined', 'moved'].includes(c.state)) row.append(button('Ask for access', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
+            if (canAsk(c.state)) row.append(button('Ask for access', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
             out.push(row);
         }
         return out;
@@ -396,7 +451,8 @@
     }
 
     /** From a grey line in the chat to the suggestion or the changes it tells about. */
-    function fromLine(name, who, written) {
+    async function fromLine(name, who, written) {
+        if (!current()) await load();  // clicked before this channel's requests and grants came (a reload)
         const w = channel === activeChannel && data.workspaces.find(x => x.name === name);
         const request = w && w.requests.find(r => r.name === who), grant = w && w.grants.find(g => g.name === who && g.open);
         if (!written && request) return suggestion(w, request);
@@ -406,16 +462,31 @@
 
     // --- The files of a workspace (workspace-window.js) ---
 
-    const kit = { ask, loadEditor, textBox, badName, nameOf, dialog, sentence: (who, what, r, c) => c.own ? 'This folder is on your computer.' : sentence(who, what, r).replace(/ You accept.*?written\./, ` ${c.name} accepts each change before it is written.`) };
+    const canAsk = state => ['none', 'declined', 'moved', 'removed'].includes(state);
+    const removedLabel = origin => 'Access removed from #' + (window.Shared?.label(origin) ?? origin);
+    const kit = { canAsk, removedLabel, ask, loadEditor, textBox, badName, nameOf, dialog, sentence: (who, what, r, c) => c.own ? 'This folder is on your computer.' : sentence(who, what, r).replace(/ You accept.*?written\./, ` ${c.name} accepts each change before it is written.`) };
     const files = (w, c, how) => WorkspaceWindow.open(w, c, kit, how);
     /** The own copy, in every channel. Others who may edit write in the same text. */
     const own = (w, how) => files(w, { member: 'me', name: username, own: true }, how);
     /** From the left panel: opens the files of one's own ('me') or of a member's copy. False if its card is needed first: there is
      * no folder or no permission yet, or somebody waits for an answer, which is given on the card. */
-    function enter(id, member) {
+    function enter(id, member, otherwise) {
+        if (!current() && otherwise) {
+            // Clicked before this channel's copies and permissions came (just after a start or a reload): the row was drawn
+            // without them. Decide once they are here, so that the click still opens the files, or else the card.
+            const where = activeChannel;
+            load().then(() => { if (where === activeChannel && !enterNow(id, member)) otherwise(); });
+            return true;
+        }
+        return enterNow(id, member);
+    }
+    function enterNow(id, member) {
         const w = window.tagWorkspaces().find(w => String(w.id) === id);  // as it is now: the row may be older than its folder
         if (!w) return false;
-        const c = member !== 'me' && holders(w.id).find(c => c.member === member);
+        const all = holders(w.id);
+        // A row drawn before the copies were known names the workspace only: with no own folder, it was its one copy.
+        if (member === 'me' && !w.linked && all.length === 1) member = all[0].member;
+        const c = member !== 'me' && all.find(c => c.member === member);
         if (member === 'me' ? !w.linked || waiting(w.id) : c?.state !== 'allowed' || !c.rights?.read) return false;
         if (member === 'me') own(w); else files(w, c);
         return true;
@@ -424,7 +495,7 @@
     const marked = new Map();
     async function fileOf(owner, name, mark, where, view = 'Versions') {
         if (where !== activeChannel) return null;
-        if (channel !== where) await load();
+        if (!current()) await load();
         if (where !== activeChannel) return null;
         const mine = owner === (window.Shared?.me(where) || username);
         const w = shared() ? data.workspaces.find(x => x.name === name)
@@ -450,7 +521,7 @@
     /** The other members' copies, for the left panel: whose it is, and in small letters how far this person is with it. */
     const holders = id => channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || [];
     const copies = id => (channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || []).map(c => ({
-        owner: c.name, member: c.member, note: { waiting: `Waiting for ${c.name}`, declined: `${c.name} denied access`, moved: 'Folder changed. Ask for access', allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask for access' }));
+        owner: c.name, member: c.member, note: { removed: removedLabel(channel), waiting: `Waiting for ${c.name}`, declined: `${c.name} denied access`, moved: 'Folder changed. Ask for access', allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask for access' }));
     /** After a start the page learns a little later which channels are shared. */
     function follow() {
         followFar();
@@ -471,7 +542,36 @@
         for (const name of sharedNames()) if (name !== activeChannel) farSoon(name);
     }
     window.WorkspaceUse = { own, enter, fileOf, fromLine, load, rows, changed, waiting, waits, holders, copies, follow, refresh };
-    Hub.on('workspace_access', e => came(e.channel));
-    Hub.on('workspaces', e => came(e.channel));  // changed in this or another window of this person
+    Hub.on('workspace_access', e => {
+        const channels = e.channels || [e.channel];
+        if (channels.includes(activeChannel)) {
+            clearTimeout(soon);
+            if (closed()) Tags.load(activeChannel);
+            changed(activeChannel);
+        }
+        let elsewhere = false;
+        for (const name of channels) {
+            if (name === activeChannel) continue;
+            elsewhere = true;
+            if (e.removed) {
+                batch?.delete(name);
+                etags.delete(name);
+                keepFar(name, []);
+            }
+            farSoon(name);
+        }
+        if (elsewhere && !closed()) window.Workspaces?.far();
+    });
+    Hub.on('workspaces', e => {
+        const channels = e.channels || [e.channel];
+        let elsewhere = false;
+        for (const name of channels) {
+            if (name === activeChannel) continue;
+            elsewhere = true;
+            farSoon(name);
+        }
+        if (channels.includes(activeChannel)) came(activeChannel);
+        else if (elsewhere && !closed()) window.Workspaces?.far();
+    });
     Hub.on('channel_work', e => { if (shared()) came(e.channel, closed() ? 1000 : 250); });  // also with the page closed: the left list shows them
 })();

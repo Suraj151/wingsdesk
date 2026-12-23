@@ -42,7 +42,7 @@ def main():
                 with faults.case(before):
                     house.go(before) if before != "garden" else (house.reset(), js(pages["garden"][0]), house.desk.wait(pages["garden"][1], "garden"))
                     house.calm()
-                    at = js(f"""(() => {{ const e = [...document.querySelectorAll({json.dumps(selector)})].find(e => e.checkVisibility() && ({json.dumps(words)} === null || e.textContent.trim() === {json.dumps(words)}));
+                    at = js(f"""(() => {{ const e = [...document.querySelectorAll({json.dumps(selector)})].find(e => e.checkVisibility({{visibilityProperty: true}}) && ({json.dumps(words)} === null || e.textContent.trim() === {json.dumps(words)}));
                         return e && __point(e); }})()""")
                     if not at:
                         continue  # covered by a window: Escape or its own button first, which focus_kept and steady_under_mouse press

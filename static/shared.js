@@ -229,6 +229,14 @@
         for (const m of hosted.get(name)?.members || []) if (m.role !== 'owner') add(m, false, false);
         return { people, agents };
     }
+    // Count the same people and agents as Members, including agents we cannot ask.
+    function otherParticipant() {
+        const team = shared(activeChannel);
+        if (team?.members?.length > 2 || (is(activeChannel) && !team?.members?.length)) return null;
+        const { people, agents } = members();
+        if (people.length + agents.length !== 2 || !people.some(p => p.you)) return null;
+        return people.find(p => !p.you) || agents[0];
+    }
     function updatePictures(name, list) {
         for (const m of list) if (m.member_id !== joined.get(name)?.me.member_id) People.setPicture(pictureOf(name, m.member_id), m.avatar_rev);
     }
@@ -548,6 +556,7 @@
         known = true;
         for (const [key, c] of joined) updatePictures(key, c.members);
         renameOwners();
+        window.WorkspaceLines?.refresh();  // the owner's buttons on grey lines drawn before this was known
         if (is(activeChannel) && !joined.has(activeChannel)) switchChannel('general');
         else if (joined.has(activeChannel) && !view(activeChannel).loaded) load(activeChannel);
         for (const [key, c] of joined) if (c.status === 'live' && key !== activeChannel && !view(key).loaded && !counted.has(key)) count(key);
@@ -597,6 +606,7 @@
         render();
         shareLines();
         renameOwners();
+        window.WorkspaceLines?.refresh();  // the owner's buttons on grey lines drawn before this was known
         $('members-dialog')?.redraw?.();
     }
 
@@ -715,7 +725,7 @@
         document.body.classList.toggle('in-joined-channel', inJoined);
         document.body.classList.toggle('membership-unsure', !!c?.unsure && !removed);
         document.body.classList.toggle('can-ask-agents', inJoined && !removed && !!(c?.agent_access?.length || agentsIn().length));
-        const s = shared(activeChannel), access = JSON.stringify([activeChannel, s?.agent_access, s?.agents, privateLists.get(activeChannel)]);
+        const s = shared(activeChannel), access = JSON.stringify([activeChannel, s?.agent_access, s?.agents, s?.members?.map(m => [m.member_id, m.name]), privateLists.get(activeChannel)]);
         if (render.access !== access) { render.access = access; window.Recipients?.agentsChanged(); }
         requests();
         const note = $('shared-note'), away = c?.status === 'offline', stranger = away && c.problem === 'identity';
@@ -894,9 +904,9 @@
         const key = activeChannel, channel = joined.get(key), input = $('input');
         if (!channel || channel.status === 'removed' || !filesFit(pendingAttachments)) return;
         if (/^\/(status|usage|compact|stop|exit|switch)\b/i.test(text) || composerCommand(text)) { blocked('Commands'); return; }
-        // The same rule as in an own channel: a message without a name goes to everyone, here the agents this person may use.
+        // Use the same recipient rules as the host, including two-person channels.
         const who = channel.agent_access || channel.agents ? Recipients.current(text) : null;
-        if (who && text) text = Recipients.address(text, who);
+        if (who) text = Recipients.address(text, who);
         const body = { text }, files = pendingAttachments, reply = replyingTo;
         if (files.length) body.file_ids = files.map(f => f.file_id);
         if (reply) body.reply_to = number(reply.id);
@@ -1057,9 +1067,9 @@
         top.append(h, x);
         const body = el('div', 'help-body');
         d.append(top, body);
-        d.addEventListener('click', e => {  // only beside the window: a click on its own empty edge keeps it, and what was typed
+        window.closeOnClickBeside(d, () => d.close(), e => {  // only beside the window: a click on its own empty edge keeps it, and what was typed
             const r = d.getBoundingClientRect();
-            if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
+            return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
         });
         d.addEventListener('close', () => d.remove());
         document.body.append(d);
@@ -1246,6 +1256,13 @@
             const row = el('div', 'member-row'), words = el('div', 'member-words');
             words.append(el('span', 'member-name', m.label || m.name));
             if (detail) words.append(el('span', 'member-detail', detail));
+            const pause = m.agent && window.UsagePause?.text(String(m.name).split('/').pop());
+            if (pause) {  // Slack: a small clock beside a person in "Do not disturb"
+                const note = el('span', 'member-paused');
+                note.innerHTML = UsagePause.clock;
+                note.append(pause);
+                words.append(note);
+            }
             row.append(html(face(m)), words);
             return row;
         }
@@ -1609,20 +1626,30 @@
         body.append(made, el('p', 'help-muted', 'Or send an invite code privately. Stay on the same network and keep WingsDesk open.'),
             actions(copy, another), limits, options, error, open, help);
 
+        let listVersion = 0;
+        const cancelling = new Map();
         async function showOpen() {
+            if (!d.open) return;
+            const version = ++listVersion;
             let invites;
             let port, network;
             try { ({ invites, port, network } = await ask('GET', path)); } catch (_) { return; }  // the list is extra
+            if (!d.open || version !== listVersion) return;
             help.hidden = !port;
             if (port) firewallHelp(steps, port, network);
             if (!invites?.length) return void open.replaceChildren();
             open.replaceChildren(el('h3', '', 'Open invites'), ...invites.map(i => {
                 const ends = new Date(i.expires_at * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
                 const line = el('div', 'member-row');
-                const cancel = button('Cancel', () => during(cancel, async () => {
-                    await ask('DELETE', `${path}/${encodeURIComponent(i.id)}`);
+                // A refresh can arrive while another cancellation is in flight. Keep its disabled button.
+                const cancel = cancelling.get(i.id) || button('Cancel', () => during(cancel, async () => {
+                    cancelling.set(i.id, cancel);
+                    try { await ask('DELETE', `${path}/${encodeURIComponent(i.id)}`); }
+                    finally { cancelling.delete(i.id); }
+                    cancel.closest('.member-row')?.remove();
+                    if (!open.querySelector('.member-row')) open.replaceChildren();
                     fresh();
-                    await showOpen();
+                    showOpen();  // the optional list refresh must not keep the completed action busy
                 }, error));
                 cancel.setAttribute('aria-label', `Cancel the invite that works until ${ends}`);
                 line.append(el('span', 'member-words', `${i.uses_left === 1 ? 'One person' : i.uses_left + ' people'} can still join, until ${ends}`), cancel);
@@ -1717,5 +1744,6 @@
     }
 
     const pinState = id => pins.get(id.slice(0, id.lastIndexOf('-')))?.get(String(number(id)));
-    window.Shared = { absent, leave, offTheList, ended, shareLines, memberCount, notAsked, openSearchHit, openPin, pin, pinState, pinned, removeOwn, nearby, addHint, canInvite, canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, say, post, refresh, search, addMenu, react, init };
+    document.addEventListener('usage-pause', () => $('members-dialog')?.redraw?.());
+    window.Shared = { absent, leave, offTheList, ended, shareLines, memberCount, otherParticipant, notAsked, openSearchHit, openPin, pin, pinState, pinned, removeOwn, nearby, addHint, canInvite, canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, say, post, refresh, search, addMenu, react, init };
 })();
