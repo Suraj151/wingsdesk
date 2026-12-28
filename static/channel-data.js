@@ -10,9 +10,9 @@ class ChannelData {
     get shared() { return this.channel !== null; }
     /** This person's name here. */
     get self() { return String(this.shared ? window.Shared.me(this.channel) ?? '' : window.username); }
-    request(path, method = 'GET', body) {
+    request(path, method = 'GET', body, signal) {
         return fetch(this.base + path, {
-            method, headers: { 'X-Session-Token': window.SESSION_TOKEN, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+            method, signal, headers: { 'X-Session-Token': window.SESSION_TOKEN, ...(body ? { 'Content-Type': 'application/json' } : {}) },
             body: body && JSON.stringify(body),
         });
     }

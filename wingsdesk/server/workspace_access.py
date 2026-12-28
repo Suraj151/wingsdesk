@@ -13,6 +13,7 @@ import sqlite3
 import time
 
 from fastapi import HTTPException
+from wingsdesk.server import once
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.workspace_gate import REMOVED, REMOVED as GATE_REMOVED, off_link, off_workspace, removed_text
 from wingsdesk.sharing.safe_db import make_tables, sound
@@ -20,6 +21,12 @@ from wingsdesk.sharing.safe_db import make_tables, sound
 log = logging.getLogger(__name__)
 WAIT = 25        # Seconds for another member's app to answer
 NOTE = 1000
+WEEK = 7 * 24 * 3600   # Seconds. So long the host keeps a letter that waits: one that was handled can come again
+KEEP = 90 * 24 * 3600  # Seconds a handled letter is remembered
+MOST = 5000            # Handled letters remembered of one member. Those of the last week always stay
+FULL = "Too many changes from you came here in the last 7 days. Send this one again in a few days, or ask the owner to make it."
+TOLD, TOLD_SIZE = 200, 2_000_000  # Lines kept of what one person did for this one or undid, and characters of their file names
+TOLD_TEXTS = 20  # Of these, the newest ones that keep their text for "Edit again", also within TOLD_SIZE
 LISTED = 20      # Seconds the file names for the # list are kept
 STOPPED = "WingsDesk was closed there while it handled your change. Look at the file: if your change is missing, send it again."
 RIGHTS = ("read", "create", "modify", "delete")
@@ -58,6 +65,19 @@ def text(value, size, name, need=False):
     return value.strip()
 
 
+def a_ref(value):
+    return isinstance(value, str) and 0 < len(value) <= 64
+
+
+def letter_key(room, sender, kind, body):
+    """The same for a letter that comes a second time under another number, as the host went back to an older copy
+    (sharing/letters.py). None: it does no harm twice, or it is from an older app, which puts no mark in it."""
+    mark = {"change": "ref", "askedchange": "ref", "ask": "mark", "answer": "mark", "removed": "mark"}.get(kind) if isinstance(kind, str) else None
+    if not mark or not isinstance(body, dict) or not a_ref(body.get(mark)):
+        return None
+    return hashlib.sha256(json.dumps([room, sender, kind, body[mark]]).encode()).hexdigest()
+
+
 def passing(error):
     """Not the letter's fault: no room on the disk, or the host is away. Handled again later, it works."""
     return isinstance(error, (OSError, sqlite3.OperationalError)) or getattr(error, "status_code", 0) in (429, 502, 503, 504)
@@ -75,6 +95,7 @@ class Access:
         self.whose = whose or who  # the same, and in a private channel only this person
         self.request = request  # (channel, message, member, agent) -> who asks this member's agent with that message
         self.latest = latest  # the number of the newest message: what was written before or after, whatever the clocks say
+        self.changing = {}  # ref -> the task that sends this suggestion
         self.waiting, self.locks, self.listed, self.moving = {}, {}, {}, set()
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "workspace-letters.sqlite3"
@@ -93,6 +114,9 @@ class Access:
             CREATE TABLE IF NOT EXISTS received(link TEXT, request TEXT, ref TEXT, member TEXT, note TEXT,
                 PRIMARY KEY(link,request));
             CREATE TABLE IF NOT EXISTS doing(room TEXT, number INTEGER, member TEXT, reply TEXT, PRIMARY KEY(room,number));
+            CREATE TABLE IF NOT EXISTS handled(letter TEXT PRIMARY KEY, room TEXT, sender TEXT, number INTEGER, reply TEXT, at REAL);
+            CREATE INDEX IF NOT EXISTS handled_sender ON handled(room,sender,at);
+            CREATE TABLE IF NOT EXISTS told(ref TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS answers(ref TEXT PRIMARY KEY, applied TEXT);
             CREATE TABLE IF NOT EXISTS kept(ref TEXT PRIMARY KEY, files TEXT);
             CREATE TABLE IF NOT EXISTS asked(link TEXT, request TEXT, number INTEGER, PRIMARY KEY(link,request));
@@ -129,7 +153,7 @@ class Access:
         return row["link_id"]
 
     async def write(self, channel, to, kind, **body):
-        return await self.execute(channel, "POST", "letters", {"to": to, "kind": kind, "body": body})
+        return await self.execute(channel, "POST", "letters", {"to": to, "kind": kind, "body": {"mark": secrets.token_hex(16), **body}})
 
     # --- Letters that arrived ---
 
@@ -146,14 +170,26 @@ class Access:
                         if type(letter.get("id")) is not int or letter["id"] <= after:
                             return
                         number, sender, kind, body = letter["id"], letter.get("from"), letter.get("kind"), letter.get("body")
-                        if sender in people and sender != me and isinstance(body, dict):
-                            if kind in ("change", "askedchange"):  # noted first: files must not be written twice. finish() answers if the app ends now
+                        once = letter_key(room, sender, kind, body)
+                        change = kind in ("change", "askedchange")
+                        if change and not once:
+                            log.warning("A change without a proper number was left out")
+                        elif sender in people and sender != me and isinstance(body, dict):
+                            before = self.handled(once, sender, body)
+                            if change:  # noted first: files must not be written twice. finish() answers if the app ends now
+                                reply = before["reply"] if before else json.dumps({"ref": body.get("ref"), "error": STOPPED})
                                 with self.db:
-                                    self.db.execute("INSERT OR REPLACE INTO doing VALUES(?,?,?,?)",
-                                                    (room, number, sender, json.dumps({"ref": body.get("ref"), "error": STOPPED})))
+                                    if not self.note_handled(once, room, sender, number, reply):  # not done, as it could not be told from a new one later
+                                        once, reply = None, json.dumps({"ref": body["ref"], "error": FULL})
+                                        before = {"reply": reply}
+                                    self.db.execute("INSERT OR REPLACE INTO doing VALUES(?,?,?,?)", (room, number, sender, reply))
                                     self.db.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", (room, number))
                             try:
-                                done = await self.handle(channel, room, sender, kind, body, number)
+                                if before:  # it comes again, as the host went back to an older copy (the files, or the permission, can be others by now), or the list is full
+                                    await self.finish(channel, room, people)
+                                    done = False
+                                else:
+                                    done = await self.handle(channel, room, sender, kind, body, number)
                                 if done in (TOLD_REMOVED, TOLD_RIGHTS):  # never waits for the letters behind it
                                     await self.announce({"type": "workspace_access", "channel": channel, done: True})
                                 else:
@@ -166,9 +202,41 @@ class Access:
                         after = number
                         with self.db:  # last: a letter that a stop interrupted is handled again
                             self.db.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", (room, after))
+                            self.note_handled(once, room, sender, number)
             finally:  # what was handled is told, also if asking for more was refused: the next try no longer finds it
                 if told:
                     await self.announce({"type": "workspace_access", "channel": channel})
+
+    def handled(self, letter, sender, body):
+        """This letter, if it was here before. A version without this list kept only the changes that it took."""
+        if row := letter and self.db.execute("SELECT reply FROM handled WHERE letter=?", (letter,)).fetchone():
+            return row
+        if letter and isinstance(body.get("ref"), str) and self.db.execute("SELECT 1 FROM received WHERE ref=? AND member=?", (body["ref"], sender)).fetchone():
+            return {"reply": json.dumps({"ref": body["ref"], "data": {"status": "pending", "paths": []}})}  # its sender knows more
+
+    def note_handled(self, letter, room, sender, number, reply=None):
+        """-> False: there is no room for another letter of this member."""
+        if not letter:
+            return False
+        now = time.time()
+        if not self.db.execute("SELECT 1 FROM handled WHERE letter=?", (letter,)).fetchone():
+            self.db.execute("DELETE FROM handled WHERE at<?", (now - KEEP,))
+            over = self.db.execute("SELECT count(*) FROM handled WHERE room=? AND sender=?", (room, sender)).fetchone()[0] - MOST + 1
+            if over > 0 and self.db.execute("""DELETE FROM handled WHERE letter IN (SELECT letter FROM handled WHERE room=? AND sender=? AND at<?
+                    ORDER BY at LIMIT ?)""", (room, sender, now - WEEK, over)).rowcount < over:
+                return False
+        self.db.execute("""INSERT INTO handled VALUES(?,?,?,?,?,?) ON CONFLICT DO UPDATE SET number=excluded.number,
+            reply=coalesce(excluded.reply,reply),at=excluded.at""", (letter, room, sender, number, reply, now))
+        return True
+
+    def answer_is(self, room, number, reply):
+        """What the sender of this change is told, now and if it comes again. Then the names of many files, or a long reason, are not needed."""
+        kept = json.dumps(reply)
+        if len(kept) > 2000:
+            kept = json.dumps({"ref": reply["ref"], **({"error": reply["error"][:300]} if "error" in reply else {"data": {"status": reply["data"]["status"], "paths": []}})})
+        with self.db:
+            self.db.execute("UPDATE doing SET reply=? WHERE room=? AND number=?", (json.dumps(reply), room, number))
+            self.db.execute("UPDATE handled SET reply=? WHERE room=? AND number=?", (kept, room, number))
 
     async def finish(self, channel, room, people):
         """Answers the changes whose answer did not get away: the app ended meanwhile, or the host was not there."""
@@ -207,9 +275,12 @@ class Access:
                 told = bool(self.db.execute("UPDATE sent SET state=?,reason=? WHERE ref=? AND room=? AND owner=? AND state='waiting'",
                                             (state, text(body.get("error") or "", NOTE, "answer"), body["ref"], room, member)).rowcount)
                 if told and state != "waiting":
-                    self.answered(body["ref"], data.get("paths", []) if state == "applied" else [])
+                    paths = data.get("paths", []) if state == "applied" else []
+                    if state == "applied" and not paths:  # a second answer without the names (answer_is): all of it was accepted
+                        paths = json.loads(self.db.execute("SELECT paths FROM sent WHERE ref=?", (body["ref"],)).fetchone()[0])
+                    self.answered(body["ref"], paths)
                 return told
-        if not isinstance(workspace, str):
+        if not isinstance(workspace, str) or len(workspace) > 200:
             return False
         if kind == "removed":
             # The member took their own copy out of this channel (workspace_teams.py). Its rights there ended: tagged again,
@@ -238,13 +309,13 @@ class Access:
             return True
         if kind == "undone":
             paths, ref = body.get("paths"), body.get("ref")
-            if not isinstance(ref, str) or not isinstance(paths, list) or not 0 < len(paths) <= 5000 or any(not isinstance(p, str) or len(p) > 1024 for p in paths):
+            if not a_ref(ref) or not isinstance(paths, list) or not 0 < len(paths) <= 5000 or any(not isinstance(p, str) or len(p) > 1024 for p in paths):
                 return False
             if self.db.execute("SELECT 1 FROM sent WHERE ref=?", (ref,)).fetchone():
                 return False  # told before, or not the owner's to use
             if not self.db.execute("SELECT 1 FROM mine WHERE room=? AND workspace=? AND owner=?", (room, workspace, member)).fetchone():
                 return False  # this person never worked in that copy
-            self.note_sent(ref, channel, dict(workspace=workspace, files=[{"path": p} for p in paths], note=""), member, "undone")
+            self.note_sent(ref, channel, dict(workspace=workspace, files=[{"path": p} for p in paths], note=""), member, "undone", told=True)
             with self.db:
                 self.db.execute("UPDATE sent SET reason=? WHERE ref=?", (text(body.get("reason", ""), NOTE, "reason"), ref))
                 self.answered(ref, [])
@@ -252,12 +323,14 @@ class Access:
         if kind == "behalf":
             # The owner's agent handed in a change that this person asked it for. The answer comes to this person.
             sent, ref = body.get("files"), body.get("ref")
-            if not isinstance(ref, str) or not isinstance(sent, list) or not 0 < len(sent) <= 20 or any(not isinstance(f, dict) for f in sent):
+            if not a_ref(ref) or not isinstance(sent, list) or not 0 < len(sent) <= 20 or any(
+                    not isinstance(f, dict) or not isinstance(f.get("path"), str) or len(f["path"]) > 1024
+                    or f.get("op") not in ("create", "modify", "delete") or not isinstance(f.get("text") or "", str) for f in sent):
                 return False
             if self.db.execute("SELECT 1 FROM sent WHERE ref=?", (ref,)).fetchone():
                 return False  # never over a change of this person's own
             self.note_sent(ref, channel, dict(workspace=workspace, files=sent, note=text(body.get("note", ""), NOTE, "note")), member,
-                           "applied" if body.get("status") == "applied" else "waiting")
+                           "applied" if body.get("status") == "applied" else "waiting", told=True)
             return True
         try:
             link = await self.linked(channel, workspace)
@@ -266,7 +339,10 @@ class Access:
                 raise
             # Not in this channel (any more), or untagged here: the member is told at once instead of waiting.
             off = await asyncio.to_thread(off_workspace, self.gate.data, workspace)
-            await self.write(channel, member, "reply", ref=body.get("ref"), **(dict(error=removed_text(channel), none=True) if off else dict(error=str(error.detail))))
+            reply = dict(ref=body.get("ref"), **(dict(error=removed_text(channel), none=True) if off else dict(error=str(error.detail))))
+            if kind.endswith("change"):
+                self.answer_is(room, number, reply)
+            await self.write(channel, member, "reply", **reply)
             if kind.endswith("change"):
                 self.done(room, number)
             return False
@@ -326,8 +402,7 @@ class Access:
             if not said:
                 log.warning("Workspace request failed: %s", type(error).__name__)
         if kind == "change":
-            with self.db:
-                self.db.execute("UPDATE doing SET reply=? WHERE room=? AND number=?", (json.dumps(reply), room, number))
+            self.answer_is(room, number, reply)
         try:
             await self.write(channel, member, "reply", **reply)
         except HTTPException as error:
@@ -361,9 +436,10 @@ class Access:
 
     # --- The member who asks ---
 
-    async def call(self, channel, owner, kind, asked=None, **body):
-        """`asked`: {agent, message} of an agent that works on somebody's message."""
-        ref = secrets.token_hex(16)
+    async def call(self, channel, owner, kind, asked=None, ref=None, **body):
+        """`asked`: {agent, message} of an agent that works on somebody's message. `ref`: the number of a letter that may
+        have been sent before. Its addressee handles it once and gives the same answer again."""
+        ref = ref or secrets.token_hex(16)
         future = asyncio.get_running_loop().create_future()
         self.waiting[ref] = future, owner
         try:
@@ -438,18 +514,32 @@ class Access:
         await self.announce({"type": "workspace_access", "channel": channel})  # an agent may have asked, or another window
         return {"state": "waiting"}
 
-    def note_sent(self, ref, channel, body, owner, state):
+    def note_sent(self, ref, channel, body, owner, state, told=False):
+        """`told`: another person's app says it (their agent did it, or they undid it). Its lines have room of their own: they
+        never push out what this person sent, nor its text."""
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO sent VALUES(?,?,?,?,?,?,?,?,?)",
                             (ref, self.who(channel)[0], body["workspace"], owner, json.dumps([f.get("path") for f in body["files"]]),
                              body["note"], state, "", time.time()))
             if state == "waiting":
                 self.db.execute("INSERT OR REPLACE INTO kept VALUES(?,?)", (ref, json.dumps(
-                    [dict(path=f.get("path"), op=f.get("op"), text=f.get("text", "")) for f in body["files"]])))
+                    [dict(path=f.get("path"), op=f.get("op"), text=f.get("text") or "") for f in body["files"]])))
+            if told:
+                self.db.execute("INSERT OR REPLACE INTO told VALUES(?)", (ref,))
+                # Of each person the new line, then those that wait (their answer is still to come), then the last ones.
+                old = [r[0] for r in self.db.execute("""SELECT ref FROM (SELECT ref,row_number() OVER best AS place,sum(length(paths)) OVER best AS size
+                    FROM sent JOIN told USING(ref) WHERE room=? AND owner=? WINDOW best AS (ORDER BY ref=? DESC,state='waiting' DESC,at DESC,sent.rowid DESC))
+                    WHERE place>1 AND (place>? OR size>?)""", (self.who(channel)[0], owner, ref, TOLD, TOLD_SIZE))]
+                for table in ("sent", "answers", "told", "kept"):
+                    self.db.executemany(f"DELETE FROM {table} WHERE ref=?", [(r,) for r in old])
+                self.db.execute("""DELETE FROM kept WHERE ref IN (SELECT ref FROM (SELECT ref,row_number() OVER newest AS place,sum(length(files)) OVER newest AS size
+                    FROM kept JOIN told USING(ref) JOIN sent USING(ref) WHERE room=? AND owner=? WINDOW newest AS (ORDER BY at DESC,sent.rowid DESC))
+                    WHERE place>1 AND (place>? OR size>?))""", (self.who(channel)[0], owner, TOLD_TEXTS, TOLD_SIZE))
             # Long use: the last ones are enough. One that waits, or whose answer was not seen, stays.
-            self.db.execute("""DELETE FROM sent WHERE state!='waiting' AND ref NOT IN (SELECT ref FROM answers)
-                AND ref NOT IN (SELECT ref FROM sent ORDER BY at DESC LIMIT 500)""")
-            self.db.execute("DELETE FROM kept WHERE ref NOT IN (SELECT ref FROM sent ORDER BY at DESC LIMIT 100)")
+            own = "SELECT ref FROM sent WHERE ref NOT IN (SELECT ref FROM told) ORDER BY at DESC LIMIT"
+            self.db.execute(f"""DELETE FROM sent WHERE state!='waiting' AND ref NOT IN (SELECT ref FROM answers)
+                AND ref NOT IN (SELECT ref FROM told) AND ref NOT IN ({own} 500)""")
+            self.db.execute(f"DELETE FROM kept WHERE ref NOT IN (SELECT ref FROM told) AND ref NOT IN ({own} 100)")
 
     async def copy(self, channel, workspace, owner):
         """Said at once, without waiting for the other app: the workspace was removed, or this member has none."""
@@ -568,7 +658,17 @@ class Access:
             raise HTTPException(409, OLDER)
         return shaped("diff", dict(data, side=side)) if want == "changes" else data
 
-    async def change(self, channel, workspace, owner, files, note="", agent="", asked=None):
+    async def change(self, channel, workspace, owner, files, note="", agent="", asked=None, key=None):
+        """`key`: the id of the page's request (server/once.py). The same one again is the same suggestion."""
+        if key is None:
+            return await self._change(channel, workspace, owner, files, note, agent, asked)
+        ref = once.digest("change", *self.whose(channel)[:2], key, workspace, owner, files, note)[:32]
+        if not (work := self.changing.get(ref)):  # a repeat waits for the one that is on its way
+            work = self.changing[ref] = asyncio.create_task(self._change(channel, workspace, owner, files, note, agent, asked, ref))
+            work.add_done_callback(lambda _: self.changing.pop(ref, None))
+        return await asyncio.shield(work)
+
+    async def _change(self, channel, workspace, owner, files, note, agent, asked, ref=None):
         if not isinstance(files, list) or not 0 < len(files) <= 20 or any(not isinstance(f, dict) for f in files):
             raise HTTPException(422, "Send 1 to 20 files")
         note = text(note, NOTE, "note")
@@ -578,9 +678,13 @@ class Access:
             await self.announce({"type": "workspace_access", "channel": channel})
             return {"status": done["status"], "paths": done["paths"]}
         await self.copy(channel, workspace, owner)
-        ref, data = await self.call(channel, owner, "change", asked, workspace=workspace, files=files, note=note, agent=agent)
+        if ref and (sent := self.db.execute("SELECT state,paths FROM sent WHERE ref=?", (ref,)).fetchone()):
+            return {"status": "applied" if sent["state"] == "applied" else "pending", "paths": json.loads(sent["paths"])}
+        ref, data = await self.call(channel, owner, "change", asked, ref=ref, workspace=workspace, files=files, note=note, agent=agent)
         if data["status"] == "sent":
             return data
+        if not data["paths"]:  # an answer that was kept for a repeat has no names
+            data = dict(data, paths=[f.get("path") for f in files])
         self.note_sent(ref, channel, dict(workspace=workspace, files=files, note=note), owner, "applied" if data["status"] == "applied" else "waiting")
         await self.announce({"type": "workspace_access", "channel": channel})
         return data
@@ -801,11 +905,15 @@ class Access:
                 r["note"] = notes[r["id"]]["note"] if notes[r["id"]] else ""
             sent = [dict(ref=r["ref"], owner=people.get(r["owner"], ""), paths=json.loads(r["paths"]), note=r["note"], state=r["state"],
                          reason=r["reason"], at=r["at"]) for r in self.db.execute(
-                "SELECT * FROM sent WHERE room=? AND workspace=? ORDER BY at DESC LIMIT 10", (room, w["id"]))]
+                """SELECT * FROM (SELECT sent.*,row_number() OVER (PARTITION BY told.ref IS NULL ORDER BY at DESC,sent.rowid DESC) AS place
+                FROM sent LEFT JOIN told USING(ref) WHERE room=? AND workspace=?) WHERE place<=10 ORDER BY at DESC""", (room, w["id"]))]  # what this person sent has room of its own
             answers = [dict(ref=r["ref"], member=r["owner"], owner=people.get(r["owner"], "Someone who left"), paths=json.loads(r["paths"]), applied=json.loads(r["applied"]),
                             undone=r["state"] == "undone", reason=r["reason"], again=bool(r["kept"])) for r in self.db.execute(
-                """SELECT sent.*,answers.applied,kept.ref AS kept FROM answers JOIN sent USING(ref) LEFT JOIN kept ON kept.ref=sent.ref
-                WHERE room=? AND workspace=? ORDER BY at DESC LIMIT 5""", (room, w["id"]))]
+                """SELECT * FROM (SELECT * FROM (SELECT sent.*,answers.applied,kept.ref AS kept,told.ref IS NULL AS own,
+                        row_number() OVER (PARTITION BY owner,told.ref IS NULL ORDER BY at DESC,sent.rowid DESC) AS place
+                    FROM answers JOIN sent USING(ref) LEFT JOIN kept ON kept.ref=sent.ref LEFT JOIN told ON told.ref=sent.ref
+                    WHERE room=? AND workspace=?) WHERE place<=5 ORDER BY own DESC,at DESC LIMIT 20) ORDER BY at DESC""",
+                (room, w["id"]))]  # the answers to what this person sent first; the others come when these are read
             result.append(dict(answers=answers, id=w["id"], name=w["name"], linked=w["linked"], link_id=w["link_id"], copies=copies, asks=asks, sent=sent, **own))
         view = {"me": people.get(me, ""), "workspaces": result}
         if listing:

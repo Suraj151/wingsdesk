@@ -78,6 +78,7 @@ function syncBoard(channel, list) {
         if (!before) { handleJobEvent('create', job, b); continue; }
         const { messages, ...rest } = job, known = new Map((before.messages || []).map(m => [m.id, m]));
         handleJobEvent('update', { ...rest, messages: before.messages || [] }, b);
+        let again = false;
         for (const m of messages) {
             if (!known.has(m.id)) { if (!m.deleted) handleJobEvent('message', { job_id: job.id, message: m }, b); }
             else if (m.deleted && !known.get(m.id).deleted) handleJobEvent('message_delete', { job_id: job.id, message_id: m.id }, b);
@@ -89,10 +90,11 @@ function syncBoard(channel, list) {
                 // Only somebody's reaction: that message's row in place, as in a channel, not the whole thread again.
                 const row = JSON.stringify(rest) === JSON.stringify(before)
                     && document.querySelector(`#jobs-conv-messages .job-msg[data-msg-id="${m.id}"]`);
-                if (row?.classList.contains('thread-reactable')) MessageReactions.render(row, m.reactions || {});
-                else loadJobMessages(job.id);
+                if (row && row.classList.contains('thread-reactable')) MessageReactions.render(row, m.reactions || {});
+                else again = true;
             }
         }
+        if (again) loadJobMessages(job.id, true);  // once, however many changed
         for (const id of known.keys()) if (!messages.some(m => m.id === id)) handleJobEvent('message_delete', { job_id: job.id, message_id: id }, b);
     }
     for (const id of old.keys()) handleJobEvent('delete', { id }, b);
@@ -112,6 +114,7 @@ function showBoard(channel, shared) {
         clearJobAttachments();
         input.value = '';
         board.openId = null;
+        endJobLoad();
         board = next;
         document.getElementById('jobs-conversation-view').classList.add('hidden');
         document.getElementById('jobs-list-view').classList.remove('hidden');
@@ -245,13 +248,13 @@ function showResult(el) {
             if (!text) return box.focus();
             send.disabled = true;
             try {
-                const r = await Busy.wait('Sending message…', localBoard.request(`/${id}/messages`, 'POST', { text: `@${to} ${text}`, sender: localBoard.self, ask: true }));
-                if (!r.ok) throw r;
+                await postJobMessage(localBoard, id, { text: `@${to} ${text}`, sender: localBoard.self, ask: true });
             } catch (e) {
                 send.disabled = false;
                 jobFailed(e, 'The message was not sent. Please try again.');
             }
         }, 'proposal-accept');
+        box.oninput = () => { if (!box.value.trim()) forgetUnsent(localBoard, id); };
         box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); } else if (e.key === 'Escape') buttons(); };
         row.replaceChildren(box, send, jobButton('Cancel', buttons, 'proposal-dismiss'));
         box.focus();
@@ -552,7 +555,7 @@ function toggleJobsPanel() {
             // Return to list view if we were in conversation view
             showJobsListView();
             renderJobsList();
-        }
+        } else endJobLoad();
     });
 }
 
@@ -569,6 +572,7 @@ function showJobsListView(onDone) {
     keepJobDraft();
     jobAt = board.openId || jobAt;
     board.openId = null;
+    endJobLoad();
     updateJobReplyTargetUI();
     if (!convView.classList.contains('hidden')) {
         _animateJobViewSwitch(convView, listView, 'back', onDone);
@@ -1036,12 +1040,8 @@ async function openJobConversation(jobId) {
     listView.classList.add("hidden");
     convView.classList.remove("hidden");
     updateJobReplyTargetUI();
-    const done = window.beginActivity('Loading job messages…');
-    const messages = await loadJobMessages(jobId).finally(done);
+    await loadJobMessages(jobId);
     if (board !== b || board.openId !== jobId) return;
-    const target = resolveJobDefaultRecipient(job, messages);
-    if (target) board.replyTargets[jobId] = target;
-    updateJobReplyTargetUI();
 
     const thread = document.getElementById('jobs-conv-messages');
     thread.scrollTop = thread.scrollHeight;  // the newest message, such as the report, is what you came for
@@ -1055,43 +1055,80 @@ async function openJobConversation(jobId) {
     delete b.places[jobId];
 }
 
-async function loadJobMessages(jobId) {
-    const b = board, left = () => board !== b || board.openId !== jobId;
-    const container = document.getElementById('jobs-conv-messages');
-    container.innerHTML = '';
+let jobLoad = null;  // the newest load: a new one ends the one before, with its notice
 
+/** The person leaves the job, by whatever way: nobody waits for its answers any more. */
+function endJobLoad() {
+    jobLoad?.control.abort();
+    jobLoad = null;
+    window.JobCopy?.leave();
+}
+
+/** `quiet`: somebody else changed the job. The messages stay as they are until the new ones are here, and nothing is said.
+ *  Not while the person waits for a load, or sees that one failed: this one takes its place. */
+async function loadJobMessages(jobId, quiet = false) {
+    const container = document.getElementById('jobs-conv-messages');
+    if (jobLoad?.awaited || container.querySelector('.jobs-failed')) quiet = false;
+    jobLoad?.control.abort();
+    const mine = jobLoad = { awaited: !quiet, control: new AbortController() };
+    const b = board, open = () => board === b && board.openId === jobId;
+    if (!quiet) container.innerHTML = '';
+    const shown = new Set(container.children);
+    const done = quiet ? () => {} : window.beginActivity('Loading job messages…');
     try {
-        const resp = await board.request(`/${jobId}/messages`);
+        const resp = await b.request(`/${jobId}/messages`, 'GET', undefined, mine.control.signal);
         if (!resp.ok) throw new Error('Job messages unavailable');
         const msgs = (await resp.json()).map(m => b.channel ? cleanJobMessage(m, b.channel) : m).filter(Boolean);
-        if (left()) return [];
-        const visibleMsgs = msgs.filter(msg => !msg?.deleted);
-        // A second click or a live message may have filled the view while this was on its way.
-        const late = [...container.querySelectorAll('.job-msg')].filter(row => !msgs.some(m => String(m.id) === row.dataset.msgId));
-        container.innerHTML = '';
-
-        if (visibleMsgs.length === 0 && late.length === 0) {
-            // Only show empty state if there's no brief card either
-            const convView = document.getElementById('jobs-conversation-view');
-            const hasBrief = !!convView.querySelector('.job-brief-card');
-            if (!hasBrief) {
-                container.innerHTML = '<div class="jobs-empty" style="font-size:12px; padding:16px">No messages yet. Start the conversation!</div>';
-            }
-            return msgs;
+        if (mine !== jobLoad || !open()) return;
+        if (!quiet) {
+            const target = resolveJobDefaultRecipient(b.jobs.find(j => j.id === jobId), msgs);
+            if (target) b.replyTargets[jobId] = target;
+            updateJobReplyTargetUI();
         }
-
-        // Render all messages in the scrollable area
-        for (const msg of visibleMsgs) {
-            appendJobMessage(msg);
-        }
-        container.append(...late);
-
-        container.scrollTop = container.scrollHeight;
-        return msgs;
+        drawJobMessages(container, msgs, shown, quiet);
     } catch (e) {
-        if (!left()) container.innerHTML = '<div class="jobs-empty">Failed to load messages.</div>';
-        return [];
+        if (mine !== jobLoad || !open()) return;
+        if (quiet) {  // what changed came with the list of jobs
+            drawJobMessages(container, b.jobs.find(j => j.id === jobId)?.messages || [], shown, true);
+            return;
+        }
+        const failed = document.createElement('div');
+        failed.className = 'jobs-empty jobs-failed';  // stays above a new message: the others are still missing
+        const text = document.createElement('p');
+        text.textContent = 'Failed to load messages.';
+        failed.append(text, jobButton('Try again', () => { if (open()) loadJobMessages(jobId); }));
+        container.replaceChildren(failed);
+    } finally {
+        if (mine === jobLoad) jobLoad = null;
+        done();
     }
+}
+
+/** `shown`: what stood there before the load. `keep`: at the place where the person reads. */
+function drawJobMessages(container, msgs, shown, keep) {
+    const visibleMsgs = msgs.filter(msg => !msg?.deleted);
+    // A live message may have come into the view while this was on its way.
+    const late = [...container.querySelectorAll('.job-msg')].filter(row => !shown.has(row) && !msgs.some(m => String(m.id) === row.dataset.msgId));
+    const place = keep && container.scrollHeight - container.scrollTop - container.clientHeight > 40 ? container.scrollTop : null;
+    container.innerHTML = '';
+
+    if (visibleMsgs.length === 0 && late.length === 0) {
+        // Only show empty state if there's no brief card either
+        const convView = document.getElementById('jobs-conversation-view');
+        const hasBrief = !!convView.querySelector('.job-brief-card');
+        if (!hasBrief) {
+            container.innerHTML = '<div class="jobs-empty" style="font-size:12px; padding:16px">No messages yet. Start the conversation!</div>';
+        }
+        return;
+    }
+
+    // Render all messages in the scrollable area
+    for (const msg of visibleMsgs) {
+        appendJobMessage(msg);
+    }
+    container.append(...late);
+
+    container.scrollTop = place ?? container.scrollHeight;
 }
 
 // ---------------------------------------------------------------------------
@@ -1197,7 +1234,7 @@ const jobText = text => board.channel ? window.Shared.safeText(window.renderMark
 function appendJobMessage(msg) {
     const container = document.getElementById('jobs-conv-messages');
     if (!container || msg?.deleted) return;
-    container.querySelector('.jobs-empty')?.remove();  // “No messages yet”
+    container.querySelector('.jobs-empty:not(.jobs-failed)')?.remove();  // “No messages yet”
 
     const div = document.createElement('div');
     div.className = 'job-msg' + (msg.type === 'suggestion' ? ' job-suggestion' : msg.type === 'result' ? ' job-result' : '');
@@ -1277,6 +1314,15 @@ function appendJobMessage(msg) {
 // ---------------------------------------------------------------------------
 
 let jobSending = false;
+/** Sending the same words again after Cancel or a lost answer is the same message: the server stores it once (Once in core.js). */
+async function postJobMessage(b, jobId, body) {
+    const resp = await Busy.wait('Sending message…', Once.run(`${b.base}/${jobId}`, body, sent => b.request(`/${jobId}/messages`, 'POST', sent)));
+    if (!resp.ok) throw resp;
+}
+
+/** The box was emptied: what is written now is a new message, also when it is the same word. */
+const forgetUnsent = (b, jobId) => Once.forget(`${b.base}/${jobId}`);
+
 async function sendJobMessage() {
     if (!board.openId || jobSending) return;
     const input = document.getElementById('jobs-conv-input-text');
@@ -1298,11 +1344,10 @@ async function sendJobMessage() {
     try {
         const b = board, jobId = b.openId, written = input.value;
         const sent = new Set(jobPendingAttachments);
-        const resp = await Busy.wait('Sending message…', b.request(`/${jobId}/messages`, 'POST', {
+        await postJobMessage(b, jobId, {
             text: outboundText,
             ...(b.shared ? { file_ids: jobPendingAttachments.map(a => a.file_id), ask: b.missing === jobId } : { sender: b.self, attachments: jobPendingAttachments, ask: b.missing === jobId }),
-        }));
-        if (!resp.ok) throw resp;
+        });
         if (b.missing === jobId) b.missing = null;
         if (board === b && b.openId === jobId) {
             input.value = input.value.startsWith(written) ? input.value.slice(written.length) : input.value;
@@ -1549,8 +1594,7 @@ async function askToStart(id, agent) {
     b.replyTargets[id] = agent;
     updateJobReplyTargetUI();
     try {
-        const resp = await Busy.wait('Sending message…', b.request(`/${id}/messages`, 'POST', { text: `@${agent} Please start this job.`, sender: b.self, ask: true }));
-        if (!resp.ok) throw resp;
+        await postJobMessage(b, id, { text: `@${agent} Please start this job.`, sender: b.self, ask: true });
     } catch (e) {
         jobFailed(e, 'The agent was not asked. Please try again.');
     } finally {
@@ -1590,7 +1634,7 @@ function showCreateJob() {
     form.dataset.channel = window.activeChannel;
     form.innerHTML = `
         <input type="text" placeholder="Job title" class="job-create-title" maxlength="120" autofocus>
-        <textarea placeholder="Description (optional)" class="job-create-body" maxlength="1000" rows="2"></textarea>
+        <textarea placeholder="Description (optional)" class="job-create-body" rows="2"></textarea>
         <div class="job-create-actions">
             <button class="cancel-btn" onclick="this.closest('.job-create-form').remove()">Cancel</button>
             <button class="create-btn" onclick="submitCreateJob(this)">Create</button>
@@ -1604,6 +1648,7 @@ function showCreateJob() {
         titleInput.value = draft.title;
         form.querySelector('.job-create-body').value = draft.body;
     }
+    FieldRoom.watch(form.querySelector('.job-create-body'), JOB_TEXT, (most, length) => `A job description can have at most ${most} characters. This one has ${length}.`);
     titleInput.focus();
     // Enter in the title leads to the description. Enter there creates the job while it is empty, Ctrl+Enter always.
     // Cancel and Escape throw away what was typed. Closed in another way (+ again, another page), it is there again next time.
@@ -1630,6 +1675,9 @@ function showCreateJob() {
     });
 }
 
+/** A new job. Tried again after a lost answer it is the same one. `same`: what the person wrote or accepted. */
+const makeJob = (b, body, same) => Once.run(`${b.base} ${body.channel} ${body.anchor_msg_id ?? ''}`, body, sent => b.request('', 'POST', sent), same);
+
 async function submitCreateJob(btn) {
     const form = btn.closest('.job-create-form'), owner = board;
     if (form.dataset.channel !== window.activeChannel) return;
@@ -1638,18 +1686,19 @@ async function submitCreateJob(btn) {
     if (!title && !btn.disabled) showToast('Give the job a title first.', 'error');
     if (!title || btn.disabled) { titleInput.focus(); return; }
     const bodyInput = form.querySelector('.job-create-body');
-    const jobBody = bodyInput ? bodyInput.value.trim() : '';
+    if (FieldRoom.refuse(bodyInput)) return;
+    const jobBody = bodyInput.value.trim();
 
     btn.disabled = true;
     try {
-        const resp = await Busy.wait('Updating job…', board.request('', 'POST', {
+        const resp = await Busy.wait('Updating job…', makeJob(board, {
                 title,
                 body: jobBody,
                 type: 'job',
                 channel: window.activeChannel,
                 created_by: window.username,
                 assignee: window._lastMentionedAgent || '',
-            }));
+            }, [title, jobBody]));
         if (!resp.ok) throw resp;
         owner.newJobs.delete(form.dataset.channel);
         jobAt = (await resp.json().catch(() => null))?.id;
@@ -1810,6 +1859,8 @@ function handleJobEvent(action, data, b = localBoard) {
 // Convert-to-Job Lightbox
 // ---------------------------------------------------------------------------
 
+const JOB_TEXT = 65536;  // MAX_BODY in server/jobs.py
+
 function showConvertToJobModal(msgId) {
     const msgEl = messageRow(msgId);
     if (!msgEl) return;
@@ -1817,7 +1868,7 @@ function showConvertToJobModal(msgId) {
     const msgSender = msgEl.querySelector('.msg-sender')?.textContent || window.username;
     if (board.channel) {  // a team's job is written by a person: the form opens with the message in it
         const first = rawText.trim().split('\n')[0].replace(/[#*`>_]/g, '').trim();
-        const draft = { title: first.slice(0, 120), body: rawText.trim().slice(0, 1000) };
+        const draft = { title: first.slice(0, 120), body: rawText.trim() };
         if (document.getElementById('jobs-panel').classList.contains('hidden')) toggleJobsPanel();
         if (board.openId) showJobsListView();
         document.querySelector('#jobs-list .job-create-form')?.remove();
@@ -1894,7 +1945,7 @@ async function _doConvertToJob() {
     closeConvertJobModal();
 
     const channel = window.activeChannel;
-    const instruction = `${window.username}: Please read the following message and use chat_propose_job to propose it as a job. Write a concise title (max 80 chars) and a clear body (max 500 chars) summarizing the task:\n\n---\n${rawText.substring(0, 800)}\n---`;
+    const instruction = `${window.username}: Please read the following message and use chat_propose_job to propose it as a job. Write a concise title (max 80 chars) and a clear body with everything the message asks for; leave nothing out:\n\n---\n${rawText.length > 800 ? rawText.slice(0, 800) + `\n(${rawText.length} characters in all: read the whole message #${sourceMsgId} first)` : rawText}\n---`;
     try {
         const r = await Busy.wait('Contacting agent…', fetch('/api/trigger-agent', {
             method: 'POST',
@@ -1947,7 +1998,7 @@ async function acceptProposal(msgId) {
     const origin = board, channel = window.activeChannel;
     msgEl.dataset.busy = '1';
     try {
-        const resp = await Busy.wait('Updating job…', board.request('', 'POST', {
+        const resp = await Busy.wait('Updating job…', makeJob(board, {
                 title,
                 body: body || '',
                 type: 'job',
@@ -2357,7 +2408,8 @@ Hub.on('jobs', function (event) {
     window.warnDamagedBoard(event.damaged);
     if (event.set_aside?.length && !boardWarnings.has('files')) {
         boardWarnings.add('files');
-        showToast(`Could not read: ${event.set_aside.join(', ')}. WingsDesk started without it and kept the damaged file. To get it back: Help → Repair WingsDesk… → Go back.`, 'error');
+        const off = event.team_off ? ' Team channels are off now: only the agents you had added to them can work there. Restart WingsDesk to try again.' : '';
+        showToast(`Could not read: ${event.set_aside.join(', ')}. WingsDesk started without it and kept the damaged file. To get it back: Help → Repair WingsDesk… → Go back.${off}`, 'error');
     }
     localBoard.jobs = event.data || [];
     if (board !== localBoard) window.refreshAllJobs();
@@ -2464,6 +2516,10 @@ function updateJobPausedNote() {
     if (target && !target.closest('.hidden') && target.value) names.push(target.value);
     UsagePause.note(document.getElementById('jobs-paused-note'), names, input);
 }
-document.addEventListener('input', e => { if (e.target.id === 'jobs-conv-input-text') updateJobPausedNote(); });
+document.addEventListener('input', e => {
+    if (e.target.id !== 'jobs-conv-input-text') return;
+    if (!e.target.value.trim() && board.openId) forgetUnsent(board, board.openId);
+    updateJobPausedNote();
+});
 document.addEventListener('change', e => { if (e.target.id === 'job-reply-target') updateJobPausedNote(); });
 document.addEventListener('usage-pause', updateJobPausedNote);

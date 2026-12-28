@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import traceback
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -180,7 +181,7 @@ class Storm(unittest.TestCase):
 
             async def delete_channel():
                 channel = rng.choice(self.channels[1:]) if len(self.channels) > 1 else None
-                if channel:  # as ws.py channel_delete: the databases in a thread (channels.delete_files)
+                if channel:  # as ws.py channel_delete: the databases in a thread (channels.remove)
                     await asyncio.to_thread(workspaces.delete_channel, self.config, channel)
                     await workspaces.tag(self.own, channel)  # back again, as a new link
                     self.tokens[channel] = await asyncio.to_thread(workspaces.token_in, self.own, channel)
@@ -857,7 +858,6 @@ class ChannelDelete(Storm):
     def test_a_busy_database_never_leaves_the_deleted_channels_access_behind(self):
         """MC1: a "database is locked" in delete_files is tried again; busy to the end it is logged as an error and
         tidy() at the next start removes the links (and with them the grants) of the gone channel."""
-        from types import SimpleNamespace
         from wingsdesk.server import channels, reviews
         self.build(3)
         self.gate.grant(self.tokens["c1"], "m5", {"read": True})
@@ -905,13 +905,34 @@ class ChannelDelete(Storm):
             self.assertIn("c0", workspaces.local_channels(self.config), "a channel that exists stays")
             self.assertIsNotNone(workspaces.token_in(self.own, "c0"))
 
+    def test_a_busy_database_never_takes_the_renamed_channels_access_away(self):
+        """Busy through all tries of a rename: the next start takes the links, and with them the grants, to the new name."""
+        from wingsdesk.server import channels, reviews, settings
+        self.build(3)
+        self.gate.grant(self.tokens["c1"], "m5", {"read": True})
+        names = self.settings["channels"]
+        names[names.index("c1")] = "new"
+        stores = ("store", "jobs", "rules", "skills", "expectations", "session_store", "schedules", "summaries", "router", "session_engine", "sharing")
+        with patch.multiple(state, create=True, **dict.fromkeys(stores)), patch.object(channels, "RETRY", (0, 0)):
+            with patch.object(workspaces, "rename_channel", side_effect=sqlite3.OperationalError("database is locked")), \
+                    patch.object(reviews, "rename_channel", lambda *a: None), self.assertLogs("wingsdesk.server.channels", "ERROR"):
+                channels.rename("c1", "new")
+            self.assertIsNone(workspaces.token_in(self.own, "new"), "left behind for now")
+            empty = SimpleNamespace(list_all=lambda: [], delete_channel=lambda n: None, get_recent=lambda n, channel=None: [])
+            with patch.multiple(state, create=True, **dict.fromkeys(("store", "jobs", "schedules", "session_store"), empty)), \
+                    patch.object(settings, "loaded", True), patch.object(settings, "_save_settings", lambda: None):
+                channels.tidy()
+        self.assertEqual(workspaces.token_in(self.own, "new"), self.tokens["c1"], "the same link")
+        self.gate.allowed(self.tokens["c1"], "m5")
+        self.assertIsNone(workspaces.token_in(self.own, "c1"))
+        self.assertEqual(state.room_settings.get("moving", {}), {})
+
     def test_the_loop_keeps_answering_while_a_delete_waits_for_a_writer(self):
         from pathlib import Path as P
         from wingsdesk.server import channels, channel_agents, mcp_bridge
         from wingsdesk.server.routes import ws
         self.build(3)
-        source = P(ws.__file__).read_text()
-        self.assertIn("await asyncio.to_thread(channels.delete_files, name)", source, "ws.py channel_delete offloads the files")
+        self.assertIn("await channels.remove(name)", P(ws.__file__).read_text(), "ws.py channel_delete deletes it with")
         stores = ("store", "jobs", "rules", "skills", "expectations", "session_store", "schedules", "summaries", "router")
         for key in stores:
             change = patch.object(state, key, None, create=True)
@@ -943,8 +964,8 @@ class ChannelDelete(Storm):
             dog = asyncio.create_task(watchdog())
             asyncio.get_running_loop().call_later(1.0, release.set)  # the writer finishes after a second
             at = time.monotonic()
-            channels.delete_live("c2")  # as ws.py channel_delete does
-            await asyncio.to_thread(channels.delete_files, "c2")
+            with patch.object(state, "room_settings", {"channels": ["general", "c2"]}), patch.object(state, "session_engine", None, create=True):
+                await channels.remove("c2")  # as ws.py channel_delete does
             took = time.monotonic() - at
             stop.set()
             await dog

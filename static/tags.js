@@ -84,27 +84,35 @@
 
     // Commits, reviews, results and the files of one workspace are looked up on the server while the person types.
     let more = [], exact = null, moreFor = '', lookOwner = '', timer = 0, lookup = 0;
-    let pendingPath = null, sendWhenReady = null;
+    let pending = null, sendWhenReady = null;  // the path being looked up {input, text, end: where it ends}, and the message that waits for it
+    /** The message that waits still stands there. */
+    const stands = send => send.input.isConnected && send.input.value === send.text;
+    /** The person goes on in the field of the waiting message, so the waiting is over. In another field it stays: then the page still says that nothing was sent. */
+    const goOn = () => { if (sendWhenReady?.input === box()) sendWhenReady = null; };
     let problem = '', busy = false, asked = 0, told = false, done = '';  // of the list of files; done: a path that was picked, so its list stays closed
     /** A permission was given, changed or taken back: what was listed or is still on its way belongs to the old one. */
     function forget() {
         if (!moreFor || moreFor.split('\n')[1] === '') return;
         ++lookup;
         clearTimeout(timer);
-        [more, exact, moreFor, pendingPath, sendWhenReady, busy, problem] = [[], null, '', null, null, false, ''];
+        [more, exact, moreFor, pending, sendWhenReady, busy, problem] = [[], null, '', null, null, false, ''];
         if (document.activeElement === box()) update();
     }
     function look(q, space = '', owner = '') {
         const want = activeChannel + '\n' + space + '\n' + q;
-        if (want === moreFor && owner === lookOwner) return;
+        const here = { input: box(), text: box().value, end: box().selectionStart };
+        if (want === moreFor && owner === lookOwner) {
+            if (pending) pending = here;
+            return;
+        }
         if (owner !== lookOwner) moreFor = '';
         lookOwner = owner;
         problem = '';
         busy = !!space;
         asked = performance.now();
         const ticket = ++lookup;
-        pendingPath = space && q && !shared() ? ticket : null;
-        sendWhenReady = null;
+        pending = space && q && !shared() ? here : null;
+        goOn();
         if (!moreFor.startsWith(activeChannel + '\n' + space + '\n')) more = [];
         moreFor = want;
         clearTimeout(timer);
@@ -125,19 +133,20 @@
             if (ticket !== lookup || channel !== activeChannel) return;
             [problem, busy] = [said, false];
             const send = sendWhenReady;
-            pendingPath = sendWhenReady = null;
+            pending = sendWhenReady = null;
             more = found;
             exact = whole && { ...whole, space, q };
             const input = box();
-            const unchanged = send && channel === activeChannel && document.activeElement === input &&
-                input.value === send.text && input.selectionStart === send.end && input.selectionEnd === send.end;
+            const unchanged = send?.input === input && channel === activeChannel && document.activeElement === input &&
+                stands(send) && input.selectionStart === send.end && input.selectionEnd === send.end;
             update();
             // A slow answer must never send a message after the user has moved on.
-            if (unchanged && performance.now() - send.time < 1000 && whole?.used === q.length &&
-                    input.value === send.text && shown.length && String(files?.id) === space) {
+            const inTime = unchanged && performance.now() - send.time < 1000;
+            if (inTime && whole && input.value !== send.text) send.go();  // words after the path: update() has just made the tag
+            else if (inTime && whole?.used === q.length && shown.length && String(files?.id) === space) {
                 put(exact, send.end);
-                sendMessage();
-            } else if (unchanged) showToast('Check the path and press Enter again to send.');
+                send.go();
+            } else if (send && stands(send)) showToast(`Check the path and ${send.again}.`);
         }, 120);
     }
 
@@ -158,8 +167,8 @@
         return list.map(t => ({ ...t, label: ['file', 'folder'].includes(t.type) ? pathLabel(t) : word( ['rule', 'commit', 'result', 'review'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) })).filter(t => t.label);
     }
 
+    /** Only the list. An Enter that waits for the answer stays: the list also goes when it is drawn again without rows. */
     function hide() {
-        sendWhenReady = null;
         told = false;
         $('tag-menu').classList.add('hidden');
         shown = [];
@@ -223,12 +232,16 @@
         }
     }
 
+    const PATH = /(?:^|[\s(])#((\p{L}[\p{L}\p{N}_-]*) ?\/([^\n#]{0,299}))$/u;
     /** Opens for a # at the start of a word, alone or with letters: not for C#, #12 or "# title". */
     function update() {
         const input = box(), before = input.value.slice(0, input.selectionStart);
+        if (pending?.input === input && pending.text === input.value && pending.end !== input.selectionStart) return hide();  // only the cursor moved: the lookup goes on
         if (discussion.test(input.value)) {
             ++lookup;
             clearTimeout(timer);
+            pending = null;
+            goOn();
             moreFor = '';
             hide();
             resolveDiscussion(input);
@@ -237,7 +250,7 @@
         resolving.delete(input);
         const normalize = value => value.toLowerCase().replace(/[\s_-]+/gu, ' ');
         // A picked workspace ends with a space, so "#online-shop /" means the same as "#online-shop/".
-        const inside = /(?:^|[\s(])#((\p{L}[\p{L}\p{N}_-]*) ?\/([^\n#]{0,299}))$/u.exec(before);
+        const inside = PATH.exec(before);
         const space = inside && (workspaces.find(w => picked.some(p => p.type === 'workspace' && p.id === String(w.id) && p.label === inside[2]))
             || workspaces.find(w => normalize(word(w.name)) === normalize(inside[2])));
         const m = space ? inside : /(?:^|[\s(])#((?:\p{L}[\p{L}\p{N}_ -]{0,159})?)$/u.exec(before);
@@ -245,7 +258,8 @@
             closedAt = -1;
             clearTimeout(timer);
             ++lookup;
-            pendingPath = sendWhenReady = null;
+            pending = null;
+            goOn();
             moreFor = '';
             more = [];
             done = problem = '';
@@ -434,25 +448,39 @@
         hide();
     }
 
+    /** Every way to send asks this first, Enter and buttons alike: a path typed to its end becomes its tag.
+        True while that path is still looked up: `go` is called with the answer, or the page says that nothing was sent and what to do `again`. */
+    function waits(input, go, again = 'press Enter again to send') {
+        const looking = () => pending?.input === input;
+        const rest = at => /^\S*?(?=[.,;:!?)]*(?:\s|$))/.exec(input.value.slice(at))[0].length;  // what is left of the word there
+        if (!looking() && !PATH.test(input.value.slice(0, input.selectionStart))) return false;
+        if (document.activeElement !== input) input.focus();  // from the button back to the text: going on there ends the waiting
+        if (box() !== input) return false;
+        if (looking()) {  // wherever the cursor is now: back to the end of that path, which is longer when it was changed in its middle
+            const left = rest(pending.end), to = pending.end + left;
+            if (left) pending = null;
+            input.setSelectionRange(to, to);
+        }
+        if (!shown.length || !looking()) update();
+        const end = input.selectionStart;
+        if (looking()) {
+            const request = { input, go, again, text: input.value, end, time: performance.now() };
+            sendWhenReady = request;
+            setTimeout(() => {
+                if (sendWhenReady !== request) return;
+                pending = sendWhenReady = null;
+                if (stands(request)) showToast(`Still checking the path. ${again[0].toUpperCase() + again.slice(1)} as written.`);
+            }, 1000);
+            return true;
+        }
+        if (shown.length && !rest(end) && files && exact?.q === query.slice(query.indexOf('/') + 1) && exact.used === exact.q.length) put(exact, end);
+        return false;
+    }
+
     /** True when the key belonged to the list. Enter sends as always until the arrows moved into the list. */
     function key(e) {
         if (e.repeat && sendWhenReady && e.key === 'Enter') { e.preventDefault(); return true; }
-        sendWhenReady = null;
-        if (!other && pendingPath === lookup && at < 0 && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-            const input = box();
-            const end = input.selectionStart;
-            if (end === input.selectionEnd && end === input.value.length && !e.repeat) {
-                const request = { text: input.value, end, time: performance.now() };
-                sendWhenReady = request;
-                setTimeout(() => {
-                    if (sendWhenReady !== request) return;
-                    pendingPath = sendWhenReady = null;
-                    showToast('Still checking the path. Press Enter again to send as written.');
-                }, 1000);
-            }
-            e.preventDefault();
-            return true;
-        }
+        goOn();
         if (told && e.key === 'Escape') { closedAt = start; hide(); e.preventDefault(); return true; }
         if (!shown.length) return false;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -460,7 +488,6 @@
             draw();
         } else if (e.key === 'Tab' && !e.shiftKey) pick(at >= 0 ? at : shown[0].use && shown.length > 1 ? 1 : 0);
         else if (e.key === 'Enter' && !e.shiftKey && at >= 0) pick(at);
-        else if (e.key === 'Enter' && !e.shiftKey && files && exact?.q === query.slice(query.indexOf('/') + 1) && exact.used === exact.q.length) { put(exact, box().selectionStart); return false; }  // the whole path, then Enter: sends it as a tag
         else if (e.key === 'Escape') { closedAt = start; hide(); }
         else return false;
         e.preventDefault();
@@ -475,7 +502,7 @@
     const refs = text => [...picked.filter(p => has(text, p.label)), ...typedSkills(text)].slice(0, 10)
         .map(p => p.start && !new RegExp(`\\bstart #${p.label}(?![\\p{L}\\p{N}_-])`, 'u').test(text) ? { ...p, start: undefined } : p);  // reworded: then it is a question
     const restore = list => { for (const r of list || []) if (!picked.some(p => p.label === r.label)) picked.push(r); };
-    const clear = () => { picked = []; hide(); };
+    const clear = () => { picked = []; goOn(); hide(); };
 
     /** Turns the tags of a message into buttons. Other #words stay as they are. */
     function decorate(root, list) {
@@ -536,5 +563,5 @@
     function add({ type, id, name, label }) { picked.push({ type, id, name, label }); }
 
     window.tagWorkspaces = () => workspaces;
-    window.Tags = { ready, forget, update, key, refs, clear, hide, restore, decorate, load, known, compose, insert, suggest, add, borrow, word };
+    window.Tags = { ready, waits, forget, update, key, refs, clear, hide, restore, decorate, load, known, compose, insert, suggest, add, borrow, word };
 })();

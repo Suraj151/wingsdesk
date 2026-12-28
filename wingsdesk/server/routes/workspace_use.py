@@ -8,13 +8,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 
-from wingsdesk.server import state, workspaces
+from wingsdesk.server import once, state, workspaces
 from wingsdesk.server.broadcast import Coalesce, _broadcast
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.routes import channel_work, shared, sharing
 from wingsdesk.server.store import reserved_channel
 from wingsdesk.sharing.guest import SharedError
 from wingsdesk.sharing.relay import targeted
+from wingsdesk.whole_text import whole
 
 log = logging.getLogger(__name__)
 routes = APIRouter(prefix="/api/workspace-use", dependencies=[Depends(sharing.guard)])
@@ -334,7 +335,7 @@ async def summary_some(body: dict = Body(default={})):
     For the channels that are not open. The open one still uses GET ?channel=, which also fetches letters."""
     if not isinstance(body, dict):
         raise HTTPException(422, "Invalid request")
-    return await _summary(body)
+    return await _summary(whole(body))
 
 
 @routes.post("/ask")
@@ -354,7 +355,8 @@ async def read(body: Sent):
 
 @routes.post("/change")
 async def change(body: Sent):
-    return await run(access().change(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("files"), body.get("note", "")))
+    return await run(access().change(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("files"), body.get("note", ""),
+                                     key=once.client_id(body)))
 
 
 @routes.post("/seen")

@@ -58,7 +58,7 @@ Choose **WingsDesk → Quick actions** or press **Ctrl+K** (**⌘K** on macOS). 
 - **Copy report** has versions, unreadable files and the last starts. It has no messages and no keys.
 - **Open data folder** shows where this window's chat is stored.
 
-Half a minute after a good start the app saves a restore point: the settings, messages, jobs, rules and workspace links, not the uploaded files. They lie in `~/.wingsdesk/backups`, readable only by you. The newest three and the last one of four earlier days stay. A message you delete in the chat stays in them until they are replaced. What was put aside stays until you delete it there yourself.
+Half a minute after a good start the app saves a restore point: the settings, messages, jobs, rules and workspace links, not the uploaded files. They lie in `~/.wingsdesk/backups`, readable only by you. The newest three and the last one of four earlier days stay. A message you delete in the chat stays in them until they are replaced, but its files are deleted at once: if you go back to such a restore point, the message is there again without them. What was put aside stays until you delete it there yourself.
 
 Project folders are never changed. Close other WingsDesk windows that use the same data first.
 

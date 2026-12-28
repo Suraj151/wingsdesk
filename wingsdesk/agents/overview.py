@@ -2,7 +2,9 @@
 from pathlib import Path
 import time
 
-from wingsdesk.agents import codex_overview
+from collections import Counter
+
+from wingsdesk.agents import workers
 from wingsdesk.approvals import requests as approvals, terminal_asks
 from wingsdesk.agents.launch_settings import MODES as PRESETS, launch_args, launch_marker, read, save, selected_session
 
@@ -18,17 +20,38 @@ def selected(directory, cli):
     return read(directory, cli)["preset"]
 
 
-def collect(cfg, instances, status):
-    entries = []
+def _sources(cfg, instances):
+    """Agent name -> (its program, the folder it works in)."""
     configs = cfg.get("agents", {})
-    directory = cfg.get("server", {}).get("data_dir", "./data")
     sources = {}
     for name, instance in instances.items():
         agent = configs.get(instance["base"], {})
         cli = provider(agent)
         cwd = (Path(__file__).resolve().parents[2] / agent.get("cwd", ".")).resolve()
         sources[name] = (cli, cwd)
-    from collections import Counter
+    return sources
+
+
+def worker(cfg, instances, status, name, worker_id):
+    """Task and last report of one background worker, or None. The same rules as for the list in collect()."""
+    sources = _sources(cfg, instances)
+    if name not in sources or not status.get(name, {}).get("available"):
+        return None
+    cli, cwd = sources[name]
+    adapter = workers.reader(cli)
+    if adapter is None or sum(src == (cli, cwd) and bool(status.get(n, {}).get("available"))
+                              for n, src in sources.items()) != 1:
+        return None
+    try:
+        return adapter.worker(cwd, worker_id)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def collect(cfg, instances, status):
+    entries = []
+    directory = cfg.get("server", {}).get("data_dir", "./data")
+    sources = _sources(cfg, instances)
     counts = Counter(src for n, src in sources.items() if status.get(n, {}).get("available"))
     providers = Counter(cli for cli, _ in sources.values())
     presets = {}
@@ -43,17 +66,15 @@ def collect(cfg, instances, status):
             row.update(provider=cli, **presets[cli])
             # Ambiguous concurrent sessions must not be assigned to the wrong pill.
             peers = counts[cli, cwd]
-            if online and peers == 1 and cli in ("claude", "codex"):
+            adapter = workers.reader(cli)
+            if online and peers == 1 and adapter:
                 try:
-                    if cli == "claude":
-                        from wingsdesk.agents import claude_overview as adapter
-                    else:
-                        adapter = codex_overview
                     if cli == "codex":
                         picked = selected_session(directory, instances[name])
                         row.update(adapter.snapshot(cwd, since=registered, session=picked))
                     else:
                         row.update(adapter.snapshot(cwd, since=registered))
+                    workers.finish(row)
                 except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
                     row["state"] = "unknown"
             if online and cli in ("claude", "codex", "gemini"):
@@ -101,6 +122,8 @@ def collect(cfg, instances, status):
                     row.update(approval=reason, state="approval")
                     if cli == "codex" and reason == approvals.MODEL_CHOICE:
                         row["model_choice"] = True
+        if workers.reader(cli) is None:
+            row["workers_unread"] = True  # WingsDesk has no reader for this program's workers
         if not online:
             row["state"] = "offline"
         elif row.get("state", "unknown") == "unknown":

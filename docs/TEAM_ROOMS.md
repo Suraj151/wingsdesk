@@ -28,7 +28,7 @@ If discovery is unavailable, click **Copy invite code** and give it privately to
 ## Join with a code from the other computer
 
 1. Open your project in WingsDesk. To test on the host computer, use **WingsDesk → New window…** and select another folder.
-2. In the new window choose **+ → Join a team channel** and paste the code.
+2. In the new window choose **+ → Join a team channel** and paste the code, with the keyboard or the mouse.
 3. Check the channel and host, choose a unique username and click **Join**.
    Use 1 to 32 letters, numbers, _ or -. Names of agents and words such as `all` and `user` can’t be used.
    **Settings → General → Name** follows the same rule. A name that you already use stays.

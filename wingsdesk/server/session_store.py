@@ -154,7 +154,7 @@ class SessionStore:
             self._sessions.append(session)
             try:
                 self._save()
-            except OSError:
+            except Exception:
                 self._sessions.remove(session)  # or it would keep the channel busy although its start was refused
                 raise
 

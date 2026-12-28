@@ -2158,6 +2158,7 @@ body.channels-in-sidebar #channel-bar {
 .rule-edit-field:focus {
     border-color: var(--accent);
 }
+.rule-edit-field[aria-invalid=true] { max-height: 40vh; overflow-y: auto; }  /* the reason and Save stay in sight */
 
 .rule-edit-actions {
     display: flex;
@@ -2608,6 +2609,13 @@ body.channels-in-sidebar #channel-bar {
 }
 
 #unread-notice.hidden { display: none; }
+/* × of one notice: top right of its row, 24 px target, last in reading order */
+#terminal-questions > div { position: relative; padding-right: 28px; }
+.notice-close { position: absolute; top: -2px; right: -4px; display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); font-size: 18px; font-weight: 400; line-height: 1; cursor: pointer; }
+.notice-close:hover { background: var(--accent-hover); color: var(--text-strong); }
+/* Why a text does not fit, under its field (FieldRoom in core.js) */
+.field-wrong { margin: 0; color: var(--error-color); font-size: 12px; }
+.field-wrong:empty { display: none; }
 
 .typing-name { font-weight: 600; }
 

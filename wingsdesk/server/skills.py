@@ -74,7 +74,7 @@ class SkillStore(Store):
 
     def _load(self, *, recover=False):
         if recover:
-            self._next_id = 1
+            self._next_id = self._kept_next or 1
             self._skills = []
         try:
             raw = json.loads(self._path.read_text("utf-8"))
@@ -89,8 +89,7 @@ class SkillStore(Store):
                 if r.get("status") not in STATUSES:
                     r["status"] = "proposed"  # never active by accident
             self._skills = rows
-            if rows:
-                self._next_id = max(r["id"] for r in rows) + 1
+            self._number_rows(rows)
         except FileNotFoundError:
             return
         except (ValueError, KeyError, RecursionError, AttributeError):
@@ -100,7 +99,7 @@ class SkillStore(Store):
             self._skills = []
 
     def _save(self):
-        self._write({"skills": self._skills})
+        self._write({"skills": self._skills}, self._skills)
 
     # --- Reads ---
 

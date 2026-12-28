@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
+from wingsdesk.server.jobs import accepts_work
 from wingsdesk.server import channels, state
 from wingsdesk.server.rules import MAX_TEXT_CHARS
 
@@ -50,12 +51,42 @@ async def get_active_rules(request: Request):
                 waiting = mcp_bridge.waiting_for(inst["name"], channel, handoffs=True, room=data.get("room"))
                 if waiting:
                     data["waiting"] = waiting
+            thread = None
             team_job = bool(job and mcp_bridge.shared_destination(channel))
             text = await _catch_up_team_job(inst, channel, job) if team_job else _catch_up(inst["name"], channel, job, data.get("waiting"))
             if text:
                 data["catch_up"] = text
             from wingsdesk.server import catchup
             data["first_here"] = catchup.last_seen(inst["name"], channel, job, shared=team_job) is None  # never read or wrote here
+            if data.get("room") or job:
+                points = state.expectations if data.get("room") else mcp_bridge._expectations(channel, inst["name"])
+                if job and not data.get("room"):
+                    thread = state.jobs.get(job) if state.jobs else None
+                    if not thread or thread.get("channel") != channel:
+                        points = None
+                points = points.ledger(channel, data.get("room"), job) if hasattr(points, "ledger") else None
+                if points:
+                    data["task_instruction"] = (mcp_bridge.EXPECT + " Task scope only. Include channel"
+                                                + (f" and job_id={job}" if job else "") + ".")
+            else:
+                points = mcp_bridge._expectations(channel, inst["name"])
+            if hasattr(points, "pending_tasks"):
+                pending = points.pending_tasks(channel, inst["name"])
+                if job and pending:
+                    if team_job:
+                        try:
+                            thread = await execute(channel, "GET", f"jobs/{job}", {"since": -1}, expected=data["room"])
+                        except HTTPException:
+                            thread = None
+                    if not accepts_work(thread):
+                        pending = []
+                    else:
+                        live = {m["id"] for m in thread.get("messages", []) if not m.get("deleted")}
+                        pending = [r for r in pending if r["request"] in live]
+                if pending:
+                    data["pending_scope"] = [channel, data.get("room") or "", job, inst["name"]]
+                    data["pending_tasks"] = pending[:6]
+                    data["pending_total"] = len(pending)
             if not data.get("room") and (text := mcp_bridge.expected(inst["name"], channel, job)):
                 data["expectations"] = text
             if not data.get("room") and (hints := mcp_bridge.agent_hints(inst["name"], channel)):
@@ -190,6 +221,7 @@ async def get_rules_freshness():
 @routes.post("/api/rules")
 async def apply_local_rule(request: Request):
     from wingsdesk.server.routes.sharing import guard
+    from wingsdesk.server import once
     from wingsdesk.sharing.work import Actor, LocalChannel
     from fastapi import HTTPException
     guard(request, JSONResponse({}))
@@ -203,7 +235,10 @@ async def apply_local_rule(request: Request):
     local = LocalChannel(state.jobs,state.rules)
     result = local.apply_rule(actor,body)
     if body.get("action")=="propose":
-        return state.rules.make_draft(result["id"])
+        async with state.rules.finishing(result) as done:
+            if done is not None:
+                result = state.rules.make_draft(result["id"])
+        return once.plain(result)
     if body.get("action")=="remind":
         from wingsdesk.server.broadcast import _broadcast
         await _broadcast(json.dumps({"type":"rules_remind","data":{}}))

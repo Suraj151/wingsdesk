@@ -78,8 +78,8 @@ async def trigger_agent_silent(request: Request):
         if source_msg_id is not None:
             custom_prompt = (
                 f"use mcp to read #{channel} - you're mentioned, take appropriate action and respond "
-                f"- conversion request: use chat history to find message #{source_msg_id} "
-                f"and use chat_propose_job to propose it as a job with title<=80 chars and body<=500 chars."
+                f"- conversion request: read all of message #{source_msg_id} with chat_read(since_id={int(source_msg_id) - 1}, limit=1000) "
+                f"and use chat_propose_job to propose it as a job. title<=80 chars; the body has everything the message asks for, leave nothing out."
             )
         else:
             custom_prompt = (

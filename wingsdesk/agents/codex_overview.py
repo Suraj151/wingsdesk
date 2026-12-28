@@ -1,4 +1,7 @@
-"""Read only bounded local CLI telemetry. Never expose transcript contents."""
+"""Read only bounded local CLI telemetry. Never expose transcript contents.
+
+Of a background worker the owner sees more: the first line of its latest message, and all of it when its row is
+opened. Codex stores the task given to a worker encrypted, so it cannot be shown."""
 import hashlib
 import json
 import os
@@ -8,6 +11,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
+from wingsdesk.agents import workers
 from wingsdesk.former_name import current_path
 
 
@@ -231,6 +235,84 @@ def _read(path, since=None):
     return report
 
 
+def _own_from(meta):
+    """A worker's file can start with a copy of the conversation it came from: the number of its own first entry."""
+    first = meta.get("subagent_history_start_ordinal")
+    return first if type(first) is int and first > 0 else 0
+
+
+@lru_cache(maxsize=256)
+def _first_own(path, inode):
+    with path.open("rb") as stream:
+        return _own_from(next(_rows(stream.readline(256 * 1024)), ("", {}))[1])
+
+
+def _last_message(path, size):
+    """(text, is it the final report) of the worker's newest own message in the last part of its file."""
+    first = _first_own(path, path.stat().st_ino)
+    with path.open("rb") as stream:
+        stream.seek(max(0, size - 512 * 1024))
+        lines = stream.read(512 * 1024).splitlines()
+    for line in reversed(lines):
+        if b'"task_complete"' not in line and b'"assistant"' not in line:
+            continue
+        try:
+            ordinal = json.loads(line).get("ordinal")
+        except (ValueError, RecursionError, AttributeError):
+            continue
+        if type(ordinal) is int and ordinal < first:
+            break
+        for kind, p in _rows(line):
+            if kind == "event_msg" and p.get("type") == "task_complete":
+                said = p.get("last_agent_message")
+                if isinstance(said, str) and said.strip():
+                    return said, True
+            if kind == "response_item" and p.get("type") == "message" and p.get("role") == "assistant":
+                parts = p.get("content") if isinstance(p.get("content"), list) else []
+                said = "\n".join(c["text"] for c in parts if isinstance(c, dict) and isinstance(c.get("text"), str))
+                if said.strip():
+                    return said, False
+    return "", False
+
+
+@lru_cache(maxsize=256)
+def _said(path, stamp, size):
+    said, reported = _last_message(path, size)
+    return workers.line(said, 160), reported
+
+
+def _uses(line):
+    """1 for a line that is a tool call of the worker itself."""
+    if b"_call\"" not in line:
+        return 0
+    try:
+        row = json.loads(line)
+        return int(row.get("type") == "response_item"
+                   and row["payload"].get("type") in ("function_call", "custom_tool_call"))
+    except (ValueError, KeyError, RecursionError, AttributeError):
+        return 0
+
+
+_tools = workers.Counter(_uses)
+
+
+def worker(cwd: Path, worker_id: str) -> dict | None:
+    """Last report of one worker of this folder. Its task is encrypted in Codex's files: task_hidden."""
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", worker_id or ""):
+        return None
+    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+    path = _by_id(root, worker_id)
+    if path is None:
+        return None
+    stat = path.stat()
+    meta = _identity(path, stat.st_ino)
+    if not meta or meta[0] != cwd or meta[1] != worker_id or not meta[2]:
+        return None
+    said, reported = _last_message(path, stat.st_size)
+    said, cut = workers.text(said)
+    return {"task": "", "task_hidden": True, "said": said, "said_cut": cut, "reported": reported}
+
+
 def snapshot(cwd: Path, *, since=None, session=None) -> dict:
     """`session`: (ID or "" for a new one, time it was selected) as the wrapper published it, else None.
     A known ID is read at any age, and only its own workers count; without one, recent rollouts are scanned."""
@@ -299,13 +381,33 @@ def snapshot(cwd: Path, *, since=None, session=None) -> dict:
                         report["permissions"] = " · ".join(filter(None, (sandbox, approval))) + " (at start)"
                     break
     report["children"] = []
-    for child, _, parent, label, _ in matches:
+    budget = [workers.COUNT_BYTES]
+    for child, child_id, parent, label, started in matches:
         if parent == session_id:
             data = _read(child)
             state = data["state"]
             # A worker whose open call only waits for its own background work or workers.
             if state == "tool" and data.get("tool") in WAIT_TOOLS:
                 state = "waiting"
-            report["children"].append({"name": _label(label) or "Worker",
-                                       "state": state, "updated": data["updated"]})
+            row = {"name": _label(label) or "Worker", "state": state, "updated": data["updated"]}
+            if workers.valid_id(child_id):
+                row["id"] = child_id
+            title = workers.line(_label(label).rstrip("/").rsplit("/", 1)[-1])
+            if title:
+                row["title"] = title
+            if state == "tool" and data.get("tool"):
+                row["tool"] = data["tool"]
+            if started:
+                row["started"] = int(started)
+            row.update({k: data[k] for k in ("model", "tokens") if data.get(k)})
+            size = child.stat()
+            said, reported = _said(child, size.st_mtime_ns, size.st_size)
+            if said:
+                row.update(said=said, reported=reported)
+            # The calls in a copied beginning are not its own.
+            if not _first_own(child, size.st_ino):
+                tools = _tools.read(child, size.st_ino, size.st_size, budget)
+                if tools is not None:
+                    row["tools"] = tools
+            report["children"].append(row)
     return report

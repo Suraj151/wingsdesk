@@ -257,5 +257,6 @@
 
     window.addEventListener('resize', schedule, { passive: true });
     document.addEventListener('usage-pause', schedule);
-    window.Activity = { apply, applyLive, noteMentions, render: schedule, _state: state };
+    // `label`: the same words for the background workers in Agents (overview.js).
+    window.Activity = { apply, applyLive, noteMentions, label, render: schedule, _state: state };
 })();

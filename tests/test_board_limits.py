@@ -6,7 +6,7 @@ from unittest.mock import patch, Mock
 from fastapi import HTTPException
 from tests.sharing_room import Room
 from wingsdesk.message_limits import MESSAGE_CHARS
-from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.jobs import MAX_BODY, JobStore
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.sharing.host import Host
 
@@ -33,7 +33,7 @@ class Limits(Room):
         await send("jobs", dict(title="First"))
         for path, fields, key, cap in (
             ("jobs", {}, "title", 120),
-            ("jobs", {"title": "job"}, "body", 1000),
+            ("jobs", {"title": "job"}, "body", MAX_BODY),
             ("jobs", {"title": "job"}, "type", 30),
             ("jobs", {"title": "job"}, "assignee", 128),
             ("jobs/1/messages", {}, "text", MESSAGE_CHARS),

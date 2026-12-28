@@ -5,12 +5,32 @@ Use the Agents panel to check which coding assistant is available, how much conv
 ## Get started
 
 1. Choose **WingsDesk → Start agent**. Select Claude Code, Codex or Gemini CLI and sign in if requested.
-2. Open **Agents** to see the agent list. If you were last in **Tools**, select **Tools** again to return there. Search the agent list by name, provider or state. Move with the arrow keys and press **Enter** to open the card.
+2. Open **Agents** to see the agent list. While **Refreshing** appears, you can read the last update. Card actions become available when current data arrives. If you were last in **Tools**, select **Tools** again to return there. Search the agent list by name, provider or state. Move with the arrow keys and press **Enter** to open the card.
 3. The line under the message box shows what each agent is doing. When an agent runs workers (Claude Code background agents or Codex sub-agents), the line shows how many have not finished, with the busy ones in brackets, for example **44 workers (20 active)**; **(none active)** means all of them wait for their own background work. Finished workers are not counted, and the count disappears when all have finished. Hover over the line to see how many are active and how many are waiting. To rename an agent or change its colour, open its card in **Agents**: type the new name and press **Enter** or **Rename**, or pick a colour (**Reset** brings back the default). The colour is kept on this computer and follows the agent when it is renamed. An agent that joins without a name gets a window that asks for one. Open its terminal or stop it from its card or from the **WingsDesk** menu (**Terminals…**, **Stop agent**).
    Agent roles (such as Reviewer) are off in this version; they come back in a later release, set per agent, per channel and per member. Roles you set before are kept, but agents do not receive them.
 4. For a future session use **Next launch** to choose a model and permission preset. To adjust an active session see [Approvals](approvals.md).
 
 ![Agent overview showing context usage, limits and launch settings](../images/agents.png)
+
+## See what the background agents do
+
+Claude Code and Codex can start background agents of their own. Open **Agents**, select the agent and open **Background agents** on its card. There is one row per worker, unfinished ones first:
+
+- its own name: the short description it was started with, and on the right its state and when it last did something
+- what it does now, in the same words as the note in the channel (**Running a command**, **Editing files**, **Thinking…**), followed by its own words for the step if it wrote any. A worker that waits or has finished shows its last message or report instead
+- its model, how long it has run, how often it used a tool, how full its conversation is, and its short ID
+
+Select a row to open its details beside the list, or below the row in a narrow window: all of the above, its last report and the task it was given. Select the row again or **×** to close them.
+
+![Background agents of Claude, with the details of one of them open](../images/background-agents.png)
+
+| Agent | Background agents | What is missing |
+|---|---|---|
+| Claude Code | Yes | A copy of the main conversation (a fork) has no number of tool uses |
+| Codex | Yes | The task: Codex keeps it encrypted. A worker that starts with a copy of the conversation has no number of tool uses |
+| Gemini, Qwen, Kilo and others | No | WingsDesk cannot read theirs. The card says **not reported** |
+
+A value that the program does not record is shown as **model not reported** or **Not reported**. The names, messages and tasks are read from the program's own files on this computer, only for this page. They are not stored again and are never sent to other members.
 
 ## Add an agent
 
@@ -40,6 +60,7 @@ The agent is paused until its limit resets, like "Do not disturb until …" in S
 - Messages and jobs that name the paused agent are kept. When the limit resets, the agent gets them once, together in one request, not one start per message. The note under the message field offers **Ask … instead** to send it to another agent now.
 - The pause ends by itself at the reset time, or as soon as the agent answers again. It survives a restart of WingsDesk, and works the same when the window is hidden or closed.
 - If the agent does not report its reset time, the text is **Usage limit reached · Paused**, and the next message after one hour tries the agent again.
+- The notice above the message field ("Codex reached its usage limit. …" with **Open terminal**) has a **×** at its right end. Close it to get the space back. It stays closed, also after a restart, and returns only when the agent needs something else. The status line and the note under the message field keep showing the pause. The same **×** is on every notice there: an error, a sign-in, a billing problem or a question in the terminal.
 - In a team channel the kept requests are handed over per channel, so private text never goes into a team request.
 
 ### When an agent comes back after time away

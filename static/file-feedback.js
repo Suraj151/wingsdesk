@@ -145,9 +145,9 @@ window.FileFeedback = (() => {
             form.release = () => { drafts.delete(input); giveBack(); };
             form.onsubmit = async event => {
                 event.preventDefault();
+                if (!input.value.trim() || submit.disabled || disposed) return;
+                if (window.Tags?.ready?.(input) === false || window.Tags?.waits?.(input, () => form.requestSubmit())) return;
                 const text = input.value.trim();
-                if (!text || submit.disabled || disposed) return;
-                if (window.Tags?.ready?.(input) === false) return;
                 const pos = add && refresh();
                 if (add && !chip.hidden && editor?.unsent?.()) {
                     error.textContent = 'Wait for your edits to sync, then send this comment.';

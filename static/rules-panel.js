@@ -7,6 +7,8 @@
 // ---------------------------------------------------------------------------
 
 const RULE_MAX_CHARS = 1000;
+const NEW_RULE = ['add', 'propose', 'suggest_edit', 'suggest_remove'];  // the others can come twice without harm
+const ruleTooLong = (most, length) => `A rule can have at most ${most} characters. This one has ${length}.`;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -30,7 +32,9 @@ class RuleBook extends ChannelData {
     /** Those of the open channel: its own, and the ones for all channels. A shared channel has only its own. */
     here() { return this.own ?? this.rules.filter(r => appliesEverywhere(r) || privatePlaces(r).includes(window.activeChannel)); }
     async send(action, fields = {}) {
-        const response = await Busy.wait('Updating rules…', this.request('', 'POST', { action, ...fields }).catch(() => null));
+        const response = await Busy.wait('Updating rules…', (NEW_RULE.includes(action)
+            ? Once.run(this.base, { action, ...fields }, sent => this.request('', 'POST', sent))
+            : this.request('', 'POST', { action, ...fields })).catch(() => null));
         if (response?.ok) return true;
         const data = await response?.json().catch(() => null);
         showToast(data?.error || (typeof data?.detail === 'string' && data.detail) || 'Could not change the rule. Please try again.', 'error');
@@ -125,7 +129,8 @@ async function readBook() {
 }
 
 async function writeRule(path, fields) {
-    const res = await Busy.wait('Updating rules…', localRules.request('/book' + path, 'POST', fields).catch(() => null));
+    const res = await Busy.wait('Updating rules…', (path ? localRules.request('/book' + path, 'POST', fields)
+        : Once.run('rule book', fields, sent => localRules.request('/book', 'POST', sent))).catch(() => null));
     const data = await res?.json().catch(() => null);
     if (!res?.ok || !data) {
         showToast(data?.error || (typeof data?.detail === 'string' && data.detail) || 'Could not change the rule. Please try again.', 'error');
@@ -605,7 +610,7 @@ function showCreateRule() {
     const form = document.createElement('div');
     form.className = 'job-create-form';
     form.innerHTML = `
-        <input type="text" placeholder="Write a short rule agents should follow" class="rule-create-text" maxlength="1000" autofocus>
+        <input type="text" placeholder="Write a short rule agents should follow" class="rule-create-text" autofocus>
         <div class="job-create-actions">
             <button class="cancel-btn" onclick="this.closest('.job-create-form').remove()">Cancel</button>
             <button class="create-btn" onclick="submitCreateRule(this)">Save draft</button>
@@ -625,6 +630,7 @@ function showCreateRule() {
     const textInput = form.querySelector('.rule-create-text');
     textInput.value = unsentRule;
     unsentRule = '';
+    FieldRoom.watch(textInput, RULE_MAX_CHARS, ruleTooLong);
     form.leave = () => { unsentRule = textInput.value; form.remove(); };
     textInput.focus();
     textInput.addEventListener('keydown', (e) => {
@@ -642,6 +648,7 @@ function submitCreateRule(btn) {
     const textInput = form.querySelector('.rule-create-text');
     const text = (textInput.value || '').trim();
     if (!text) { showToast('Write the rule first.', 'error'); textInput.focus(); return; }
+    if (FieldRoom.refuse(textInput)) return;
     if (btn.disabled) return;  // Enter pressed again while it is being saved
     btn.disabled = true;
     const picker = form.querySelector('.channel-picker'), places = picker.selection();
@@ -672,7 +679,7 @@ function editRule(id) {
     if (d.team) editArea.dataset.originalText = d.text;
     editArea.onclick = (e) => e.stopPropagation();
     editArea.innerHTML = `
-        <textarea class="rule-edit-field" maxlength="${RULE_MAX_CHARS}" rows="1" data-limit="${RULE_MAX_CHARS}">${window.escapeHtml(d.text || '')}</textarea>
+        <textarea class="rule-edit-field" rows="1" data-limit="${RULE_MAX_CHARS}">${window.escapeHtml(d.text || '')}</textarea>
         <div class="char-counter">${(d.text || '').length}/${RULE_MAX_CHARS}</div>
         <div class="rule-edit-actions">
             <button class="save-btn">Save</button>
@@ -701,6 +708,7 @@ function editRule(id) {
                 counter.classList.toggle('over', ta.value.length >= limit);
             }
         });
+        FieldRoom.watch(ta, limit, ruleTooLong);
     });
 
     // Focus the textarea, cursor at end
@@ -716,7 +724,7 @@ function saveRuleEdit(id) {
     const field = card.querySelector('.rule-edit-field');
     const newText = field?.value.trim();
 
-    if (!newText) return;
+    if (!newText || FieldRoom.refuse(field)) return;
 
     const d = ruleRows.find(r => ruleKey(r) === String(id));
     const save = card.querySelector('.save-btn');

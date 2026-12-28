@@ -125,9 +125,11 @@ async function uploadAttachment(file, channel) {
     form.append('file', file);
     // Multipart headers percent-escape quotes; keep the original display name.
     form.append('display_name', file.name);
-    const response = await fetch(channel && window.Shared?.uploadPath(channel) || '/api/upload', {
-        method: 'POST', headers: { 'X-Session-Token': window.SESSION_TOKEN }, body: form,
-    });
+    const path = channel && window.Shared?.uploadPath(channel) || '/api/upload', about = [file.name, file.size, file.lastModified];
+    const response = await Once.run(`${path} ${about}`, {}, ({ client_id }) => {
+        form.append('client_id', client_id);
+        return fetch(path, { method: 'POST', headers: { 'X-Session-Token': window.SESSION_TOKEN }, body: form });
+    }, about);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || (typeof data.detail === 'string' && data.detail) || 'Upload failed. Please try again.');
     return data.file ? Shared.file(channel, data.file) : data;

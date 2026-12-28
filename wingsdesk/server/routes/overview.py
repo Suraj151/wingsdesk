@@ -122,6 +122,18 @@ async def agent_overview(request: Request):
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+@routes.get("/api/overview/worker")
+async def overview_worker(request: Request, agent: str = "", worker: str = ""):
+    """The task and last report of one background worker, read when its row is opened."""
+    if not _overview_local(request):
+        return Response(status_code=403)
+    from wingsdesk.agents import overview
+    found = await asyncio.to_thread(overview.worker, state.config, state.registry.get_all(),
+                                    state.agents.get_status(), agent, worker)
+    return JSONResponse(found or {"error": "Not found"}, status_code=200 if found else 404,
+                        headers={"Cache-Control": "no-store"})
+
+
 @routes.post("/api/overview/preset")
 async def overview_preset(request: Request):
     if not _overview_local(request):

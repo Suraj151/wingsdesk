@@ -1,5 +1,6 @@
 """Files live on the host, outside public uploads. Only published files are shared."""
 import mimetypes
+import os
 from pathlib import Path
 import secrets
 import time
@@ -7,6 +8,7 @@ import time
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 
+from wingsdesk.server import once
 from wingsdesk.server.routes.uploads import IMAGE_UPLOAD_EXTS
 
 IMAGES = {".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg",
@@ -39,7 +41,7 @@ class Files:
             result.update(media_type=row["mime"], url=f"/api/sharing/{channel}/files/{row['file_id']}")
         return result
 
-    async def upload(self, room, author, file, label, authorize, channel=None):
+    async def upload(self, room, author, file, label, authorize, channel=None, client_id=None):
         if not room:
             raise HTTPException(404, "Unknown team channel")
         name = (label or file.filename or "file").replace("\\", "/").split("/")[-1].strip()
@@ -50,8 +52,13 @@ class Files:
         if ext not in IMAGE_UPLOAD_EXTS and "*" not in allowed and ext not in allowed:
             raise HTTPException(400, "Unsupported file type")
         limit = self.max_bytes["images" if ext in IMAGE_UPLOAD_EXTS else "attachments"]
-        key = secrets.token_hex(20)
-        dest = self.path / key
+        key = once.digest("file", room, author, client_id, name, file.size)[:40] if client_id else secrets.token_hex(20)
+        if client_id and (row := self.sent(room, key)):  # its answer was lost
+            if not await self.same(key, file):
+                raise once.Reused
+            authorize()
+            return {"file": self.describe(row, channel)}
+        dest, part = self.path / key, self.path / (secrets.token_hex(20) + ".part")
         size = 0
         self.purge("uid IS NULL AND created<?", (time.time() - 86400,))
         used = self.db.execute("SELECT coalesce(sum(size),0) FROM files WHERE room=?", (room,)).fetchone()[0]
@@ -69,10 +76,10 @@ class Files:
             raise HTTPException(507, "Send or discard pending attachments before adding more")
         self.pending[personal] = self.pending.get(personal, 0) + reservation
         self.pending[room] = self.pending.get(room, 0) + reservation
-        created = saved = False
+        created = False
         try:
             self.path.mkdir(mode=0o700, exist_ok=True)
-            with dest.open("xb") as stream:
+            with part.open("xb") as stream:
                 created = True
                 while chunk := await file.read(65536):
                     size += len(chunk)
@@ -80,23 +87,42 @@ class Files:
                         raise HTTPException(413, "File too large")
                     stream.write(chunk)
             authorize()
+            if client_id and (row := self.sent(room, key)):  # the same request came while this one was read, and was first
+                return {"file": self.describe(row, channel)}
+            os.replace(part, dest)
+            created = False
             mime = IMAGES.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
             kind = "image" if ext in IMAGES else "file"
-            with self.db:
-                self.db.execute("INSERT INTO files VALUES(?,?,?,?,?,?,?,NULL,?)",
-                                (key, room, author, name, size, mime, kind, time.time()))
-            saved = True
+            try:
+                with self.db:
+                    self.db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,NULL,?)",
+                                    (key, room, author, name, size, mime, kind, time.time()))
+            except BaseException:
+                dest.unlink(missing_ok=True)
+                raise
             row = self.db.execute("SELECT * FROM files WHERE file_id=?", (key,)).fetchone()
             return {"file": self.describe(row, channel)}
         except OSError as error:
             raise HTTPException(507, "Cannot save file on host") from error
         finally:
-            for key in (room, personal):
-                self.pending[key] -= reservation
-                if not self.pending[key]:
-                    del self.pending[key]
-            if created and not saved:
-                dest.unlink(missing_ok=True)
+            for who in (room, personal):
+                self.pending[who] -= reservation
+                if not self.pending[who]:
+                    del self.pending[who]
+            if created:
+                part.unlink(missing_ok=True)
+
+    def sent(self, room, key):
+        row = self.db.execute("SELECT * FROM files WHERE room=? AND file_id=?", (room, key)).fetchone()
+        return row if row and (self.path / key).is_file() else None
+
+    async def same(self, key, file):
+        """The file that arrived before has these bytes."""
+        with (self.path / key).open("rb") as stream:
+            while chunk := await file.read(65536):
+                if stream.read(len(chunk)) != chunk:
+                    return False
+            return not stream.read(1)
 
     def drafts(self, room, author, ids, channel):
         if len(ids) > 20 or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):

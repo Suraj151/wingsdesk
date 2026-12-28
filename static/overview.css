@@ -49,6 +49,8 @@
     /* Only the last row stretches: the column on the right may be higher than everything on the left. */
     .ov-agent:has(> .ov-settings) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, 1fr); grid-template-rows: repeat(19, auto) 1fr; column-gap: 24px; align-items: start; }
     .ov-agent:has(> .ov-settings) > * { grid-column: 1; min-width: 0; }
+    .ov-agent:has(> .ov-settings) > .ov-workers { grid-column: 1 / -1; grid-row: 21; }
+    .ov-agent:has(> .ov-settings) > .ov-profile { grid-column: 1 / -1; grid-row: 22; }
     .ov-agent > .ov-settings { grid-column: 2; grid-row: 1 / span 20; padding: 0 0 0 24px; border-top: 0; border-left: 1px solid var(--border); align-self: stretch; }
 }
 .ov-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
@@ -67,6 +69,41 @@
 .ov-line { font-size: 13px; margin: 8px 0; }
 .ov-agent details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
 .ov-agent summary { cursor: pointer; }
+/* Background workers: rows like VS Code's running tasks; the details beside the list, or under their row when narrow. */
+.ov-workers-box { container: workers / inline-size; }
+.ov-workers .ov-help { margin: 8px 0 0; }
+.ov-worker-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.ov-worker-list[hidden], .ov-worker > [hidden] { display: none; }
+#agent-overview .ov-worker {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; padding: 8px 10px; text-align: left; font-size: 13px; line-height: 1.4;
+    border: 1px solid transparent; border-bottom-color: var(--border); border-radius: 0; background: transparent; color: var(--text);
+}
+#agent-overview .ov-worker:hover { background: var(--accent-hover); color: var(--text-strong); }
+#agent-overview .ov-worker[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); border-radius: 7px; color: var(--text-strong); }
+#agent-overview .ov-worker:focus-visible { outline-offset: -2px; }
+.ov-worker > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-worker-title { font-weight: 600; color: var(--text-strong); }
+.ov-worker:is([data-state=working], [data-state=tool]) .ov-worker-state { color: var(--success); }
+.ov-worker-now, .ov-worker-facts { grid-column: 1 / -1; }
+.ov-worker > .ov-worker-facts { font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+.ov-worker-details { min-width: 0; margin: 8px 0 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--bg-msg); }
+.ov-worker-head { display: flex; gap: 8px; align-items: start; justify-content: space-between; }
+.ov-worker-head strong { font-size: 14px; color: var(--text-strong); overflow-wrap: anywhere; }
+#agent-overview .ov-worker-close { flex: none; display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; background: none; color: var(--text); font-size: 18px; line-height: 1; }
+#agent-overview .ov-worker-close:hover { background: var(--accent-hover); color: var(--text-strong); }
+.ov-worker-details .ov-profile-fields { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); margin-bottom: 0; }
+.ov-worker-long { grid-column: 1 / -1; }
+.ov-field .ov-worker-text { font-weight: 400; white-space: pre-wrap; line-height: 1.45; max-height: 45vh; overflow: auto; }
+@container workers (max-width: 420px) {
+    #agent-overview .ov-worker { grid-template-columns: minmax(0, 1fr); }
+}
+@container workers (min-width: 680px) {
+    .ov-worker-list.with-details { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: repeat(var(--rows), auto) 1fr; column-gap: 16px; }
+    .with-details > li { grid-column: 1; }
+    #agent-overview .with-details .ov-worker { grid-template-columns: minmax(0, 1fr); }  /* the name needs the width more than the state */
+    .with-details > .ov-worker-details { grid-column: 2; grid-row: 1 / -1; position: sticky; top: 8px; box-sizing: border-box; max-height: calc(100vh - 160px); margin: 0; overflow: auto; }
+    .with-details .ov-worker-text { max-height: none; }
+}
 .ov-profile-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 10px 0 6px; }
 .ov-field { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
 .ov-field dt { font-size: 12px; color: var(--text-muted); }

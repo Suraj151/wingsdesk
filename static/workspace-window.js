@@ -550,7 +550,8 @@
 
         // --- New, renamed and deleted files ---
         async function change(files, note = '') {
-            return kit.ask('/change', { channel: origin, workspace: w.id, owner: c.member, note, files: files.map(f => ({ expected_review: rights.review, ...f })) });
+            const body = { channel: origin, workspace: w.id, owner: c.member, note, files: files.map(f => ({ expected_review: rights.review, ...f })) };
+            return Once.run(`change ${origin} ${w.id} ${c.member}`, body, sent => kit.ask('/change', sent), [note, files.map(f => ({ ...f, expected_review: '' }))]);
         }
         const readNow = path => kit.ask('/read', { channel: origin, workspace: w.id, owner: c.member, path });
         const said = (r, done) => showToast(r.said || (r.status === 'applied' ? done : `${c.name} gets your suggestion.`), 'success');

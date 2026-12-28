@@ -45,7 +45,8 @@ class CodexOverviewTests(unittest.TestCase):
 
     def snapshot(self):
         out = self.overview.snapshot(self.cwd)
-        encoded = json.dumps(out)
+        # A worker's own last message is shown to the owner (`said`); everything else stays inside.
+        encoded = json.dumps({**out, "children": [{k: v for k, v in kid.items() if k != "said"} for kid in out.get("children", [])]})
         for secret in (PROMPT, CREDENTIAL, str(self.home)):
             self.assertNotIn(secret, encoded)
         return out
@@ -327,7 +328,7 @@ class CodexOverviewTests(unittest.TestCase):
         self.append(child, "response_item", type="custom_tool_call", input=CREDENTIAL)
         out = self.snapshot()
         self.assertEqual(out["children"][0]["state"], "tool")
-        self.assertLessEqual(set(out["children"][0]), {"name", "state", "updated"})
+        self.assertLessEqual(set(out["children"][0]), {"name", "state", "updated", "id", "title", "started", "tools", "tool", "model", "tokens"})
         self.assertLessEqual(set(out), {"state", "updated", "model", "permissions", "permission_turn", "capacity",
                                         "tokens", "weekly_left", "reset", "children"})
 

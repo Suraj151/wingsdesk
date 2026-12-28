@@ -23,7 +23,7 @@ SENT = r"""
   const ask = window.fetch;  // the one of panel_tools, which can answer in place of the server
   window.fetch = (url, options = {}) => {
     const method = options.method || 'GET', path = String(url).replace(location.origin, '');
-    if (method !== 'GET' && !QUIET.test(path)) __sent.push(method + ' ' + path + ' ' + (typeof options.body === 'string' ? options.body : options.body ? 'data' : ''));
+    if (method !== 'GET' && !QUIET.test(path)) __sent.push(method + ' ' + path + ' ' + (typeof options.body === 'string' ? options.body.replace(/,?"client_id":"[^"]*"/, '') : options.body ? 'data' : ''));
     return ask(url, options);
   };
   const QUIET = /\/(preview|live|seen|presence|read|heartbeat|delivered)(\?|\/|$)/;

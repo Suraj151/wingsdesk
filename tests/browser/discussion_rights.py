@@ -177,6 +177,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
         return page.js(f"[...({row}?.querySelectorAll('.ff-header button') || [])].filter(b => b.style.display !== 'none' && !b.hidden).map(b => b.textContent)")
 
     def close(page, words, label):
+        # The news of a click can be on the page before its answer; until then the button is off, and a click is nothing.
+        page.wait(f"!![...[...{BOX}.querySelectorAll('.ff-thread')].find(t => t.textContent.includes({json.dumps(words)})).querySelectorAll('.ff-header button')].find(b => b.textContent === {json.dumps(label)} && !b.disabled)", label + " can be clicked", 300)
         page.js(f"[...[...{BOX}.querySelectorAll('.ff-thread')].find(t => t.textContent.includes({json.dumps(words)})).querySelectorAll('.ff-header button')].find(b => b.textContent === {json.dumps(label)}).click()")
 
     def both_see(words, why):
@@ -233,6 +235,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.js(f"{field}.focus()")
     press(ben, "Enter")
     both_see("Keep this unsent", "sent after access returns")
+    # The field is locked until the answer is there, which can be after the news of the message.
+    ben.wait(f"!{field}.readOnly && {field}.value === ''", "the field is free again", 300)
     check("no file changes", cart.read_bytes() == before_revoke)
     assert rights(read=True)["status"] == 200
     ben.wait(f"{BOX}.querySelector('.cm-content').isContentEditable", "editing granted", 600)

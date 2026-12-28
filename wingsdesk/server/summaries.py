@@ -25,7 +25,7 @@ class SummaryStore:
     def _save(self):
         try:
             write_json(self._path, self._summaries, indent=2, ensure_ascii=False)
-        except OSError:
+        except Exception:
             self._load()  # what could not be saved is not shown either
             raise
 

@@ -9,9 +9,10 @@ from pathlib import Path
 import sqlite3
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 
 from wingsdesk import former_name
-from wingsdesk.server import background, channel_agents, channels, find, find_lists, job_copies, search, state, workspaces
+from wingsdesk.server import background, channel_agents, channels, checked_input, find, find_lists, job_copies, search, state, workspaces
 from wingsdesk.server.agents import AgentTrigger
 from wingsdesk.server.broadcast import _progress, _schedule_status
 from wingsdesk.server.changes import ChangesError
@@ -38,9 +39,10 @@ from wingsdesk.server.session_store import SessionStore
 from wingsdesk.server.settings import _load_settings, replies_in_a_row
 from wingsdesk.server.store import MessageStore
 from wingsdesk.server.summaries import SummaryStore
+from wingsdesk.server.uploaded_files import UploadedFiles
 from wingsdesk.team import bridge as team_bridge
 
-app = FastAPI(title="WingsDesk")
+app = FastAPI(title="WingsDesk", exception_handlers={RequestValidationError: checked_input.refused})
 
 # --- Features: one line each ---
 app.include_router(ws.routes)
@@ -100,10 +102,9 @@ def configure(cfg: dict, session_token: str = ""):
         log_path = legacy_log_path
 
     state.store = MessageStore(str(log_path))
-    # Initialize store upload dir from config
-    raw_upload_dir = cfg.get("images", {}).get("upload_dir", "./uploads")
-    state.store.upload_dir = Path(raw_upload_dir)
-    
+    state.store.place = channels.place
+    state.store.files = files = UploadedFiles(cfg.get("images", {}).get("upload_dir", "./uploads"), data_dir)
+
     # Rules store — migrates from legacy decisions.json automatically
     rules_path = Path(data_dir) / "rules.json"
     legacy_decisions = Path(data_dir) / "decisions.json"
@@ -129,6 +130,7 @@ def configure(cfg: dict, session_token: str = ""):
 
     state.jobs = JobStore(str(jobs_path))
     state.jobs.on_change(_on_job_change)
+    state.jobs.files = files
 
     try:
         job_copies.recover(cfg)
@@ -206,8 +208,13 @@ def configure(cfg: dict, session_token: str = ""):
         # Cleanup would mistake the original name for a deleted channel.
         raise channels.RenameUnfinished("Channel rename is unfinished. Check free space and close other copies "
                            "of WingsDesk, then restart to finish the rename.") from error
-    channels.tidy()
-    mark_deleted()  # results of versions that did not say that their channel is gone
+    # What deleted channels left behind; results of versions that did not say that their channel is gone; files of a stop in
+    # the middle of a deletion. Only clearing up: it is tried again at the next start, and the app starts without it.
+    for clear in (channels.tidy, mark_deleted, files.later):
+        try:
+            clear()
+        except Exception:
+            logging.getLogger(__name__).exception("Not everything old could be cleared up")
 
     # The saved loop guard, or what the configuration says: Settings shows the number that counts.
     state.router.max_hops = replies_in_a_row(max_hops)

@@ -131,6 +131,13 @@ class ChannelAgents(unittest.TestCase):
             self.assertIn("you are not in #design", answer)
             self.assertNotIn("secret", answer)
         self.assertEqual((len(self.store.get_recent(100)), self.jobs.get(job).get("messages", [])), (size, []))
+        secret = next(m["id"] for m in self.store.get_recent(100) if m["text"] == "secret plan")
+        self.jobs.add_message(job, "Ben", "in the job")
+        for emoji in ("👍", ""):
+            for here in (dict(message_id=secret), dict(message_id=0, job_id=job)):
+                self.assertIn("you are not in #design", mcp.chat_react(sender="codex", emoji=emoji, ctx=ctx, **here))
+        self.assertFalse(self.store.get_by_id(secret).get("reactions") or self.jobs.get_messages(job)[0].get("reactions"))
+        self.assertIn("claude", mcp.chat_react(sender="claude", message_id=secret, ctx=auth_ctx(self.tokens["claude"])))
         everything = mcp.chat_read(sender="codex", since_id=-1, ctx=ctx)
         self.assertIn("open talk", everything)
         self.assertNotIn("secret plan", everything)

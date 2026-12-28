@@ -173,7 +173,7 @@ class ClaudeOverviewTests(unittest.TestCase):
         self.fx.registry(sid="../../etc/passwd")
         self.assertEqual(self.snap(), {})
 
-    def test_children_use_role_and_short_id_never_description(self):
+    def test_children_use_role_and_short_id_and_their_own_title(self):
         self.fx.registry(status="busy")
         self.fx.transcript([user()])
         self.fx.child("a41dc71d3e2fb6ca4", [assistant("end_turn")], {"agentType": "general-purpose", "description": SECRET})
@@ -183,16 +183,19 @@ class ClaudeOverviewTests(unittest.TestCase):
         self.assertEqual(kids["general-purpose a41dc71"]["state"], "idle")
         self.assertEqual(kids["agent b222222"]["state"], "tool")
         self.assertEqual(kids["agent c333333"]["state"], "working")
+        self.assertEqual(kids["general-purpose a41dc71"]["title"], SECRET)
+        self.assertNotIn("title", kids["agent c333333"])
         for c in kids.values():
             self.assertIsInstance(c["updated"], int)
 
     def test_child_that_handed_back_is_idle(self):
         self.fx.registry(status="busy")
         done = assistant("tool_use")
-        done["message"]["content"] = [{"type": "tool_use", "name": "SubagentHandback", "input": {"report": SECRET}}]
+        done["message"]["content"] = [{"type": "tool_use", "name": "SubagentHandback", "input": {"message": "**Done.** All pass.\nMore: " + SECRET}}]
         self.fx.child("d444444444444", [assistant("tool_use"), user(), done, user()], {"agentType": "Explore"})
         out = self.snap()
-        self.assertEqual(out["children"][0]["state"], "idle")
+        kid = out["children"][0]
+        self.assertEqual((kid["state"], kid["said"], kid["reported"]), ("idle", "Done. All pass.", True))
         self.assertNotIn(SECRET, json.dumps(out))
 
     def test_fresh_child_without_turns_is_working(self):
@@ -224,7 +227,7 @@ class ClaudeOverviewTests(unittest.TestCase):
         self.assertEqual(states.count("tool"), 20)
         self.assertEqual(states.count("waiting"), 24)
         self.assertLessEqual(len(kids), 44 + co.MAX_CHILDREN)
-        self.assertNotIn(SECRET, json.dumps(kids))
+        self.assertEqual(len({k["id"] for k in kids}), len(kids))
 
     def test_scan_is_bounded(self):
         self.fx.registry(status="busy")
@@ -240,7 +243,8 @@ class ClaudeOverviewTests(unittest.TestCase):
             user(),
             assistant("tool_use"),
         ])
-        self.fx.child("a41dc71d3e2fb6ca4", [assistant("tool_use")], {"agentType": "general-purpose", "description": SECRET})
+        # Of a worker the owner sees what it says; never its task, its commands or their results.
+        self.fx.child("a41dc71d3e2fb6ca4", [user(), assistant("tool_use", text="Checking.")], {"agentType": "general-purpose", "description": "Check"})
         self.assertNotIn(SECRET, json.dumps(self.snap()))
 
     def test_tail_read_is_bounded_and_drops_cut_line(self):

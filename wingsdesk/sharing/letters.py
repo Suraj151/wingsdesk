@@ -15,6 +15,7 @@ SIZE, WAITING, BYTES = 3_000_000, 200, 12_000_000   # One letter; for one addres
 AGE = 7 * 24 * 3600
 KIND = re.compile(r"[a-z]{2,16}")
 ID = re.compile(r"[a-f0-9]{32}")
+FAR = 2 ** 52  # no clock gets there: a position beyond it is made up
 
 
 class Letters:
@@ -26,6 +27,12 @@ class Letters:
             CREATE TABLE IF NOT EXISTS letters(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT, sender TEXT,
                 target TEXT, kind TEXT, body TEXT, at REAL);
             CREATE INDEX IF NOT EXISTS letters_target ON letters(room,target,id);
+            -- The highest number each member was given. The row without a member: what was given before this table was there.
+            CREATE TABLE IF NOT EXISTS letters_told(room TEXT, target TEXT, number INTEGER, PRIMARY KEY(room,target));
+            INSERT OR IGNORE INTO letters_told SELECT '','',coalesce((SELECT seq FROM sqlite_sequence WHERE name='letters'),0);
+            CREATE TRIGGER IF NOT EXISTS letters_told_leave AFTER DELETE ON members BEGIN
+                DELETE FROM letters_told WHERE target=OLD.id;
+            END;
             CREATE TABLE IF NOT EXISTS workspace_copies(room TEXT, member TEXT, workspace TEXT,
                 PRIMARY KEY(room,member,workspace));
             CREATE TRIGGER IF NOT EXISTS letters_leave AFTER DELETE ON members BEGIN
@@ -83,13 +90,37 @@ class Letters:
                 or own >= WAITING // 2 or own_size + len(raw) > max(BYTES // 2, SIZE)):
             raise HTTPException(413, "Too much is waiting for this member")
         # Never a number that was given before, also after this host went back to an older copy of its data: the other
-        # apps remember how far they read. So numbers follow the clock; AUTOINCREMENT alone would count again.
+        # apps remember how far they read. So numbers follow the clock; AUTOINCREMENT alone would count again. A clock that
+        # was set back is found when the member asks: _went_back(). Each member's numbers grow by themselves: a position that
+        # one member made up must not move those of the others.
         now = time.time()
-        last = self.db.execute("SELECT seq FROM sqlite_sequence WHERE name='letters'").fetchone()
-        number = max(int(now * 1000), last[0] + 1 if last else 1)
+        last = self.db.execute("SELECT max(id) FROM letters WHERE room=? AND target=?", (room, target)).fetchone()[0] or 0
+        number = self._free(max(int(now * 1000), last + 1, self._told(room, target) + 1))
         self.db.execute("INSERT INTO letters(id,room,sender,target,kind,body,at) VALUES(?,?,?,?,?,?,?)",
                         (number, room, sender, target, kind, raw, now))
         return {"id": number}
+
+    def _told(self, room, member):
+        return self.db.execute("""SELECT number FROM letters_told WHERE (room=? AND target=?) OR (room='' AND target='')
+            ORDER BY target='' LIMIT 1""", (room, member)).fetchone()[0]
+
+    def _free(self, number):
+        """This number, or the next one that no waiting letter has."""
+        while self.db.execute("SELECT 1 FROM letters WHERE id=?", (number,)).fetchone():
+            number = self.db.execute("SELECT max(id) FROM letters WHERE id BETWEEN ? AND ?", (number, number + 9999)).fetchone()[0] + 1
+        return number
+
+    def _went_back(self, room, member, after, told):
+        """The member has read up to a number that this host never gave: its data is an older copy, and what came since can
+        have lower numbers, as the clock was set back or a copy was there within the same millisecond. Those letters would
+        count as read, and nobody would ever hear of them. They get numbers above it, and so does every later one for this
+        member. A letter that waited in the copy can come a second time: the app knows it by its mark."""
+        waiting = [r[0] for r in self.db.execute("SELECT id FROM letters WHERE room=? AND target=? AND id>? ORDER BY id", (room, member, told))]
+        number = after
+        for old in waiting if waiting and waiting[0] <= after else ():
+            number = self._free(number + 1)
+            self.db.execute("UPDATE letters SET id=? WHERE id=?", (number, old))
+        self.db.execute("INSERT OR REPLACE INTO letters_told VALUES(?,?,?)", (room, member, after))
 
     def newest(self, room, member):
         """The newest letter that waits for this member, 0 for none. Travels with the sync, so nobody has to ask."""
@@ -98,9 +129,12 @@ class Letters:
     def fetch(self, room, member, data):
         """The next letters for this member. `after` is the last one the app has handled, so it can be forgotten."""
         after = data.get("after", 0)
-        if type(after) is not int or after < 0:
+        if type(after) is not int or not 0 <= after < FAR:
             raise HTTPException(422, "Invalid position")
         with self.db:
+            told = self._told(room, member)
+            if after > told:
+                self._went_back(room, member, after, told)
             self.db.execute("DELETE FROM letters WHERE room=? AND target=? AND (id<=? OR at<?)",
                             (room, member, after, time.time() - AGE))
         rows, size = [], 0
@@ -110,6 +144,9 @@ class Letters:
             if rows and size > SIZE:
                 break
             rows.append({"id": number, "from": sender, "kind": kind, "body": json.loads(body)})
+        if rows:  # saved before they go out
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO letters_told VALUES(?,?,?)", (room, member, rows[-1]["id"]))
         return rows
 
     def offer(self, room, member, data):

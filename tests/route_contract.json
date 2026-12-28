@@ -176,6 +176,23 @@
    "status_code": null
   },
   {
+   "path": "/api/expectations/changes",
+   "kind": "APIRoute",
+   "name": "changes",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "request": "query <class 'int'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/expectations/counts",
    "kind": "APIRoute",
    "name": "counts",
@@ -188,6 +205,54 @@
    ],
    "params": {
     "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/expectations/earlier",
+   "kind": "APIRoute",
+   "name": "earlier",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/expectations/pending",
+   "kind": "APIRoute",
+   "name": "pending",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/expectations/stop",
+   "kind": "APIRoute",
+   "name": "stop_tracking",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "data": "body <class 'wingsdesk.server.routes.expectations.StopTracking'> Body(PydanticUndefined)"
    },
    "status_code": null
   },
@@ -208,6 +273,23 @@
    "status_code": null
   },
   {
+   "path": "/api/expectations/{number}/confirm",
+   "kind": "APIRoute",
+   "name": "confirm",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.expectations.Decided'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/expectations/{number}/reject",
    "kind": "APIRoute",
    "name": "reject",
@@ -221,6 +303,23 @@
    "params": {
     "number": "path <class 'int'> Path(PydanticUndefined)",
     "data": "body <class 'wingsdesk.server.routes.expectations.Rejection'> Body(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/expectations/{number}/restore",
+   "kind": "APIRoute",
+   "name": "restore",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "number": "path <class 'int'> Path(PydanticUndefined)",
+    "data": "body <class 'wingsdesk.server.routes.expectations.Request'> Body(PydanticUndefined)"
    },
    "status_code": null
   },
@@ -924,6 +1023,20 @@
    ],
    "guards": [],
    "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/overview/worker",
+   "kind": "APIRoute",
+   "name": "overview_worker",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "agent": "query <class 'str'> Query()",
+    "worker": "query <class 'str'> Query()"
+   },
    "status_code": null
   },
   {
@@ -2022,7 +2135,8 @@
    "params": {
     "channel": "path <class 'str'> Path(PydanticUndefined)",
     "file": "body <class 'fastapi.datastructures.UploadFile'> File(PydanticUndefined)",
-    "display_name": "body str | None Form(None)"
+    "display_name": "body str | None Form(None)",
+    "client_id": "body str | None Form(None)"
    },
    "status_code": null
   },
@@ -2465,7 +2579,8 @@
    "guards": [],
    "params": {
     "file": "body <class 'fastapi.datastructures.UploadFile'> File(PydanticUndefined)",
-    "display_name": "body str | None Form(None)"
+    "display_name": "body str | None Form(None)",
+    "client_id": "body str | None Form(None)"
    },
    "status_code": null
   },
@@ -2991,7 +3106,8 @@
  ],
  "middleware": [
   "SecurityMiddleware",
-  "RespondAsync"
+  "RespondAsync",
+  "CheckedInput"
  ],
  "startup": [
   "startup",

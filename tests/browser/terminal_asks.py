@@ -111,7 +111,7 @@ def main(pictures=None):
                 start("claude")
                 says("Claude needs you to sign in.", 25)
                 check("Claude's expired sign-in is in the chat before anything was asked", True)
-                room.js(f"[...{BOX}.querySelectorAll('button')].forEach(b => b.click()), true")
+                room.js(f"[...{BOX}.querySelectorAll('button:not(.notice-close)')].forEach(b => b.click()), true")
                 room.wait("opened.sort().join() === 'claude,codex'", "each button opens the terminal of its agent")
                 for theme in ("dark", "light"):
                     room.js(f"document.documentElement.dataset.theme = '{theme}'")
@@ -146,7 +146,7 @@ def main(pictures=None):
                     slowest = max(slowest, says(f"{agent.capitalize()} " + (words if words and words[0].islower() and state == "question" else ""), 12))
                     if words:
                         says(words.split("http")[0].strip()[:60], 5)
-                    check(name, room.js(f"{BOX}.querySelectorAll('button').length") == 1)
+                    check(name, room.js(f"{BOX}.querySelectorAll('button:not(.notice-close)').length") == 1)
                     show(agent, SCREENS[agent + "-ready"])
                     quiet()
                 check(f"the slowest came after {slowest:.1f} s", slowest < 9)

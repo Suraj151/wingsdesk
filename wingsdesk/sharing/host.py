@@ -1,6 +1,8 @@
 """Channel memberships and text-only guest transport. Runs on the desktop event loop."""
 import asyncio
+import base64
 import hmac
+import itertools
 import json
 from contextlib import contextmanager
 from hashlib import sha256
@@ -13,6 +15,7 @@ import socket
 import sqlite3
 import time
 from types import MappingProxyType
+from typing import Annotated
 
 from fastapi import FastAPI, UploadFile, Form, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -25,7 +28,7 @@ from wingsdesk.server.calm_server import Calm
 
 from wingsdesk.message_limits import MESSAGE_BYTES, MESSAGE_CHARS
 from wingsdesk.usernames import NAME, WORDS, agent_names, normalized, numbered_agent
-from wingsdesk.server import refs
+from wingsdesk.server import once, refs
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
 from wingsdesk.sharing.lan import TELL, Lan
@@ -63,6 +66,7 @@ class InviteOptions(Body):
     agents: list[str] | None = Field(default=None, max_length=128)
     uses: int = Field(default=1, ge=1, le=50, strict=True)
     expires_in: int = Field(default=900, ge=60, le=86400, strict=True)
+    client_id: str | None = Field(default=None, min_length=32, max_length=once.LONGEST)
 
 
 class ChannelJoin(Join):
@@ -153,6 +157,10 @@ class Host:
             CREATE TABLE IF NOT EXISTS invites(
                 hash BLOB PRIMARY KEY, public_id TEXT UNIQUE, room TEXT REFERENCES rooms ON DELETE CASCADE,
                 expires INTEGER, uses INTEGER);
+            -- The key for invite_secret(), and the hashes it made: a late repeat must not open an invite that is over.
+            -- They stay for good, 32 bytes for each invite the owner makes.
+            CREATE TABLE IF NOT EXISTS invite_key(key BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS invite_made(hash BLOB PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS members(
                 id TEXT PRIMARY KEY, room TEXT REFERENCES rooms ON DELETE CASCADE,
                 name TEXT, hash BLOB UNIQUE);
@@ -192,7 +200,9 @@ class Host:
         self.rates = {}
         self.ids = {}
         self.unlisted = {}  # (member, client ID) -> its line is in the chat, but the list of shared messages could not be saved
+        self.left = {}  # deleted channel -> its room, of which something could not be removed yet
         self.rooms = {r["channel"]: r["id"] for r in self.db.execute("SELECT * FROM rooms")}
+        self.lists_changed = lambda: None  # the settings keep a copy of them, see server/channel_agents.py
         self.selection = ChannelAgents(self, previous or instances)
         for channel in list(self.rooms):
             if channel not in settings["channels"]:
@@ -260,8 +270,8 @@ class Host:
             self.rooms[new] = self.rooms.pop(old)
 
     def delete(self, channel):
-        if channel in self.rooms:
-            room = self.rooms.pop(channel)
+        if room := self.rooms.pop(channel, None) or self.left.get(channel):
+            self.left[channel] = room  # until all of it is gone: what fails below is tried again (channels.remove)
             self.workspaces.pop(room,None)
             self.quick.forget(room)
             for filename in ("jobs.json","jobs-moved.json","rules.json"):
@@ -272,6 +282,7 @@ class Host:
                 for row in self.db.execute("SELECT uid FROM feed WHERE room=?", (room,)):
                     self.messages.pop(row[0], None)
                 self.db.execute("DELETE FROM rooms WHERE id=?", (room,))
+            del self.left[channel]
             self.roster_changed()  # committed (its members went with the room), before the callbacks below
             self.selection.refresh()
             self.policy.refresh_permissions()
@@ -365,7 +376,9 @@ class Host:
         self.info(channel)
         first = channel not in self.rooms
         room = self.rooms.get(channel) or secrets.token_hex(16)
-        secret = secrets.token_urlsafe(32)
+        secret, before = self.invite_secret(room, options)
+        if before:
+            return dict(invite=secret if lan else f"http://127.0.0.1:{self.port}/#{secret}", id=before["public_id"], expires_at=before["expires"], channel_id=room)
         until, public = int(time.time()) + options.expires_in, secrets.token_hex(12)
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO rooms(id,channel,shared_from) VALUES(?,?,?)", (room, channel, self.store.next_id()))
@@ -373,6 +386,8 @@ class Host:
                 self.selection.initial(room, options.agents or [])
             self.db.execute("DELETE FROM invites WHERE expires<=?", (time.time(),))
             self.db.execute("INSERT INTO invites VALUES(?,?,?,?,?)", (digest(secret), public, room, until, options.uses))
+            if options.client_id:
+                self.db.execute("INSERT INTO invite_made VALUES(?)", (digest(secret),))
             if lan:
                 self.db.execute("INSERT INTO lan_invites VALUES(?)", (digest(secret),))
         self.rooms[channel] = room
@@ -382,6 +397,25 @@ class Host:
             for name in dict.fromkeys(options.agents or []):
                 self.notice(channel, f"{self.owner} added {self.owner}/{name} to #{channel}.")
         return dict(invite=secret if lan else f"http://127.0.0.1:{self.port}/#{secret}", id=public, expires_at=until, channel_id=room)
+
+    def invite_secret(self, room, options, who="owner"):
+        """-> (the secret of a new invite, None), or that of the open invite which the same request made, and its row.
+        Only the hash of a secret is stored. So that a repeat can give the same one, also after a restart, it is a keyed hash
+        (HMAC-SHA-256) of who asks and the request's id, with a key that never leaves this computer. Without that key nobody
+        can make it, also not who knows the id. One that was cancelled, used up or is over never opens again."""
+        if not options.client_id:
+            return secrets.token_urlsafe(32), None
+        with self.db:
+            self.db.execute("INSERT INTO invite_key SELECT ? WHERE NOT EXISTS(SELECT 1 FROM invite_key)", (secrets.token_bytes(32),))
+        key = self.one("SELECT key FROM invite_key")[0]
+        for turn in itertools.count():
+            about = once.digest(who, options.client_id, room, options.uses, options.expires_in, turn)
+            secret = base64.urlsafe_b64encode(hmac.new(key, about.encode(), sha256).digest()).rstrip(b"=").decode()
+            if not self.one("SELECT 1 FROM invite_made WHERE hash=?", digest(secret)):
+                return secret, None
+            row = self.one("SELECT public_id,expires FROM invites WHERE hash=? AND uses>0 AND expires>?", digest(secret), time.time())
+            if row:
+                return secret, row
 
     def preview(self, secret):
         row = self.one("""SELECT channel,room FROM invites JOIN rooms ON room=id
@@ -739,7 +773,7 @@ class Host:
         info["barred"] = self.relay.barred(member["id"])
         info["letters"] = self.letters.newest(room, member["id"])
         info["team"] = self.team.version(room)
-        info["quick"] = True
+        info["quick"] = info["once"] = True  # once: the same request sent again makes nothing twice (server/once.py)
         info["allow_agents"] = any(a["state"] == "allowed" for a in info["agent_access"])
         return dict(info, revision=member["revision"], removed=removed, reactions=reactions,
                     messages=[self.public(r, member["channel"]) for r in rows[:100]], more=len(rows)>100)
@@ -888,10 +922,11 @@ def guest_app(host, route=None):
         return host.react(host.auth(request), data)
 
     @app.post("/upload")
-    async def upload(request: Request, file: UploadFile, display_name: str | None = Form(None)):
+    async def upload(request: Request, file: UploadFile, display_name: str | None = Form(None),
+                     client_id: Annotated[str | None, Form(min_length=1, max_length=once.LONGEST)] = None):
         member = host.auth(request)
         return await host.files.upload(member["room"], member["id"], file, display_name,
-                                       lambda: host.auth(request))
+                                       lambda: host.auth(request), client_id=client_id)
 
     @app.get("/files/{file_id}")
     async def download(request: Request, file_id: str):

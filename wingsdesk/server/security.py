@@ -113,7 +113,9 @@ def _install_security_middleware(token: str, cfg: dict):
             return await call_next(request)
 
     # Added first, so it runs inside the token check: a slow answer is fetched later without holding a connection.
+    from wingsdesk.server.checked_input import CheckedInput
     from wingsdesk.server.respond_async import RespondAsync
+    app.add_middleware(CheckedInput)
     app.add_middleware(RespondAsync)
     app.add_middleware(SecurityMiddleware)
 

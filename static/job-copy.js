@@ -6,11 +6,11 @@
     const $ = id => document.getElementById(id), box = () => $('job-copy');
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
-    let shown = null, copy = null, ticket = 0, busy = false, making = false;
+    let shown = null, copy = null, ticket = 0, busy = false, making = false, loading = null;
 
     const job = () => board.channel ? null : board.jobs.find(j => j.id === board.openId) || null;
-    async function ask(id, method = 'GET', path = '', body) {
-        const r = await fetch(`/api/jobs/${id}/copy${path}`, { method, cache: 'no-store', body: body && JSON.stringify(body),
+    async function ask(id, method = 'GET', path = '', body, signal) {
+        const r = await fetch(`/api/jobs/${id}/copy${path}`, { method, signal, cache: 'no-store', body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw Object.assign(new Error(data.error || (typeof data.detail === 'string' && data.detail) || 'That did not work. Try again.'), { clashes: data.clashes });
@@ -32,17 +32,28 @@
     async function load(problem = []) {
         const now = job(), mine = ++ticket;
         delete box().dataset.known;
+        loading?.abort();
+        loading = null;
         if (!now) return;
+        const control = loading = new AbortController();
         let found;
-        try { found = (await ask(now.id)).copy; } catch (e) {
+        try { found = (await ask(now.id, 'GET', '', undefined, control.signal)).copy; } catch (e) {
             if (mine === ticket && job()?.id === now.id) draw([el('p', 'review-warn-text', e.message), row(jobButton('Try again', () => load()))]);
             return;
-        }
+        } finally { if (loading === control) loading = null; }
         if (mine !== ticket || job()?.id !== now.id) return;
         copy = found;
         box().dataset.known = '1';
         if (copy) { making = false; details(now, problem); } else if (!making) draw([]);
         offer();
+    }
+
+    /** The job is left before the answer: the wait ends, and the next opening asks again. */
+    function leave() {
+        if (!loading) return;
+        loading.abort();
+        loading = shown = null;
+        ticket++;
     }
 
     function row(...parts) { const r = el('div', 'job-copy-row'); r.append(...parts); return r; }
@@ -182,5 +193,5 @@
     Hub.on('job_copy', e => { if (!busy && job()?.id === e.job_id) { making = false; load(); } });
     /** The agent works in the copy meanwhile: coming back to the window reads the number again. */
     addEventListener('focus', () => { if (!busy && copy && !box().hidden && $('jobs-conversation-view').checkVisibility({ visibilityProperty: true }) && !document.getElementById('ask-once')) load(); });
-    window.JobCopy = { follow, start, load };
+    window.JobCopy = { follow, start, load, leave };
 })();

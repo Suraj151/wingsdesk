@@ -27,6 +27,8 @@ Private channels initially include all agents. Once you remove one, only agents 
 
 In a team channel, the host can remove a person or an agent. A member sees **Removed by the host** until the host allows the agent back. Restoring it still requires its owner to offer the agent and approve access.
 
+If WingsDesk can't open the file of the team channels when it starts, it says that team channels are off. Until the next start only the agents you had added to a team channel can work there, and you can't change them. If WingsDesk does not know which ones those were, no agent is in that channel until you add one.
+
 ## Invite a teammate
 
 Bring a teammate into one project conversation while each person keeps their local files and controls access to their own coding agents.

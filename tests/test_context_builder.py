@@ -158,6 +158,15 @@ class Builder(unittest.TestCase):
         self.assertIn("[7] (as before)", second)
         self.assertNotIn("keep the left panel", second)
 
+    def test_a_known_decision_with_an_exception_is_told_again(self):
+        """A request makes an exception to it, and later the exception ends: both times the agent gets the line, then only the number."""
+        now = decisions(7).replace("[7] when building", "[7] when building (except now: point 8)")
+        prompts = self.watch([dict(waiting=waiting(n), expectations=text) for n, text in enumerate((decisions(7), now, now, decisions(7), decisions(7)), 1)])
+        self.assertIn("(except now: point 8): “keep the left panel”", prompts[1])
+        self.assertIn("[7] (as before)", prompts[2])
+        self.assertIn("[7] when building: “keep the left panel”", prompts[3])
+        self.assertIn("[7] (as before)", prompts[4])
+
     def test_decision_text_of_unknown_shape_is_sent_unchanged(self):
         odd = EXPECT + " Owner decisions: something new “x” Other decisions if needed: chat_expect(action='list')."
         _, second = self.watch([dict(waiting=waiting(1), expectations=odd), dict(waiting=waiting(2), expectations=odd)])

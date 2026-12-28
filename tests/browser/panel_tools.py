@@ -85,6 +85,12 @@ class Desk:
         selector, words = target if isinstance(target, tuple) else (target, None)
         found = before = None
         for _ in range(80):
+            # A resize or a list update can fold the section while the click is settling.
+            section = selector.split(" ", 1)[0]
+            if section in ("#side-job", "#side-skill") and self.js(
+                f"document.body.classList.contains('channels-in-sidebar') && !document.body.classList.contains('side-folded') && document.querySelector('{section}')?.hidden"
+            ):
+                self.click(f"#channel-sidebar .side-fold[aria-controls='{section[1:]}']")
             before = found
             found = self.js(f"""(() => {{
                 const e = [...document.querySelectorAll({json.dumps(selector)})].find(e => e.checkVisibility({{visibilityProperty: true}})

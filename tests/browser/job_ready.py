@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from jobs_panel import INPUT, back, card, make, open_job, stored
+from job_review import verify_job
 from live_harness import LiveRoom
 from panel_tools import Agent, Desk, check
 
@@ -72,6 +73,7 @@ def main():
         claude.tool("chat_send", job_id=job, message="Half of it works. Which date format do you want?", choices=[])
         check("progress and questions don't finish it", "ready" not in stored(desk, job) and desk.text(STATE) == "Active")
         back(desk)
+        verify_job(claude, codex, job, "Please start this job.")
         answer = claude.tool("chat_send", job_id=job, message=REPORT, choices=[])
         check("the agent learns that a person closes it", "A person closes it" in answer, answer)
         desk.wait(f"!!document.querySelector('{card(job)} .job-ready')", "the list says Ready to check")
@@ -110,6 +112,7 @@ def main():
         check("nothing is counted any more", count(desk) == 0, count(desk))
         check("an old report doesn't count", claude.tool("chat_send", job_id=job, message=REPORT, choices=[]).startswith("Not sent"))
         claude.tool("chat_read", job_id=job)
+        verify_job(claude, codex, job, "Please test a large file too.")
         claude.tool("chat_send", job_id=job, message="[done] A file with 100,000 rows opens too.", choices=[])
         says(desk, "Claude says this is finished")
         desk.click(("#job-state-row button", "Close job"))
@@ -124,6 +127,8 @@ def main():
         says(desk, "Claude and Codex were asked")
         for agent in (claude, codex):
             agent.tool("chat_read", job_id=other)
+        verify_job(codex, claude, other, "@codex Please start this job.")
+        verify_job(claude, codex, other, "@claude")
         codex.tool("chat_send", job_id=other, message="[done] The change is made.", choices=[])
         says(desk, "Codex finished. Claude still works on it.")
         check("one of two is not ready", "ready" not in stored(desk, other) and desk.text(STATE) == "Active")
@@ -139,6 +144,7 @@ def main():
         desk.js(f"sendMessage.call(null, document.querySelector('#input').value = '@claude hello')")
         check("a message that doesn't name the job is not enough", close(claude, third).startswith("Not closed"))
         desk.api(f"jobs/{third}/messages", "POST", {"text": "@codex please close this job", "sender": "user", "ask": True})
+        verify_job(codex, claude, third, "please close this job")
         check("the words to another agent don't count", close(claude, third).startswith("Not closed"))
         codex.tool("chat_send", job_id=third, message="@claude please close this job", choices=[])
         check("nor do an agent's words", close(claude, third).startswith("Not closed"))

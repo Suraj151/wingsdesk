@@ -51,10 +51,20 @@ AGENTS = """
     rejections: rate(0.1, 0.02, 0.27, 9), slips: [['decision:12', 1.5], ['tool:this task works only in #…', 1]],
     kinds: {test: rate(0.91, 0.75, 0.98, 10), ui: rate(0.7, 0.45, 0.88, 6)}, latency: 95, reply_chars: 620,
     errors_per_100: {mean: 2.4, n: 210}, compactions: 6, compaction_every: 2700, corrections: 1.5};
+  const worker = (id, title, model, state, minutes, more) => ({id, name: 'general-purpose ' + id.slice(0, 7), kind: 'general-purpose', title, model, state, started: t() - minutes * 60, updated: t() - 4, ...more});
+  const workers = () => [
+    worker('a49fe55c01', 'Recipe pages: check the phone layout', 'claude-opus-5-6', 'tool', 12, {activity: 'tool:command', doing: 'Run the layout tests', tools: 64, tokens: 82000}),
+    worker('a0b47e3c02', 'Search box: find recipes by name', 'claude-sonnet-5', 'tool', 18, {activity: 'tool:edit', tools: 41, tokens: 57000}),
+    worker('a1ae5e0c03', 'Check every photo link', 'claude-haiku-4-5', 'waiting', 25, {said: 'The link check is running over 412 pages.', tools: 9, tokens: 21000}),
+    worker('a448477c04', 'Cooking time in minutes', 'claude-opus-5-6', 'idle', 31, {said: 'All 6 tests pass.', reported: true, updated: t() - 420, tools: 38, tokens: 49000})];
   window.fetch = (url, opts) => {
-    if (new URL(String(url), location.origin).pathname !== '/api/overview') return real(url, opts);
+    const path = new URL(String(url), location.origin).pathname;
+    if (path === '/api/overview/worker') return Promise.resolve(new Response(JSON.stringify({reported: false,
+      said: 'The recipe page fits on a phone now. The photo is still too wide on small screens; I am fixing that next.',
+      task: 'Open every recipe page at 360 px width. Nothing may be cut off. Fix what does not fit and add a test for it.'}), {headers: {'Content-Type': 'application/json'}}));
+    if (path !== '/api/overview') return real(url, opts);
     return Promise.resolve(new Response(JSON.stringify({agents: [
-      {...common, name: 'claude', provider: 'claude', label: 'Claude', state: window.__state || 'working', updated: t(), model: 'Opus', tokens: 46000, capacity: 200000, weekly_left: 72, choices: ['default'], profile},
+      {...common, name: 'claude', provider: 'claude', label: 'Claude', state: window.__state || 'working', updated: t(), model: 'Opus', tokens: 46000, capacity: 200000, weekly_left: 72, choices: ['default'], profile, children: window.__workers ? workers() : []},
       {...common, name: 'codex', provider: 'codex', label: 'Codex', state: window.__state || 'tool', updated: t(), model: 'GPT', tokens: 31000, capacity: 200000, weekly_left: 64, choices: ['default', 'workspace-write', 'read-only']}]}), {headers: {'Content-Type': 'application/json'}}));
   };
 })();
@@ -174,6 +184,14 @@ def main():
         room.js("(d => { d.open = true; d.scrollIntoView({block: 'start'}); })(document.querySelector('.ov-agent[data-agent=claude] .ov-profile'))")
         s.still("agent-profile.png")
         room.js("document.querySelector('.ov-agent[data-agent=claude] .ov-profile').open = false")
+        # The background agents of Claude, with the details of the first one open.
+        room.js("window.__workers = true; window.AgentsPanel.refresh(true)")
+        room.wait("document.querySelectorAll('.ov-worker').length === 4", "background agents")
+        room.js("(d => { d.open = true; d.querySelector('.ov-worker').click(); })(document.querySelector('.ov-workers'))")
+        room.wait("/360 px/.test(document.querySelector('.ov-worker-details')?.textContent || '')", "worker details")
+        room.js("document.activeElement?.blur(); document.querySelector('.ov-workers').scrollIntoView({block: 'start'})")
+        s.still("background-agents.png")
+        room.js("window.__workers = false; window.AgentsPanel.refresh(true)")
         room.js("document.querySelector('#overview-toggle').click()")
         time.sleep(.3)
 

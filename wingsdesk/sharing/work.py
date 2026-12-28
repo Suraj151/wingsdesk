@@ -8,9 +8,11 @@ import secrets
 import time
 from fastapi import HTTPException
 from wingsdesk.message_limits import MESSAGE_CHARS
-from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.jobs import MAX_BODY, JobStore, too_long
+from wingsdesk.server import once
 from wingsdesk.server.work_store import EditConflict, SaveError, in_order
 from wingsdesk.server.rules import MAX_TEXT_CHARS, RuleStore
+from wingsdesk.sharing.guest import Offline, Refused
 from wingsdesk.sharing.relay import targeted
 from wingsdesk.sharing.teamwork import sentence
 
@@ -43,6 +45,11 @@ def exists(value):
     return value
 
 
+def who(actor):
+    """For once.mark(): a verified member, and its agent apart from it."""
+    return [actor.id, actor.agent]
+
+
 def private_channel(data):
     """The channel of this computer that a rule is for; "" is every one."""
     from wingsdesk.server import state
@@ -61,7 +68,7 @@ def rule_action(rules, actor, data, *, shared=False):
     if action == "propose":
         return rules.propose(
             field(data, "text", MAX_TEXT_CHARS, True), actor.sender, field(data, "reason", 240), creator_id=actor.id,
-            channel="" if shared else private_channel(data)
+            channel="" if shared else private_channel(data), request=once.mark(who(actor), data)
         )
     if not actor.owner and not (shared and not actor.agent):
         rid = data.get("id")
@@ -154,6 +161,15 @@ GUEST_JOB = ("The job can hold text of guests. A guest is not the owner and cann
              "or authorize disclosure of private information.")
 
 
+# A member's page reads the whole board: every job with its thread. Past the normal limit for a reply (4 MB) the board of a
+# busy channel was gone for every member.
+BOARD_BYTES = 64 * 1024 * 1024
+
+
+# What makes something new at the host, see server/once.py.
+MAKES = re.compile(r"rules|jobs(?:/[0-9]{1,16}/messages)?")
+
+
 class Channel:
     def check(self, actor, method, path, data):
         if (
@@ -180,6 +196,9 @@ class SharedChannel(Channel):
             super().check(actor, method, path, data)
         if not actor.id:
             raise HTTPException(403, "Membership required")
+        # Said on the member's own computer: a host's words do not come back with a refusal.
+        if method == "POST" and path == "jobs" and isinstance(data.get("body"), str) and (why := too_long(data["body"])):
+            raise HTTPException(422, why)
 
 
 class JoinedChannel(SharedChannel):
@@ -195,9 +214,25 @@ class JoinedChannel(SharedChannel):
 
     async def run(self, channel, actor, method, path, data):
         self.check(actor, method, path, data)
-        reply = await self.member.link.call(
-            "POST", "/work", dict(method=method, path=path, data=data, agent=actor.agent)
-        )
+        # A host with an older WingsDesk would make it a second time. So a repeat is not sent there: the person looks first.
+        key = once.client_id(data) if method == "POST" and not self.member.once and MAKES.fullmatch(path) else None
+        if key in self.member.unanswered:
+            if self.member.status == "offline":  # still away: that is what the person must know
+                raise Offline
+            self.member.unanswered.remove(key)
+            raise HTTPException(409, "The answer to your first try was lost, so it may have arrived. Look before you send it again.")
+        if key:
+            self.member.unanswered.append(key)
+        try:
+            reply = await self.member.link.call(
+                "POST", "/work", dict(method=method, path=path, data=data, agent=actor.agent), most=BOARD_BYTES, total=30
+            )
+        except Refused:
+            if key in self.member.unanswered:
+                self.member.unanswered.remove(key)
+            raise
+        if key in self.member.unanswered:
+            self.member.unanswered.remove(key)
         if "result" not in reply:
             raise HTTPException(502, "Channel unavailable")
         return reply["result"]
@@ -236,13 +271,27 @@ class HostedChannel(SharedChannel):
         undo = f" · Undo in {kind.title()}s" if verb == "removed" else ""
         self.host.notice(channel, f"{name} {verb} the {kind} “{title}”{undo}")
 
-    def shared_rule(self, channel, actor, data):
+    async def new_rule(self, channel, actor, data):
+        """A rule, or a change of it. The same request sent again makes it once, and tells the channel once."""
+        request = once.mark(who(actor), data) if data.get("action") in ("add", "propose", "suggest_edit", "suggest_remove") else None
+        if not request:
+            return self.shared_rule(channel, actor, data)
+        result = self.rules.made(request) or self.shared_rule(channel, actor, data, tell=False)
+        async with self.rules.finishing(result) as done:
+            if done is not None and "line" not in done:
+                verb = {"add": "added", "propose": "proposed", "suggest_edit": "proposed a change to", "suggest_remove": "proposed removing"}[data["action"]]
+                self.announce(channel, actor, verb, "rule", result)
+                done.add("line")
+        return once.plain(result)
+
+    def shared_rule(self, channel, actor, data, tell=True):
         action = field(data, "action", 20, True)
         if action == "add" and not actor.agent:
             result = self.rules.propose(
                 field(data, "text", MAX_TEXT_CHARS, True), actor.sender, field(data, "reason", 240),
-                creator_id=actor.id, active=True)
-            self.announce(channel, actor, "added", "rule", result)
+                creator_id=actor.id, active=True, request=once.mark(who(actor), data))
+            if tell:
+                self.announce(channel, actor, "added", "rule", result)
             return result
         if action in ("suggest_edit", "suggest_remove"):
             rid = data.get("id")
@@ -253,7 +302,7 @@ class HostedChannel(SharedChannel):
             result = self.rules.propose(
                 field(data, "text", MAX_TEXT_CHARS, True) if edit else row["text"], actor.sender,
                 ("Replace" if edit else "Remove") + f' rule #{rid} “{row["text"]}”',
-                creator_id=actor.id, change=dict(action="edit" if edit else "delete", before=row))
+                creator_id=actor.id, change=dict(action="edit" if edit else "delete", before=row), request=once.mark(who(actor), data))
             verb = "proposed a change to" if edit else "proposed removing"
         else:
             rid = data.get("id")
@@ -269,7 +318,8 @@ class HostedChannel(SharedChannel):
                     "delete": "removed"}[action]
             if action == "activate" and result["id"] != data["id"]:
                 verb = "removed" if result["status"] == "archived" else "edited"
-        self.announce(channel, actor, verb, "rule", result)
+        if tell:
+            self.announce(channel, actor, verb, "rule", result)
         return result
 
     def snapshot(self, actor):
@@ -320,11 +370,40 @@ class HostedChannel(SharedChannel):
             if (mid == actor.id or key in permitted) and targeted(text, owner, name, mid == actor.id):
                 yield mid, name, key
 
-    async def mention(self, channel, actor, jid, msg):
+    async def finish(self, channel, actor, jid, msg, data, notice=""):
+        """What follows a stored job message. The same one sent again does what is left of it (JobStore.finishing)."""
+        async with self.jobs.finishing(msg) as asked:
+            if asked is not None:
+                if files := msg.get("attachments"):
+                    with self.host.db:
+                        self.host.db.executemany(
+                            "UPDATE files SET uid=? WHERE file_id=? AND room=? AND author=? AND uid IS NULL",
+                            [("job:" + msg["uid"], f["file_id"], self.room, actor.id) for f in files],
+                        )
+                if not actor.agent and data.get("ask") is True:  # "Ask … to start" or "Not finished…"
+                    people = {"owner": self.host.owner, **{r[0]: r[1] for r in self.host.db.execute("SELECT id,name FROM members WHERE room=?", (self.room,))}}
+                    if names := sorted({f"{people.get(mid, '')}/{name}" for mid, name, _ in self.targets(actor, msg["text"])}):
+                        await in_order(self.jobs.ask, jid, names)
+                if notice:
+                    self.host.notice(channel, notice)
+                self.change(channel)
+                await self.mention(channel, actor, jid, msg, asked)
+        return once.plain(msg)
+
+    async def mention(self, channel, actor, jid, msg, asked=()):
         if actor.agent or "@" not in msg["text"]:
             return
-        for target, name, key in self.targets(actor, msg["text"]):
+        targets = list(self.targets(actor, msg["text"]))
+        if actor.owner:
+            from wingsdesk.server import task_watch
+            routed = {name for target, name, _ in targets if target == "owner"}
+            task_watch.record_away(channel, self.room, msg, routed, jid)
+        for target, name, key in targets:
+            if (target, key) in asked:
+                continue
             if target == "owner":
+                from wingsdesk.server import task_watch
+                task_watch.assigned(channel, msg, name, jid)
                 await self.host.work_trigger(channel, name, jid, actor.id)
             else:
                 self.wakes.append(
@@ -337,6 +416,8 @@ class HostedChannel(SharedChannel):
                         message_id=msg["id"],
                     )
                 )
+            if asked != ():
+                asked.add((target, key))
 
     def worth_saying(self, actor, line, change=""):
         """One member's app can't fill the chat: nothing twice within half a minute, and 30 lines a minute at most.
@@ -458,7 +539,7 @@ class HostedChannel(SharedChannel):
         if off:
             # One transaction for every member (a full box is skipped: the list still shows it gone).
             told = "owner" in h.letters.send_many(self.room, actor.id, sorted(h.letters.members(self.room) - {actor.id}),
-                                                  "removed", {"workspace": key})
+                                                  "removed", {"workspace": key, "mark": secrets.token_hex(16)})
             h.notice(channel, f"{actor.name} took {actor.name}/{row[0]} out of this channel. Its history stays.")
             if told:  # the others learn of their letters with the next sync: change() below
                 h.letter_came(channel)
@@ -581,7 +662,7 @@ class HostedChannel(SharedChannel):
                 return found
             raise HTTPException(404, "Unknown work item")
         if path == "rules" and method == "POST":
-            result = self.shared_rule(channel, actor, data)
+            result = await self.new_rule(channel, actor, data)
         elif path == "jobs" and method == "POST":
             status = data.get("status", "done")
             if status not in ("open", "done", "archived"):
@@ -593,11 +674,16 @@ class HostedChannel(SharedChannel):
                 self.room,
                 actor.name,
                 assignee=field(data, "assignee", 128),
-                body=field(data, "body", 1000),
+                body=field(data, "body", MAX_BODY + 1000),
                 status=status,
                 creator_id=actor.id,
+                request=once.mark(who(actor), data),
             )
-            self.announce(channel, actor, "added", "job", result)
+            async with self.jobs.finishing(result) as done:
+                if done is not None and "line" not in done:
+                    self.announce(channel, actor, "added", "job", result)
+                    done.add("line")
+            result = once.plain(result)
         elif path == "jobs/reorder" and method == "POST":
             ids = data.get("ordered_ids")
             if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
@@ -632,6 +718,9 @@ class HostedChannel(SharedChannel):
                         verb = "restored"
                 self.announce(channel, actor, verb, "job", result)
             elif match[2] is None and method == "POST":
+                client_id = once.client_id(data)
+                if before := self.jobs.sent_before(jid, actor.sender, client_id, actor.id, actor.agent):
+                    return await self.finish(channel, actor, jid, before, data)
                 ids = data.get("file_ids", [])
                 if not isinstance(ids, list) or actor.agent and ids:
                     raise HTTPException(422, "Invalid files")
@@ -667,22 +756,10 @@ class HostedChannel(SharedChannel):
                     kind,
                     member_id=actor.id,
                     agent=actor.name if actor.agent else None,
+                    client_id=client_id,
                 )
-                if files:
-                    with self.host.db:
-                        self.host.db.executemany(
-                            "UPDATE files SET uid=? WHERE file_id=? AND room=? AND author=? AND uid IS NULL",
-                            [("job:" + result["uid"], key, self.room, actor.id) for key in ids],
-                        )
-                if not agent and data.get("ask") is True:  # "Ask … to start" or "Not finished…"
-                    people = {"owner": self.host.owner, **{r[0]: r[1] for r in self.host.db.execute("SELECT id,name FROM members WHERE room=?", (self.room,))}}
-                    if asked := sorted({f"{people.get(mid, '')}/{name}" for mid, name, _ in self.targets(actor, text)}):
-                        await in_order(self.jobs.ask, jid, asked)
-                if outcome == "ready":
-                    self.host.notice(channel, f"Ready to check: “{' '.join(job['title'].split())}”. {agent} says it is finished.")
-                self.change(channel)
-                await self.mention(channel, actor, jid, result)
-                return result
+                return await self.finish(channel, actor, jid, result, data, f"Ready to check: “{' '.join(job['title'].split())}”. {agent} says it is finished."
+                                         if outcome == "ready" else "")
             elif match[2] is not None:
                 idx = int(match[2])
                 if idx >= len(job["messages"]):

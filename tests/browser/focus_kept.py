@@ -27,7 +27,9 @@ def main():
         def settle(what):
             """The answer of the server has come and the page was drawn again."""
             lost = ""
-            for _ in range(30):  # a moment without focus is allowed while the new view comes
+            # A button waits for its answer switched off, so the browser takes the focus from it; core.js gives it back when the
+            # answer has come. How long that takes is the server's time (a busy computer), so up to 6 s are allowed here.
+            for _ in range(120):
                 time.sleep(.05)
                 lost = js(LOST)
                 if not lost and _ > 4:

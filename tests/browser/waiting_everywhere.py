@@ -3,11 +3,15 @@
 A host with a shared channel, and a joined channel whose host has gone away (a usual day). The Rules page and Approve
 must not wait for the computer that is away (that its rules come back with it: tests/test_channel_work.py). With a slow server
 (requests held back here): the list says it is loading, a thin bar shows after 300 ms, the pressed button is busy and
-takes no second click, after 10 s the person may cancel; the same rule approved twice is approved, and announced, once.
+takes no second click, after 10 s the person may cancel; a name whose deleted channel is still being removed is waited for; the same rule approved twice is approved, and announced, once.
 Quick answers and the page's own polls show no bar. The layer is in core.js (window.fetch): other pages are tried too.
 Run: ../../.tools/desktop-qt/bin/python waiting_everywhere.py
 """
+from contextlib import closing
+import sqlite3
 import time
+
+from websockets.sync.client import connect
 
 from live_harness import LiveRoom
 from panel_tools import Desk, Agent, check
@@ -137,6 +141,54 @@ with LiveRoom() as room, LiveRoom() as other:
         free(d)
         check(f"{page}: the bar while it loads", seen)
         d.wait(f"!({BAR})", f"{page}: and gone when it is there", 200)
+    # 7. A name that is taken again while its deleted channel is still being removed (its database is busy): the form stays, busy;
+    # after two seconds one sentence says why; then the new channel opens. The same for a rename. Refused: the form can be used again.
+    BOX, NOTE = ".channel-inline-create", "[...document.querySelectorAll('.app-still')].map(n => n.textContent).join()"
+    BUSY = f"document.querySelector('{BOX} .confirm-btn')?.getAttribute('aria-busy') === 'true'"
+
+    def create(name):
+        d.js("[...document.querySelectorAll('#channel-sidebar-add, #channel-add-btn')].find(b => b.checkVisibility({visibilityProperty: true})).click(); document.querySelectorAll('#channel-add-menu button')[0].click()")
+        fill(d, BOX + " input", name)
+        d.click(BOX + " .confirm-btn")
+
+    def rename(name):
+        d.js("document.querySelector('.channel-sidebar-row[data-channel=other] button[title=Rename]').click()")
+        fill(d, BOX + " input", name)
+        d.click(BOX + " .confirm-btn")
+
+    d.js("document.querySelectorAll('#app-main > aside:not(.hidden) .page-close').forEach(b => b.click()); 1")
+    create("other")
+    d.wait(f"activeChannel === 'other' && !document.querySelector('{BOX}')", "a new channel as ever")
+    for ask, end in ((create, "made"), (rename, "refused"), (rename, "renamed")):
+        create("again")
+        d.wait("activeChannel === 'again'", "the channel")
+        with (connect(room.base.replace("http", "ws") + "/ws?token=" + d.js("SESSION_TOKEN"), max_size=None) as other_page,
+              closing(sqlite3.connect(room.tmp / "data" / "workspaces.sqlite3", isolation_level=None)) as db):
+            db.execute("BEGIN IMMEDIATE")  # another part of the app writes there
+            other_page.send(json.dumps(dict(type="channel_delete", name="again")))  # in a second window
+            d.until(lambda: "again" not in json.loads((room.tmp / "data" / "settings.json").read_text())["channels"], "it is being deleted")
+            d.js("channelList.splice(channelList.indexOf('again'), 1); renderChannelTabs(); 1")  # this page has the new list
+            ask("again")
+            time.sleep(.7)
+            check(f"{end}: the button is busy, the bar shows, no words yet", d.js(BUSY) and d.js(BAR) and not d.js(NOTE), d.js(NOTE))
+            check(f"{end}: nothing to press twice", d.js(f"document.querySelector('{BOX} input').readOnly && document.querySelector('{BOX} .cancel-btn').disabled"))
+            d.wait(f"/old #again is still being cleared away/.test({NOTE})", "one sentence says why", 80)
+            if end == "refused":
+                d.js("handleServerEvent({type: 'error', channel: 'again', text: 'It can not be used yet.'}); 1")
+                d.wait(f"!({BUSY}) && !({NOTE}) && !({BAR}) && !document.querySelector('{BOX} input').readOnly", "the form can be used again")
+                check("with what was typed", d.js(f"document.querySelector('{BOX} input').value") == "again")
+                d.click(BOX + " .cancel-btn")
+            db.execute("ROLLBACK")
+        if end == "made":
+            d.wait("activeChannel === 'again'", "the new channel opens", 200)
+        else:
+            d.wait("channelList.includes('again') && !channelList.includes('other')", "the other channel has the name", 200)
+        d.wait(f"!document.querySelector('{BOX}') && !({NOTE}) && !({BAR})", f"{end}: form, note and bar are gone")
+        d.js("ws.send(JSON.stringify({type: 'channel_delete', name: 'again'})); 1")
+        d.wait("!channelList.includes('again')", "clean again")
+        if end == "refused":
+            create("other")
+            d.wait("activeChannel === 'other'", "the other channel again")
     check("no error in the page", not d.js("__errors.length"), d.js("__errors"))
     claude.on = False
 print("waiting everywhere ok")

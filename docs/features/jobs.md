@@ -10,7 +10,7 @@ Large lists show up to 100 jobs per group at a time. Use **Next** and **Previous
 
 ## Get started
 
-1. In the left panel click **+** beside **Jobs**, or choose **Convert to job** on a message. Review an agent’s proposal before accepting it.
+1. In the left panel click **+** beside **Jobs**, or choose **Convert to job** on a message. Review an agent’s proposal before accepting it. A job keeps the whole text of a message, up to 65,536 characters. A longer text is never cut in silence: a note says how long it is, and the job is not made until you shorten it. The same goes for an agent’s proposal.
 2. Talk about the job in the channel. Click the **#** beside its name and the job stands in your message, for example `@claude what is left on #Fix-cart-totals`. The tag shows the job’s state. A question starts no work.
 3. To start it, click the job’s name and then **Ask Claude to start**, or **Ask to start** in **All jobs**. A job waits until you do this: creating it starts no agent.
 4. When the agent has finished, its report comes into the channel as a card that says **Ready to check**. The left panel says **1 to check** beside **Jobs**. Read what the agent did, tested and did not test.
@@ -27,7 +27,7 @@ To delete several closed jobs, hold Shift and click their titles. Click the dele
 
 ![All jobs as cards in a grid, a long title wrapping](../images/jobs-grid.png)
 
-Click a job in the left panel or press Enter on its name to open the conversation immediately. The title appears while messages load. Chat links, job tags, search results, cards and **Accept** on a proposal open the same view. Use **Back to chat** to return or **All jobs** to browse the other cards.
+Click a job in the left panel or press Enter on its name to open the conversation immediately. The title appears while messages load. Chat links, job tags, search results, cards and **Accept** on a proposal open the same view. Use **Back to chat** to return or **All jobs** to browse the other cards. If the messages can’t be loaded, the job says so: click **Try again**. If an answer takes longer than 10 seconds, a notice offers **Retry** and **Cancel**.
 
 ![A job opened directly from the left panel with its title and reply box](../images/job-direct.png)
 

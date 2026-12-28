@@ -194,6 +194,85 @@ class Work(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored["status"], "done")
         self.assertTrue(restored["messages"])
 
+    async def test_a_message_sent_again_is_stored_and_asked_once(self):
+        """The answer was lost, or the person clicked Cancel: the words are there, and the same send comes again."""
+        import io
+        from starlette.datastructures import UploadFile
+        from wingsdesk.server.routes import jobs as private
+        await self.call("alpha", "POST", "/jobs", title="Job")
+        upload = UploadFile(io.BytesIO(b"hi"), filename="test.txt", size=2)
+        file = (await self.host.files.upload(self.host.rooms["alpha"], self.m.member_id, upload, "", lambda: None))["file"]["file_id"]
+        for who, more in ((self.key, dict(file_ids=[file])), ("alpha", {})):
+            words = dict(text="@Alice/codex go", client_id="one", **more)
+            first = await self.call(who, "POST", "/jobs/1/messages", **words)
+            self.assertEqual((await self.call(who, "POST", "/jobs/1/messages", **words))["id"], first["id"])
+            await self.call(who, "POST", "/jobs/1/messages", text="@Alice/codex go", client_id="two")  # the same words on purpose
+            await self.call(who, "POST", "/jobs/1/messages", text="@Alice/codex go")
+            for wrong in ("", "x" * 129, 5, ["one"]):
+                await self.call(who, "POST", "/jobs/1/messages", 422, text="no", client_id=wrong)
+        self.assertEqual(len(await self.call("alpha", path="/jobs/1/messages")), 6, "each sender's own, though both say one")
+        self.assertEqual(self.agents.trigger.await_count, 3)
+        # A private channel
+        app = FastAPI()
+        app.include_router(private.routes)
+        self.agents.trigger.reset_mock()
+        with patch.object(state, "router", Mock(get_targets=lambda *_: ["codex"])), patch.object(state, "registry", None), \
+                patch("wingsdesk.server.routes.jobs.channel_agents.allowed", lambda *_: True):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as page:
+                job = state.jobs.create("Mine", "job", "general", "Alice")["id"]
+                send = lambda **more: page.post(f"/api/jobs/{job}/messages", json=dict(text="@codex go", sender="Alice", **more))  # noqa: E731
+                ids = [(await send(client_id=c)).json()["id"] for c in ("one", "one", "two")]
+                self.assertEqual((ids, (await send(client_id="x" * 129)).status_code), ([0, 0, 1], 422))
+                self.assertNotIn("repeated", (await send(client_id="one")).json())
+        self.assertEqual(self.agents.trigger.await_count, 2)
+
+    async def test_a_message_sent_again_does_what_the_first_try_did_not(self):
+        """Asking one of two agents fails: the person reads "not sent". The same send asks the other one, and stores nothing."""
+        from wingsdesk.server.routes import jobs as private
+        reached, broken = [], {"claude"}
+
+        async def trigger(name, **_):
+            await asyncio.sleep(0)
+            if name in broken:
+                raise OSError("no space")
+            reached.append(name)
+        self.agents.trigger.side_effect = trigger
+        app = FastAPI()
+        app.include_router(private.routes)
+        job = state.jobs.create("Mine", "job", "general", "Alice")["id"]
+        with patch.object(state, "router", Mock(get_targets=lambda *_: ["codex", "claude"])), patch.object(state, "registry", None), \
+                patch("wingsdesk.server.routes.jobs.channel_agents.allowed", lambda *_: True):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://localhost") as page:
+                send = lambda key: page.post(f"/api/jobs/{job}/messages", json=dict(text="@all go", sender="Alice", client_id=key))  # noqa: E731
+                self.assertEqual((await send("one")).status_code, 500)
+                self.assertEqual((await send("one")).status_code, 500, "still not asked, and still said so")
+                broken.clear()
+                self.assertEqual([r.status_code for r in await asyncio.gather(send("one"), send("one"))], [200, 200])
+                self.assertEqual((reached, len(state.jobs.get_messages(job))), (["codex", "claude"], 1))
+                # Deleted meanwhile: the same words are a new message.
+                state.jobs.delete_message(job, 0)
+                self.assertEqual((await send("one")).json()["id"], 1)
+                self.assertEqual(reached, ["codex", "claude"] * 2)
+        # A team channel: the file belongs to the message, and the agent is asked, though the first try stopped before both.
+        import io
+        from starlette.datastructures import UploadFile
+        reached.clear()
+        await self.call("alpha", "POST", "/jobs", title="Job")
+        room = self.host.rooms["alpha"]
+        file = (await self.host.files.upload(room, "owner", UploadFile(io.BytesIO(b"hi"), filename="test.txt", size=2), "", lambda: None))["file"]["file_id"]
+        words, work = dict(text="@Alice/codex go", client_id="one", file_ids=[file]), self.host.work(room)
+        with patch.object(work, "finish", side_effect=OSError("no space")), self.assertRaises(OSError):
+            await self.call("alpha", "POST", "/jobs/1/messages", **words)
+        said = await self.call("alpha", "POST", "/jobs/1/messages", **words)
+        self.assertEqual((said["id"], reached, len(await self.call("alpha", path="/jobs/1/messages"))), (0, ["codex"], 1))
+        self.assertEqual(self.host.one("SELECT uid FROM files WHERE file_id=?", file)[0], "job:" + said["uid"])
+        again = await self.call("alpha", "POST", "/jobs/1/messages", **words)
+        self.assertEqual((again["id"], reached), (0, ["codex"]))
+        self.assertFalse({"unfinished", "repeated"} & {*said, *again, *(await self.call("alpha", path="/jobs/1/messages"))[0]})
+        # Two members' agents have the same name, and a person can be called like an agent.
+        add = lambda member, agent: work.jobs.add_message(1, "codex", "done", member_id=member, agent=agent, client_id="x")["id"]  # noqa: E731
+        self.assertEqual([add("m1", "Ben"), add("m2", "Eve"), add("m1", None), add("m1", "Ben"), add("m2", "Eve")], [1, 2, 3, 1, 2])
+
     async def test_member_job_mention(self):
         await self.call("alpha", "POST", "/jobs", title="Job")
         await self.call(self.key, "POST", "/jobs/1/messages", text="@Asha/codex go")

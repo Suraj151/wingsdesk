@@ -107,7 +107,9 @@ OVERVIEW = r"""
   const real = window.fetch, t = () => Math.floor(Date.now() / 1000), states = %s;
   window.fetch = async (url, opts) => {
     if (new URL(String(url), location.origin).pathname !== '/api/overview') return real(url, opts);
-    const body = await (await real(url, opts)).json();
+    const headers = new Headers(opts?.headers);
+    headers.delete('Prefer');  // the answer itself, also when it takes longer than 0.1 s (static/held.js)
+    const body = await (await real(url, {...opts, headers})).json();
     body.agents.forEach((a, i) => Object.assign(a, {state: states[i %% states.length], updated: t() - i * 50, model: 'a-rather-long-model-name-' + i,
       tokens: 46000 + i, capacity: 200000, weekly_left: 72, session_left: 40, permissions: 'workspace-write', permission_turn: 'first', preset: 'default',
       children: [{name: 'helper-with-a-long-name-' + i, state: 'working', updated: t()}], choices: ['default', 'workspace-write', 'read-only'],

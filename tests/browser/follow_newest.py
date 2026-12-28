@@ -3,6 +3,7 @@ import json
 import random
 import time
 
+from job_review import verify_job
 from live_harness import LiveRoom
 from panel_tools import Agent, Desk
 
@@ -15,6 +16,7 @@ def main():
     with LiveRoom() as room:
         desk = Desk(room)
         desk.open()
+        reviewer = Agent(room, "codex")
         agent = Agent(room, "claude")
         room.resize(1280, 800)
 
@@ -70,6 +72,7 @@ def main():
             desk.key("Enter")
             time.sleep(rng.random() * .5)
             agent.tool("chat_read", job_id=job)
+            verify_job(agent, reviewer, job, "the second half")
             answer = agent.tool("chat_send", job_id=job, message=f"[done] second {n}")
             desk.wait(f"document.querySelector('#messages').innerText.includes('second {n}')", f"the report {str(answer)[:300]}")
             at_end(f"answer {n}")

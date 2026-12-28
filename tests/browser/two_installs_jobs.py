@@ -72,6 +72,20 @@ with LiveRoom() as host, LiveRoom() as member, Ungrouped() as outside:
         until(lambda: board(desk) == want, f"{name} sees both jobs as changed")
         print(f"ok: the {name} sees", board(desk))
 
+    # A long message made into a job: all of its words, on both computers.
+    long = "Fix the cart. " + "Every total is wrong by one cent. " * 150 + "END"
+    for desk, name in ((maya, "host"), (ben, "member")):
+        words = f"@all {name}: {long}"  # a team message without a name goes to all
+        desk.js(f"""(() => {{ const i = document.querySelector('#input'); i.value = {json.dumps(words)}; i.dispatchEvent(new Event('input')); sendMessage(); }})()""")
+        row = f"[...document.querySelectorAll('#messages .message')].find(m => m.dataset.rawText === {json.dumps(words)} && !m.classList.contains('pending'))"
+        desk.wait(f"!!{row}", f"the {name}'s message is there")
+        desk.js(f"startJobFromMessage({row}.dataset.id)")
+        desk.wait(f"document.querySelector('.job-create-body')?.value === {json.dumps(words)}", f"the {name}'s form has the whole message")
+        desk.js("submitCreateJob(document.querySelector('.job-create-form .create-btn'))")
+        for reader in (maya, ben):
+            until(lambda: any(j["body"] == words for j in reader.api(here[reader]).get("jobs") or []), "both have the whole text")
+        print(f"ok: the {name}'s message is a whole job")
+
     # Nearby: the two test installations find each other, the one without the group finds neither.
     for desk, name in ((maya, "wrg-maya"), (ben, "wrg-ben"), (other, "wrg-outside")):
         desk.js(f"ws.send(JSON.stringify({{type: 'update_settings', data: {{username: {json.dumps(name)}}}}}))")

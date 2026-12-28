@@ -6,6 +6,12 @@ import re
 _QUALIFIED = re.compile(r"(?<![\w.-])@([\w-]+)/([\w-]+)(/[\w/-]*)?")
 
 
+def named_for_owner(text, owner):
+    """Exact individual tags only. Never expand groups, family names or remote owners."""
+    return {name.lower() for user, name, suffix in _QUALIFIED.findall(text)
+            if not suffix and user.lower() == owner.lower() and name.lower() not in ("all", "both")}
+
+
 def local_tags(text, owner, active, other=" "):
     """In a shared channel of `owner`, owner/agent becomes the agent's own tag, for matching only.
 

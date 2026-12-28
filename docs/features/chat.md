@@ -41,7 +41,7 @@ Click a count or press Enter on it to see who reacted. Filter by emoji or choose
 
 ## Limits and details
 
-The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
+The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). In a team channel one message can have up to 65,536 characters, for the host and for members. A longer one is not sent: it comes back into the message box with its files, so you can shorten it or send it in parts. Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
 
 A mention wakes an agent through its launcher. The agent reads the channel via MCP and can mention another agent. A per-channel loop guard pauses repeated agent exchanges. You can still address an agent directly.
 
@@ -67,9 +67,21 @@ Open **Settings → Appearance → Theme** and choose **VS Code dark**. It has t
 
 ![VS Code dark: grey left panel, bright text and the find bar in a file](../images/theme-vscode.png)
 
-To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general. Rules that applied only there go to the archive. Rules shared with other channels keep their remaining tags. In a channel you share, jobs and rules are deleted too, for every member. Scheduled messages of the channel are not deleted: delete them in the bar that lists scheduled messages. Deleting a team channel [deletes it for everyone](../TEAM_ROOMS.md#delete-a-team-channel).
+To delete a channel, point at its name and click the bin. The question says what goes: its messages are deleted and a running session ends. Its jobs move to #general. Rules that applied only there go to the archive. Rules shared with other channels keep their remaining tags. In a channel you share, jobs and rules are deleted too, for every member. Its scheduled messages are paused and move to #general: start or delete them in the bar that lists scheduled messages. Deleting a team channel [deletes it for everyone](../TEAM_ROOMS.md#delete-a-team-channel). Its name can be used again as soon as everything of it is removed. If that takes a moment, the form for the new channel waits and says so.
 
-A deleted message can’t be brought back, so WingsDesk asks first. A sent file can’t be removed alone, because the message refers to it: delete the message, and its files go with it.
+A deleted message can’t be brought back, so WingsDesk asks first. A sent file can’t be removed alone, because the message refers to it: delete the message, and its files go with it. A file that something else still uses stays until the last message with it is gone. That holds for a deleted message, **Clear chat**, a deleted channel and a deleted job.
+
+### Send a message later
+
+Write the message, click the clock beside **Send** and choose when it goes out: on a day and time, **In a while from now** or **Recurring**. The lists offer only real days and times. If a script asks for a time or date that does not exist, such as 25:00 or 30 February, or for a repeat of more than a year, it is refused and nothing is scheduled.
+
+### Clear a chat
+
+Use the broom beside the pin, or type `/clear`. Both ask the same question first, for example **Clear all messages in #general?** **Cancel** is chosen, so nothing is deleted until you click **Clear chat**. Only the open channel is cleared, for every open window.
+
+![The question after typing /clear: Cancel or Clear chat](../images/clear-chat-question.png)
+
+`/clear`, `/continue`, `/hatmaking` and `/roastreview` are commands only when they stand alone. With other words after them, as in “/clear the build cache, then run the tests”, the text goes to your agents like any message.
 
 ## Troubleshooting
 

@@ -320,10 +320,8 @@ function _showSidebarRenameDialog(oldName) {
     confirm.onclick = () => {
         const newName = input.value.trim().toLowerCase();
         if (newName !== oldName && !_channelNameOk(newName)) { input.focus(); return; }
-        if (newName !== oldName) {
-            if (!_askServer({ type: 'channel_rename', old_name: oldName, new_name: newName })) { input.focus(); return; }
-        }
-        cleanup();
+        if (newName === oldName) return cleanup();
+        if (!_askName({ type: 'channel_rename', old_name: oldName, new_name: newName }, wrapper, cleanup, () => input.focus())) input.focus();
     };
     wrapper.appendChild(confirm);
 
@@ -336,7 +334,7 @@ function _showSidebarRenameDialog(oldName) {
 
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); confirm.click(); }
-        if (e.key === 'Escape') cleanup();
+        if (e.key === 'Escape' && !input.readOnly) cleanup();
     });
     input.addEventListener('input', () => {
         _cleanName(input);
@@ -473,7 +471,7 @@ function showChannelCreateDialog() {
     confirm.className = 'confirm-btn';
     confirm.innerHTML = '&#10003;';
     confirm.title = 'Create';
-    const submit = () => { _submitInlineCreate(input, wrapper); if (addBtn && !wrapper.isConnected) addBtn.style.display = ''; };
+    const submit = () => _submitInlineCreate(input, wrapper);
     confirm.onclick = submit;
     wrapper.appendChild(confirm);
 
@@ -486,7 +484,7 @@ function showChannelCreateDialog() {
 
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); submit(); }
-        if (e.key === 'Escape') cleanup();
+        if (e.key === 'Escape' && !input.readOnly) cleanup();
     });
     input.addEventListener('input', () => {
         _cleanName(input);
@@ -502,6 +500,41 @@ function _askServer(request) {
     if (open) window.ws.send(JSON.stringify(request));
     else showToast('Reconnecting. Try again in a moment.', 'error');
     return open;
+}
+
+let _naming = null;  // the channel name that was asked for, until the server has answered
+
+/** Ask for a new channel or another name. The form stays, busy, until the channel is there: `there()`. When the server
+ *  refuses, it says why and the form can be used again: `refused()`. A name just deleted can take a moment. */
+function _askName(request, form, there, refused) {
+    if (_naming || !_askServer(request)) return false;
+    const name = request.new_name || request.name, buttons = [...form?.querySelectorAll('button') || []], input = form?.querySelector('input');
+    const off = window.Waiting.act(buttons[0]);
+    const quiet = on => { if (input) input.readOnly = on; buttons.slice(1).forEach(b => { b.disabled = on; }); };
+    quiet(true);
+    _naming = { name, note: null, end(ok) {
+        _naming.note?.remove();
+        _naming = null;
+        off();
+        quiet(false);
+        (ok ? there : refused)?.();
+    } };
+    return true;
+}
+
+function _answered() { if (_naming && window.channelList.includes(_naming.name)) _naming.end(true); }
+
+/** No name: the connection is gone, and with it the answer. */
+function _refused(name) { if (_naming && (!name || name === _naming.name)) _naming.end(false); }
+
+/** The server says why it takes longer. It stands where the other "Still working" notes stand. */
+function _waits(name, words) {
+    if (_naming?.name !== name || _naming.note) return;
+    _naming.note = document.createElement('div');
+    _naming.note.className = 'toast toast--visible app-still';
+    _naming.note.setAttribute('role', 'status');
+    _naming.note.textContent = words;
+    (window.toastStack?.() || document.body).append(_naming.note);
 }
 
 /** What may stand in a channel name, while it is typed: “Web site” becomes web-site. */
@@ -529,11 +562,12 @@ function _channelNameOk(name) {
 }
 
 function _submitInlineCreate(input, wrapper) {
+    if (input.readOnly) return;
     const name = input.value.trim().toLowerCase().replace(/-+$/, '');
     if (!_channelNameOk(name)) { input.focus(); return; }
-    if (!_askServer({ type: 'channel_create', name })) { input.focus(); return; }
+    const refused = () => { window._setPendingChannelSwitch(null); if (wrapper.isConnected) input.focus(); };
+    if (!_askName({ type: 'channel_create', name }, wrapper, wrapper.leave, refused)) { input.focus(); return; }
     window._setPendingChannelSwitch(name);
-    wrapper.remove();
 }
 
 // ---------------------------------------------------------------------------
@@ -577,10 +611,8 @@ function showChannelRenameDialog(oldName) {
     confirm.onclick = () => {
         const newName = input.value.trim().toLowerCase();
         if (newName !== oldName && !_channelNameOk(newName)) { input.focus(); return; }
-        if (newName !== oldName) {
-            if (!_askServer({ type: 'channel_rename', old_name: oldName, new_name: newName })) { input.focus(); return; }
-        }
-        cleanup();
+        if (newName === oldName) return cleanup();
+        if (!_askName({ type: 'channel_rename', old_name: oldName, new_name: newName }, wrapper, cleanup, () => input.focus())) input.focus();
     };
     wrapper.appendChild(confirm);
 
@@ -593,7 +625,7 @@ function showChannelRenameDialog(oldName) {
 
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); confirm.click(); }
-        if (e.key === 'Escape') cleanup();
+        if (e.key === 'Escape' && !input.readOnly) cleanup();
     });
     input.addEventListener('input', () => {
         _cleanName(input);
@@ -779,10 +811,13 @@ window.renderChannelSidebar = renderChannelSidebar;
 window.setChannelSidebarMode = setChannelSidebarMode;
 /** Every channel, own ones first; and a rename from outside the left panel (All channels), with the same checks. */
 window.channelNames = _channelNames;
-function renameChannel(oldName, newName) {
+function renameChannel(oldName, newName, form, done, refused) {
     newName = newName.trim().toLowerCase();
-    if (newName === oldName) return true;
-    if (!_channelNameOk(newName)) return false;
-    return _askServer({ type: 'channel_rename', old_name: oldName, new_name: newName });
+    if (newName === oldName) { done(); return true; }
+    return _channelNameOk(newName) && _askName({ type: 'channel_rename', old_name: oldName, new_name: newName }, form, done, refused);
 }
-window.Channels = { init: _channelsInit, rename: renameChannel, cleanName: _cleanName };
+/** A new channel for a dialog of its own. Rejects when it could not be made; the server has said why. */
+const createChannel = (name, agents) => new Promise((made, failed) => {
+    if (!_askName({ type: 'channel_create', name, agents }, null, made, () => failed(new Error('The channel was not made.')))) failed(new Error('Try again in a moment.'));
+});
+window.Channels = { init: _channelsInit, rename: renameChannel, create: createChannel, answered: _answered, refused: _refused, waits: _waits, cleanName: _cleanName };

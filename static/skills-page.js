@@ -254,8 +254,8 @@
         };
         const name = el('input'), description = el('input'), body = el('textarea');
         Object.assign(name, { name: 'name', maxLength: 64, value: s?.name || '', autocomplete: 'off', spellcheck: false, placeholder: 'release-checklist' });
-        Object.assign(description, { name: 'description', maxLength: 300, value: s?.description || '', placeholder: 'One line: what it is for' });
-        Object.assign(body, { name: 'body', maxLength: 100000, value: s?.body || '', rows: 14, placeholder: 'The instructions, in Markdown. Agents follow them when a message names the skill.' });
+        Object.assign(description, { name: 'description', value: s?.description || '', placeholder: 'One line: what it is for' });
+        Object.assign(body, { name: 'body', value: s?.body || '', rows: 14, placeholder: 'The instructions, in Markdown. Agents follow them when a message names the skill.' });
         name.oninput = () => {  // as channel names: spaces become hyphens, capitals small letters
             const start = name.selectionStart, cleaned = name.value.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/--+/g, '-');
             if (cleaned !== name.value) { const at = Math.max(0, start - (name.value.length - cleaned.length)); name.value = cleaned; name.setSelectionRange(at, at); }
@@ -273,6 +273,8 @@
         row.append(save, action('Cancel', 'cancel', () => { unsent.delete(mine); back(); }));
         form.append(field('Name', name, 'Lowercase letters, digits and hyphens. Used as #name in messages.'),
             field('Description', description), field('Instructions', body), picker, said, row);
+        FieldRoom.watch(description, 300, (most, length) => `The description can have at most ${most} characters; this one has ${length}.`);
+        FieldRoom.watch(body, 100000, (most, length) => `The instructions can have at most ${most} characters; these have ${length}.`);
         form.onsubmit = async e => {
             e.preventDefault();
             const wanted = { name: name.value.trim().replace(/^-+|-+$/g, ''), description: description.value, body: body.value, ...picker.read(), ...(s ? { since: from } : {}) };
@@ -281,6 +283,7 @@
                 : picker.problem() ? picker.problem()
                 : !wanted.all && !wanted.channels.length ? 'Choose at least one channel, or All channels.' : '';
             if (wrong) { said.textContent = wrong; said.hidden = false; return; }
+            if (FieldRoom.refuse(description) || FieldRoom.refuse(body)) { said.hidden = true; return; }
             if (save.disabled) return;
             window.ChannelPicker.pending(save, true);  // the button shows a ring until the server answers; a second click sends nothing
             picker.setAttribute('aria-busy', 'true');
