@@ -877,13 +877,13 @@
     /** A message that was not sent returns to the box of its channel, before what was written there since.
      *  Several return in the order they were sent: the next one goes behind those that came back before. */
     const cameBack = new Map();  // channel -> the text and the number of files that came back
-    function putBack(name, text, files = []) {
+    function putBack(name, text, files = [], reply = null) {
         const now = name === activeChannel ? inBox() : drafts.get(name) || { text: '', files: [], reply: null };
         const last = cameBack.get(name), still = last && now.text.startsWith(last.text) && now.files.length >= last.files;
         const first = still ? last : { text: '', files: 0 }, join = (...parts) => parts.filter(t => t.trim()).join('\n\n');
         const back = { text: join(first.text, text), files: first.files + files.length };
         const draft = { text: join(back.text, now.text.slice(first.text.length).replace(/^\n\n/, '')),
-                        files: [...now.files.slice(0, first.files), ...files, ...now.files.slice(first.files)], reply: now.reply };
+                        files: [...now.files.slice(0, first.files), ...files, ...now.files.slice(first.files)], reply: now.reply || reply };
         cameBack.set(name, back);
         if (name === activeChannel) toBox(draft);
         else { drafts.set(name, draft); renderChannelTabs(); }
@@ -955,7 +955,7 @@
 
     /** One message outside the message box, such as a shared review. Returns its number. */
     async function post(key, text, files = []) {
-        const { message } = await ask('POST', `/api/shared/${key}/messages`, { text, client_id: crypto.randomUUID(), ...(files.length && { file_ids: files }) });
+        const { message } = await Once.run('review ' + key, { text, ...(files.length && { file_ids: files }) }, sent => ask('POST', `/api/shared/${key}/messages`, sent));
         add(key, message);
         return `${key}-${message.id}`;
     }
@@ -1503,7 +1503,8 @@
             if (channelList.includes(wanted)) throw new Error(`There is already a channel called #${wanted}. Open it and choose Invite people, or use another name.`);
             window._setPendingChannelSwitch(wanted);
             const agents = pick.chosen();
-            ws.send(JSON.stringify({ type: 'channel_create', name: wanted, agents }));
+            try { await Channels.create(wanted, agents); }
+            catch (problem) { window._setPendingChannelSwitch(null); throw problem; }
             await until(() => activeChannel === wanted, 'The channel could not be made. Try again.');
             d.close();
             invitePeople(agents);
@@ -1593,8 +1594,8 @@
         const copy = button('', () => during(copy, async () => {
             const selected = await prepare();
             if (made.hidden) {
-                link.value = (await ask('POST', path, { uses: Number(uses.value), expires_in: Number(time.value),
-                    agents: selected })).invite;
+                link.value = (await Once.run(path, { uses: Number(uses.value), expires_in: Number(time.value), agents: selected },
+                    sent => ask('POST', path, sent), [uses.value, time.value, agents || pick?.chosen()])).invite;  // the ticks, as prepare() has none once the channel is shared
                 if (pick) pick.box.hidden = true;
                 made.hidden = false;
                 refreshHosted();

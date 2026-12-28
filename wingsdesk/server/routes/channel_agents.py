@@ -25,6 +25,10 @@ async def change(data: Change):
         return JSONResponse({"error": "This channel was deleted."}, 404)
     if state.sharing and channel in state.sharing.rooms:
         return JSONResponse({"error": "This is a team channel now. Open Members again."}, 409)
+    if channels.team_off(channel):  # the list here is only a copy: the change would be undone
+        return JSONResponse({"error": "Team channels are off now, so their agents can't be changed. Restart WingsDesk, then try again."}, 409)
+    if channel_agents.room(channel):  # its room has the old name still
+        return JSONResponse({"error": "The rename of this team channel is not finished. Check the free disk space, then restart WingsDesk to finish it."}, 409)
     if data.agent not in channel_agents.members(channel) and not state.registry.is_registered(data.agent):
         return JSONResponse({"error": "That agent is not running. Start it, then try again."}, 409)
     if channel_agents.allowed(channel, data.agent) != data.added:

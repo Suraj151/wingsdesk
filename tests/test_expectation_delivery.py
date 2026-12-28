@@ -22,13 +22,15 @@ class ExpectationDelivery(unittest.TestCase):
         point = dict(words=words, when=when, scope="channel", kind=kind)
         return self.store.add(message, [point], "codex")[0]["id"]
 
-    def watch(self, entries, responses):
+    def watch(self, entries, responses, skipped=0):
         self.queue.write_text("".join(json.dumps(e) + "\n" for e in entries))
         prompts = []
         stop = threading.Event()
 
+        answers = iter(responses)
+
         def fetch(port, token, channel, job):
-            return dict(epoch=7, rules=["Respect privacy"], refresh_interval=0) | responses[len(prompts)]
+            return dict(epoch=7, rules=["Respect privacy"], refresh_interval=0) | next(answers)
 
         with patch.object(wrapper, "_fetch_active_rules", side_effect=fetch) as calls, \
                 patch.object(wrapper, "_fetch_role", return_value=""), \
@@ -39,8 +41,20 @@ class ExpectationDelivery(unittest.TestCase):
                                    lambda p: prompts.append(p) or True, stop_event=stop)
         self.assertEqual([call.args[2:] for call in calls.call_args_list],
                          [(e["channel"], e.get("job_id")) for e in entries])
-        self.assertEqual(len(prompts), len(entries))
+        self.assertEqual(len(prompts), len(entries) - skipped)
         return prompts
+
+    def test_pending_survives_repeated_wakes_but_not_a_change_of_scope(self):
+        record = dict(pending_tasks=[dict(id=1, request=3, phase="work", words="Check switch")],
+                      pending_scope=["general", "", 0, "codex"])
+        prompts = self.watch([dict(channel="general", prompt="update")] * 4,
+                             [record, record, dict(record, room="other"), dict(record, pending_scope=["general", "", 7, "codex"])])
+        self.assertEqual(["Check switch" in text for text in prompts], [True, True, False, False])
+
+    def test_stopped_reminder_skipped_before_paste(self):
+        prompts = self.watch([dict(channel="general", pending_id=8), dict(channel="general", prompt="next")],
+                             [{}, {}], skipped=1)
+        self.assertIn("next", prompts[0])
 
     def test_decision_then_correction_and_same_followup(self):
         request = "Build the skill form"

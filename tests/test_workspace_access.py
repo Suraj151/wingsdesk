@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
@@ -14,6 +15,7 @@ from wingsdesk.server.changes import ChangesError
 from wingsdesk.server import workspaces
 from wingsdesk.server.workspace_access import Access
 from wingsdesk.server.workspace_gate import Gate
+from wingsdesk.sharing import letters
 from wingsdesk.sharing.letters import SIZE, WAITING, Letters
 from wingsdesk.sharing.work import access_name
 
@@ -50,6 +52,86 @@ class LettersTest(unittest.TestCase):
                 self.box.send("r", sender, {"to": "c", "kind": "ask", "body": {}})
             with self.assertRaises(HTTPException):
                 self.box.send("r", sender, {"to": "c", "kind": "ask", "body": {}})
+
+    def test_a_clock_that_was_set_back_loses_no_letter(self):
+        """The host went back to a copy of its data, and its clock says an earlier hour. It is started twice before anybody asks."""
+        clock = [time.time()]
+        self.enterContext(patch.object(letters, "time", Mock(time=lambda: clock[0])))
+        send = lambda n, to="owner": self.box.send("r", "b", {"to": to, "kind": "ask", "body": {"n": n}})  # noqa: E731
+        texts = lambda rows: [r["body"]["n"] for r in rows]  # noqa: E731
+        send(1)
+        read = self.box.fetch("r", "owner", {})[-1]["id"]
+        self.assertEqual(self.box.fetch("r", "owner", {"after": read}), [])
+        old = "\n".join(self.box.db.iterdump())
+        for n in (2, 3):
+            clock[0] += 60
+            send(n)
+        rows = self.box.fetch("r", "owner", {"after": read})
+        self.assertEqual(texts(rows), [2, 3])
+        read = rows[-1]["id"]
+        self.box.fetch("r", "owner", {"after": read})
+        for _ in range(2):  # going back twice as well
+            db = sqlite3.connect(":memory:", check_same_thread=False)
+            db.executescript(old)
+            clock[0] -= 3600
+            self.box = Letters(db)
+            send(4)
+            send(9, "c")
+            self.box = Letters(db)
+            send(5)
+            rows = self.box.fetch("r", "owner", {"after": read})
+            self.assertEqual(texts(rows), [4, 5])
+            self.assertTrue(read < rows[0]["id"] < rows[1]["id"])
+            self.assertEqual(rows, self.box.fetch("r", "owner", {"after": read}), "not answered yet: the same once more")
+            read = rows[-1]["id"]
+            self.assertEqual(self.box.fetch("r", "owner", {"after": read}), [])
+            send(6)
+            rows = self.box.fetch("r", "owner", {"after": read})
+            self.assertEqual(texts(rows), [6])
+            read = rows[-1]["id"]
+            self.box.fetch("r", "owner", {"after": read})
+            self.assertEqual(texts(self.box.fetch("r", "c", {})), [9])
+
+    def test_a_position_that_no_clock_reaches_is_refused(self):
+        for after in (2 ** 63, 2 ** 52, -1, True, "1"):
+            with self.assertRaises(HTTPException):
+                self.box.fetch("r", "c", {"after": after})
+
+    def test_a_made_up_position_stops_nobody(self):
+        old = "\n".join(self.box.db.iterdump())
+        self.assertEqual(self.box.fetch("r", "c", {"after": 2 ** 52 - 1}), [])
+        send = lambda n, to="owner": self.box.send("r", "b", {"to": to, "kind": "ask", "body": {"n": n}})["id"]  # noqa: E731
+        for n in (1, 2, 3):
+            send(n, "c")
+            send(n)
+        rows = self.box.fetch("r", "owner", {})
+        self.assertEqual([r["body"]["n"] for r in rows], [1, 2, 3])
+        self.assertEqual(self.box.fetch("r", "owner", {"after": rows[0]["id"]}), rows[1:])
+        self.box.fetch("r", "owner", {"after": rows[-1]["id"]})
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        db.executescript(old)  # and the host goes back
+        self.box = Letters(db)
+        with patch.object(letters, "time", Mock(time=lambda: 1e9)):
+            send(4)
+            self.assertEqual([r["body"]["n"] for r in self.box.fetch("r", "owner", {"after": rows[-1]["id"]})], [4])
+
+    def test_many_letters_in_one_instant_have_numbers_of_their_own(self):
+        with patch.object(letters, "time", Mock(time=lambda: 1e9)):
+            for n in range(40):
+                self.box.send_many("r", "owner", ["b", "c"], "ask", {"n": n})
+                self.box.send("r", "b", {"to": "owner", "kind": "ask", "body": {"n": n}})
+            for who in PEOPLE:
+                self.assertEqual([x["body"]["n"] for x in self.box.fetch("r", who, {})], list(range(40)))
+
+    def test_a_box_of_an_earlier_version_goes_on(self):
+        """What was read there still counts as read, and a letter that waits there comes once."""
+        first = self.box.send("r", "b", {"to": "owner", "kind": "ask", "body": {"n": 1}})["id"]
+        self.box.send("r", "b", {"to": "owner", "kind": "ask", "body": {"n": 2}})
+        self.box.db.executescript("DROP TRIGGER letters_told_leave; DROP TABLE letters_told")
+        self.box = Letters(self.box.db)
+        rows = self.box.fetch("r", "owner", {"after": first})
+        self.assertEqual([r["body"]["n"] for r in rows], [2])
+        self.assertEqual(self.box.fetch("r", "owner", {"after": rows[0]["id"]}), [])
 
     def test_leaving_removes_letters_and_copies(self):
         self.box.db.execute("INSERT INTO workspace_names VALUES(?,'r','shop')", ("a" * 32,))
@@ -573,6 +655,279 @@ class AccessTest(unittest.TestCase):
             self.assertEqual((await ben.view("launch"))["workspaces"][0]["sent"][0]["state"], "applied")
         self.run_(work)
 
+    def back_to(self, old):
+        """The host goes back to an older copy of its data."""
+        self.box.db.close()
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        db.executescript(old)
+        self.box = Letters(db)
+
+    async def waits(self, ben, files):
+        """A change that waits at the host, as the owner's app is closed."""
+        with patch("wingsdesk.server.workspace_access.WAIT", .1):
+            await ben.change("launch", self.id, "owner", files)
+
+    def test_a_change_that_comes_again_is_not_done_again(self):
+        """It still waited in the older copy, and was handled since. The owner undid it: the version fits again."""
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", dict(self.RIGHTS, delete=True, review="full"), True)
+            await self.settle()
+            (self.shop / "b.txt").write_text("bye\n")
+            version = {p: (await ben.read("launch", self.id, "owner", p))["version"] for p in ("a.txt", "b.txt")}
+            real, maya.collect = maya.collect, lambda channel: asyncio.sleep(0)
+            await self.waits(ben, [dict(path="a.txt", op="modify", version=version["a.txt"], text="two\n"), dict(path="new.txt", op="create", version="", text="new\n")])
+            await self.waits(ben, [dict(path="b.txt", op="delete", version=version["b.txt"])])
+            old = "\n".join(self.box.db.iterdump())
+            maya.collect = real
+            await maya.collect("launch")
+            await self.settle()
+            have = lambda: [(self.shop / n).read_text() if (self.shop / n).exists() else None for n in ("a.txt", "new.txt", "b.txt")]  # noqa: E731
+            self.assertEqual(have(), ["two\n", "new\n", None])
+            (self.shop / "a.txt").write_text("one\n")
+            (self.shop / "new.txt").unlink()
+            (self.shop / "b.txt").write_text("bye\n")
+            times = len(maya.gate.view(self.link)["history"])
+            for upgraded in (False, True):  # the second time from a version that kept only the changes it took
+                if upgraded:
+                    maya.db.execute("DELETE FROM handled")
+                self.back_to(old)
+                await ben.ask("launch", self.id, "owner")  # the owner hears of what waits
+                await self.settle()
+                self.assertEqual(have(), ["one\n", None, "bye\n"])
+                self.assertEqual(len(maya.gate.view(self.link)["history"]), times)
+                self.assertEqual({s["state"] for s in (await self.row("b"))["sent"]}, {"applied"}, "ben is not told otherwise")
+            await ben.change("launch", self.id, "owner", [dict(path="a.txt", op="modify", version=version["a.txt"], text="three\n")])
+            self.assertEqual((self.shop / "a.txt").read_text(), "three\n", "a new change is done")
+        self.run_(work)
+
+    def test_an_answer_that_was_lost_comes_again_and_is_right(self):
+        """The change was accepted, its answer still waited as the host went back. The kept answer has no long list of names."""
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            both = [(app, app.collect) for app in (maya, ben)]
+            for app, _ in both:
+                app.collect = lambda channel: asyncio.sleep(0)
+            names = [f"{n}-" + "long" * 50 for n in range(20)]
+            await self.waits(ben, [dict(path=n, op="create", version="", text="x\n") for n in names])
+            old = "\n".join(self.box.db.iterdump())
+            maya.collect = both[0][1]
+            await maya.collect("launch")
+            self.back_to(old)
+            ben.collect = both[1][1]
+            await ben.ask("launch", self.id, "owner")
+            await self.settle()
+            row = await self.row("b")
+            self.assertEqual(row["sent"][0]["state"], "applied")
+            self.assertEqual([(a["applied"], a["again"]) for a in row["answers"]], [(names, False)])
+        self.run_(work)
+
+    def test_what_another_person_reports_has_its_own_limited_room(self):
+        """A member's app can say "my agent did this for you" or "I undid this" without end. It never costs this person's own changes or their text."""
+        async def work(maya, ben, carol):
+            for who in ("b", "c"):
+                await maya.answer("launch", self.id, who, self.RIGHTS)
+            await self.settle()
+            maya.collect = lambda channel: asyncio.sleep(0)
+            await self.waits(ben, [dict(path="mine.txt", op="create", version="", text="my own words\n")])
+            own = ben.db.execute("SELECT ref FROM sent").fetchone()[0]
+            async def say(kind, ref, app=carol, **more):
+                await app.write("launch", "b", kind, **{**dict(workspace=self.id, ref=ref, files=[dict(path="x.txt", op="create", text="x")], paths=["x.txt"]), **more})
+            rows = lambda owner: [r[0] for r in ben.db.execute("SELECT ref FROM sent WHERE owner=? ORDER BY rowid", (owner,))]  # noqa: E731
+            for kind in ("behalf", "undone"):
+                app = carol if kind == "behalf" else maya
+                for ref in ("x" * 65, "x" * 100_000, "", 5):
+                    await say(kind, ref, app)
+                await say(kind, "long-workspace", app, workspace="w" * 100_000)
+            for path in (5, None, "p" * 2000):
+                await say("behalf", "bad-path", files=[dict(path=path, op="create", text="")])
+            await ben.collect("launch")
+            self.assertEqual((rows("c"), rows("owner")), ([], [own]))
+            with patch("wingsdesk.server.workspace_access.TOLD", 5, create=True):
+                for n in range(120):
+                    await say("behalf", f"b{n}")
+                    if n < 20:
+                        await say("undone", f"u{n}", maya)
+                    await ben.collect("launch")
+            self.assertEqual(rows("c"), [f"b{n}" for n in range(115, 120)])
+            self.assertEqual(rows("owner"), [own] + [f"u{n}" for n in range(15, 20)], "each person has a room of their own")
+            self.assertEqual(sorted(r[0] for r in ben.db.execute("SELECT ref FROM answers")), [f"u{n}" for n in range(15, 20)])
+            texts = lambda: {r[0] for r in ben.db.execute("SELECT ref FROM kept")}  # noqa: E731
+            self.assertEqual(texts(), {own} | {f"b{n}" for n in range(115, 120)})
+            with patch("wingsdesk.server.workspace_access.TOLD_SIZE", 3000, create=True):
+                for n in range(5):
+                    await say("behalf", f"big{n}", files=[dict(path=f"{n}" * 1000, op="create", text="")])
+                await ben.collect("launch")
+            self.assertEqual(rows("c"), ["big3", "big4"], "long names count too")
+            for n in range(25):
+                await say("behalf", f"t{n}")
+            await ben.collect("launch")
+            self.assertEqual(texts(), {own} | {f"t{n}" for n in range(5, 25)}, "the newest 20 texts of each person")
+            with patch("wingsdesk.server.workspace_access.TOLD_SIZE", 3000, create=True):
+                for n in range(3):
+                    await say("behalf", f"long{n}", files=[dict(path="x.txt", op="create", text="x" * 1200)])
+                await ben.collect("launch")
+            self.assertEqual(texts(), {own, "long1", "long2"})
+            self.assertEqual(len(rows("c")), 30, "only the texts went, not the lines")
+            # The own change is refused after all: its text is still there to send again.
+            await maya.write("launch", "b", "result", workspace=self.id, ref=own, applied=[], reason="no")
+            await ben.collect("launch")
+            self.assertEqual([(f["path"], f["text"]) for f in ben.again("launch", own)["files"]], [("mine.txt", "my own words\n")])
+        self.run_(work)
+
+    def test_the_reports_of_one_person_hide_nothing_of_the_others(self):
+        async def work(maya, ben, carol):
+            for who in ("b", "c"):
+                await maya.answer("launch", self.id, who, self.RIGHTS)
+            await self.settle()
+            maya.collect = lambda channel: asyncio.sleep(0)
+            await self.waits(ben, [dict(path="mine.txt", op="create", version="", text="mine\n")])
+            own = ben.db.execute("SELECT ref FROM sent").fetchone()[0]
+            await maya.write("launch", "b", "undone", workspace=self.id, ref="maya's", paths=["x.txt"], reason="no")
+            await maya.write("launch", "b", "behalf", workspace=self.id, ref="empty", files=[dict(path="gone.txt", op="delete", text=None)])
+            await ben.collect("launch")
+            self.assertEqual(ben.again("launch", "empty")["files"], [dict(path="gone.txt", op="delete", text="")])
+            for n in range(12):
+                await carol.write("launch", "b", "behalf", workspace=self.id, ref=f"c{n}", files=[dict(path="x.txt", op="create", text="x")])
+                await carol.write("launch", "b", "result", workspace=self.id, ref=f"c{n}", applied=[], reason="no")
+            await ben.collect("launch")
+            row = await self.row("b")
+            self.assertIn(own, [s["ref"] for s in row["sent"]])
+            self.assertEqual([a["ref"] for a in row["answers"]], [f"c{n}" for n in range(11, 6, -1)] + ["maya's"])
+            # The same person's reports don't hide their answer to this person's own change, and all together stay few.
+            await maya.write("launch", "b", "result", workspace=self.id, ref=own, applied=[], reason="no")
+            await ben.collect("launch")
+            for n in range(8):
+                await maya.write("launch", "b", "undone", workspace=self.id, ref=f"m{n}", paths=["x.txt"], reason="no")
+            await ben.collect("launch")
+            self.assertIn(own, [a["ref"] for a in (await self.row("b"))["answers"]])
+            with ben.db:
+                for n in range(300):
+                    ben.db.execute("INSERT INTO sent VALUES(?,?,?,?,?,?,?,?,?)", (f"p{n}", ben.who("launch")[0], self.id, f"person{n}", '["x.txt"]', "", "declined", "", time.time() + n))
+                    ben.db.execute("INSERT INTO answers VALUES(?,'[]')", (f"p{n}",))
+                    ben.db.execute("INSERT INTO told VALUES(?)", (f"p{n}",))
+            answers = (await self.row("b"))["answers"]
+            self.assertEqual((len(answers), answers[0]["ref"], answers[-1]["ref"]), (20, "p299", own))
+        self.run_(work)
+
+    def test_a_refused_change_of_the_owners_agent_can_be_edited_again(self):
+        """The owner's own record is gone with the refusal: the text here is the last one."""
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            async def say(ref, status="pending"):
+                await maya.write("launch", "b", "behalf", workspace=self.id, ref=ref, status=status, files=[dict(path=ref + ".txt", op="create", text=ref + " text\n")])
+            await say("asked")
+            with patch("wingsdesk.server.workspace_access.TOLD", 5, create=True):
+                for n in range(12):
+                    await say(f"done{n}", "applied")
+                await ben.collect("launch")
+                self.assertEqual([r[0] for r in ben.db.execute("SELECT ref FROM sent ORDER BY rowid")], ["asked"] + [f"done{n}" for n in range(8, 12)], "what waits goes last")
+                for n in range(5):
+                    await say(f"wait{n}")
+                await say("last", "applied")
+                await ben.collect("launch")
+                self.assertEqual({r[0] for r in ben.db.execute("SELECT ref FROM sent")}, {"last"} | {f"wait{n}" for n in range(1, 5)}, "never more, and the new one is there")
+                self.assertEqual({r[0] for r in ben.db.execute("SELECT ref FROM kept")}, {f"wait{n}" for n in range(1, 5)}, "the text goes with its line")
+            await maya.write("launch", "b", "result", workspace=self.id, ref="wait4", applied=[], reason="Not now")
+            await ben.collect("launch")
+            row = await self.row("b")
+            self.assertEqual([(a["ref"], a["again"], a["reason"]) for a in row["answers"]], [("wait4", True, "Not now")])
+            self.assertEqual([(f["path"], f["text"]) for f in ben.again("launch", "wait4")["files"]], [("wait4.txt", "wait4 text\n")])
+        self.run_(work)
+
+    def test_a_refused_change_that_comes_again_stays_refused(self):
+        """Allowed since: what was refused before is not written by itself. The sender was told that it was not."""
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            version = (await ben.read("launch", self.id, "owner", "a.txt"))["version"]
+            real, maya.collect = maya.collect, lambda channel: asyncio.sleep(0)
+            await self.waits(ben, [dict(path="a.txt", op="modify", version=version, text="two\n")])
+            old = "\n".join(self.box.db.iterdump())
+            await maya.answer("launch", self.id, "b", None)
+            maya.collect = real
+            await maya.collect("launch")
+            await self.settle()
+            told = (await self.row("b"))["sent"][0]
+            self.assertEqual(told["state"], "declined")
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            self.back_to(old)
+            await ben.ask("launch", self.id, "owner")
+            await self.settle()
+            self.assertEqual((self.shop / "a.txt").read_text(), "one\n")
+            self.assertEqual((await self.row("b"))["sent"][0], told)
+        self.run_(work)
+
+    def test_a_member_cannot_fill_the_list_of_handled_letters(self):
+        """No right is needed to be refused. Nothing of the last week is dropped, or a change of it could be done twice."""
+        async def work(maya, ben, carol):
+            rows = lambda: [tuple(r) for r in maya.db.execute("SELECT sender,length(reply) FROM handled ORDER BY at")]  # noqa: E731
+            change = lambda who, ref, **more: who.write("launch", "owner", "change", **dict(dict(  # noqa: E731
+                workspace=self.id, ref=ref, note="", files=[dict(path="x.txt", op="create", version="", text="x\n")]), **more))
+            for ref in ("x" * 1_000_000, "x" * 65, "", 5, None, ["x"]):
+                await change(ben, ref)
+            await self.settle()
+            count = lambda: tuple(maya.db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("handled", "doing"))  # noqa: E731
+            self.assertEqual(count(), (0, 0))
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            many = [dict(path=f"{n}-" + "long" * 50, op="create", version="", text="x\n") for n in range(20)]
+            with patch("wingsdesk.server.workspace_access.MOST", 3):
+                for ref, files in (("one", many), ("two", [dict(path="../" + "x" * 1000, op="create", version="", text="")] * 20)):
+                    await change(ben, ref, files=files)
+                await ben.ask("launch", self.id, "owner")
+                await self.settle()
+                self.assertEqual([r[0] for r in rows()], ["b"] * 3)
+                self.assertLess(max(r[1] or 0 for r in rows()), 2100)
+                new = [dict(path="late.txt", op="create", version="", text="x\n")]
+                with self.assertRaises(HTTPException) as no:
+                    await ben.change("launch", self.id, "owner", new)
+                self.assertIn("Too many changes from you", no.exception.detail)
+                self.assertFalse((self.shop / "late.txt").exists())
+                self.assertEqual(count(), (3, 0))
+                await ben.ask("launch", self.id, "owner", "still heard")
+                await self.settle()
+                self.assertEqual([a["note"] for a in (await self.row("owner"))["asks"]], ["still heard"])
+                await maya.answer("launch", self.id, "c", self.RIGHTS)
+                await self.settle()
+                await carol.change("launch", self.id, "owner", [dict(new[0], path="carol.txt")])  # the others have their own room
+                self.assertTrue((self.shop / "carol.txt").exists())
+                with maya.db:
+                    maya.db.execute("UPDATE handled SET at=at-8*24*3600 WHERE letter=(SELECT letter FROM handled WHERE sender='b' ORDER BY at LIMIT 1)")
+                await ben.change("launch", self.id, "owner", new)
+                self.assertTrue((self.shop / "late.txt").exists(), "older than a week: there is room again")
+                self.assertEqual([r[0] for r in rows()].count("b"), 3)
+        self.run_(work)
+
+    def test_a_permission_that_ended_or_began_since_stays_as_it_is(self):
+        """`removed` and `answer` come again too. The later word counts."""
+        async def work(maya, ben, carol):
+            state = lambda: ben.db.execute("SELECT state FROM mine").fetchone()[0]  # noqa: E731
+            real = ben.collect
+            for first, then, last in ((None, self.RIGHTS, "allowed"), (self.RIGHTS, None, "declined")):
+                for removed in (False, True) if not first else (False,):
+                    with self.subTest(last=last, removed=removed):
+                        ben.collect = lambda channel: asyncio.sleep(0)
+                        if removed:
+                            await maya.write("launch", "b", "removed", workspace=self.id)
+                        else:
+                            await maya.answer("launch", self.id, "b", first)
+                        old = "\n".join(self.box.db.iterdump())
+                        ben.collect = real
+                        await ben.collect("launch")
+                        await maya.answer("launch", self.id, "b", then)
+                        await self.settle()
+                        self.assertEqual(state(), last)
+                        self.back_to(old)
+                        await ben.collect("launch")
+                        self.assertEqual(state(), last)
+                        await maya.answer("launch", self.id, "b", first)
+                        await self.settle()
+                        self.assertNotEqual(state(), last, "a new word counts")
+        self.run_(work)
+
     # --- The app ends, or the disk is full, while a letter is handled ---
 
     async def stopped(self, me, part, work):
@@ -633,6 +988,16 @@ class AccessTest(unittest.TestCase):
         self.assertEqual((sent["state"], text, times), ("applied", "two\n", 1))
 
     def test_letters_arrive_after_the_host_went_back_to_an_older_copy(self):
+        """Whatever its clock says: it can stand still for as long as that takes, or be set back as well."""
+        for back in (0, 3600):
+            with self.subTest(back=back):
+                self.setUp()
+                self.went_back(back)
+
+    def went_back(self, back):
+        clock = [time.time()]
+        self.enterContext(patch.object(letters, "time", Mock(time=lambda: clock[0])))
+
         async def work(maya, ben, carol):
             old = "\n".join(self.box.db.iterdump())
             for _ in range(3):
@@ -642,6 +1007,7 @@ class AccessTest(unittest.TestCase):
             await self.settle()
             self.box.db = sqlite3.connect(":memory:", check_same_thread=False)
             self.box.db.executescript(old)
+            clock[0] -= back
             await ben.ask("launch", self.id, "owner")
             await self.settle()
             self.assertEqual([a["name"] for a in (await self.row("owner"))["asks"]], ["ben"])

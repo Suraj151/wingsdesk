@@ -58,6 +58,9 @@ class AgentTrigger:
             "time": time.strftime("%H:%M:%S"),
             "channel": channel,
         }
+        if kwargs.get("pending_id"):
+            entry["pending_id"] = kwargs["pending_id"]
+            entry["pending_room"] = kwargs.get("pending_room", "")
         if kwargs.get("member_ticket"):
             entry["member_ticket"] = kwargs["member_ticket"]
         if version:

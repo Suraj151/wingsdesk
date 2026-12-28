@@ -16,6 +16,8 @@ from pathlib import Path
 
 from mcp.server.fastmcp import Context, FastMCP
 from wingsdesk.server import catchup, refs
+from wingsdesk.whole_text import whole
+from wingsdesk.server.jobs import too_long
 from wingsdesk.server.rules import MAX_TEXT_CHARS as MAX_RULE_CHARS
 from wingsdesk.server.mention_watch import MentionWatch
 from wingsdesk.server.store import member_agent, reserved_channel
@@ -404,6 +406,19 @@ def _resolve_tool_identity(
     return provided, None
 
 
+def _job_pending(channel, room, job_id):
+    """Never treat an acknowledgment or a self-report as independent verification."""
+    from wingsdesk.server import state
+    if not state.expectations:
+        return ""
+    ledger = state.expectations.ledger(channel, room, job_id)
+    pending = ledger.pending_tasks(channel)
+    if pending:
+        return ("Not sent. This job has requests awaiting classification, evidence or independent review. "
+                "Check chat_expect(action='list', channel=..., job_id=...) before marking it done.")
+    return ""
+
+
 def chat_send(
     sender: str,
     message: str,
@@ -466,6 +481,12 @@ def chat_send(
     if job_id and shared_destination(channel):
         if choices or image_path:
             return "Error: shared job replies support text only."
+        if message.strip().lower().startswith(("[done]", "[close]")):
+            active = _work(ctx, channel, "GET", "active")
+            if not isinstance(active, dict) or not active.get("room"):
+                return "Error: shared job unavailable."
+            if blocked := _job_pending(channel, active["room"], job_id):
+                return blocked
         return _shared_job(ctx,channel,job_id,message)
     if reserved_channel(channel):
         if job_id:
@@ -497,6 +518,9 @@ def chat_send(
         if text.lower().startswith("[suggestion]"):
             msg_type = "suggestion"
             text = text[len("[suggestion]"):].strip()
+        if job and text.lower().startswith(("[done]", "[close]")):
+            if blocked := _job_pending(job.get("channel", "general"), "", job_id):
+                return blocked
         # Handle image attachment for job messages
         job_attachments = None
         if image_path:
@@ -665,6 +689,10 @@ CLOSE_WITHIN = 24 * 3600  # an older request says nothing about the job as it is
 
 
 def _by_person(m):
+    return by_person(m, router, registry)
+
+
+def by_person(m, router, registry):
     """A person of this computer wrote this message."""
     return (m.get("member_id") in (None, "owner") and m.get("origin") not in ("guest", "agent") and not member_agent(m)
             and m.get("type", "chat") == "chat" and m.get("kind") != "agent" and m["sender"] != "system"
@@ -966,7 +994,7 @@ def chat_propose_job(
 
     Args:
         title: Short job title (max 80 chars)
-        body: Detailed description of the work (max 1000 chars)
+        body: Detailed description of the work (max 65536 chars; a longer one is refused, not cut)
         channel: Channel to post the proposal in (default: the one you work in)
     """
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
@@ -978,7 +1006,9 @@ def chat_propose_job(
     if not title.strip():
         return "Error: title is required."
     title = title.strip()[:80]
-    body = (body or "").strip()[:1000]
+    body = (body or "").strip()
+    if why := too_long(body):
+        return f"Error: {why}"
 
     msg = store.add(
         sender, f"Job proposal: {title}",
@@ -1139,21 +1169,25 @@ def migrate_identity(old_name: str, new_name: str):
     """Migrate all runtime state when an agent is renamed (presence, cursors, activity, roles)."""
     mentions.rename(old_name, new_name)
     from wingsdesk.server import channel_agents, settings, state
-    if channel_agents.rename_agent(old_name, new_name):
-        try:
-            settings._save_settings()
-        except OSError:
-            log.exception("The agents of a channel could not be saved")
-    if host := state.sharing:
-        # Its database belongs to the server's own thread. Until this has run the new name is in no team channel.
-        try:
-            here = asyncio.get_running_loop()
-        except RuntimeError:
-            here = None
-        if state._event_loop in (None, here):
-            host.selection.renamed(old_name, new_name)
-        else:
-            state._event_loop.call_soon_threadsafe(host.selection.renamed, old_name, new_name)
+
+    def in_channels():
+        if channel_agents.rename_agent(old_name, new_name):
+            try:
+                settings._save_settings()
+            except OSError:
+                log.exception("The agents of a channel could not be saved")
+        if state.sharing:
+            state.sharing.selection.renamed(old_name, new_name)
+    # The lists of the channels and the database of the team channels belong to the server's own thread. Until this has run
+    # the new name is in no channel that has a list.
+    try:
+        here = asyncio.get_running_loop()
+    except RuntimeError:
+        here = None
+    if state._event_loop in (None, here):
+        in_channels()
+    else:
+        state._event_loop.call_soon_threadsafe(in_channels)
     with _presence_lock:
         if old_name in _presence:
             _presence[new_name] = _presence.pop(old_name)
@@ -1690,6 +1724,24 @@ def chat_skills(
     return f"Unknown action: {action}. Valid actions: list, read, propose."
 
 
+def _earlier_points(found, rows):
+    """What the agent judges when it took points down: at most 5 lines and 600 characters."""
+    from wingsdesk.server.expectations import SHOWN_SIZE
+    lines, size = [], 0
+    for r in found:
+        words = r["words"] if len(r["words"]) <= 80 else r["words"][:79] + "\u2026"
+        one = f"  [{r['id']}] {r['scope']}, {r['kind']}, {r['when']}: \"{words}\""
+        if size + len(one) + 1 > SHOWN_SIZE:
+            break
+        lines.append(one)
+        size += len(one) + 1
+    if not lines:
+        return ""
+    return "\n".join(["Earlier points that may be about the same, all still counting:", *lines,
+                      f"If the person changed one, say so: chat_expect(action='settle', id={rows[-1]['id'] if len(rows) == 1 else 'your point'}, "
+                      "older=[{'id': number, 'is': 'replaces' or 'narrows'}]). Without an answer both hold."])
+
+
 def chat_expect(
     action: str,
     sender: str,
@@ -1700,8 +1752,10 @@ def chat_expect(
     proof: str = "",
     ok: bool = True,
     newer: int = 0,
+    older: list[dict] = [],
     channel: str = "",
     ctx: Context | None = None,
+    job_id: int = 0,
 ) -> str:
     """What the person expects, in their own words, and whether it was delivered. Use it for work and decisions, not for questions.
 
@@ -1711,20 +1765,32 @@ def chat_expect(
          "when": the work it applies to, at most 80 characters, wider than this one page: "choosing channels in any form",
          "kind": "do" (should happen) or "keep" (must stay as it is),
          "scope": "task" (this request), "channel" (a lasting decision, a correction, "wherever", "always") or
-                  "everywhere" (the person has to confirm it)}
+                  "everywhere" (the person has to confirm it),
+         "replaces": number of the earlier point that this one changes, only if there is one; "narrows": if that one still
+                  holds and this is an exception to it}
         Think of what must NOT change as well, and of other places where the same decision applies.
+        The answer shows earlier points on the same subject.
+      - settle: what your point `id` does to them. older: [{"id": number, "is": "replaces" (no longer counts), "narrows" (an
+        exception, for "task" it ends with the request) or "both" (both hold)}]. Judge by the person's meaning, not by equal words.
+        The person sees it and can undo it; they are asked when the earlier one must stay.
       - report: what came of point `id` for message `message_id`. state: delivered, not_delivered or not_tested.
         proof: what you did to see it, needed for delivered. Report earlier decisions that you applied here too.
       - check: a second look at another agent's report. Compare with the person's words, try it yourself. ok, and proof: what you saw.
+      - withdraw: the person took request point `id` back in the later message `message_id`.
       - list: the lasting decisions of the channel, and with message_id the points of that request.
-      - replace: point `id` no longer counts because the person decided anew in point `newer`.
+      - replace: point `id` no longer counts because the person decided anew in point `newer`, or because
+        both have the same words from the same message.
 
-    Private channels only for now; for messages in a channel, not in a job."""
+    For an assigned question or small talk, use no_work with message_id and a short reason in proof.
+    For a job supply channel and job_id. Team points stay on this computer, scoped to that room.
+    They grant no permissions. Use task scope for team work."""
     from wingsdesk.server.expectations import ExpectationError
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
     if err:
         return err
-    if _work_context.get(_key(_authenticated_instance(ctx))):
+    from wingsdesk.server import state as server
+    scope = _work_context.get(_key(_authenticated_instance(ctx)))
+    if scope and (not channel or scope[:2] != (channel, job_id) or not shared_destination(channel)):
         return "Error: expectations are kept in private channels only."
     channel, wrong = _channel(channel or _here(sender), ctx)
     channel = channel or "general"
@@ -1732,7 +1798,25 @@ def chat_expect(
         return wrong
     if not shared_destination(channel) and (wrong := _left_out(channel, ctx)):
         return wrong
-    kept = _expectations(channel, sender)
+    thread = None
+    if job_id < 0:
+        return "Error: invalid job."
+    if scope:
+        active = _work(ctx, channel, "GET", "active")
+        if not isinstance(active, dict) or active.get("room") != scope[2]:
+            return "Error: team access unavailable."
+        if job_id:
+            thread = _work(ctx, channel, "GET", f"jobs/{job_id}")
+            if not isinstance(thread, dict):
+                return "Error: shared job unavailable."
+        kept = server.expectations.ledger(channel, scope[2], job_id)
+    else:
+        kept = _expectations(channel, sender)
+        if kept and job_id:
+            thread = jobs.get(job_id) if jobs else None
+            if not thread or thread.get("channel") != channel:
+                return "Error: job unavailable."
+            kept = kept.ledger(channel, None, job_id)
     if kept is None:
         return "Error: expectations are kept in private channels only."
     action = action.strip().lower()
@@ -1744,27 +1828,65 @@ def chat_expect(
         return f"  [{r['id']}] {r['scope']}, {r['kind']}, when {r['when']}: \"{r['words']}\" (message {r['message_id']}){done}{note}"
 
     if action == "list":
+        if (scope or job_id) and message_id < 0:
+            return "Pending tasks: " + json.dumps(kept.pending_tasks(channel), ensure_ascii=False)
         lasting = kept.lasting(channel)
         out = [f"Lasting decisions in #{channel}:", *map(line, lasting)] if lasting else [f"No lasting decisions in #{channel}."]
         if message_id >= 0:
             rows = kept.of_request(channel, message_id)
             out += [f"Points of message {message_id}:", *(line(r, message_id) for r in rows)] if rows else [f"No points for message {message_id}."]
         return "\n".join(out)
-    if action not in ("add", "report", "check", "replace"):
-        return f"Unknown action: {action}. Valid actions: add, report, check, list, replace."
+    if action not in ("add", "report", "check", "replace", "settle", "withdraw", "no_work"):
+        return f"Unknown action: {action}. Valid actions: add, settle, report, check, list, replace, withdraw, no_work."
+
+    def became(rows):
+        text = dict(replaces="no longer counts", narrows="still holds, with your point as an exception", both="and your point both hold",
+                    ask="still holds: it must stay, so the person is asked. Don't ask them again")
+        return [f"Point {r['id']} {text[how]}." for r, how in rows if r]
     try:
         if action == "replace":
-            kept.lasting_in(id, channel)
-            kept.replace(id, newer)
-            return f"Point {id} was replaced by point {newer}."
-        message = store.get_by_id(message_id)
-        if not message or message.get("channel", "general") != channel or not _by_person(message):
+            return " ".join(became(kept.settle(newer, channel, {id: "replaces"}, sender)))
+        if action == "settle":
+            answers = {x.get("id"): str(x.get("is", "")).strip().lower() for x in older if isinstance(x, dict) and type(x.get("id")) is int}
+            return " ".join(became(kept.settle(id, channel, answers if len(answers) == len(older) else {}, sender)))
+        if thread is not None:
+            message = next((m for m in thread.get("messages", []) if m.get("id") == message_id), None)
+        elif scope and reserved_channel(channel):
+            from wingsdesk.sharing.member_agents import READ_LIMIT
+            result = _member_tool(ctx, channel, message_id - 1, READ_LIMIT)
+            if result.startswith("Error:"):
+                return result
+            message = next((m for m in json.loads(result) if m["id"] == message_id and m.get("allowed")), None)
+        else:
+            message = store.get_by_id(message_id)
+            if message and (message.get("channel", "general") != channel or
+                            scope and message.get("shared_channel_id") != scope[2]):
+                message = None
+        if message and scope and message.get("origin") == "guest":
+            policy = server.sharing.policy
+            if (scope[2], message.get("member_id"), policy.key_for(sender)) not in policy.permissions:
+                return "Error: member request unavailable."
+            message = dict(message, kind="person")
+        if (not message or message.get("deleted") or not (_by_person(message) or
+                scope and message.get("kind") == "person" and message.get("type", "chat") == "chat"
+                and message.get("origin") != "agent" and not member_agent(message))):
             return f"Error: message {message_id} is not a message of a person in #{channel}."
+        if action == "no_work":
+            kept.no_work(channel, message_id, sender, proof)
+            return "Classified as no work."
         if action == "add":
-            rows = kept.add(message, points, sender)
+            if (scope or job_id) and any(isinstance(pt, dict) and pt.get("scope") != "task" for pt in points):
+                return "Error: use task scope here."
+            rows = kept.add(dict(message, channel=channel), points, sender)
             wide = [str(r["id"]) for r in rows if r.get("asked_scope")]
-            return "\n".join(["Taken down:", *(line(r) for r in rows)]
-                             + ([f"The person decides whether {', '.join(wide)} holds everywhere."] if wide else []))
+            done = [(kept.get(x["id"]), x["how"]) for r in rows for x in r.get("links", []) if not x.get("undone")]
+            before = _earlier_points(kept.older_on_subject(channel, rows), rows)
+            return "\n".join(["Taken down:", *(line(r) for r in rows), *became(done)]
+                             + ([f"The person decides whether {', '.join(wide)} holds everywhere."] if wide else [])
+                             + ([before] if before else []))
+        if action == "withdraw":
+            kept.withdraw(id, channel, message_id, sender)
+            return f"Point {id} was taken back in message {message_id}."
         if action == "report":
             row = kept.report(id, channel, message_id, state.strip().lower(), proof, sender)
             left = kept.open_for(channel, message_id)
@@ -1817,6 +1939,11 @@ def chat_react(sender: str, message_id: int, emoji: str = "👍", job_id: int = 
         return err
     if _work_context.get(_key(_authenticated_instance(ctx))):
         return "Error: reactions in shared work are not available yet; answer in words."
+    place = jobs and jobs.get(job_id) if job_id else store and store.get_by_id(message_id)
+    if place:
+        channel = place.get("channel", "general")
+        if wrong := PRIVATE_ONLY if shared_destination(channel) and _private(ctx) else _left_out(channel, ctx):
+            return wrong
     from wingsdesk.server import reactions
     if job_id:
         result, error = reactions.react_in_job(job_id, message_id, sender, emoji)
@@ -2242,7 +2369,8 @@ _ALL_TOOLS = [
 
 
 def _observed(func):
-    """The same tool, and the agent profile counts its call and any "Error: ..." answer (agent_profile.tool_call)."""
+    """The same tool, given whole characters only, and the agent profile counts its call and any "Error: ..." answer
+    (agent_profile.tool_call)."""
     import functools
     import inspect
 
@@ -2259,12 +2387,12 @@ def _observed(func):
     if inspect.iscoroutinefunction(func):
         @functools.wraps(func)
         async def run_async(*args, **kwargs):
-            return note(await func(*args, **kwargs), kwargs)
+            return note(await func(*map(whole, args), **whole(kwargs)), kwargs)
         return run_async
 
     @functools.wraps(func)
     def run(*args, **kwargs):
-        return note(func(*args, **kwargs), kwargs)
+        return note(func(*map(whole, args), **whole(kwargs)), kwargs)
     return run
 
 

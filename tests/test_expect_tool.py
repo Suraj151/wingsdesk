@@ -20,6 +20,57 @@ ASK = "wherever we attach a channel the user can type its name"
 
 
 class ExpectTool(unittest.TestCase):
+    def test_job_needs_evidence_and_a_different_reviewer(self):
+        ledger = self.points.ledger("general", "", 7)
+        msg = dict(id=0, channel="general", text="check switch")
+        ledger.assigned("general", msg, "claude")
+        self.assertTrue(bridge._job_pending("general", "", 7))
+        ledger.add(msg, [dict(words="check switch", when="switch", scope="task")], "claude")
+        ledger.report(1, "general", 0, "delivered", "checked", "claude")
+        self.assertTrue(bridge._job_pending("general", "", 7))
+        ledger.check(1, "general", 0, True, "verified", "codex")
+        self.assertFalse(bridge._job_pending("general", "", 7))
+
+    def test_paused_work_reports_without_waking_peer(self):
+        self.call("add", message_id=self.m, points=[dict(words=ASK, scope="task", when="channel")])
+        bridge.router.max_hops = 0
+        self.assertFalse(bridge.router.get_targets("claude", "@codex hello", "general"))
+        self.assertTrue(bridge.router.is_paused("general"))
+        sent = bridge.chat_send("claude", "Checked the field", [], reply_to=self.m, channel="general")
+        self.assertIn("Sent", sent)
+        self.assertIn("Reported", self.call("report", message_id=self.m, id=1, state="delivered", proof="selected"))
+        self.assertFalse(bridge.router.get_targets("claude", "@codex check", "general"))
+        self.assertTrue(bridge.router.is_paused("general"))
+
+    def test_team_channel_without_job(self):
+        msg = self.store.add("maya", "inspect the display", channel="team",
+                             sharing=dict(shared_channel_id="room1", member_id="owner"))
+        with patch.dict(bridge._work_context, {("claude", 1): ("team", 0, "room1")}), patch.object(
+                bridge, "_work", return_value=dict(room="room1")):
+            opts = dict(channel="team", message_id=msg["id"])
+            self.assertIn("Taken down", self.call("add", **opts, points=[
+                dict(words="inspect the display", when="display", scope="task")]))
+            self.assertIn("inspect the display", self.call("list", **opts))
+            self.assertIn("Reported", self.call("report", **opts, id=1, state="delivered", proof="screen"))
+            self.assertFalse(self.points.pending_tasks())
+
+    def test_job_and_room_isolation(self):
+        message = dict(id=0, sender="maya", text="inspect circuit", kind="person")
+        thread = dict(channel="general", messages=[message])
+        args = dict(message_id=0, points=[dict(words="inspect circuit", scope="task", when="inspection")])
+        with patch.object(bridge, "jobs", SimpleNamespace(get=lambda n: thread)):
+            self.assertIn("Taken down", self.call("add", job_id=3, **args))
+            self.assertNotIn("inspect circuit", self.call("list", job_id=4, message_id=0))
+            self.assertNotIn("inspect circuit", self.call("list", message_id=0))
+            self.assertIn("inspect circuit", self.call("list", job_id=3, message_id=0))
+        with patch.dict(bridge._work_context, {("claude", 1): ("team", 3, "room1")}), patch.object(
+                bridge, "_work", side_effect=lambda ctx, ch, method, path: dict(room="room1") if path == "active" else thread):
+            self.assertNotIn("inspect circuit", self.call("list", channel="team", job_id=3, message_id=0))
+            self.assertIn("Taken down", self.call("add", channel="team", job_id=3, **args))
+            self.assertIn("inspect circuit", self.call("list", channel="team", job_id=3, message_id=0))
+            self.assertNotIn("inspect circuit", self.call("list", channel="general", job_id=3, message_id=0))
+            self.assertNotIn("inspect circuit", self.call("list", channel="team", job_id=4, message_id=0))
+
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.settings = dict(channels=["general", "work", "team"], channel_agents={"work": ["codex"]})

@@ -9,7 +9,7 @@ result goes back to the channel it was started in (`origin`).
 import copy
 import re
 
-from wingsdesk.server import channel_agents, refs, state
+from wingsdesk.server import channel_agents, channels, refs, state
 from wingsdesk.server.rules import applies
 
 MOST_RULES, MOST_CHANNELS = 10, 5
@@ -101,8 +101,8 @@ def give_back(session):
 
 def mark_deleted():
     """The cards whose session lost its channel, now marked. A new channel of the same name does not bring it back."""
-    changed, channels = [], state.room_settings.get("channels", [])
-    gone = lambda s: s.get("channel_deleted") or s["channel"] not in channels  # noqa: E731
+    changed, names = [], state.room_settings.get("channels", [])
+    gone = lambda s: s.get("channel_deleted") or s["channel"] not in names  # noqa: E731
     for msg in state.store.get_recent(1_000_000):
         meta = msg.get("metadata") or {}
         if msg.get("type") == "session_result":
@@ -160,7 +160,7 @@ def begin_with(tmpl, channel, goal, started_by, cast=None, raw=None, asked_in=No
     except ValueError as error:
         return None, str(error), 400
     if setup.get("origin"):
-        channel = own_name(tmpl, goal, state.room_settings["channels"])
+        channel = own_name(tmpl, goal, channels.taken())
         state.room_settings["channels"].append(channel)
         from wingsdesk.server.settings import _save_settings  # settings itself needs the state
         _save_settings()

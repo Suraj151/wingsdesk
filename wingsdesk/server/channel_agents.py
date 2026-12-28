@@ -1,11 +1,15 @@
-"""Which agents are in a private channel. Team channels have their own list (sharing/channel_agents.py).
+"""Which agents are in a private channel. Team channels have their own list (sharing/channel_agents.py). It is kept here too,
+as it was last (keep_team_lists): it counts while team channels are off, or their file can't be read.
 
 The lists are in the room settings. A channel without a list has every agent, as always; the first removal makes one, and
 from then on nobody joins by itself. `allowed` is asked for every wake-up and by every tool, so there is one rule for both.
 """
+import logging
+
 from wingsdesk.server import state
 from wingsdesk.server.store import reserved_channel
 
+log = logging.getLogger(__name__)
 KEY = "channel_agents"
 
 
@@ -16,26 +20,76 @@ def lists():
 
 def clean():
     """settings.json can be edited by hand."""
-    channels = state.room_settings.get("channels", [])
+    channels, note = state.room_settings.get("channels", []), state.room_settings.get("renaming")
+    if isinstance(note, list):
+        channels = [*channels, *note]  # a rename that broke off: finish_renaming() still needs the list of the old name
     kept = {c: list(dict.fromkeys(n for n in names if isinstance(n, str)))
             for c, names in lists().items() if c in channels and isinstance(names, list)}
     if kept or KEY in state.room_settings:
         state.room_settings[KEY] = kept
 
 
+def _names(channel):
+    """The names under which its list and its team room can be now, the newest first. There are two while a rename is not
+    finished: a missing list must not mean "every agent" then, for what has moved and for what has not."""
+    from wingsdesk.server import channels
+    channel = channels.moving().get(channel, channel)
+    note = channels.unfinished()
+    return note[::-1] if channel in note else [channel]
+
+
+def room(channel):
+    """The team room of this channel, or None."""
+    rooms = state.sharing.rooms if state.sharing else {}
+    return next((rooms[c] for c in _names(channel) if c in rooms), None)
+
+
+def _list(channel):
+    return next((lists()[c] for c in _names(channel) if c in lists()), None)
+
+
+def keep_team_lists():
+    _keep({c: sorted(state.sharing.selection.names(r)) for c, r in state.sharing.rooms.items()})
+
+
+def with_team_messages():
+    """The channels that are or were team channels, from what was written there."""
+    return {m.get("channel", "general") for m in state.store.get_since(-1) if m.get("shared_channel_id")}
+
+
+def close_unknown_teams():
+    """Team channels are off, or their damaged file was set aside. One without a list here has nobody until the owner adds
+    agents: who was in it is not known."""
+    _keep({c: [] for c in with_team_messages() if c in state.room_settings["channels"] and not room(c) and _list(c) is None})
+
+
+def _keep(more):
+    from wingsdesk.server import settings
+    kept = {**lists(), **more}
+    if kept == lists():
+        return
+    state.room_settings[KEY] = kept
+    try:
+        settings._save_settings()
+    except OSError:
+        log.exception("The agents of the team channels could not be saved")
+
+
 def allowed(channel, name):
-    host = state.sharing
+    from wingsdesk.server import channels
     if reserved_channel(channel):
         return True     # another person's channel: sharing/member_agents.py decides
-    if host and channel in host.rooms:
-        return host.selection.includes(host.rooms[channel], name)
-    names = lists().get(channel)
+    if channel in channels.leaving():
+        return False    # deleted, with its list; what is left of it is for nobody
+    if team := room(channel):
+        return state.sharing.selection.includes(team, name)
+    names = _list(channel)
     return names is None or name in names
 
 
 def members(channel):
     """The list, or for a channel without one those who run now and those who wrote there before."""
-    names = lists().get(channel)
+    names = _list(channel)
     if names is not None:
         return list(names)
     wrote = {m["sender"] for m in state.store.get_recent(1000, channel=channel)} if state.store else set()
@@ -49,8 +103,9 @@ def change(channel, name, add):
 
 
 def rename_channel(old, new):
+    """A list that the new name has already is newer: the owner made it after a rename that broke off."""
     if old in lists():
-        state.room_settings[KEY] = {new if c == old else c: names for c, names in lists().items() if c != new}
+        state.room_settings[KEY] = {**{c: names for c, names in lists().items() if c != old}, new: lists().get(new, lists()[old])}
 
 
 def delete_channel(name):

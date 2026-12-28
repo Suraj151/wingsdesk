@@ -1348,8 +1348,13 @@ def forget(folder, scope, ids, db=None):
 def rename_channel(config, old, new):
     """A private channel keeps its workspaces and their folders under its new name. Shared ones have the room's ID."""
     with closing(database(directory(config))) as db, db:
-        catalog(db, old)
-        db.execute("UPDATE OR IGNORE workspace_names SET scope=? WHERE scope=?", (new, old))
+        used = {r["name"].casefold() for r in catalog(db, new)}
+        for row in catalog(db, old):
+            label, number = row["name"], 2
+            while label.casefold() in used:  # made again under the new name before this one arrived: both stay, as in to_shared
+                label, number = f"{row['name'][:36]}-{number}", number + 1
+            used.add(label.casefold())
+            db.execute("UPDATE workspace_names SET scope=?,name=? WHERE id=?", (new, label, row["id"]))
         db.execute("UPDATE OR IGNORE links SET scope=? WHERE scope=?", ("local:" + new, "local:" + old))
 
 

@@ -40,12 +40,60 @@ const Hub = (() => {
     return { on, off, emit };
 })();
 
+/**
+ * Once: one action of a person makes one thing, also when its answer is lost and the same is sent again.
+ * Every action gets an id (`client_id`), and the same action tried again carries the same one: the server finds what it made
+ * (wingsdesk/server/once.py). The id is given up when the final answer came (also a clear refusal), when something else is sent to the same address,
+ * after 10 minutes, or by forget(): the box was emptied, so what is written now is new.
+ */
+const Once = (() => {
+    const KEEP = 10 * 60 * 1000;
+    /** The server said no, so the next try is a new request. After no answer, 429 or a failure nobody knows what was done. */
+    const refused = status => [400, 404, 409, 413, 422].includes(status);
+    const open = new Map();  // address -> its actions without a final answer: {same, id, body, at, busy}
+    const fresh = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    /**
+     * `send(body)` gets the body with its id; it returns a Response, or anything else for success, or throws.
+     * `same`: what makes it the same action for the person, if that is not the whole body. A repeat sends the first body.
+     */
+    async function run(address, body, send, same = body) {
+        const words = JSON.stringify(same), now = Date.now();
+        // One that is on its way stays: a second click with the same words is a wish of its own and gets its own id.
+        const rows = (open.get(address) || []).filter(r => r.busy || r.same === words && now - r.at < KEEP);
+        let mine = rows.find(r => !r.busy);
+        if (!mine) rows.push(mine = { same: words, id: fresh(), body, at: now });
+        open.set(address, rows);
+        for (const [a, list] of open) if (list.every(r => !r.busy && now - r.at >= KEEP)) open.delete(a);
+        const over = () => {
+            const left = (open.get(address) || []).filter(r => r !== mine);
+            if (left.length) open.set(address, left); else open.delete(address);
+        };
+        mine.busy = true;
+        try {
+            const answer = await send({ ...mine.body, client_id: mine.id });
+            if (!(answer instanceof Response) || answer.ok || refused(answer.status)) over();
+            return answer;
+        } catch (error) {
+            if (refused(error?.status)) over();
+            throw error;
+        } finally {
+            mine.busy = false;
+        }
+    }
+    const forget = address => {
+        const left = (open.get(address) || []).filter(r => r.busy);
+        if (left.length) open.set(address, left); else open.delete(address);
+    };
+    return { run, forget, refused };
+})();
+
 // Make Hub available globally during the transition period.
 // Once all modules use ES imports, this can be removed.
 window.Hub = Hub;
 
 // Only explicit user actions show progress. Short requests never flash a notice.
 window.beginActivity = function (text) {
+    window.Waiting.asked();
     const notice = document.createElement('div');
     notice.className = 'toast toast--visible';
     notice.setAttribute('role', 'status');
@@ -115,16 +163,57 @@ window.keepPlace = function (list, row, start = 'button') {
     };
 };
 
+/** Room for a long text. The browser's maxlength cuts a pasted text without a word, so these fields have none: they keep all of it,
+ *  a line under the field says when it is too long, and the form asks refuse() before it sends (as GitHub does). */
+window.FieldRoom = (() => {
+    const rooms = new WeakMap(), number = n => n.toLocaleString('en-US');
+    let notes = 0;
+    /** Why the text does not fit, or ''. Counted as the server does: whole characters, without spaces at the ends. */
+    function wrong(field) {
+        const { most, say } = rooms.get(field), length = field.value.length > most ? [...field.value.trim()].length : 0;
+        return length > most ? say(number(most), number(length)) : '';
+    }
+    /** `say(most, length)` is the sentence, the same as the server's. Call it when the field stands in its form and has its text. */
+    function watch(field, most, say) {
+        const note = document.createElement('p');
+        note.className = 'field-wrong';
+        note.setAttribute('role', 'status');
+        note.id = 'field-wrong-' + ++notes;
+        field.setAttribute('aria-describedby', note.id);
+        rooms.set(field, { most, say });
+        (field.closest('label') || field).after(note);
+        const draw = () => {
+            const why = wrong(field);
+            if (note.textContent !== why) note.textContent = why;
+            field.setAttribute('aria-invalid', String(!!why));
+        };
+        field.addEventListener('input', draw);
+        draw();
+    }
+    /** true: the text is too long, nothing may be sent. The person is taken to the field; the reason stands under it. */
+    function refuse(field) {
+        if (!wrong(field)) return false;
+        field.focus();
+        return true;
+    }
+    return { watch, refuse };
+})();
+
 /** Waiting for the app, everywhere the person waits for it: every request goes through window.fetch, so this is where all
  *  pages meet. As VS Code's progress bar and Slack's busy button:
  *  1. A change the person started (any request but a read, sent while a pressed button is the person's last act) makes that
  *     button busy (aria-busy, and clicks on it do nothing) until the answer is there: a second click can't do it twice.
  *  2. A request the person waits for that takes longer than 300 ms shows a thin bar at the top of the window.
  *  3. After 10 s: "Still working. The other computer is slow." with Cancel, and Retry for a read.
- *  Requests the page makes by itself (polls, reads after a message from the server) stay quiet: the person didn't ask. */
+ *  Requests the page makes by itself (polls, reads after a message from the server) stay quiet: the person didn't ask.
+ *  A notice of beginActivity() says that the person waits, also long after the last click: 2 and 3 then hold for what is
+ *  asked in the same step, before or after it. */
 window.Waiting = (() => {
     const SLOW = 300, STILL = 10000;
     const QUIET = /\/api\/(overview|version_check|heartbeat|owner\/|workspace-use\/live\/pull)/;
+    // Sent with POST, but no act of a button: lookups while a list is shown or a name is typed, and what an open file sends by
+    // itself (its text while the person types, the cursor, news, closing). The button pressed last has nothing to do with them.
+    const ITSELF = /\/api\/(find\/|shared\/(name|preview)|workspace-use\/(read|seen|live\/(?!feedback|git)))/;
     let pressed = null, waits = 0, bar = null, slowTimer = 0;
     // A busy button takes no click (also Enter and Space on it, which click). Registered first, so it runs before the others.
     document.addEventListener('click', e => {
@@ -133,6 +222,7 @@ window.Waiting = (() => {
         pressed = e.target.closest?.('button, [role=button], summary, a[href]') || null;
     }, true);
     document.addEventListener('keydown', e => { if (!['Enter', ' '].includes(e.key)) pressed = null; }, true);  // typing is another act
+    document.addEventListener('input', e => { if (e.isTrusted) pressed = null; }, true);  // so is pasting with the mouse, dictating or dropping text
     function show(on) {
         if (!bar) {
             bar = document.createElement('div');
@@ -168,28 +258,36 @@ window.Waiting = (() => {
         (window.toastStack?.() || document.querySelector('dialog:modal') || document.body).appendChild(notice);
         return () => notice.remove();
     }
+    let step = null;  // what is asked, and whether a notice stands for it, until the running function has ended
+    function thisStep() {
+        if (!step) { step = { noticed: false, quiet: [] }; queueMicrotask(() => { step = null; }); }
+        return step;
+    }
+    function asked() {
+        thisStep().noticed = true;
+        step.quiet.splice(0).forEach(wait => wait());
+    }
     const native = window.fetch;
     window.fetch = function (input, init = {}) {
         const url = String(input?.url ?? input), method = String(init?.method || input?.method || 'GET').toUpperCase();
-        if (!navigator.userActivation?.isActive || QUIET.test(url)) return native.call(this, input, init);
+        if (QUIET.test(url)) return native.call(this, input, init);
         const read = method === 'GET' || method === 'HEAD';
-        const own = init?.signal;
-        const release = [begin(), hold(!read && pressed?.isConnected ? pressed : null)];
-        let control, stillOff = () => {}, timer = 0, unhook = () => {};
-        const attempt = () => {
-            control = new AbortController();
-            unhook();
-            if (own?.aborted) control.abort(own.reason);
-            else if (own) {  // taken off again when the answer is there: a signal kept by its page must not collect them
-                const pass = () => control.abort(own.reason);
-                own.addEventListener('abort', pass, { once: true });
-                unhook = () => own.removeEventListener('abort', pass);
-            }
+        const own = init?.signal, active = navigator.userActivation?.isActive;
+        let waited = active || thisStep().noticed, over = false;
+        const release = waited ? [begin()] : [];
+        if (active) release.push(hold(!read && !ITSELF.test(url) && pressed?.isConnected ? pressed : null));
+        let control, stillOff = () => {}, timer = 0;
+        const patience = () => {
             clearTimeout(timer);
-            timer = setTimeout(() => {
+            if (waited) timer = setTimeout(() => {
                 stillOff = still(read, () => { stillOff(); retried = true; control.abort(); }, () => { stillOff(); control.abort(new DOMException('Cancelled', 'AbortError')); });
             }, STILL);
-            const { signal } = control;  // a cancelled wait ends at once, whatever the layer below does with the signal
+        };
+        if (!waited) thisStep().quiet.push(() => { if (!over) { waited = true; release.push(begin()); patience(); } });
+        const attempt = () => {
+            control = new AbortController();
+            patience();
+            const signal = own ? AbortSignal.any([own, control.signal]) : control.signal;  // a cancelled wait ends at once, whatever the layer below does with the signal
             let off;
             const stopped = new Promise((_, fail) => {
                 const end = () => fail(signal.reason ?? new DOMException('Aborted', 'AbortError'));
@@ -206,9 +304,14 @@ window.Waiting = (() => {
                 finally { clearTimeout(timer); stillOff(); }
             }
         };
-        return run().finally(() => { unhook(); release.forEach(off => off()); });
+        return run().finally(() => { over = true; release.forEach(off => off()); });
     };
-    return { busy: () => waits > 0 };
+    /** For what is asked over the WebSocket: the same bar and the same busy button until the function it gives is called. */
+    function act(button) {
+        const release = [begin(), hold(button)];
+        return () => release.splice(0).forEach(off => off());
+    }
+    return { busy: () => waits > 0, act, asked };
 })();
 
 // Keep the original button contents and accessible name, including icons and shortcuts.

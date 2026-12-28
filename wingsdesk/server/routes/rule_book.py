@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field, StrictBool
 
-from wingsdesk.server import state
+from wingsdesk.server import once, state
 from wingsdesk.server.rules import MAX_TEXT_CHARS
 from wingsdesk.server.routes import shared
 from wingsdesk.server.routes.channel_work import execute
@@ -32,7 +32,7 @@ class Places(Body):
 
 
 class New(Words, Places):
-    pass
+    client_id: str | None = Field(None, min_length=1, max_length=once.LONGEST)
 
 
 def team_channels():
@@ -146,7 +146,8 @@ async def put(rule, places):
             copies = await team_rules(channel)
             if copies is None or standing(copies, teams[channel])[0] not in ("missing", "archived"):
                 continue
-        made = await in_team(channel, dict(action="propose", text=rule["text"], reason=rule.get("reason", "")), problems)
+        made = await in_team(channel, dict(action="propose", text=rule["text"], reason=rule.get("reason", ""),
+            client_id=once.digest(rule["uid"], channel, rule["text"], rule.get("reason", ""))), problems)  # its answer can be lost too: the same rule is there once
         if isinstance(made, dict) and type(made.get("id")) is int:
             teams[channel] = made["id"]
     # Saved also when one channel could not be reached, so that nothing is sent there twice.
@@ -188,9 +189,13 @@ async def new(data: New):
         known = team_channels()
         if any(c not in known and (reserved_channel(c) or c not in state.room_settings["channels"]) for c in data.channels):
             raise HTTPException(404, "This channel was deleted. Open Rules again.")
-        rule = state.rules.propose(text, state.room_settings.get("username", "user"), reason, creator_id="owner", channels=[], status="draft")
-        rule, problems = await put(rule, data)
-        return await one(rule, problems)
+        rule = state.rules.propose(text, state.room_settings.get("username", "user"), reason, creator_id="owner", channels=[], status="draft",
+                                   request=once.mark("owner", data.model_dump(exclude_none=True)))
+        problems = []
+        async with state.rules.finishing(rule) as done:
+            if done is not None:
+                rule, problems = await put(rule, data)
+        return await one(once.plain(rule), problems)
 
 
 @routes.post("/{number}/channels")

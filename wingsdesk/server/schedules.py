@@ -8,6 +8,7 @@ import threading
 import uuid
 from pathlib import Path
 
+from wingsdesk.server import once
 from wingsdesk.server.work_store import read_rows, write_json
 
 
@@ -24,6 +25,8 @@ _DAILY_RE = re.compile(
 # Upper bound for an explicit send time (2100-01-01). Anything beyond this is
 # a mistake or an attack: it never fires, so the row sticks in the list forever.
 MAX_SEND_AT = 4102444800.0
+
+MAX_INTERVAL = 366 * 86400  # one year
 
 MAX_PROMPT = 10_000  # characters; more is refused with words, never cut
 
@@ -46,14 +49,17 @@ def parse_schedule_spec(spec: str) -> tuple[int | None, str | None]:
             secs = val * 86400
         else:
             return (None, None)
+        if secs > MAX_INTERVAL:
+            return (None, None)
         if secs < 60:
             secs = 60  # minimum 1 minute
         return (secs, None)
 
     dm = _DAILY_RE.search(spec)
     if dm:
-        hour = int(dm.group(1)) % 24
-        minute = int(dm.group(2)) % 60
+        hour, minute = int(dm.group(1)), int(dm.group(2))
+        if hour > 23 or minute > 59:
+            return (None, None)  # refused with words: 25:00 must not become 01:00
         # Store as "HH:MM" for daily; we compute next_run from current time
         return (86400, f"{hour:02d}:{minute:02d}")  # interval=1 day, time hint
 
@@ -113,7 +119,7 @@ class ScheduleStore:
         would be sent again and again. The file may still have it then, so never go back to the file."""
         try:
             write_json(self._path, self._schedules, indent=2, ensure_ascii=False)
-        except OSError:
+        except Exception:
             if refused:
                 self._schedules = json.loads(self._kept)
             else:
@@ -157,11 +163,14 @@ class ScheduleStore:
         send_at: float | None = None,
         created_by: str = "user",
         refs: list[dict] | None = None,
+        request: str | None = None,
     ) -> dict:
         """Create a schedule. Either interval_seconds or daily_at must be set.
         If one_shot=True, the schedule auto-deletes after firing once.
         If send_at is provided (epoch), use it as next_run directly.
         `refs`: the # tags picked in the message; they are checked again when it is sent.
+        `request`: once.mark(). The same one again gives the schedule that is there. A single one that was sent already is
+        gone, and its time is over: it is refused below, so nothing is sent twice.
         """
         schedule_id = str(uuid.uuid4())[:8]
         now = time.time()
@@ -181,7 +190,8 @@ class ScheduleStore:
             if not math.isfinite(send_at) or send_at > MAX_SEND_AT:
                 raise ValueError("That time is not a real moment")
             if send_at <= now:
-                raise ValueError("That time has already passed - pick a later one")
+                raise ValueError("That time has already passed. This message may have been sent already: look in the chat first, then choose a later time." if request
+                                 else "That time has already passed - pick a later one")
             next_run = send_at
             if one_shot:
                 # A one-shot is defined solely by next_run. Keeping daily_at
@@ -195,6 +205,8 @@ class ScheduleStore:
                 daily_at=daily_at,
             )
         with self._lock:
+            if before := once.find(self._schedules, request):
+                return dict(before)
             s = {
                 "id": schedule_id,
                 "prompt": prompt.strip(),
@@ -211,6 +223,8 @@ class ScheduleStore:
             }
             if refs:
                 s["refs"] = refs
+            if request:
+                s["request"] = request
             self._schedules.append(s)
             self._save()
         self._fire("create", s)
@@ -268,7 +282,7 @@ class ScheduleStore:
                     s["refs"] = refs
             try:
                 self._save()
-            except OSError:
+            except Exception:
                 s.clear()
                 s.update(before)
                 raise

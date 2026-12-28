@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import select
 import signal
 import socket
 import subprocess
@@ -593,14 +594,17 @@ installer.main()
 '''
         pid, fd = pty.fork()
         if not pid:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)  # as in a terminal; a test run in the background ignores Ctrl+C
             os.execv(sys.executable, [sys.executable, "-B", "-c", code])
-        shown, sent = b"", False
+        shown, sent, end = b"", False, time.time() + 120
         with contextlib.suppress(OSError):
-            while part := os.read(fd, 4096):
+            while select.select([fd], [], [], max(0, end - time.time()))[0] and (part := os.read(fd, 4096)):
                 shown += part
                 if b"[y/N]" in shown and not sent:
                     sent = True
                     os.write(fd, typed)
+        if time.time() >= end:
+            os.kill(pid, signal.SIGKILL)
         os.close(fd)
         return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), shown.decode()
 

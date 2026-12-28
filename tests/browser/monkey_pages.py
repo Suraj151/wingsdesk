@@ -13,7 +13,7 @@ no main-thread task of 2 s or more. Every 10 steps with nothing open: no button 
 by another part or cut off. Every 250 steps (--leak keeps page 1 from reloading): JS heap, DOM nodes and
 detached nodes after GC (older history parked on purpose is counted apart); steady growth over 2,000 actions fails.
 
-A failure prints the seed, the last 30 actions, the console and saves a screenshot (WD_SHOTS or TMPDIR). The run
+A failure prints the seed, the last 120 actions, the console and saves a screenshot (WD_SHOTS or TMPDIR). The run
 goes on and reports every kind of failure once. --min replays each failure in a fresh room and shrinks the actions.
 
 Never runs against the real ~/.wingsdesk: the server, HOME and data are temporary (live_harness). Buttons that would
@@ -84,7 +84,11 @@ REAL_HOME = Path(os.path.expanduser("~")).resolve()
 INSTRUMENT = r"""
 (() => {
   if (window.__mk) return;
-  const mk = window.__mk = {errors: [], long: [], seen: new Map(), stuck: []};
+  const mk = window.__mk = {errors: [], long: [], seen: new Map(), stuck: [], cause: new WeakMap(), clicked: ''};
+  addEventListener('click', e => {  // Enter on a button is a click too
+    const b = e.target.closest?.('button, a, label, summary, [role]') || e.target, at = Math.round(performance.now() / 100) / 10;
+    mk.clicked = `'${(b.title || b.getAttribute?.('aria-label') || b.textContent || b.tagName || '').trim().slice(0, 40)}' (${b.id || b.className || b.tagName}) at ${at} s of the page`;
+  }, true);
   // A whole idle interval can fall between two samples, especially while testing another tab.
   // Only a transition from idle starts a new interval. Reasserting true cannot hide a stall, except on a find bar:
   // it sets aria-busy only when a new search starts (each with its own 10 s deadline), so a new search starts a new clock.
@@ -108,6 +112,14 @@ INSTRUMENT = r"""
 """
 
 # What is wrong on the page now. Busy marks: a spinner, aria-busy, or a lone "Loading…", each timed from when it was first seen.
+PATIENCE, MOST_PATIENCE = 10, 20  # seconds
+
+
+def patience(line, now):
+    """How long a busy mark may turn: 10 s, and on a line the test itself made slow its delay for each request that waited ahead, 20 s at most."""
+    return min(MOST_PATIENCE, PATIENCE + max((ahead * latency / 1000 for t, ahead, latency in line if now - t < MOST_PATIENCE + 5), default=0))
+
+
 STATE = r"""
 (() => {
   const mk = window.__mk;
@@ -119,10 +131,11 @@ STATE = r"""
   for (const e of busy) {
     if (!e.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
     still.set(e, mk.seen.get(e) ?? now);
+    if (!mk.seen.has(e)) mk.cause.set(e, mk.clicked);
   }
   mk.seen = still;
   for (const [e] of still) {
-    if (now - mk.seen.get(e) > (window.__mkPatience || 10000)) stuck.push((e.id || e.className || e.tagName) + ' ' + (e.textContent || e.parentElement?.textContent || '').trim().slice(0, 40) + ' for ' + Math.round((now - mk.seen.get(e)) / 1000) + ' s' + ' in ' + (e.closest('[id]')?.id || ''));
+    if (now - mk.seen.get(e) > 10000) stuck.push((e.id || e.className || e.tagName) + ' ' + (e.textContent || e.parentElement?.textContent || '').trim().slice(0, 40) + ' for ' + Math.round((now - mk.seen.get(e)) / 1000) + ' s' + ' in ' + (e.closest('[id]')?.id || '') + ', after the click on ' + (mk.cause.get(e) || 'nothing'));
   }
   return {errors: mk.errors.splice(0), long: mk.long.splice(0), stuck, href: location.href,
           ws: typeof ws === 'undefined' || !ws ? -1 : ws.readyState,
@@ -183,6 +196,7 @@ class Page:
         self.cdp.ws, self.cdp.events, self.cdp.seq = ws, [], 0
         self.index = index
         self.console = collections.deque(maxlen=60)
+        self.ahead, self.line = 0, collections.deque(maxlen=400)  # most requests open at once since the last look; (when, how many, the test's delay)
         self.flight = {}  # requestId -> [method, path, seen at (monotonic), answer headers came]: what a stuck spinner waits on
         self.width, self.height = 1280, 800
 
@@ -209,6 +223,7 @@ class Page:
                 self.console.append(f"{entry.get('level')}: {entry.get('text', '')[:300]} {entry.get('url', '')}")
             elif m == "Network.requestWillBeSent" and p.get("request", {}).get("url", "").startswith(base):
                 self.flight[p["requestId"]] = [p["request"]["method"], p["request"]["url"].replace(base, "")[:80], time.monotonic(), False]
+                self.ahead = max(self.ahead, len(self.flight) - 1)
             elif m in ("Network.loadingFinished", "Network.loadingFailed"):
                 self.flight.pop(p.get("requestId"), None)
             elif m == "Network.responseReceived":
@@ -574,6 +589,9 @@ class Monkey:
         found = []
         for page in pages:
             problems = page.drain(self.room.base)
+            now = time.monotonic()
+            page.line.append((now, page.ahead, self.latency))
+            page.ahead = len(page.flight)
             try:
                 st = page.js(STATE)
             except Exception as e:  # the page is busy navigating
@@ -592,7 +610,7 @@ class Monkey:
             if st.get("stale"):
                 self.stale_seen += 1
             elif time.time() > self.down_until:
-                problems += ["stuck: " + s for s in st["stuck"]]
+                problems += ["stuck: " + s for s in st["stuck"] if int(re.search(r" for (\d+) s in ", s)[1]) >= patience(page.line, now)]
             if step % 10 == 0 and not st["open"]:
                 covered = page.js(TOOLBARS)
                 problems += ["toolbar: " + c for c in covered]
@@ -613,7 +631,7 @@ class Monkey:
         shot = page.shot(f"monkey-{self.seed}-{step}.png")
         self.failures[sig]["actions"] = [dict(a) for a in self.actions]
         print(f"\nFAIL seed={self.seed} step={step} page {page.index + 1} ({page.width}x{page.height}): {problem}", flush=True)
-        print("  last 30 actions:\n    " + "\n    ".join(self.log[-30:]), flush=True)
+        print("  last 120 actions:\n    " + "\n    ".join(self.log[-120:]), flush=True)
         now = time.monotonic()  # which requests of this page were open, and whether their answer had begun
         print("  requests open on this page:\n    " + ("\n    ".join(f"{m} {u} for {now - t:.1f} s, {'the server has answered' if h else 'no answer from the server yet'}"
                                                          for m, u, t, h in sorted(page.flight.values(), key=lambda f: f[2])) or "none"), flush=True)

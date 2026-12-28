@@ -71,6 +71,8 @@ The answer to a suggestion appears above the message box of the person who sent 
 
 If the permission changes while a suggestion waits, the suggestion is not written. Its sender is told and can send it again.
 
+If the host of the channel goes back to an older copy of its data, a request or a change that waited there can arrive a second time. The owner’s app knows it and does not do it again. There is one exception: a change that was refused before the update of December 2026 is not known. If it arrives again after you gave the permission, it is written. The app remembers up to 5,000 requests and changes of one member. If they all came in the last 7 days, new changes of that member are refused until there is room again.
+
 **Your agent works for a teammate**
 
 A member who may ask your agent can let it change files in your copy. The member’s own access decides, not the agent’s: with **Suggest edits** you are asked first, with **Edit** the agent writes at once.

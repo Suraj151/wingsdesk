@@ -9,7 +9,6 @@ import base64
 import json
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -17,6 +16,8 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from layout_matrix import AUDIT, THEMES
+from job_review import context, verify_job
+from panel_tools import Agent
 from live_harness import ROOT, LiveRoom, reach
 
 sys.path.insert(0, str(ROOT))
@@ -102,17 +103,8 @@ def allow(page, who, choice):
 
 
 with LiveRoom() as maya, LiveRoom() as ben:
-    agents = {"maya": maya.register("claude"), "ben": ben.register("codex")}
-
-    def alive():
-        while True:
-            for room, (name, key) in ((maya, agents["maya"]), (ben, agents["ben"])):
-                try:
-                    room.post(f"/api/heartbeat/{name}", {}, key)
-                except Exception:
-                    pass
-            time.sleep(4)
-    threading.Thread(target=alive, daemon=True).start()
+    worker, member = Agent(maya, "claude"), Agent(ben, "codex")
+    agents = {"maya": (worker.name, worker.token), "ben": (member.name, member.token)}
     for page in (maya, ben):
         page.call("Page.addScriptToEvaluateOnNewDocument", source="localStorage.setItem('help_seen', '1')")
         page.open_page()
@@ -327,7 +319,19 @@ with LiveRoom() as maya, LiveRoom() as ben:
         time.sleep(.1)
     check("the agent is woken once", len(queue()) == before + 1, queue()[before:])
     said = jobtool("chat_send", job_id=job, message="[done] Nothing read yet.")
-    check("no report before it has read the job", "Read it" in said, said)
+    check("unclassified request blocks reporting", "independent review" in said, said)
+    reviewer, unread = Agent(maya, "gemini"), Agent(maya, "codex")
+    for agent in (reviewer, unread):
+        check("selected for the channel", api(maya, "sharing/launch/agents/add", {"agent": agent.name})["status"] == 200)
+
+    def reviewed_request(words):
+        verify_job(worker, reviewer, job, words, "launch")
+        # A third agent has never read it. The evidence gate can no longer mask the unread gate.
+        return unread.tool("chat_send", channel="launch", job_id=job, message="[done] Nothing read yet.")
+
+    refusal = "Error: Not sent: a person wrote in this job after you last read it. Read it, do what is missing, then report again."
+    said = reviewed_request("Please start this job.")
+    check("no report before it has read the job", said == refusal, said)
     check("the job says how to report", "[done]" in jobtool("chat_read", job_id=job))
     check("reported", "Sent" in jobtool("chat_send", job_id=job, message="[done] The page is written. Tested: opened it."))
     says(ben, "#job-next", "maya/claude says this is finished. Please check it.", "ben is asked to check", 600)
@@ -339,9 +343,11 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.js("sendJobMessage()")
     says(ben, "#job-next", "maya/claude was asked to work on this", "it goes on", 600)
     said = jobtool("chat_send", job_id=job, message="[done] Finished.")
-    check("no report over a new wish", "Read it" in said, said)
+    check("new request blocks reporting", "independent review" in said, said)
+    said = reviewed_request("The pictures are missing")
+    check("no report over a new wish", said == refusal, said)
     said = jobtool("chat_send", job_id=job, message="[close] done")
-    check("only a person removes it", "Only a person" in said, said)
+    check("only a person removes it", said == "Error: Only a person can remove a job in a team channel. Say that it can be removed.", said)
     check("a suggestion", "Sent" in jobtool("chat_send", job_id=job, message="[suggestion] Add a search box"))
     ben.wait("!!document.querySelector('#jobs-panel .job-suggestion button')", "ben can answer it", 600)
     before = len(queue())
@@ -416,6 +422,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     put(ben, "#input", "@maya/claude check inventory and create counted.txt")
     ben.js("sendMessage()")
     says(maya, "#messages", "check inventory", "request at host", 600)
+    context(worker, "launch", 0)
     rows = json.loads(asyncio.run(tool(maya.mcp_url, agents["maya"][1], dict(sender="claude", channel="launch"), "chat_read")))
     mid = next(m["id"] for m in reversed(rows) if "check inventory" in m.get("text", ""))
     def inventory(action, **fields):

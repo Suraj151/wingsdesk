@@ -129,6 +129,18 @@ with LiveRoom(1280, 800) as room:
     check("asks once", d.text(third) == "Remove it?")
     d.click(third)
     wait("document.querySelectorAll('#expect-decisions .expect-point').length === 1", "removed")
+    count = "document.querySelector('#expect-decisions .expect-room')?.textContent"
+    check("the count", js(count) == "1 of 500", js(count))
+    for near, words in ((449, "449 of 500"), (450, "450 of 500. Only 50 more fit: remove what no longer counts."), (499, "499 of 500. Only 1 more fits: remove what no longer counts."),
+                        (500, "500 of 500. No more fit: remove what no longer counts."), (520, "520 of 500. No more fit: remove what no longer counts.")):
+        js(f"window.fetch = (f => (u, o) => String(u).startsWith('/api/expectations?channel=') ? f(u, o).then(async r => new Response(JSON.stringify({{...await r.json(), count: {near}, most: 500}}))) : f(u, o))(window.realFetch ||= window.fetch); 1")
+        js("Expect.decisions(); 1")
+        wait(f"{count} === {json.dumps(words)}", words)
+    for width in (375, 1280):
+        room.call("Emulation.setDeviceMetricsOverride", width=width, height=800, deviceScaleFactor=1, mobile=False)
+        check(f"the warning fits at {width}", js("(r => r.left >= 0 && r.right <= innerWidth)(document.querySelector('.expect-room').getBoundingClientRect())"))
+        shot(room, f"expectations-nearly-full-{width}")
+    js("window.fetch = window.realFetch; 1")
     d.key("Escape")
     wait("!document.querySelector('#expect-decisions')", "closed")
 

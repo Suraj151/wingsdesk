@@ -6,6 +6,7 @@ import json
 import time
 
 from jobs_panel import stored
+from job_review import verify_job
 from live_harness import LiveRoom
 from panel_tools import Agent, Desk, check
 
@@ -173,6 +174,7 @@ def main():
         last = stored(desk, job)["messages"][-1]["text"]
         check("the agent got it in the job", last == f"@{who[0]} The date column is empty.", last)
         worker.tool("chat_read", job_id=job)
+        verify_job(worker, codex if worker is claude else claude, job, "The date column is empty.")
         worker.tool("chat_send", job_id=job, message="[done] The dates are filled in.", choices=[])
         desk.wait("document.querySelectorAll('.job-outcome .proposal-accept').length === 1", "only the newest card asks")
         desk.click((".job-outcome button", "Close job"))

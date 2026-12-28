@@ -2,6 +2,7 @@
 
 import json
 import time
+from wingsdesk.server import once
 from wingsdesk.server.work_store import EditConflict, Store
 import uuid
 
@@ -29,7 +30,7 @@ class RuleStore(Store):
 
     def _load(self, *, recover=False):
         if recover:
-            self._next_id = 1
+            self._next_id = self._kept_next or 1
             self._rules = []
             self._epoch = 0
         try:
@@ -48,8 +49,7 @@ class RuleStore(Store):
                 self._epoch = 1
             for r in self._rules:
                 self._read_places(r)
-            if self._rules:
-                self._next_id = max(d["id"] for d in self._rules) + 1
+            self._number_rows(self._rules)
         except FileNotFoundError:
             return
         except (ValueError, KeyError, RecursionError):
@@ -89,6 +89,9 @@ class RuleStore(Store):
             elif "author" not in r:
                 r["author"] = r.get("owner", "user")
 
+    def _rows(self):
+        return self._rules
+
     def _save(self):
         data = {
             "epoch": self._epoch,
@@ -96,7 +99,7 @@ class RuleStore(Store):
             # rule in the first of its channels, or nowhere, instead of everywhere. _read_places takes it out again.
             "rules": [r if r.get("channels") is None else {**r, "channel": next(iter(r["channels"]), "(none)")} for r in self._rules],
         }
-        self._write(data)
+        self._write(data, self._rules)
 
     def _bump_epoch(self):
         """Bump epoch when the active rule set changes."""
@@ -132,8 +135,12 @@ class RuleStore(Store):
 
     # --- Writes ---
 
-    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None, change=None, active=False, channel="", channels=None, status="pending") -> dict | None:
+    def propose(self, text: str, author: str, reason: str = "", *, creator_id=None, change=None, active=False, channel="", channels=None, status="pending", request=None) -> dict | None:
+        """`request`: once.mark(). The same one again makes nothing: the rule that is there comes back, `repeated`. Until
+        finishing() is through, it is `unfinished`."""
         with self._lock:
+            if before := self._made(request):
+                return before
             r = {
                 "id": self._next_id,
                 "uid": str(uuid.uuid4()),
@@ -147,6 +154,8 @@ class RuleStore(Store):
                 r["channels"] = [channel] if channels is None else list(channels)
             if creator_id is not None:
                 r["creator_id"] = creator_id
+            if request:
+                r.update(request=request, unfinished=True)
             self._next_id += 1
             if change:
                 r["change"] = change
@@ -157,6 +166,27 @@ class RuleStore(Store):
             self._save()
         self._fire("activate" if active else "propose", r)
         return r
+
+    def _made(self, request):
+        """An archived rule is not found: the person wants it again."""
+        if row := once.find(self._rules, request, lambda r: r["status"] == "archived"):
+            return dict(row, repeated=True)
+
+    def made(self, request):
+        with self._lock:
+            return self._made(request)
+
+    def bring_in(self, records):
+        """Rules from an archive, in one save. They get their numbers here."""
+        with self._lock:
+            for record in records:
+                self._rules.append({"id": self._next_id, **record, "text": record["text"].strip()[:MAX_TEXT_CHARS],
+                                    "reason": record["reason"].strip()[:MAX_REASON_CHARS]})
+                self._next_id += 1
+            if any(r["status"] == "active" for r in records):
+                self._bump_epoch()
+            if records:
+                self._save()
 
     def shared_transition(self, rid, action):
         """Archive, undo or approve a pending change in one store write."""

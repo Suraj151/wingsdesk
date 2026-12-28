@@ -55,10 +55,13 @@ class HistoryDeliveryTests(unittest.TestCase):
             for value in (True, [None], {"invalid": 1}):
                 frames.append(json.dumps({"type": "message", "text": "bad", key: value}))
         frames.append(json.dumps({"type": "message", "text": "ok", "reply_to": "7"}))
+        self_test = self
+
         class Socket:
             query_params = {"token": "test"}
             async def accept(self): pass
             async def send_text(self, raw): pass
+            async def send_json(self, event): self_test.assertEqual(event["type"], "error")  # a wrong value is answered in words
             async def receive_text(self):
                 if frames:
                     return frames.pop(0)

@@ -21,9 +21,10 @@
         const got = await r?.json().catch(() => ({}));
         throw new Error(got?.error || 'WingsDesk can’t be reached. Nothing was changed.');
     }
-    /** The buttons of a dialog, with the problem beside them when saving failed. The dialog then stays open. */
-    function foot(d, text, act) {
+    /** The buttons of a dialog, with the problem beside them when saving failed. The dialog then stays open. `waits`: true while the words are not ready yet. */
+    function foot(d, text, act, waits) {
         const row = el('div', 'review-share-row'), wrong = el('span', 'review-warn-text'), go = button(text, async () => {
+            if (waits?.(() => go.click())) return;
             go.disabled = true;
             try { await Busy.wait('Updating schedule…', act()); d.close(); } catch (e) { wrong.textContent = e.message; go.disabled = false; }
         }, 'review-main');
@@ -37,7 +38,6 @@
         const d = dialog('Edit scheduled message'), words = el('textarea'), kind = el('select'), time = el('div', 'schedule-when');
         let giveBack = null;
         words.value = s.prompt;
-        words.maxLength = 10000;
         words.rows = 3;
         words.setAttribute('aria-label', 'Message');
         for (const [value, text] of [['every', 'Repeat every'], ['daily', 'Every day at'], ['once', 'Once at']]) kind.append(new Option(text, value));
@@ -60,7 +60,9 @@
         draw();
         const before = read();
         d.append(el('p', 'review-dim', `For ${(s.targets || []).map(t => '@' + t).join(', ')} in #${s.channel}` + (s.active === false ? '. It is paused and stays paused.' : '')), words, time);
+        FieldRoom.watch(words, 10000, (most, length) => `A scheduled message can have at most ${most} characters. This one has ${length}.`);
         const save = foot(d, 'Save', () => {
+            if (FieldRoom.refuse(words)) throw new Error('');  // stays open; the reason stands under the field
             const body = { prompt: words.value, ...(giveBack && { refs: Tags.refs(words.value) }) };
             if (kind.value === 'every' && !(parseInt(count.value) >= 1)) throw new Error('Choose a number from 1.');
             if (kind.value !== was || read() !== before) {  // the same time keeps its next run
@@ -68,7 +70,7 @@
                 else body.spec = read();
             }
             return ask(s.id, 'PATCH', body);
-        });
+        }, again => giveBack && Tags.waits(words, again, 'click Save again to save it'));
         words.addEventListener('input', () => { save.disabled = !words.value.trim(); });
         d.showModal();
         if (s.channel === activeChannel) giveBack = window.Tags?.borrow(words, s.refs);  // the list knows the things of the open channel

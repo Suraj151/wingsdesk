@@ -156,8 +156,8 @@ def exercise(ui):
         assert wait_for(lambda: w.evaluate_js("document.getElementById('input').value.startsWith('Draft Review')"))
         # Test second-launch delivery on the running window.
         gui_call(w.native.hide)
-        with desktop.Instance(ui.data_dir / ".desktop") as second:
-            assert second is None
+        # Exercise launch()’s second-instance path. Instance alone only checks the lock.
+        assert desktop.take_over(ui.data_dir / ".desktop") is None
         assert wait_for(lambda: gui_call(w.native.isVisible), timeout=8), "Second launch did not show the window"
         if os.environ.get("WINGSDESK_TEST_SCREENSHOT"):
             assert gui_call(lambda: w.native.grab().save(os.environ["WINGSDESK_TEST_SCREENSHOT"]))

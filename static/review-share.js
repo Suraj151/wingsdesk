@@ -66,6 +66,7 @@
     // --- Step 2: the same window the others get, then send ---
 
     function preview(review, text) {
+        let packed, file;  // the same file when it is tried again, and once it has arrived it is not sent again
         const channel = activeChannel, code = review.files.filter(f => f.diff != null).length;
         const send = async e => {
             const b = e.currentTarget;
@@ -73,11 +74,16 @@
             try {
                 if (activeChannel !== channel) throw new Error('The channel changed. Open the review again.');
                 const name = (review.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 60) || 'Change review') + '.wdreview.json';
-                const file = await Busy.wait('Uploading review…', uploadAttachment(new File([text], name, { type: 'application/json' }), channel));
+                packed ||= new File([text], name, { type: 'application/json' });
+                file ||= await Busy.wait('Uploading review…', uploadAttachment(packed, channel));
                 await Busy.wait('Sending review…', post(channel, `Shared a change review: ${review.title}\n${review.fix}`, [file]));
                 if (b.isConnected) b.closest('dialog').close();  // the card is in the chat now
                 showToast(`Shared in ${place()}.`, 'success');
-            } catch (error) { showToast(error.message, 'error'); b.disabled = false; }
+            } catch (error) {
+                if (Once.refused(error.status)) file = null;  // it may be gone there
+                showToast(error.message, 'error');
+                b.disabled = false;
+            }
         };
         Reviews.display(review, { file: files(review), action: [`Share in ${place()}`, send], main: true, shared: true,
             note: `Not sent yet. This is exactly what will be sent: ${code ? `the explanations and the full text of ${code} ${code === 1 ? 'file' : 'files'}` : 'the explanations, without code'}. ${readers()}` });

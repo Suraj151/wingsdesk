@@ -36,10 +36,10 @@ class MessageStore(Store):
         self._todos_path = self._path.parent / "todos.json"
         self._messages: list[dict] = []
         self.search_epoch = 0
-        self._next_id: int = 0  # monotonically increasing, survives deletions
+        self._next_id: int = self._kept_next  # a number is given once, also after deletions and a restart (keep_next)
         self._todos: dict[int, str] = {}  # msg_id → "todo" | "done"
         self._delete_callbacks: list = []  # called on message deletion
-        self.upload_dir = self._path.parent.parent / "uploads"  # Default fallback
+        self.place = lambda channel: channel  # where its messages are kept now; None: the channel was deleted (channels.place)
         self._load()
         self._load_todos()
 
@@ -68,7 +68,7 @@ class MessageStore(Store):
                     self._ordered_ids = False
                 max_id = max(max_id, msg["id"])
                 self._messages.append(msg)
-        self._next_id = max_id + 1
+        self._next_id = max(max_id + 1, self._kept_next)
         if unread:
             self._keep_lines(unread)
         self._end_last_line()
@@ -127,6 +127,9 @@ class MessageStore(Store):
         if reserved_channel(channel):
             raise ValueError("Team channel messages must go through the guest connection")
         with self._lock:
+            # Asked under the lock: a channel that goes after this takes the message along (delete_channel, rename_channel).
+            here = channel if _bulk else self.place(channel)
+            channel = here or channel
             ts = timestamp if timestamp is not None else time.time()
             msg = {
                 "id": self._next_id,
@@ -145,6 +148,9 @@ class MessageStore(Store):
                 msg["reply_to"] = reply_to
             if metadata:
                 msg["metadata"] = metadata
+            if here is None:  # as if it had come just before its channel was deleted: it went with it
+                self._next_id += 1
+                return msg
             if not _bulk:
                 self._append(msg)
             self._next_id += 1
@@ -185,6 +191,7 @@ class MessageStore(Store):
             updated = dict(msg, metadata=dict(meta, resolved=True, chosen=chosen, custom=custom))
             # A partial write must leave both the original log and in-memory card intact.
             idx = self._messages.index(msg)
+            self._keep_next(self._messages)
             with self._snapshot() as tmp:
                 for row in self._messages:
                     tmp.write(json.dumps(updated if row is msg else row, ensure_ascii=False) + "\n")
@@ -314,35 +321,9 @@ class MessageStore(Store):
 
     def delete(self, msg_ids: list[int]) -> list[int]:
         """Delete messages by ID. Returns list of IDs actually deleted."""
-        deleted = []
-        deleted_attachments = []
-        with self._lock:
-            for mid in msg_ids:
-                for i, m in enumerate(self._messages):
-                    if m["id"] == mid:
-                        # Collect attachment files for cleanup
-                        for att in m.get("attachments", []):
-                            url = att.get("url", "")
-                            if url.startswith("/uploads/"):
-                                deleted_attachments.append(url.split("/")[-1])
-                        # Remove any associated todo
-                        if mid in self._todos:
-                            del self._todos[mid]
-                        self._messages.pop(i)
-                        deleted.append(mid)
-                        break
-            if deleted:
-                self._rewrite_jsonl()
-                self._save_todos()
-
-        # Clean up uploaded images outside the lock
-        for filename in deleted_attachments:
-            filepath = self.upload_dir / filename
-            if filepath.exists():
-                try:
-                    filepath.unlink()
-                except Exception:
-                    pass
+        wanted = set(msg_ids)
+        gone = self._remove(lambda m: m["id"] in wanted)
+        deleted = [mid for mid in dict.fromkeys(msg_ids) if mid in gone]
 
         # Fire callbacks
         for cb in self._delete_callbacks:
@@ -382,6 +363,7 @@ class MessageStore(Store):
     def _rewrite_jsonl(self):
         self.search_epoch += 1
         try:
+            self._keep_next(self._messages)
             with self._snapshot() as stream:
                 for row in self._messages:
                     stream.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -398,26 +380,12 @@ class MessageStore(Store):
     def clear(self, channel: str | None = None):
         """Wipe messages and rewrite the log file.
         If channel is given, only clear messages in that channel."""
-        with self._lock:
-            if channel:
-                removed_ids = {m["id"] for m in self._messages if m.get("channel", "general") == channel}
-                self._messages = [m for m in self._messages if m.get("channel", "general") != channel]
-                self._rewrite_jsonl()
-                # Clean up todos for cleared messages
-                for tid in list(self._todos.keys()):
-                    if tid in removed_ids:
-                        del self._todos[tid]
-                if removed_ids:
-                    self._save_todos()
-            else:
-                removed_ids = {m["id"] for m in self._messages}
-                self._messages.clear()
-                self._rewrite_jsonl()
-                self._todos.clear()
-                self._save_todos()
-
+        removed_ids = self._remove(lambda m: not channel or m.get("channel", "general") == channel)
         for callback in self._delete_callbacks:
-            callback(list(removed_ids))
+            try:  # the messages are gone: every window must hear it, also when another file can't be saved now
+                callback(list(removed_ids))
+            except Exception:
+                logging.getLogger(__name__).exception("The points of cleared messages were not removed")
 
     def rename_channel(self, old_name: str, new_name: str):
         """Migrate all messages from old_name to new_name."""
@@ -448,18 +416,21 @@ class MessageStore(Store):
 
     def delete_channel(self, name: str):
         """Remove all messages belonging to a deleted channel."""
+        self._remove(lambda m: m.get("channel") == name)
+
+    def _remove(self, which) -> set[int]:
+        """The one place where messages go for good: with their to-do marks, and with files that nobody else uses."""
         with self._lock:
-            original_len = len(self._messages)
-            # Collect IDs of messages being removed so we can clean up their todos
-            removed_ids = {m["id"] for m in self._messages if m.get("channel") == name}
-            self._messages = [m for m in self._messages if m.get("channel") != name]
-            if len(self._messages) != original_len:
-                self._rewrite_jsonl()
-                # Clean up todos that referenced deleted messages
-                for tid in list(self._todos.keys()):
-                    if tid in removed_ids:
-                        del self._todos[tid]
-                self._save_todos()
+            gone = [m for m in self._messages if which(m)]
+            ids = {m["id"] for m in gone}
+            if gone:
+                with self._releasing(gone):
+                    self._messages = [m for m in self._messages if m["id"] not in ids]
+                    self._rewrite_jsonl()
+                if ids & self._todos.keys():
+                    self._todos = {k: v for k, v in self._todos.items() if k not in ids}
+                    self._save_todos()
+            return ids
 
     # --- Todos ---
 

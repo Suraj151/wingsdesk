@@ -406,6 +406,8 @@
     background: color-mix(in srgb, var(--accent) 6%, transparent);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
+    max-height: 40%;  /* a long one scrolls: the messages below it stay in reach */
+    overflow-y: auto;
 }
 .job-brief-card .job-brief-text p { margin: 0 0 4px; }
 .job-brief-card .job-brief-text p:last-child { margin-bottom: 0; }
@@ -818,6 +820,7 @@
 .job-create-form textarea {
     resize: none;
     min-height: 32px;
+    max-height: 40vh;  /* a long one scrolls: what is wrong with it and Create stay in sight */
 }
 
 .job-create-actions {

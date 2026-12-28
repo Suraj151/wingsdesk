@@ -15,6 +15,8 @@ For a quick question, type in chat. Use a card when someone needs to decide, rev
 | Check whether a commit fits | Commit | Commit details and a merge preview | A teammate checks compatibility without applying it |
 | Ask for permission | Approval or access request | Requested action or access | Only the authorized person can decide |
 
+A choice, a job proposal and a rule proposal can be answered only once. The first answer counts, also when a second window still shows the buttons. A second answer changes nothing: a choice then shows the first answer, and a proposal says that it was already answered.
+
 ## Example
 
 In the checkout channel, start **Code Review**, enter “Check payment retries” and press **Start session**. The session shows whose turn it is. Type a correction in chat if needed. Reopen the answer under **Results** in the same channel. If the review finds a bug, propose a job with the failing case and the expected behavior.

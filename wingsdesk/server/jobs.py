@@ -3,8 +3,15 @@
 import json
 import math
 import time
+from wingsdesk.message_limits import MESSAGE_CHARS
 from wingsdesk.server.work_store import EditConflict, Store, read_json, write_json
+from wingsdesk.server import once
 import uuid
+
+
+def accepts_work(job):
+    """Both To do (open) and Active (done) accept work until a person closes the job."""
+    return bool(job and job.get("status") in ("open", "done"))
 
 
 def _report_time(job):
@@ -12,6 +19,24 @@ def _report_time(job):
     if job.get("status") == "done" and type(value) in (float, int) and 0 < value < 1e12:
         return value
     return 0.0
+
+
+MAX_BODY = MESSAGE_CHARS  # a job made from a message has room for all of it
+
+
+def too_long(body):
+    """What to tell somebody whose text does not fit, or "". It is never cut without a word."""
+    length = len((body or "").strip())
+    return f"A job description can have at most {MAX_BODY:,} characters. This one has {length:,}." if length > MAX_BODY else ""
+
+
+def job_record(*, title, job_type, channel, created_by, anchor_msg_id=None, assignee=None, body=None, uid=None, status=None,
+               created_at=None, updated_at=None):
+    """What a new job is, without its number and its place in the list."""
+    now = time.time()
+    return {"uid": uid or str(uuid.uuid4()), "type": job_type, "title": title.strip()[:120], "body": (body or "").strip(),
+            "status": status or "done", "channel": channel, "created_by": created_by, "assignee": assignee or "",
+            "anchor_msg_id": anchor_msg_id, "messages": [], "created_at": created_at or now, "updated_at": updated_at or now}
 
 
 class JobStore(Store):
@@ -24,20 +49,20 @@ class JobStore(Store):
         self._moved_path = self._path.with_name(self._path.stem + "-moved.json")
         self.moved = {int(k): v for k, v in (read_json(self._moved_path, "links to moved jobs", lambda d: isinstance(d, dict)
                       and all(k.isdigit() and isinstance(v, dict) for k, v in d.items())) or {}).items()}
-        self._next_id = max(self.moved, default=0) + 1
+        self._next_id = max(self._kept_next, max(self.moved, default=0) + 1)
         self._load()
 
     def _load(self, *, recover=False):
         if recover:
-            self._next_id = max(self.moved, default=0) + 1
+            self._next_id = max(self._kept_next, max(self.moved, default=0) + 1)
             self._jobs = []
         try:
             raw = json.loads(self._path.read_text("utf-8"))
             self._check_rows(raw)
             if isinstance(raw, list):
                 self._jobs = raw
+                self._number_rows(self._jobs)
                 if self._jobs:
-                    self._next_id = max(self._next_id, max(a["id"] for a in self._jobs) + 1)
                     self._last_ready = max(self._last_ready, max(map(_report_time, self._jobs)))
                     if self._ensure_sort_orders_locked() and not recover:
                         self._save()
@@ -48,6 +73,9 @@ class JobStore(Store):
                 raise
             self._preserve_damage()
             self._jobs = []
+
+    def _rows(self):
+        return self._jobs
 
     def _save(self):
         self.search_epoch += 1
@@ -117,34 +145,50 @@ class JobStore(Store):
                uid: str | None = None,
                status: str | None = None,
                created_at: float | None = None,
-               updated_at: float | None = None, creator_id: str | None = None) -> dict:
-        """Create a new job. Returns the job dict."""
+               updated_at: float | None = None, creator_id: str | None = None, request: str | None = None) -> dict:
+        """Create a new job. Returns the job dict. `request`: once.mark(). The same one again makes nothing: the job that is
+        there comes back, `repeated`. Until finishing() is through, it is `unfinished`."""
         with self._lock:
-            st = status or "done"
-            now = time.time()
-            a = {
-                "id": self._next_id,
-                "uid": uid or str(uuid.uuid4()),
-                "type": job_type,
-                "title": title.strip()[:120],
-                "body": (body or "").strip()[:1000],
-                "status": st,
-                "channel": channel,
-                "created_by": created_by,
-                "assignee": assignee or "",
-                "anchor_msg_id": anchor_msg_id,
-                "messages": [],
-                "created_at": created_at or now,
-                "updated_at": updated_at or now,
-                "sort_order": self._next_sort_order_locked(st),
-            }
+            if before := self._made(request):
+                return before
+            a = job_record(title=title, job_type=job_type, channel=channel, created_by=created_by, anchor_msg_id=anchor_msg_id,
+                           assignee=assignee, body=body, uid=uid, status=status, created_at=created_at, updated_at=updated_at)
+            a = {"id": self._next_id, **a, "sort_order": self._next_sort_order_locked(a["status"])}
             if creator_id is not None:
                 a["creator_id"] = creator_id
+            if request:
+                a.update(request=request, unfinished=True)
             self._next_id += 1
             self._jobs.append(a)
             self._save()
         self._fire("create", a)
         return a
+
+    def _made(self, request):
+        """A removed job is not found: the person wants a new one."""
+        if row := once.find(self._jobs, request, lambda a: a["status"] == "archived"):
+            return dict(row, repeated=True)
+
+    def made(self, request):
+        with self._lock:
+            return self._made(request)
+
+    def bring_in(self, records):
+        """Whole jobs from an archive, in one save. They get their numbers here."""
+        with self._lock:
+            for record in records:
+                self._jobs.append({"id": self._next_id, **record, "sort_order": self._next_sort_order_locked(record["status"])})
+                self._next_id += 1
+            if records:
+                self._save()
+
+    def anchor(self, messages):
+        """{uid of a job: the message it was made from}."""
+        with self._lock:
+            for a in self._jobs:
+                if a.get("uid") in messages:
+                    a["anchor_msg_id"] = messages[a["uid"]]
+            self._save()
 
     def update_status(self, job_id: int, status: str, *, shared=False) -> dict | None:
         """Update job status. Valid: open, done, archived."""
@@ -213,7 +257,7 @@ class JobStore(Store):
             job = next((a for a in self._jobs if a["id"] == job_id), None)
             if job is None:
                 return "missing"
-            if job["status"] == "archived":
+            if not accepts_work(job):
                 return "closed"
             if read_at < job.get("asked_at", 0):
                 return "unread"
@@ -321,8 +365,9 @@ class JobStore(Store):
             if job not in self._jobs:
                 return False
             self._reserve(job_id, dict(room=room, id=number))
-            self._jobs = [a for a in self._jobs if a["id"] != job_id]
-            self._save()
+            with self._releasing(job["messages"]):  # the shared list has its own copies
+                self._jobs = [a for a in self._jobs if a["id"] != job_id]
+                self._save()
         self._fire("moved", dict(id=job_id, channel=channel, number=number))
         return True
 
@@ -334,11 +379,15 @@ class JobStore(Store):
                     msg_type: str = "chat",
                     uid: str | None = None,
                     timestamp: float | None = None,
-                    time_str: str | None = None, *, member_id=None, agent=None) -> dict | None:
-        """Add a message to a job's conversation. Returns the message."""
+                    time_str: str | None = None, *, member_id=None, agent=None, client_id=None) -> dict | None:
+        """Add a message to a job's conversation. Returns the message.
+        `client_id`: the sender's own mark. The same one again stores nothing: the message that is there comes back, `repeated`.
+        Until finishing() is through, a message with this mark is `unfinished`."""
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
+                    if before := self._sent(a, sender, client_id, member_id, agent):
+                        return before
                     msg_id = len(a["messages"])
                     ts = timestamp if timestamp is not None else time.time()
                     msg = {
@@ -356,6 +405,8 @@ class JobStore(Store):
                         msg.update(kind="agent",owner_member_id=member_id,owner=agent)
                     if msg_type != "chat":
                         msg["type"] = msg_type
+                    if client_id:
+                        msg.update(client_id=client_id, unfinished=True)
                     a["messages"].append(msg)
                     a["updated_at"] = time.time()
                     self._save()
@@ -366,6 +417,25 @@ class JobStore(Store):
                 return None
         self._fire("message", {"job_id": job_id, "message": result_msg})
         return result_msg
+
+    @staticmethod
+    def _sent(job, sender, client_id, member_id=None, agent=None):
+        """A name alone does not say who it was: two members can have an agent of the same name."""
+        if client_id:
+            for m in reversed(job["messages"]):
+                if (m.get("client_id") == client_id and not m.get("deleted") and m["sender"] == sender
+                        and m.get("member_id") == member_id and (m.get("kind") == "agent") == bool(agent)):
+                    return dict(m, job_id=job["id"], repeated=True)
+
+    def sent_before(self, job_id, sender, client_id, member_id=None, agent=None):
+        """The message, if this sender sent it already and only its answer was lost."""
+        with self._lock:
+            return next((self._sent(a, sender, client_id, member_id, agent) for a in self._jobs if a["id"] == job_id), None)
+
+    def _stored(self, item):
+        if "job_id" not in item:
+            return super()._stored(item)
+        return next((m for a in self._jobs if a["id"] == item["job_id"] for m in a["messages"] if m.get("uid") == item["uid"]), {})
 
     def get_messages(self, job_id: int) -> list[dict] | None:
         """Get all messages for a job."""
@@ -444,12 +514,13 @@ class JobStore(Store):
                 _, msg = hit
                 if msg.get("deleted"):
                     return {"job_id": job_id, "message_id": msg_id}
-                msg["deleted"] = True
-                msg["text"] = ""
-                msg["attachments"] = []
-                msg["updated_at"] = time.time()
-                a["updated_at"] = time.time()
-                self._save()
+                with self._releasing([dict(msg)]):
+                    msg["deleted"] = True
+                    msg["text"] = ""
+                    msg["attachments"] = []
+                    msg["updated_at"] = time.time()
+                    a["updated_at"] = time.time()
+                    self._save()
                 payload = {"job_id": job_id, "message_id": msg_id}
                 break
             else:
@@ -462,8 +533,9 @@ class JobStore(Store):
         with self._lock:
             for i, a in enumerate(self._jobs):
                 if a["id"] == job_id:
-                    removed = self._jobs.pop(i)
-                    self._save()
+                    with self._releasing(a["messages"]):
+                        removed = self._jobs.pop(i)
+                        self._save()
                     result = dict(removed)
                     break
             else:

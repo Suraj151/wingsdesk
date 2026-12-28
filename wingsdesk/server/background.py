@@ -96,6 +96,7 @@ def start(data_dir):
     _known_active = set()
 
     def _background_checks():
+        next_check = 0
         import time as _time
         from wingsdesk.server import mcp_bridge
 
@@ -200,6 +201,10 @@ def start(data_dir):
                 _known_online.clear()
                 _known_online.update(currently_online)
                 _check_unread_mentions()
+                if _time.monotonic() >= next_check:
+                    next_check = _time.monotonic() + 30
+                    from wingsdesk.server import task_watch
+                    task_watch.schedule(state, mcp_bridge)
                 if state._event_loop:
                     state._event_loop.call_soon_threadsafe(_progress.expire, set(currently_online))
             except Exception:

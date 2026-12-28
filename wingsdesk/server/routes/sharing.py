@@ -4,9 +4,10 @@ import logging
 import json
 from pathlib import Path
 import sqlite3
+from typing import Annotated
 
 from fastapi import APIRouter, UploadFile, Form, Depends, HTTPException, Request, Response
-from wingsdesk.server import state, gate, workspaces
+from wingsdesk.server import channel_agents, once, state, gate, workspaces
 from wingsdesk.server.broadcast import _broadcast
 from pydantic import StrictBool
 from wingsdesk.team.service import Body
@@ -40,6 +41,8 @@ async def startup():
         except Exception:  # read-only, locked, a full disk: everything else still works
             logging.getLogger(__name__).exception("Team channels offline")
             safe_db.tell("team channels")
+    if "team channels" in safe_db.damaged:
+        channel_agents.close_unknown_teams()
 
 
 async def shutdown():
@@ -110,6 +113,8 @@ def current(*, create=False):
         for channel, room in list(host.rooms.items()):
             became_shared(channel, room)
         state.sharing = host
+        host.lists_changed = channel_agents.keep_team_lists
+        channel_agents.keep_team_lists()
     return state.sharing
 
 
@@ -241,14 +246,15 @@ async def revoke(channel: str, data: Revoke):
 
 
 @routes.post("/{channel}/upload")
-async def upload(channel: str, file: UploadFile, display_name: str | None = Form(None)):
+async def upload(channel: str, file: UploadFile, display_name: str | None = Form(None),
+                 client_id: Annotated[str | None, Form(min_length=1, max_length=once.LONGEST)] = None):
     host = current()
     room = host.rooms.get(channel)
 
     def authorize():
         if host.rooms.get(channel) != room:
             raise HTTPException(409, "Channel changed")
-    return await host.files.upload(room, "owner", file, display_name, authorize, channel)
+    return await host.files.upload(room, "owner", file, display_name, authorize, channel, client_id)
 
 
 @routes.get("/{channel}/files/{file_id}")

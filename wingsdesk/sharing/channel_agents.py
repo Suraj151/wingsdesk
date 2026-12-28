@@ -44,6 +44,7 @@ class ChannelAgents:
         # MCP tools can run on worker threads. Never use the host connection there.
         self.versions = {(r, n): v for r, n, v in self.host.db.execute(
             "SELECT room,name,version FROM channel_agents")}
+        self.host.lists_changed()
 
     def private_names(self):
         return {n for n, a in self.host.policy.instances().items() if a.get("private_tools")}

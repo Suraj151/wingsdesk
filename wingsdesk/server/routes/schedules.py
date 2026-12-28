@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import channels, state
+from wingsdesk.server import channels, once, state
 from wingsdesk.server.schedules import MAX_PROMPT, MAX_SEND_AT, compute_next_run, parse_schedule_spec
 from wingsdesk.sharing.tags import shape
 
@@ -30,9 +30,11 @@ async def create_schedule(request: Request):
     send_at_date = body.get("send_at_date", "")  # "YYYY-MM-DD" for one-shot
     created_by = body.get("created_by", "user")
     channel = channels.current(channel)
-    if not channels.known(channel):
+    if not channels.own(channel):
         return JSONResponse({"error": "This channel was deleted."}, status_code=404)
-    if not prompt or not targets or not spec:
+    if isinstance(targets, list):
+        targets = [t for t in targets if not isinstance(t, str) or t.strip().lstrip("@")]
+    if not prompt.strip() or not targets or not spec:
         return JSONResponse({"error": "prompt, targets, and spec are required"}, status_code=400)
     if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets) or any("/" in t for t in targets):
         # owner/agent: at the set time nobody would ask that person, so it is refused here too.
@@ -63,14 +65,14 @@ async def create_schedule(request: Request):
         try:
             dt = _dt.datetime.strptime(f"{send_at_date} {daily_at}", "%Y-%m-%d %H:%M")
             send_at = dt.timestamp()
-        except ValueError:
-            pass
+        except (ValueError, OverflowError):
+            return JSONResponse({"error": "That date does not exist. Choose another one."}, status_code=400)
     try:
         s = state.schedules.create(
             prompt=prompt, targets=targets, channel=channel,
             interval_seconds=interval_sec, daily_at=daily_at,
             one_shot=one_shot, send_at=send_at,
-            created_by=created_by, refs=shape(body.get("refs")),
+            created_by=created_by, refs=shape(body.get("refs")), request=once.mark("owner", body),
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)

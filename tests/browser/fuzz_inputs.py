@@ -22,6 +22,7 @@ import time
 from live_harness import LiveRoom
 from monkey import INSTRUMENT
 
+CLEAR = "ws.send(JSON.stringify({type: 'message', text: '/clear', sender: username, channel: activeChannel}))"  # typed, it asks first
 SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 1234
 CASES = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
 BATCH = 10
@@ -309,7 +310,7 @@ def composer(fz, cases):
             time.sleep(.1)
         if n % 50 == 49:
             print(f"  composer: {bi + len(batch)} cases, {len(fz.failures)} failures", flush=True)
-            room.js("__feed(['/clear'])")  # keep the DOM bounded
+            room.js(CLEAR)  # keep the DOM bounded
 
 
 def agent_render(fz, cases, agents, rng):
@@ -354,7 +355,7 @@ def other_inputs(fz, cases):
         ("agents-search", "(document.querySelector('#overview-toggle').click(), !!document.querySelector('#ov-search'))", "#ov-search"),
     ]
     room.js(INSTRUMENT)
-    room.js("__feed(['/clear'])")
+    room.js(CLEAR)
     room.js("ws.send(JSON.stringify({type: 'channel_create', name: 'fuzz'}))")
     time.sleep(.3)
     per = max(10, len(cases) // len(targets))

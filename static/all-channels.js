@@ -60,11 +60,11 @@
         input.maxLength = window.CHANNEL_NAME_MOST || 100;
         input.setAttribute('aria-label', `New name for #${name}`);
         const done = () => { page.renaming = null; draw(); };
-        const save = () => { if (window.Channels.rename(name, input.value)) done(); else input.focus(); };
+        const save = () => { if (!input.readOnly && !window.Channels.rename(name, input.value, box, done, () => input.focus())) input.focus(); };
         input.oninput = () => window.Channels.cleanName(input);
         input.onkeydown = e => {
             if (e.key === 'Enter') { e.preventDefault(); save(); }
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); }
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!input.readOnly) done(); }
         };
         box.append(el('span', 'channel-card-hash', '#'), input, action('Save', 'save', save), action('Cancel', 'cancel', done));
         card.querySelector('.channel-card-name').replaceWith(box);

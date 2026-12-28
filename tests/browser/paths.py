@@ -88,6 +88,57 @@ def main():
         check("edited draft stays unsent", value().endswith("app.pyx") and desk.js("document.querySelectorAll('#messages .msg-tag').length") == 1)
         clean()
 
+        # However long the answer takes, and if there is none: the Enter sends the tag, or the page says that it did not. Never neither.
+        desk.js("""window.__told = []; window.__toast = window.showToast; window.showToast = (...a) => { __told.push(a[0]); return __toast(...a); };
+            window.fetch = async (url, options) => {
+                if (!String(url).startsWith('/api/tags?')) return originalPathFetch(url, options);
+                await new Promise(resolve => setTimeout(resolve, __late));
+                return window.__fail ? new Response('{}', {status: 500}) : originalPathFetch(url, options);
+            }; 0""")
+        sent = lambda: desk.js("document.querySelectorAll('#messages .message').length")
+        tagged = lambda: desk.js("document.querySelectorAll('#messages .msg-tag').length")
+        told = lambda: desk.js("__told")
+        path = "#online-shop/src/pages/cart.py"
+
+        def enter(words, late, fail=False):
+            desk.type("x")  # an empty box that is emptied again tells the list nothing: it would know the path already
+            clean()
+            time.sleep(.3)
+            desk.js(f"__told.length = 0; window.__late = {late}; window.__fail = {str(fail).lower()}; 0")
+            desk.type(f"{words} {path}")
+            desk.key("Enter")
+            return sent(), tagged()
+
+        for late in (0, 300, 700):
+            before = enter(f"after {late}", late)
+            desk.wait(f"document.querySelectorAll('#messages .msg-tag').length === {before[1] + 1}", f"sent with its tag after {late} ms")
+            check(f"an answer after {late} ms: sent once, with its tag", value() == "" and sent() == before[0] + 1 and told() == [], (value(), told()))
+        before = enter("after 1500", 1500)
+        desk.wait("__told.length > 0", "the page says that it still checks")
+        check("an answer after 1500 ms: the page says so within a second", told() == ["Still checking the path. Press Enter again to send as written."], told())
+        time.sleep(1.2)
+        check("and the late answer sends nothing", sent() == before[0] and value().endswith("cart.py") and len(told()) == 1, (value(), told()))
+        desk.key("Enter")
+        desk.wait(f"document.querySelectorAll('#messages .message').length === {before[0] + 1}", "the next Enter sends it")
+        check("the next Enter sends it", value() == "", value())
+        before = enter("no answer", 300, fail=True)
+        desk.wait("__told.length > 0", "the page says that it was not sent")
+        check("a lookup that failed: not sent, and the page says so", sent() == before[0] and told() == ["Check the path and press Enter again to send."], told())
+        desk.key("Enter")
+        desk.wait(f"document.querySelectorAll('#messages .message').length === {before[0] + 1}", "and the next Enter sends it as written")
+        check("sent as written", value() == "" and tagged() == before[1], value())
+        for late in (300, 1500):
+            before = enter("cancelled", late)
+            desk.key("Escape")
+            time.sleep(late / 1000 + .8)
+            check(f"Enter, then Escape ({late} ms): nothing is sent or said", sent() == before[0] and value().endswith("cart.py") and told() == [], (value(), told()))
+        before = enter("elsewhere", 500)
+        desk.js("document.querySelector('#input').blur()")
+        time.sleep(1.2)
+        check("the person went elsewhere: not sent, and the page says so", sent() == before[0] and value().endswith("cart.py") and len(told()) == 1, (value(), told()))
+        desk.js("window.fetch = originalPathFetch; window.showToast = __toast; 0")
+        clean()
+
         # With the list: folders first, arrows and Enter go in, and nothing is sent.
         desk.fill("#input", "@claude explain #online-shop/")
         rows(["2024/", "images/", "my docs/", "src/", "README.md"], "the first level")

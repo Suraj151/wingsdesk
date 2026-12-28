@@ -1,13 +1,16 @@
 """Attachments: upload and download."""
 
+import hashlib
+import os
 import re as _re
+from typing import Annotated
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from wingsdesk.server import state
+from wingsdesk.server import once, state
 
 routes = APIRouter()
 
@@ -18,7 +21,8 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB default
 
 
 @routes.post("/api/upload")
-async def upload_image(file: UploadFile = File(...), display_name: str | None = Form(None)):
+async def upload_image(file: UploadFile = File(...), display_name: str | None = Form(None),
+                       client_id: Annotated[str | None, Form(min_length=1, max_length=once.LONGEST)] = None):
     upload_dir = Path(state.config.get("images", {}).get("upload_dir", "./uploads"))
     upload_dir.mkdir(parents=True, exist_ok=True)
 
@@ -38,7 +42,7 @@ async def upload_image(file: UploadFile = File(...), display_name: str | None = 
     storage_ext = ext if not ext or _re.fullmatch(r"\.[a-z0-9_-]{1,32}", ext) else ".bin"
     filename = f"{uuid.uuid4().hex}{storage_ext}"
     filepath = upload_dir / filename
-    size = 0
+    size, words = 0, hashlib.sha256()
     destination = filepath.open("xb")  # Only clean up a file we created.
     try:
         with destination:
@@ -47,12 +51,17 @@ async def upload_image(file: UploadFile = File(...), display_name: str | None = 
                 if size > max_bytes:
                     raise ValueError(f"file too large (max {max_mb} MB)")
                 destination.write(chunk)
+                words.update(chunk)
     except ValueError as exc:
         filepath.unlink(missing_ok=True)
         return JSONResponse({"error": str(exc)}, status_code=413)
     except BaseException:
         filepath.unlink(missing_ok=True)
         raise
+
+    if client_id:  # the same file sent again has the same address: it replaces itself
+        filename = once.digest("file", client_id, name, words.hexdigest())[:32] + storage_ext
+        os.replace(filepath, upload_dir / filename)
 
     import mimetypes
 

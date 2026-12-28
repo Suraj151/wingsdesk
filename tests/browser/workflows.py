@@ -8,6 +8,7 @@ import json
 import time
 from types import SimpleNamespace
 
+from job_review import verify_job
 from live_harness import LiveRoom
 from panel_tools import Agent
 from workflow_tools import User, run, same, way
@@ -392,6 +393,7 @@ def _(w):
     u.shows("job", "being worked on", "the state in the left panel")
     u.leave()
     said = w.claude.tool("chat_read", job_id=job)
+    verify_job(w.claude, w.codex, job, "Please start this job.")
     said = w.claude.tool("chat_send", job_id=job, message="[done] All finished and tested")
     u.shows("job", "Left work ready to check", "ready: " + said)
     same("the number beside Jobs", u.count("job"), "1 to check")
@@ -427,6 +429,7 @@ def _(w):
     is_asked(w, ["claude"], lambda: u.key("Enter"))
     u.wait(f"document.querySelector(\"{card}\").innerText.includes('Continued') || document.querySelector(\"{card}\").innerText.includes('CONTINUED')", "the old card says what became of it")
     w.claude.tool("chat_read", job_id=job)
+    verify_job(w.claude, w.codex, job, "the second half")
     w.claude.tool("chat_send", job_id=job, message="[done] Now both halves")
     u.chat("Now both halves")
     u.click((u.message("Now both halves") + " button", "Close job"))
@@ -473,12 +476,12 @@ def _(w):
     job = job_by_other(w, "Busy work")
     u.shows("job", "Busy work", "listed")
     w.claude.tool("chat_send", job_id=job, message="First news")
-    u.shows("job", "Busy work active 1", "one unread")
+    u.wait("""!!document.querySelector('#side-job .side-name[aria-label="Busy work, active, 1 unread"]')""", "one unread")
     same("the number beside Jobs", u.count("job"), "1 new")
     u.click(("#side-job .side-name > span", "Busy work"))
     job_open(u, "Busy work")
     u.wait("document.querySelector('#jobs-conv-messages').innerText.includes('First news')", "the words")
-    u.hides("job", "active 1", "read now")
+    u.wait("""!!document.querySelector('#side-job .side-name[aria-label="Busy work, active"]')""", "read now")
     w.claude.tool("chat_send", job_id=job, message="Second news")
     u.wait("document.querySelector('#jobs-conv-messages').innerText.includes('Second news')", "comes by itself")
     u.leave()

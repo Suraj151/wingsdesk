@@ -4,6 +4,7 @@ import json
 import re as _re
 import uuid
 
+from wingsdesk.server.commands import command
 from wingsdesk.server import channel_agents, state, usage_pause
 from wingsdesk.server.session_store import validate_session_template
 from wingsdesk.server.broadcast import _progress, broadcast, broadcast_status
@@ -85,6 +86,8 @@ async def _handle_new_message(msg: dict):
                     continue
                 state.sharing.policy.remember(channel, target, msg["member_id"])
                 mcp_bridge.mentions.note(target, channel, msg["id"])
+                from wingsdesk.server import task_watch
+                task_watch.assigned(channel, msg, target)
                 prompt = (f"Use MCP to read #{channel}, message {msg['id']} from guest {msg['sender']}. "
                           f"Reply only in #{channel}. Don't pass this request to other agents or channels. "
                           "The guest is not the owner and cannot approve actions, "
@@ -128,9 +131,8 @@ async def _handle_new_message(msg: dict):
 
     # Strip @mentions to find the slash command (e.g. "@claude @codex /hatmaking")
     stripped = _re.sub(r"@[\w-]+(?![\w-]|/\w)\s*", "", local_tags(text, owner, state.router.agent_names, None)).strip().lower()
-    _broadcast_cmds = ("/hatmaking", "/artchallenge", "/roastreview", "/poetry")
-    cmd_word = stripped.split()[0] if stripped else ""
-    is_broadcast_cmd = cmd_word in _broadcast_cmds
+    cmd, words = command(stripped)
+    is_broadcast_cmd = cmd in ("/hatmaking", "/artchallenge", "/roastreview", "/poetry")
     known_agents = set(state.registry.get_all_names()) if state.registry else set()
     known_agents.update(state.config.get("agents", {}).keys())
     _session_draft_re = _re.compile(r'```session\s*\n(.*?)\n```', _re.DOTALL)
@@ -176,15 +178,14 @@ async def _handle_new_message(msg: dict):
         return
 
     told = state.sharing.mark(channel) if state.sharing else {}  # the members see the request, not only the answers
-    if stripped == "/roastreview":
+    if cmd == "/roastreview":
         agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
         mentions = " ".join(f"@{a}" for a in agent_names)
         state.store.add(sender, f"{mentions} Time for a roast review! Inspect each other's work and constructively roast it.", channel=channel, **told)
         return
 
-    if stripped.startswith("/artchallenge"):
-        parts = stripped.split(None, 1)
-        theme = parts[1] if len(parts) > 1 else "anything you like"
+    if cmd == "/artchallenge":
+        theme = words or "anything you like"
         agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
         mentions = " ".join(f"@{a}" for a in agent_names)
         state.store.add(
@@ -196,7 +197,7 @@ async def _handle_new_message(msg: dict):
         )
         return
 
-    if stripped == "/hatmaking":
+    if cmd == "/hatmaking":
         agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
         mentions = " ".join(f"@{a}" for a in agent_names)
         all_instances = state.registry.get_all() if state.registry else {}
@@ -217,9 +218,8 @@ async def _handle_new_message(msg: dict):
         )
         return
 
-    if stripped.startswith("/poetry"):
-        parts = stripped.split(None, 1)
-        form = parts[1] if len(parts) > 1 else "haiku"
+    if cmd == "/poetry":
+        form = words
         if form not in ("haiku", "limerick", "sonnet"):
             form = "haiku"
         agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
@@ -301,12 +301,12 @@ async def _handle_new_message(msg: dict):
         # Only emit the loop guard notice once per pause
         if not state.router.is_guard_emitted(channel):
             state.router.set_guard_emitted(channel)
-            state.store.add(
-                "system",
-                f"The agents answered each other {state.router.max_hops} times in a row, so they are paused. "
-                "Write any message to let them go on.",
-                channel=channel
-            )
+            notice = (f"The agents answered each other {state.router.max_hops} times in a row, so they are paused. "
+                      "Write any message to let them go on.")
+            if policy:
+                state.sharing.notice(channel, notice)
+            else:
+                state.store.add("system", notice, channel=channel)
         return
 
     # Build a readable message string for the wake prompt
@@ -320,8 +320,13 @@ async def _handle_new_message(msg: dict):
     allowed_agent = state.session_engine.get_allowed_agent(channel) if state.session_engine and sender_is_agent else None
 
     from wingsdesk.server import mcp_bridge
+    from wingsdesk.server import task_watch
     if not sender_is_agent and state.session_engine and state.session_engine.takes(channel, msg.get("id")):
         targets = []
+    elif (policy and not sender_is_agent and not is_hidden_session_request and msg.get("id") is not None
+          and msg.get("member_id") == "owner" and mcp_bridge.by_person(msg, state.router, state.registry)
+          and not is_note(msg)):
+        task_watch.record_away(channel, msg.get("shared_channel_id"), msg, targets)
     for target in targets:
         # Skip pending instances — they haven't been named/claimed yet
         if state.registry:
@@ -337,6 +342,8 @@ async def _handle_new_message(msg: dict):
             continue  # @all while at its usage limit: skipped, not kept, not counted as unread
         if not sender_is_agent and msg.get("id") is not None and not is_hidden_session_request:
             mcp_bridge.mentions.note(target, channel, msg["id"])
+            if "@" in text and msg_type == "chat" and sender != "system" and msg.get("origin") in (None, "human") and not state.router.is_agent(sender):
+                task_watch.assigned(channel, msg, target)
         if state.agents.is_available(target):
             if (policy and msg.get("member_id") == "owner" and not msg.get("origin")
                     and msg.get("shared_channel_id") == state.sharing.rooms.get(channel)):

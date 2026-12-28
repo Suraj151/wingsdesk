@@ -39,7 +39,7 @@ class JobStoreTests(unittest.TestCase):
         self.assertEqual(first["sort_order"], 1)
         self.assertEqual(second["sort_order"], 2)
         self.assertEqual(len(first["title"]), 120)
-        self.assertEqual(len(first["body"]), 1000)
+        self.assertEqual(first["body"], long_body)
         self.assertEqual(len(self.store.list_all(status="done")), 2)
         self.assertEqual(len(self.store.list_all(channel="debug")), 1)
 

@@ -5,6 +5,7 @@ Run: ../../.tools/desktop-qt/bin/python message_tools.py
 import asyncio
 import json
 import os
+import tempfile
 import time
 from pathlib import Path
 
@@ -262,18 +263,33 @@ with LiveRoom() as room:
     room.js("switchChannel('general')")
 
     # --- paths and copying ---
-    folder = room.tmp / "papers"
-    folder.mkdir()
+    made = tempfile.TemporaryDirectory(dir="/tmp")  # the page links paths under /home, /tmp and the like, wherever the tests keep their own files
+    folder = Path(made.name)
+
+    def click_path():
+        """On the first line of the link: it can run over several, and then the middle of its box may lie between them."""
+        was = at = None
+        for _ in range(50):  # a new message still moves for a moment
+            was, at = at, room.js("""(() => { const a = document.querySelector('a.file-link'); a.scrollIntoView({block: 'nearest', behavior: 'instant'});
+                const r = a.getClientRects()[0]; return [r.left + r.width / 2, r.top + r.height / 2]; })()""")
+            if was == at:
+                break
+            time.sleep(.1)
+        x, y = at
+        check("the path is there to click", room.js(f"!!document.elementFromPoint({x}, {y})?.closest('a.file-link')"))
+        mouse(room, "mousePressed", x, y)
+        mouse(room, "mouseReleased", x, y)
+
     room.post("/api/send", {"text": f"See {folder}. A short message has no room for its role button beside the job button, so this one is longer.\n```\nprint('hi')\n```"}, token)
     soon(room, "!!document.querySelector('a.file-link')", "a path is a link")
-    click(room, "a.file-link")
+    click_path()
     for _ in range(50):
         if (bin_dir / "opened").exists():
             break
         time.sleep(.1)
     check("a click opens the folder", (bin_dir / "opened").exists() and (bin_dir / "opened").read_text().strip() == str(folder), folder)
     room.js(f"document.querySelector('a.file-link').dataset.path = '{folder}-is-gone'")
-    click(room, "a.file-link")
+    click_path()
     soon(room, "!!document.querySelector('.toast--error')", "a path that is gone is said")
     room.call("Browser.grantPermissions", permissions=["clipboardReadWrite", "clipboardSanitizedWrite"], origin=room.base)
     hover(room, ".message:has(pre) pre")

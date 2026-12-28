@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
-from wingsdesk.server import state
+from wingsdesk.server import channels, state
 from wingsdesk.server.broadcast import _broadcast, broadcast_settings
 from wingsdesk.server.routes.sharing import guard
 from wingsdesk.server.session_setup import begin_with
@@ -64,14 +64,17 @@ async def start_session(request: Request):
     cast = body.get("cast", {})
     goal = body.get("goal", "")
     started_by = body.get("started_by", "user")
+    channel = channels.current(channel)
+    if not channels.own(channel):
+        return JSONResponse({"error": "This channel was deleted."}, status_code=404)
 
     # If running from a draft, load the inline template from message metadata
     tmpl = None
-    if draft_message_id:
+    if draft_message_id not in (None, ""):  # 0 is the first message
         draft_msg = state.store.get_by_id(int(draft_message_id))
         if not draft_msg:
             return JSONResponse({"error": "draft message not found"}, status_code=404)
-        meta = draft_msg.get("metadata", {})
+        meta = draft_msg.get("metadata") or {}
         if not meta.get("valid"):
             return JSONResponse({"error": "draft is not valid"}, status_code=400)
         tmpl = meta.get("template")
@@ -128,6 +131,9 @@ async def request_session_draft(request: Request):
     sender = body.get("sender", "user")
     if not agent_name or not description:
         return JSONResponse({"error": "agent and description required"}, status_code=400)
+    channel = channels.current(channel)
+    if not channels.own(channel):
+        return JSONResponse({"error": "This channel was deleted."}, status_code=404)
 
     mention_str = f"@{agent_name}"
     state.store.add(
@@ -162,12 +168,12 @@ async def save_draft(request: Request):
         return JSONResponse({"error": "sessions not configured"}, status_code=500)
     body = await request.json()
     msg_id = body.get("message_id")
-    if not msg_id:
+    if msg_id in (None, ""):
         return JSONResponse({"error": "message_id required"}, status_code=400)
     msg = state.store.get_by_id(int(msg_id))
     if not msg:
         return JSONResponse({"error": "message not found"}, status_code=404)
-    meta = msg.get("metadata", {})
+    meta = msg.get("metadata") or {}
     if not meta.get("valid"):
         return JSONResponse({"error": "draft is not valid"}, status_code=400)
     tmpl = meta.get("template")

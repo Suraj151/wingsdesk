@@ -175,6 +175,14 @@
         box.setAttribute('aria-label', 'Last lines of the terminal of ' + (a.label || a.name));
         return box;
     }
+    /** "claude-opus-5-6" → "Opus 5.6"; other programs' own model names stay as they are; '' when not known. */
+    function modelName(model) {
+        const id = typeof model === 'string' ? model.trim() : '';
+        if (/^(unknown|default|unavailable|inherit|—)$/i.test(id)) return '';
+        const claude = /^(?:claude-)?(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?)?$/i.exec(id);
+        if (!claude) return id;
+        return claude[1][0].toUpperCase() + claude[1].slice(1).toLowerCase() + (claude[2] ? ' ' + claude[2] + (claude[3] ? '.' + claude[3] : '') : '');
+    }
     function age(t) {
         if (!t) return '';
         const s = Math.max(0, Math.floor(Date.now() / 1000 - t));
@@ -241,7 +249,7 @@
         if (pending.status === 'unconfirmed') return mode + ' · Unconfirmed';
         return mode;
     }
-    let selected = null;
+    let selected = null, requested = null;  // a cached list may predate the explicit choice
     let query = '';
     const needsYou = a => !!(a.approval || a.model_choice || alerts[a.state]);
     function matches(a) {
@@ -252,6 +260,7 @@
     let follow = null;  // a renamed agent: stay on it once the list has its new name
     function chooseFrom(agents) {
         const shown = agents.filter(matches);
+        if (requested && shown.some(a => a.name === requested)) selected = requested;
         if (follow && shown.some(a => a.name === follow)) { selected = follow; follow = null; }
         if (!shown.some(a => a.name === selected))
             selected = (shown.find(needsYou) || shown[0] || {}).name || null;
@@ -271,7 +280,7 @@
             item.title = (a.label || a.name) + ' · ' + stateText(a);
             item.append(el('span', null, 'ov-pickdot'), el('strong', a.label || a.name),
                 el('span', [a.provider, stateText(a)].filter(Boolean).join(' · ')));
-            item.onclick = () => { selected = a.name; rendered = ''; renderCards(); };
+            item.onclick = () => { follow = null; requested = selected = a.name; rendered = ''; renderCards(); };
             return item;
         });
         if (!items.length && agents.length) items.push(el('p', 'No agents match "' + search.value.trim() + '"', 'ov-empty'));
@@ -291,13 +300,15 @@
         }
         const i = shown.findIndex(a => a.name === selected);
         const next = event.key === 'ArrowDown' ? Math.min(shown.length - 1, i + 1) : Math.max(0, i - 1);
-        selected = shown[next].name;
+        follow = null;
+        requested = selected = shown[next].name;
         rendered = '';
         renderCards();
         picklist.querySelector('[aria-selected="true"]')?.scrollIntoView({block: 'nearest'});
     });
     function focusAgent(name) {
-        selected = name;
+        follow = null;
+        requested = selected = name;
         query = search.value = '';
         rendered = '';
         window.AddAgent?.list();
@@ -389,10 +400,8 @@
             line.dataset.state = a.state;
             const name = a.label || a.name;
             const model = typeof a.model === 'string' ? a.model.trim() : '';
-            const claude = /^claude-(opus|sonnet|haiku)-(\d+)-(\d+)(?:-\d{8})?$/i.exec(model);
-            const current = claude ? claude[1][0].toUpperCase() + claude[1].slice(1) + ' ' + claude[2] + '.' + claude[3] : model;
-            const known = current && !/^(unknown|default|unavailable|—)$/i.test(current);
-            const tag = el('strong', known ? name + ' (' + current + ')' : name);
+            const current = modelName(model);
+            const tag = el('strong', current ? name + ' (' + current + ')' : name);
             line.append(tag, el('span', parts.join(' · ')));
             line.title = [tag.textContent, ...parts].join(' · ').replace(/% (context|5h|week)/g, '% $1 used') +
                 (workers ? '\nWorkers: ' + counts.active + ' active, ' + counts.waiting + ' waiting for their background work' : '');
@@ -564,7 +573,7 @@
                     : 'Renamed to ' + value + ' (@' + r.name + ').';
                 lookNotes.clear();
                 lookNotes.set(r.name || a.name, text);
-                if (r.ok && r.name !== a.name && selected === a.name) selected = follow = r.name;
+                if (r.ok && r.name !== a.name && selected === a.name) requested = selected = follow = r.name;
                 // The card may have been drawn again meanwhile: write into the one on the screen.
                 const note = list.querySelector(`.ov-agent[data-agent="${CSS.escape(r.name || a.name)}"] .ov-look-note`) || done;
                 note.textContent = text;
@@ -734,21 +743,205 @@
             }
         }
         if (a.choices?.length) box.append(controls(a));
-        const kids = a.children;
-        const tree = el('details');
-        tree.dataset.agent = a.name;
-        tree.open = expanded.has(a.name);
-        tree.append(el('summary', 'Background agents · ' + (kids ? kids.filter(k => busy(k.state)).length +
-            ' active / ' + kids.length + ' seen' : 'unavailable')));
-        for (const child of kids || []) {
-            const item = el('div', child.name, 'ov-line');
-            item.append(el('span', [states[child.state] || 'Unknown', age(child.updated)].filter(Boolean).join(' · ')));
-            tree.append(item);
-        }
-        box.append(tree);
+        const tree = workersSection(a, expanded);
+        // A list that is already in the page is not moved into the new card: renderCards keeps it where it is.
+        const place = tree.isConnected ? el('div') : tree;
+        if (place !== tree) place.keep = tree;
+        box.append(place);
         const profile = profileSection(a, expanded);
         if (profile) box.append(profile);
         return box;
+    }
+    // Background workers, like VS Code's list of running tasks: one row per worker, its details beside the list.
+    // One list for every agent program (server: agents/workers.py reads each program's own files).
+    const openWorker = new Map();  // agent → the worker whose details are open
+    const workerTexts = new Map();  // agent + worker → {stamp, data, failed}: task and last report, read when opened
+    const workerKey = child => child.id || child.name;
+    const shortId = id => !id ? '' : id.includes('-') ? id.slice(-7) : id.slice(0, 7);  // Codex IDs start with the time
+    function lasted(child) {
+        const live = child.state !== 'idle';
+        const s = Math.floor((live ? Date.now() / 1000 : child.updated) - child.started);
+        if (!child.started || !(s >= 0)) return '';
+        return (live ? 'running for ' : 'ran for ') + (s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm'
+            : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm');
+    }
+    /** What the worker does now, in the words of the channel's activity note; else the last thing it said. */
+    function workerNow(child) {
+        if (child.activity) return window.Activity.label(child.activity) + (child.doing ? ' · ' + child.doing : '');
+        return child.said ? (child.reported ? 'Reported: ' : 'Last message: ') + child.said : '';
+    }
+    const count = (n, one, many) => n.toLocaleString() + ' ' + (n === 1 ? one : many);
+    const thousands = n => n < 1000 ? String(n) : Math.round(n / 1000).toLocaleString() + 'k';
+    /** Puts `nodes` into `parent` in this order. A node already in its place is not touched: focus, scrolling and selected text stay. */
+    function arrange(parent, nodes) {
+        for (const node of [...parent.childNodes]) if (!nodes.includes(node)) node.remove();
+        let at = parent.firstChild;
+        for (const node of nodes) {
+            if (node === at) at = at.nextSibling;
+            else parent.insertBefore(node, at);
+        }
+    }
+    function setText(node, text, title) {
+        if (node.textContent !== text) node.textContent = text;
+        node.hidden = !text;
+        if (title !== undefined && node.title !== title) node.title = title;
+    }
+    function workersSection(a, expanded) {
+        const old = [...list.querySelectorAll('.ov-workers')].find(node => node.dataset.agent === a.name);
+        const tree = old || el('details', null, 'ov-workers');
+        if (!old) {
+            tree.dataset.agent = a.name;
+            tree.open = expanded.has(a.name);
+            tree.append(el('summary'), el('div', null, 'ov-workers-box'));
+            tree.lastChild.append(el('p', '', 'ov-help'), el('ul', null, 'ov-worker-list'));
+        }
+        const kids = a.children, program = a.label || a.name;
+        setText(tree.querySelector('summary'), 'Background agents · ' + (kids ? kids.filter(k => busy(k.state)).length +
+            ' active / ' + kids.length + ' seen' : a.workers_unread ? 'not reported' : 'unavailable'));
+        setText(tree.querySelector('.ov-help'), kids ? kids.length ? '' : program + ' has no background agents in this session.'
+            : a.workers_unread ? 'WingsDesk cannot see background agents of ' + program + '. It can read those of Claude Code and Codex.'
+            : a.state === 'offline' ? program + ' is not running.' : 'No session of ' + program + ' could be read.');
+        drawWorkers(a, tree);
+        return tree;
+    }
+    function drawWorkers(a, tree) {
+        const ul = tree.querySelector('.ov-worker-list');
+        // A steady order: unfinished first, then the newest start. The time of the last sign of life would shuffle the rows under the mouse.
+        const done = k => k.state === 'idle';
+        const kids = [...(a.children || [])].sort((x, y) => done(x) - done(y) || (y.started || 0) - (x.started || 0) ||
+            (workerKey(x) < workerKey(y) ? -1 : 1));
+        const rows = new Map([...ul.querySelectorAll('.ov-worker')].map(row => [row.dataset.worker, row.parentElement]));
+        const chosen = kids.find(k => workerKey(k) === openWorker.get(a.name));
+        if (!chosen) openWorker.delete(a.name);
+        const old = ul.querySelector('.ov-worker-details');
+        const nodes = [];
+        for (const child of kids) {
+            const key = workerKey(child);
+            const li = rows.get(key) || workerRow(a.name, key, tree);
+            if (nodes.includes(li)) continue;
+            fillRow(li.firstChild, child, child === chosen);
+            nodes.push(li);
+            if (child === chosen) {
+                const details = old?.dataset.worker === key ? old : workerDetails(a.name, key, tree);
+                fillDetails(details, a, child);
+                nodes.push(details);
+            }
+        }
+        ul.hidden = !nodes.length;
+        ul.classList.toggle('with-details', !!chosen);
+        ul.style.setProperty('--rows', nodes.length);
+        const focused = ul.contains(document.activeElement) && document.activeElement;
+        const top = old?.scrollTop, texts = [...(old?.querySelectorAll('.ov-worker-text') || [])].map(n => [n, n.scrollTop]);
+        arrange(ul, nodes);
+        if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll: true});
+        if (old?.isConnected && old.scrollTop !== top) old.scrollTop = top;
+        for (const [node, y] of texts) if (node.scrollTop !== y) node.scrollTop = y;
+    }
+    function chooseWorker(name, key, tree) {
+        if (key) openWorker.set(name, key); else openWorker.delete(name);
+        if (workerTexts.get(name + '\n' + key)?.failed) workerTexts.delete(name + '\n' + key);  // opened again: try again
+        const agent = latest?.find(row => row.name === name);
+        if (agent) drawWorkers(agent, tree);
+    }
+    function workerRow(name, key, tree) {
+        const li = el('li'), row = el('button', null, 'ov-worker');
+        row.type = 'button';
+        row.dataset.worker = key;
+        for (const part of ['title', 'state', 'now', 'facts']) row.append(el('span', '', 'ov-worker-' + part));
+        row.onclick = () => {
+            const opened = openWorker.get(name) !== key;
+            chooseWorker(name, opened ? key : '', tree);
+            // One column: the details stand under their row; bring their beginning into view.
+            const details = opened && tree.querySelector('.ov-worker-details');
+            if (details && details.getBoundingClientRect().top > row.getBoundingClientRect().top + 10) row.scrollIntoView({block: 'nearest'});
+        };
+        li.append(row);
+        return li;
+    }
+    function fillRow(row, child, chosen) {
+        const [title, state, now, facts] = row.children;
+        const name = child.title || child.name;
+        setText(title, name, name);
+        setText(state, [states[child.state] || 'Unknown', age(child.updated)].filter(Boolean).join(' · '));
+        const doing = workerNow(child);
+        setText(now, doing, doing);
+        setText(facts, [modelName(child.model) || 'model not reported', lasted(child),
+            Number.isFinite(child.tools) && count(child.tools, 'tool use', 'tool uses'),
+            Number.isFinite(child.tokens) && thousands(child.tokens) + ' tokens in context', shortId(child.id)].filter(Boolean).join(' · '));
+        row.dataset.state = child.state;
+        row.setAttribute('aria-expanded', String(chosen));
+    }
+    function workerDetails(name, key, tree) {
+        const box = el('li', null, 'ov-worker-details');
+        box.dataset.worker = key;
+        const head = el('div', null, 'ov-worker-head'), close = el('button', '×', 'ov-worker-close');
+        close.type = 'button';
+        close.title = 'Close';
+        close.setAttribute('aria-label', 'Close the details');
+        close.onclick = () => {
+            chooseWorker(name, '', tree);
+            [...tree.querySelectorAll('.ov-worker')].find(row => row.dataset.worker === key)?.focus({preventScroll: true});
+        };
+        head.append(el('strong'), close);
+        box.append(head, el('dl', null, 'ov-profile-fields'));
+        return box;
+    }
+    function fillDetails(box, a, child) {
+        const name = child.title || child.name;
+        setText(box.querySelector('strong'), name);
+        const dl = box.querySelector('dl');
+        const fields = new Map([...dl.children].map(node => [node.dataset.field, node]));
+        const nodes = [];
+        const add = (label, value, long) => {
+            let field = fields.get(label);
+            if (!field) {
+                field = el('div', null, 'ov-field' + (long ? ' ov-worker-long' : ''));
+                field.dataset.field = label;
+                field.append(el('dt', label), el('dd', '', long ? 'ov-worker-text' : ''));
+            }
+            setText(field.lastChild, value);
+            nodes.push(field);
+        };
+        add('State', [states[child.state] || 'Unknown', age(child.updated)].filter(Boolean).join(' · '));
+        add('Model', modelName(child.model) || 'Not reported');
+        add('Started', child.started ? new Date(1000 * child.started).toLocaleString() : 'Not reported');
+        const time = lasted(child);
+        add('Run time', time ? time[0].toUpperCase() + time.slice(1) : 'Not reported');
+        add('Tool uses', Number.isFinite(child.tools) ? child.tools.toLocaleString() : 'Not reported');
+        add('Tokens in context', Number.isFinite(child.tokens) ? child.tokens.toLocaleString() : 'Not reported');
+        if (child.kind) add('Kind', child.kind);
+        if (child.id) add('ID', child.id);
+        if (child.activity) add('Doing now', workerNow(child), true);
+        const key = a.name + '\n' + workerKey(child), read = workerTexts.get(key);
+        const {data, failed} = read || {};
+        const cut = '\n\n… The rest is not shown.';
+        const none = !child.id || failed ? 'Could not be read.' : 'Reading…';
+        add('Last report', data ? data.said ? (data.reported ? '' : 'No report yet. Its last message:\n\n') + data.said + (data.said_cut ? cut : '')
+            : 'Nothing said yet.' : none, true);
+        add('Task', data ? data.task ? data.task + (data.task_cut ? cut : '')
+            : data.task_hidden ? 'Codex keeps the task encrypted, so it cannot be shown.' : 'The task was not recorded.' : none, true);
+        arrange(dl, nodes);
+        readWorker(a, child, key);
+    }
+    /** Task and last report, read again only when the worker has moved on. */
+    async function readWorker(a, child, key) {
+        const stamp = child.updated + ' ' + child.state, known = workerTexts.get(key);
+        if (!child.id || known?.stamp === stamp || known?.busy) return;
+        const entry = {stamp, data: known?.data, busy: true};
+        workerTexts.set(key, entry);
+        try {
+            const res = await fetch('/api/overview/worker?' + new URLSearchParams({agent: a.name, worker: child.id}),
+                {headers, cache: 'no-store', signal: AbortSignal.timeout(8000)});
+            if (!res.ok) throw Error();
+            entry.data = await res.json();
+        } catch {
+            entry.failed = !entry.data;
+        }
+        entry.busy = false;
+        for (const other of workerTexts.keys()) if (workerTexts.size > 20 && other !== key) workerTexts.delete(other);
+        const agent = latest?.find(row => row.name === a.name);
+        const tree = [...list.querySelectorAll('.ov-workers')].find(node => node.dataset.agent === a.name);
+        if (agent && tree && openWorker.get(a.name) === workerKey(child)) drawWorkers(agent, tree);
     }
     // What the app learned about the agent (server: agent_profile.measures). Read-only, Slack's profile panel:
     // one frame per field, the label above its value. A measure without data is not shown at all.
@@ -858,30 +1051,30 @@
         renderPicker(agents, shown);
         const expanded = new Set(Array.from(list.querySelectorAll('details[open]'), d => d.dataset.agent));
         const cards = shown.filter(a => a.name === selected).map(a => card(a, expanded));
+        // The card and its list of workers stay in the page (focus, scrolling, selected text); the rest is drawn again.
+        // An open dropdown under Next launch stays too while all live readings change.
         const editing = document.activeElement.closest('.ov-settings select')?.closest('.ov-agent');
-        const i = editing ? cards.findIndex(c => c.dataset.agent === editing.dataset.agent) : -1;
-        if (i < 0 || !cards[i].querySelector('.ov-settings')) {
-            list.replaceChildren(...cards);
-        } else {
-            // Keep the native dropdown open while all live readings change.
-            const settings = editing.querySelector('.ov-settings');
-            const next = cards[i].querySelector('.ov-settings');
-            for (const child of Array.from(editing.children)) if (child !== settings) child.remove();
-            while (next.previousSibling) settings.before(cards[i].firstChild);
-            while (next.nextSibling) settings.after(cards[i].lastChild);
-            for (const child of Array.from(list.children)) if (child !== editing) child.remove();
-            editing.before(...cards.slice(0, i));
-            editing.after(...cards.slice(i + 1));
-        }
+        arrange(list, cards.map(card => {
+            const old = [...list.children].find(node => node.dataset.agent === card.dataset.agent);
+            if (!old) return card;
+            const settings = editing === old && card.querySelector('.ov-settings') && old.querySelector('.ov-settings');
+            arrange(old, [...card.childNodes].map(node => node.keep || node.classList?.contains('ov-settings') && settings || node));
+            return old;
+        }));
         rendered = editing ? '' : key;
         if (lookFocus) list.querySelector(`.ov-agent[data-agent="${CSS.escape(selected || '')}"] [data-look="${CSS.escape(lookFocus)}"]`)?.focus({preventScroll: true});
     }
     function reveal() {
-        latest = null;
-        list.replaceChildren();
-        picklist.replaceChildren();
-        rendered = '';
-        note.textContent = 'Loading agent activity…';
+        // A previous reading can paint the page, but cannot authorize actions.
+        list.inert = true;
+        if (latest && !window.sessionEnded) {
+            renderCards();
+            note.textContent = 'Refreshing · Last updated ' + received.toLocaleTimeString();
+        } else {
+            list.replaceChildren();
+            picklist.replaceChildren();
+            note.textContent = 'Loading agent activity…';
+        }
         refresh(true);
         openAgents();
         list.closest('.tool-body').scrollTop = 0;
@@ -1087,7 +1280,7 @@
             }
             if (res.status === 404 && !window.overviewPreview && location.hostname === '127.0.0.1') {
                 toggle.onclick = () => location.assign('http://127.0.0.1:8311/');
-                return;
+                throw Error();
             }
             // Refused: this page's key is no longer valid (the app was started again). Only a reload helps, so stop asking.
             if (res.status === 403 && !window.overviewPreview) window.sessionEnded = true;
@@ -1110,7 +1303,9 @@
                     updateReviews(name);
                 }
             }
+            list.inert = false;
             latest = agents;
+            if (!agents.some(a => a.name === requested)) requested = null;
             window.UsagePause.set(agents);
             document.dispatchEvent(new CustomEvent('agents-overview', {detail: agents}));
             received = new Date();
@@ -1130,6 +1325,7 @@
         } catch {
             if (request !== loading) return;
             latest = null;
+            picklist.replaceChildren();
             stripKey = rendered = '';
             announce([]);
             list.replaceChildren();
@@ -1143,7 +1339,7 @@
         at: () => !query && (window.AddAgent?.atList() ?? true),
         /** Whoever needs the user first, not the agent or the tab of the last visit. */
         show() {
-            selected = null;
+            requested = selected = follow = null;
             query = search.value = '';
             rendered = '';
             reveal();

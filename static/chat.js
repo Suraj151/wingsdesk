@@ -911,8 +911,8 @@ function finishHistory() {
 // What was sent and has not come back in the chat yet. If the server ends before it saved a message, the words return to the box.
 const UNSEEN = 'wingsdesk-unseen';
 let unseen = [];
-function expectBack({ uid, text, channel, attachments }, who) {
-    if (!/^(@[\w-]+\s+)*\//.test(text)) unseen.push({ uid, text, channel, files: attachments, who });  // a command may never show up
+function expectBack({ uid, text, channel, attachments }, who, reply) {
+    if (!/^(@[\w-]+\s+)*\//.test(text)) unseen.push({ uid, text, channel, files: attachments, who, reply });  // a command may never show up
 }
 /** The message with this number is in the chat, or was refused: it is not waited for any more. */
 function settled(uid) {
@@ -922,7 +922,7 @@ function settled(uid) {
 function giveBack() {
     const back = unseen;
     unseen = [];
-    for (const { channel, text, files } of back) window.Shared?.putBack(channel, text, files);
+    for (const { channel, text, files, reply } of back) window.Shared?.putBack(channel, text, files, reply);
     if (back.some(u => u.channel === activeChannel)) document.getElementById('attachment-status').textContent = 'The connection broke, so this was not sent. Press Send to send it.';
     else if (back.length) showToast(`The connection broke, so your message in #${back[0].channel} was not sent. It waits there.`, 'error');
 }
@@ -1145,6 +1145,8 @@ function handleServerEvent(event) {
             base: event.base || '',
         });
         _showNextPendingName();
+    } else if (event.type === 'channel_waits') {
+        window.Channels.waits(event.channel, event.text);
     } else if (event.type === 'channel_renamed') {
         paging.get(event.old_name)?.done(false);
         if (olderPages.has(event.old_name)) {
@@ -1252,7 +1254,8 @@ function handleServerEvent(event) {
         });
     } else if (event.type === 'error') {
         const refused = settled(event.unsent);
-        if (refused) window.Shared?.putBack(refused.channel, refused.text, refused.files);
+        if (refused) window.Shared?.putBack(refused.channel, refused.text, refused.files, refused.reply);
+        window.Channels.refused(event.channel || '-');
         showToast(String(event.text || 'That did not work. Try again.'), 'error');
         if (/^The reaction was not saved/.test(event.text || '')) MessageReactions.release();
     } else if (event.type === 'reload') {
@@ -1346,6 +1349,7 @@ function connectWebSocket() {
     ws.onclose = (e) => {
         for (const pending of paging.values()) pending.done(false);
         window.People?.disconnected();
+        window.Channels.refused();
         // Server sends 4003 when session token is invalid (server restarted).
         // Auto-reload to pick up the fresh token from the new HTML page.
         if (e.code === 4003) {
@@ -2957,11 +2961,37 @@ function updateStatus(data) {
 // Keep a terminal question visible even before a mention becomes overdue.
 let lastUnreadStatus = {};
 let terminalQuestions = new Map();
+// Notices in the chat the owner closed: agent name -> the sentence that was closed. Kept over a reload.
+const CLOSED_NOTICES_KEY = 'wingsdesk-closed-notices';
+let closedNotices = {};
+try { closedNotices = JSON.parse(localStorage.getItem(CLOSED_NOTICES_KEY) || '{}') || {}; } catch (_) { closedNotices = {}; }
+function saveClosedNotices() {
+    try { localStorage.setItem(CLOSED_NOTICES_KEY, JSON.stringify(closedNotices)); } catch (_) { /* private mode: until reload */ }
+}
+function forgetClosedNotice(name) { delete closedNotices[name]; saveClosedNotices(); }
+/** The × of a notice above the text field. */
+function noticeClose(label, onClose) {
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'notice-close';
+    close.textContent = '×';
+    close.title = 'Close';
+    close.setAttribute('aria-label', label);
+    close.onclick = onClose;
+    return close;
+}
 document.addEventListener('agents-overview', event => {
     const box = document.getElementById('terminal-questions');
     if (!box) return;
     const panel = window.AgentsPanel;
-    const waiting = event.detail.filter(a => a.state !== 'offline' && panel?.needs(a));
+    // A closed notice stays closed until the agent needs something else (Slack's dismissible banner); the activity
+    // note and the status line at the bottom keep showing it.
+    for (const name of Object.keys(closedNotices)) {
+        const agent = event.detail.find(a => a.name === name);
+        // An agent that is missing or offline says nothing new: its closed notice is forgotten only once it is back with other needs.
+        if (agent && agent.state !== 'offline' && panel && panel.needs(agent) !== closedNotices[name]) forgetClosedNotice(name);
+    }
+    const waiting = event.detail.filter(a => a.state !== 'offline' && panel?.needs(a) && closedNotices[a.name] !== panel.needs(a));
     const next = new Map(waiting.map(a => [a.name, JSON.stringify([a.label, panel.needs(a), a.lines, panel.terminalRoute(a)])]));
     if (next.size === terminalQuestions.size && [...next].every(([n, key]) => terminalQuestions.get(n) === key)) return;
     terminalQuestions = next;
@@ -2971,6 +3001,11 @@ document.addEventListener('agents-overview', event => {
         row.textContent = (agent.label || agent.name) + ' ' + panel.needs(agent) + ' ';
         if (agent.lines) row.append(panel.lastLines(agent, 4));
         row.append(panel.terminalControl(agent));
+        row.append(noticeClose('Close the notice of ' + (agent.label || agent.name), () => {
+            closedNotices[agent.name] = panel.needs(agent);
+            saveClosedNotices();
+            document.dispatchEvent(new CustomEvent('agents-overview', {detail: event.detail}));
+        }));
         box.append(row);
     }
     box.hidden = !next.size;
@@ -3071,6 +3106,7 @@ function applySettings(data) {
         if (gone.length || drawnChannels !== channelList.join('\n')) renderChannelTabs();
         drawnChannels = channelList.join('\n');
 
+        window.Channels.answered();  // the form goes first: the keyboard then moves on to the new channel
         if (pendingChannelSwitch && channelList.includes(pendingChannelSwitch)) {
             const name = pendingChannelSwitch;
             pendingChannelSwitch = null;
@@ -3115,7 +3151,7 @@ function _clearClearChatConfirm(back = false) {
     const btn = document.getElementById('clear-chat-btn');
     btn.classList.remove('confirming');
     document.removeEventListener('pointerdown', _clearChatOutsideClick, true);
-    if (back) btn.focus();
+    if (back) (box.from?.isConnected && box.from !== document.body ? box.from : btn).focus();
 }
 
 function _clearChatOutsideClick(e) {
@@ -3129,6 +3165,7 @@ function clearChat() {
     const btn = document.getElementById('clear-chat-btn'), channel = activeChannel;  // the question is about this channel, whatever is opened meanwhile
     const box = document.createElement('div');
     box.id = 'clear-chat-confirm';
+    box.from = document.activeElement;  // the button, or the message box when /clear was typed
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', 'Clear chat');
     const words = document.createElement('p');
@@ -3390,22 +3427,24 @@ const SLASH_COMMANDS = [
     { cmd: '/stop', desc: 'Stop an agent. You are asked first', needsMention: true, broadcast: false },
     { cmd: '/switch', desc: 'Go back to an earlier conversation of an agent', needsMention: true, broadcast: false },
     { cmd: '/artchallenge', desc: 'For fun: all agents draw a picture. You can add a theme', broadcast: true },
-    { cmd: '/hatmaking', desc: 'For fun: all agents design a hat for their picture', broadcast: true },
-    { cmd: '/roastreview', desc: 'For fun: agents check each other\'s work and joke about it', broadcast: true },
+    { cmd: '/hatmaking', desc: 'For fun: all agents design a hat for their picture', alone: true, broadcast: true },
+    { cmd: '/roastreview', desc: 'For fun: agents check each other\'s work and joke about it', alone: true, broadcast: true },
     { cmd: '/poetry haiku', desc: 'Agents write a haiku about your project', broadcast: true },
     { cmd: '/poetry limerick', desc: 'Agents write a limerick about your project', broadcast: true },
     { cmd: '/poetry sonnet', desc: 'Agents write a sonnet about your project', broadcast: true },
     { cmd: '/summary', desc: 'Short summary of the last messages. Name an agent (e.g. /summary @claude)', broadcast: false, needsMention: true },
     { cmd: '/summarise', desc: 'Short summary of the last messages. Name an agent (e.g. /summarise @claude)', broadcast: false, needsMention: true, hidden: true },
-    { cmd: '/continue', desc: 'Let paused agents go on', broadcast: false },
-    { cmd: '/clear', desc: 'Delete all messages in this channel', broadcast: false },
+    { cmd: '/continue', desc: 'Let paused agents go on', alone: true, broadcast: false },
+    { cmd: '/clear', desc: 'Delete all messages in this channel. You are asked first', alone: true, broadcast: false },
 ];
 
-/** The known slash command this composer text runs, or undefined. */
+/** The known slash command this composer text runs, or undefined. Words after a command that takes none make it an
+ *  ordinary message: "/clear the cache, then test" is for the agents (the server has the same rule, server/commands.py). */
 function composerCommand(text) {
     if (!text.startsWith('/')) return undefined;
-    const word = text.split(/\s/)[0].toLowerCase();
-    return SLASH_COMMANDS.find(c => c.cmd.startsWith(word) || word.startsWith(c.cmd.split(/\s/)[0]));
+    const [, word, rest] = /^(\/[^\s@]*)([^]*)$/.exec(text.toLowerCase());
+    if (!rest) return SLASH_COMMANDS.find(c => c.cmd.startsWith(word));  // perhaps still being typed
+    return SLASH_COMMANDS.find(c => c.cmd.split(/\s/)[0] === word && !(c.alone && rest.trim()));
 }
 
 let slashMenuIndex = 0;
@@ -3725,10 +3764,9 @@ function sendMessage() {
         return;
     }
     const input = document.getElementById('input');
+    if (channelUploads > 0 || (!input.value.trim() && pendingAttachments.length === 0)) return;
+    if (window.Tags?.ready?.(input) === false || window.Tags?.waits?.(input, sendMessage)) return;
     let text = input.value.trim();
-
-    if (channelUploads > 0 || (!text && pendingAttachments.length === 0)) return;
-    if (window.Tags?.ready?.(input) === false) return;
     if (window.Shared?.is(activeChannel)) return Shared.send(text);
     if (!ws || ws.readyState !== WebSocket.OPEN) {
         document.getElementById('attachment-status').textContent = UNSENT;
@@ -3755,6 +3793,13 @@ function sendMessage() {
         input.dispatchEvent(new Event('input', { bubbles: true }));
         return;
     }
+    if (/^\/clear$/i.test(text)) {  // the same question as the button's
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (document.body.classList.contains('chat-empty')) return showSlashHint('There are no messages to clear here.');
+        if (!document.getElementById('clear-chat-confirm')) clearChat();
+        return;
+    }
     if (window.Shared && !Shared.filesFit(pendingAttachments)) return;
     // Tag the agents this message goes to, unless the message already tags someone.
     const recipients = window.Recipients?.current(text);
@@ -3778,7 +3823,7 @@ function sendMessage() {
 
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
-        expectBack(payload, recipients);
+        expectBack(payload, recipients, replyingTo);
         if (recipients) Recipients.sent(recipients);
         const status = document.getElementById('attachment-status');
         if (status.textContent === AGAIN) status.textContent = '';
@@ -3940,7 +3985,13 @@ function setupScroll() {
         // the bottom for a moment; treating that as reading history lost the next message of a burst.
         if (distFromBottom < 60) {
             if (timeline.scrollTop > lastTop) {  // back at the end
-                if (!autoScroll && !byHand()) requestAnimationFrame(() => scrollToBottom(true));  // nobody stopped here on purpose: go all the way
+                if (!autoScroll && !byHand()) {
+                    // A jump or a channel change can take precedence before the next frame.
+                    const channel = activeChannel;
+                    requestAnimationFrame(() => {
+                        if (autoScroll && !byHand() && activeChannel === channel) scrollToBottom(true);
+                    });
+                }
                 handAt = -Infinity;
             }
             autoScroll = true;
@@ -5436,6 +5487,7 @@ function updateSchedulePopoverState() {
 
 async function submitSchedulePopover() {
     const input = document.getElementById('input');
+    if (input && window.Tags?.waits?.(input, submitSchedulePopover, 'click Schedule again to schedule it')) return;
     const text = input ? input.value.trim() : '';
 
     // Gather targets
@@ -5520,14 +5572,14 @@ async function submitSchedulePopover() {
         if (!recurring) body.one_shot = true;
         if (sendAtEpoch !== null) body.send_at = sendAtEpoch;
 
-        const resp = await Busy.wait('Updating schedule…', fetch('/api/schedules', {
+        const resp = await Busy.wait('Updating schedule…', Once.run('schedule ' + here, body, sent => fetch('/api/schedules', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'X-Session-Token': SESSION_TOKEN,
             },
-            body: JSON.stringify(body),
-        }));
+            body: JSON.stringify(sent),
+        }), { ...body, send_at: relative ? null : sendAtEpoch }));  // "in 2 hours", tried again, is the moment of the first try
         if (resp.ok) {
             // Only now: a rejection must leave the popover open with the
             // user's choices intact, rather than make them start over.

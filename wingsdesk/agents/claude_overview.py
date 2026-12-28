@@ -3,14 +3,20 @@
 ``snapshot(cwd)`` describes the newest live Claude Code session whose working
 directory is exactly ``cwd``. It returns ``{}`` when there is none.
 
-Only reported values are used: no message text, prompts, tool arguments or
-raw log lines leave this module. Every read is bounded:
+Only reported values are used. Of the session itself no message text, prompt,
+tool argument or raw log line leaves this module. Of its background workers the
+owner sees more: name, first line of the latest message and the worker's own
+words for a running call; ``worker()`` gives the task and last report of one
+worker when its row is opened. Commands, paths and file contents never leave.
+Every read is bounded:
   * the session registry  ~/.claude/sessions/<pid>.json  (small JSON files),
   * the tail (TAIL_BYTES) of the session transcript
     ~/.claude/projects/<cwd-slug>/<session>.jsonl,
   * subagent metadata  <session>/subagents/agent-*.meta.json  and the tail of
     each agent transcript: every unfinished agent among the newest MAX_SCAN,
-    plus finished ones until MAX_CHILDREN entries are listed.
+    plus finished ones until MAX_CHILDREN entries are listed;
+  * for the number of tool uses each listed transcript is read once, at most
+    workers.COUNT_BYTES per call, and then only what was added.
 
 Keys (each present only when known):
   state        'working' | 'tool' | 'idle' | 'unknown'
@@ -19,9 +25,8 @@ Keys (each present only when known):
   permissions  permission mode as Claude Code records it (e.g. 'default', 'auto')
   tokens       input tokens of the latest request, cache reads/writes included
   tool         name of the tool running now (state 'tool' only; never its input)
-  children     [{name, state, updated}] for background agents, newest first;
-               state 'waiting' = the agent is waiting for its own background work;
-               name is the agent's role and a short id, never its task text
+  children     background agents, newest first; the fields are in workers.py;
+               state 'waiting' = the agent is waiting for its own background work
 
 Weekly usage, reset time and context capacity are not written to disk by
 Claude Code. They appear only when the owner opts in to claude_telemetry_hook.py
@@ -37,10 +42,14 @@ import re
 import time
 from pathlib import Path
 
+from wingsdesk.agents import workers
+
 TAIL_BYTES = 256 * 1024
 MAX_CHILDREN = 20
 MAX_SCAN = 200
 MAX_REGISTRY_FILES = 200
+HEAD_BYTES = 256 * 1024
+FORK_HEAD_BYTES = 4 * 1024 * 1024  # a fork starts with a copy of the conversation it came from
 MAX_NAME = 60
 # A busy session whose registry has not moved for this long is reported as unknown.
 STALE_SECONDS = 30 * 60
@@ -242,10 +251,98 @@ def _child_state(records: list[dict]) -> str:
     return "working"
 
 
+def _latest_message(records: list[dict]) -> tuple[str, bool]:
+    """(text, is it the final report) of the newest thing the worker said."""
+    for rec in reversed(records):
+        msg = rec.get("message")
+        content = msg.get("content") if rec.get("type") == "assistant" and isinstance(msg, dict) else None
+        for item in reversed(content if isinstance(content, list) else []):
+            if not isinstance(item, dict):
+                continue
+            given = item.get("input")
+            if item.get("type") == "tool_use" and item.get("name") in _DONE_TOOLS and isinstance(given, dict):
+                if isinstance(given.get("message"), str) and given["message"].strip():
+                    return given["message"], True
+            if item.get("type") == "text" and isinstance(item.get("text"), str) and item["text"].strip():
+                return item["text"], False
+    return "", False
+
+
+def _call_words(rec: dict) -> str:
+    """What the worker wrote about its running call. Only the field made for people, never the command."""
+    content = rec.get("message", {}).get("content")
+    for item in reversed(content if isinstance(content, list) else []):
+        if isinstance(item, dict) and item.get("type") == "tool_use":
+            given = item.get("input")
+            return workers.line(given.get("description"), 100) if isinstance(given, dict) else ""
+    return ""
+
+
 @lru_cache(maxsize=MAX_SCAN + 56)
-def _cached_child_state(log: Path, stamp: tuple) -> str:
-    # Retain only the derived state. Transcript text stays out of the cache.
-    return _child_state(_tail_records(log, TAIL_BYTES // 4))
+def _cached_child(log: Path, stamp: tuple) -> dict:
+    """State and short facts from the tail. The transcript itself stays out of the cache."""
+    records = _tail_records(log, TAIL_BYTES // 4)
+    out = {"state": _child_state(records)}
+    if out["state"] == "tool":
+        last = _last_turn_record(records)
+        out.update(tool=_tool_name(last), doing=_call_words(last))
+    said, reported = _latest_message(records)
+    if said:
+        out.update(said=workers.line(said, 160), reported=reported)
+    # An error notice is written as an answer of the model "<synthetic>".
+    usage = _usage([r for r in records if isinstance(r.get("message"), dict)
+                    and r["message"].get("model") != "<synthetic>"])
+    out.update({k: usage[k] for k in ("model", "tokens") if usage.get(k)})
+    return {k: v for k, v in out.items() if v}
+
+
+def _head_records(path: Path, limit: int = HEAD_BYTES):
+    """JSON objects from the first ``limit`` bytes, one at a time; a cut last line is dropped."""
+    try:
+        with path.open("rb") as f:
+            left = limit
+            while left > 0:
+                line = f.readline(left)
+                if not line.endswith(b"\n"):
+                    return
+                left -= len(line)
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict):
+                    yield rec
+    except OSError:
+        return
+
+
+_starts: dict = {}  # (transcript, inode) -> when it began; kept only once known
+
+
+def _started(log: Path, inode: int) -> float | None:
+    known = _starts.get((log, inode))
+    if known is None:
+        known = next(filter(None, map(_timestamp, _head_records(log))), None)
+        if known is not None:
+            if len(_starts) > 1000:
+                _starts.clear()
+            _starts[log, inode] = known
+    return known
+
+
+def _uses(line: bytes) -> int:
+    """Tool uses in one line of a transcript."""
+    if b'"type":"assistant"' not in line and b'"type": "assistant"' not in line:
+        return 0
+    try:
+        rec = json.loads(line)
+        content = rec["message"]["content"] if rec.get("type") == "assistant" else ()
+        return sum(isinstance(c, dict) and c.get("type") == "tool_use" for c in content)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 0
+
+
+_tools = workers.Counter(_uses)
 
 
 def _children(session_dir: Path) -> list[dict]:
@@ -255,21 +352,23 @@ def _children(session_dir: Path) -> list[dict]:
     except OSError:
         return []
     out = []
+    budget = [workers.COUNT_BYTES]
     for log in logs[:MAX_SCAN]:
         meta = _read_json(log.with_suffix(".meta.json")) or {}
-        # Role plus a short id only: descriptions can carry user text.
         role = meta.get("agentType")
         role = role if isinstance(role, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,40}", role) else "agent"
-        short = log.stem[len("agent-"):][:7]
+        full = log.stem[len("agent-"):]
+        short = full[:7]
         name = f"{role} {short}" if re.fullmatch(r"[A-Za-z0-9]{1,7}", short) else role
+        st = None
+        facts = {}
         try:
             st = log.stat()
-            updated = st.st_mtime
-            state = _cached_child_state(log, (st.st_dev, st.st_ino, st.st_size,
-                                              st.st_mtime_ns, st.st_ctime_ns))
+            facts = dict(_cached_child(log, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)))
         except OSError:
-            updated = None
-            state = "unknown"
+            pass
+        updated = st.st_mtime if st else None
+        state = facts.pop("state", "unknown")
         # A fresh transcript with no turn yet in its tail is a starting agent.
         if state == "unknown" and updated is not None and time.time() - updated < RECENT_SECONDS:
             state = "working"
@@ -277,12 +376,61 @@ def _children(session_dir: Path) -> list[dict]:
         # finished ones only while the list is short.
         if state == "idle" and len(out) >= MAX_CHILDREN:
             continue
-        child = {"name": _clean(str(name)), "state": state}
+        child = {"name": _clean(str(name)), "state": state, "kind": role, **facts}
+        if workers.valid_id(full):
+            child["id"] = full
+        title = workers.line(meta.get("description"))
+        if title:
+            child["title"] = title
+        # Before its first answer only the model it was started with is known.
+        model = child.get("model") or meta.get("model")
+        if isinstance(model, str) and _clean(model):
+            child["model"] = _clean(model)
         if updated is not None:
             child["updated"] = int(updated)
+            started = _started(log, st.st_ino)
+            if started:
+                child["started"] = int(started)
+            # A fork's transcript also holds the calls of the conversation it came from.
+            if not meta.get("isFork"):
+                tools = _tools.read(log, st.st_ino, st.st_size, budget)
+                if tools is not None:
+                    child["tools"] = tools
         out.append(child)
     return out
 
+
+def _task(log: Path, fork: bool) -> str:
+    """The text the worker was started with."""
+    for rec in _head_records(log, FORK_HEAD_BYTES if fork else HEAD_BYTES):
+        msg = rec.get("message")
+        if rec.get("type") != "user" or not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        parts = [content] if isinstance(content, str) else [
+            c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str)
+        ] if isinstance(content, list) else []
+        if not fork:
+            return "\n".join(parts)
+        for part in parts:
+            if part.lstrip().startswith("<fork-boilerplate>") and "</fork-boilerplate>" in part:
+                return part.split("</fork-boilerplate>", 1)[1]
+    return ""
+
+
+def worker(cwd: Path, worker_id: str, *, home: Path | None = None) -> dict | None:
+    """Task and last report of one worker of the current session; None when it is not there."""
+    place = _place(cwd, _home(home))
+    if place is None or not workers.valid_id(worker_id):
+        return None
+    log = place[1] / place[2] / "subagents" / f"agent-{worker_id}.jsonl"
+    if not log.is_file():
+        return None
+    meta = _read_json(log.with_suffix(".meta.json")) or {}
+    task, task_cut = workers.text(_task(log, meta.get("isFork") is True))
+    said, reported = _latest_message(_tail_records(log))
+    said, said_cut = workers.text(said)
+    return {"task": task, "task_cut": task_cut, "said": said, "said_cut": said_cut, "reported": reported}
 
 
 # Opt-in capture written by claude_telemetry_hook.py (statusLine + hooks).
@@ -336,24 +484,30 @@ def _telemetry(session_id: str, state: str, now: float) -> dict:
         out["waiting_since"] = int(since)
     return out
 
+
+def _place(cwd: Path, home: Path) -> tuple[dict, Path, str] | None:
+    """(registry entry, project folder, session ID) of the newest live session in exactly ``cwd``."""
+    try:
+        cwd = Path(cwd).resolve()
+    except OSError:
+        return None
+    entry = _session_entry(cwd, home)
+    session_id = entry.get("sessionId") if entry else None
+    if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", session_id):
+        return None
+    return entry, home / "projects" / project_slug(cwd), session_id
+
+
 def snapshot(cwd: Path, *, home: Path | None = None, since=None, now: float | None = None) -> dict:
     """Overview of the newest live Claude Code session in exactly ``cwd``; {} if none."""
     import time
 
     home = _home(home)
     now = time.time() if now is None else now
-    try:
-        cwd = Path(cwd).resolve()
-    except OSError:
+    place = _place(cwd, home)
+    if place is None:
         return {}
-    entry = _session_entry(cwd, home)
-    if entry is None:
-        return {}
-    session_id = entry.get("sessionId")
-    if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", session_id):
-        return {}
-
-    project = home / "projects" / project_slug(cwd)
+    entry, project, session_id = place
     records = _tail_records(project / f"{session_id}.jsonl")
 
     out: dict = {}

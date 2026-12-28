@@ -56,6 +56,7 @@ FAKE = r"""
       if (body.invite.endsWith('old')) return reply({error: 'This invite has expired, was cancelled or was already used. Ask for a new one.'}, 410);
       return reply({channel: 'general', owner: 'asha'});
     }
+    if (path === '/api/shared/name' && F.slowName) await new Promise(r => setTimeout(r, F.slowName));
     if (path === '/api/shared/name') return body.name.toLowerCase() === 'asha' ? reply({available: false, reason: 'taken', suggestion: 'asha2'}) : reply({available: true});
     if (path === '/api/shared/join') {
       if (body.name === 'moved') return reply({error: 'The host identity does not match the invite code.', reason: 'identity'}, 409);
@@ -287,11 +288,14 @@ with LiveRoom() as room:
     put(room, name, "moved")
     room.js("document.querySelector('#join-dialog .primary').click()")
     room.wait("/identity does not match/.test(document.querySelector('#join-dialog').innerText) && document.activeElement === document.querySelector('#join-dialog input')", "another computer: said at the code")
+    # Code and name pasted with the mouse, no key: the page's own checks of them must not swallow the next click on Join.
+    room.js("__fake.slowName = 1500")  # a host on a slow network
     put(room, "#join-dialog input", "")
-    put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
+    room.call("Input.insertText", text="http://127.0.0.1:9/#good")
     room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility({visibilityProperty: true})", "preview again")
-    put(room, name, "ben")
-    room.js("document.querySelector('#join-dialog .primary').click()")
+    room.js(f"document.querySelector('{name}').select()")
+    room.call("Input.insertText", text="ben")
+    room.js("document.querySelector('#join-dialog .primary').click(); __fake.slowName = 0")
     room.wait(f"activeChannel === '{KEY}' && {ACTIVE}.length > 90", "joined channel open")
 
     # --- The normal timeline ---
@@ -788,7 +792,7 @@ with LiveRoom() as room:
     room.js("document.querySelector('#invite-dialog .invite-limits button').click()")
     room.js("(s => { s[0].value = '5'; s[1].value = '86400'; s[0].onchange(); document.querySelector('#invite-dialog .primary').click(); })(document.querySelectorAll('#invite-dialog select'))")
     room.wait("/secret2$/.test(__copied)", "second invite")
-    check("chosen limits are sent", room.js("JSON.stringify(__fake.calls.findLast(c => c[0] === 'POST' && /invites$/.test(c[1]))[2])") == '{"uses":5,"expires_in":86400}')
+    check("chosen limits are sent", room.js("(({client_id, ...sent}) => [JSON.stringify(sent), /^[0-9a-f]{32}$/.test(client_id)])(__fake.calls.findLast(c => c[0] === 'POST' && /invites$/.test(c[1]))[2])") == ['{"uses":5,"expires_in":86400}', True])
     room.wait("document.querySelectorAll('#invite-dialog .member-row').length === 2", "two open invites")
     room.js("__fake.refuseCancel = true; document.querySelector('#invite-dialog .member-row button').click()")
     room.wait("document.querySelector('#invite-dialog').textContent.includes('Invite unavailable')", "refused")
