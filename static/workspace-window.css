@@ -1,6 +1,6 @@
 /* The window of a workspace (workspace-window.js): files on the left, tabs and the open file on the right. */
 .workspace-grip { display: none; }
-.with-chat > .workspace-grip { display: block; position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 6px; cursor: col-resize; touch-action: none; }
+.with-chat > .workspace-grip { display: block; position: absolute; z-index: 2; top: 0; bottom: 0; right: 0; width: 6px; cursor: col-resize; touch-action: none; }
 @media (max-width: 900px) { .with-chat > .workspace-grip { display: none; } }
 .workspace-window .review-body { grid-template-columns: var(--tree-size, 280px) 6px minmax(0, 1fr); }
 .workspace-name { display: flex; flex: none; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px; }

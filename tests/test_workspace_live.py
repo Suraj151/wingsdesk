@@ -3,6 +3,7 @@ import asyncio
 import json
 from pathlib import Path
 import random
+import subprocess
 import tempfile
 import threading
 import time
@@ -219,6 +220,74 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
                 return
             await asyncio.sleep(.02)
         self.fail(what)
+
+    async def test_peer_index_operations_follow_current_grant(self):
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.file.parent).decode()
+
+        git("init", "-q")
+        (self.file.parent / ".git/info/exclude").write_text("ignored/\n")
+        (self.file.parent / "ignored").mkdir()
+        (self.file.parent / "ignored/private").touch()
+        base = dict(owner="owner", workspace="shop", paths=["a.txt"])
+        for grant in (EDIT, {"review": "full"}):
+            self.gate.grant(self.link, "b", grant, ack_full=True)
+            for action in ("stage", "unstage", "stage_all", "unstage_all"):
+                view = await self.ben.page("room", "files", dict(base, folders=[{"folder": ""}], force=True))
+                changes = view["changed"]
+                self.assertTrue(changes["index"])
+                self.assertNotIn("git", changes)
+                self.assertEqual([r["path"] for r in changes["files"]], ["a.txt"])
+                request = dict(base, action=action, state=changes["tag"])
+                await self.ben.page("room", "index", request)
+                self.assertEqual(git("ls-files"), "a.txt\n" if action.startswith("stage") else "")
+                with self.assertRaises(ChangesError):
+                    await self.ben.page("room", "index", request)
+            for action in ("commit", "push"):
+                with self.assertRaises(ChangesError) as err:
+                    await self.ben.page("room", "index", dict(request, action=action))
+                self.assertEqual(err.exception.status, 403)
+        for grant in (dict(read=True), dict(EDIT, review="before")):
+            self.gate.grant(self.link, "b", grant)
+            self.assertNotIn("index", self.gate.changed(self.link, "b", verify=True))
+            for action in ("stage", "unstage", "stage_all", "unstage_all"):
+                with self.assertRaises(ChangesError) as err:
+                    await self.ben.page("room", "index", dict(request, action=action, member="owner"))
+                self.assertEqual(err.exception.status, 403)
+            self.assertEqual(git("ls-files"), "")
+
+    async def test_member_index_rejects_replaced_paths_and_stale_grants(self):
+        root = self.file.parent
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        outside = root.parent / "outside"
+        outside.write_text("private")
+        def request():
+            tag = self.gate.changed(self.link, "b", verify=True)["tag"]
+            return dict(owner="owner", workspace="shop", state=tag, action="stage", paths=["a.txt"])
+
+        old = request()
+        self.gate.grant(self.link, "b", dict(read=True))
+        with self.assertRaises(ChangesError) as denied:
+            await self.ben.page("room", "index", old)
+        self.assertEqual(denied.exception.status, 403)
+        self.gate.grant(self.link, "b", EDIT)
+        with self.assertRaises(ChangesError) as stale:
+            await self.ben.page("room", "index", old)
+        self.assertEqual(stale.exception.status, 409)
+        fresh = request()
+        with self.assertRaises(ChangesError) as denied:
+            await self.maya.do("room", "outsider", "index", fresh)
+        self.assertEqual(denied.exception.status, 403)
+        for path in ("../outside", str(outside)):
+            with self.assertRaises(ChangesError):
+                await self.ben.page("room", "index", dict(fresh, paths=[path]))
+        self.file.unlink()
+        self.file.symlink_to(outside)
+        with self.assertRaises(ChangesError):
+            await self.ben.page("room", "index", fresh)
+        with self.assertRaises(ChangesError):
+            await self.ben.page("room", "index", dict(request(), action="stage_all"))
+        self.assertEqual(subprocess.check_output(["git", "ls-files"], cwd=root), b"")
 
     async def test_a_member_whose_permission_ended_is_told_so_and_a_stranger_file_is_not(self):
         ended = []

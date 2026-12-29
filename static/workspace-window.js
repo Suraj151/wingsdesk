@@ -209,7 +209,7 @@
                 const most = Math.min(80, (all - 340) / all * 100);  // the chat keeps 340 pixels (style.css)
                 return {
                     at(e) {
-                        return Math.min(most, Math.max(35, (from + start.clientX - e.clientX) / all * 100));
+                        return Math.min(most, Math.max(35, (from + e.clientX - start.clientX) / all * 100));
                     },
                     apply(size) {  // the chat takes its new width in the same frame as the files
                         set(size);
@@ -219,7 +219,7 @@
                     undo() { set(before); },
                 };
             });
-            g.onkeydown = e => { const step = { ArrowLeft: 3, ArrowRight: -3 }[e.key]; if (step) { e.preventDefault(); set(Number(g.getAttribute('aria-valuenow')) + step); keep(); } };
+            g.onkeydown = e => { const step = { ArrowLeft: -3, ArrowRight: 3 }[e.key]; if (step) { e.preventDefault(); set(Number(g.getAttribute('aria-valuenow')) + step); keep(); } };
             return g;
         }
 
@@ -238,9 +238,9 @@
             tips.replaceChildren(...rows);
         }
         function showGit(changed) {
-            const available = c.own && changed?.git && !changed.pending && !changed.cut;
-            tree?.setGit?.(available);
-            if (!available) gitTip.remove();
+            const available = (c.own ? changed?.git : changed?.index && rights.modify && rights.review !== 'before') && !changed.pending && !changed.cut;
+            tree?.setGit?.(available, !!c.own);
+            if (!available || !c.own) gitTip.remove();
             else if (!gitTip.parentNode) tips.append(gitTip);
         }
         function access() {
@@ -277,10 +277,10 @@
             const page = folder => look([folder], changesTag).then(r => { take(r); return r.folders[0]; });
             tree = WorkspaceTree.mount(treeBox, { key, channel: origin, rights, onOpen: (path, how = {}) => show(path, 0, how.keep, how.changed), onAction: action,
                 onRepository: base => { repo = base; changesTag = ''; refresh(); },
-                // Git from the changed files, only in one's own workspace on this computer (the owner's app checks again).
-                ...(c.own && lazy ? { git: async (action, paths, message) => {
+                // Only the local route accepts commits. A peer can request index operations.
+                ...(lazy ? { git: async (action, paths, message) => {
                     try {
-                        if (action !== 'refresh') await live('git', { workspace: w.id, owner: c.member, repo, action, paths, message, state: changesTag });
+                        if (action !== 'refresh') await live(c.own ? 'git' : 'index', { workspace: w.id, owner: c.member, repo, action, paths, message, state: changesTag });
                         return true;
                     } catch (e) { showToast(e.message, 'error'); return false; }
                     finally { changesTag = ''; try { take(await look(tree.watched(), '', action === 'refresh')); } catch (e) { showToast(e.message, 'error'); } }

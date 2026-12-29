@@ -46,7 +46,7 @@ Text and binary files up to 32 MiB can be copied. Matching blocks stay on the re
 - **New, renamed and deleted files.** Click the **New file** icon, or right-click a file for **New file**, **Rename** and **Delete**. You see only what you may do. A renamed file keeps its discussion and its versions. If an open file is deleted, its tab says so, and goes on by itself when the file is there again.
 - **Saving.** What you type is saved by itself. **Saved** appears only when the owner’s app has the text; otherwise the line says what isn’t saved and why. If the connection is lost, keep the window open: new text is not saved until the connection is back. Closing a file, the window or WingsDesk asks first while text or a discussion draft isn’t sent. If access ends, choose **Copy my text** before closing the file. **Ask for access** sends the owner a request without sharing your draft. If the folder changed, check the new file before pasting.
 - **Who is here.** Pictures at the top, in the file list and beside the lines show who is where. Click a picture at the top to go to that person.
-- **Chat** keeps the conversation beside the files, and **Hide chat** gives the files the whole width again. **Ask an agent** opens the chat for your question and writes the file and the selected lines into the message box.
+- **Chat** opens the conversation on the far right, with the file tree on the left and the editor between them. Each chat message shows its #number in shared and private channels. Drag the divider to resize the chat, and **Hide chat** gives the files the whole width again. **Ask an agent** opens the chat for your question and writes the file and the selected lines into the message box.
 - **Preview** uses the full editor width for Markdown and updates as people type. Scroll a wide table or code block sideways without moving the rest of the document. Images appear as descriptions. Click a local file link to open it in the workspace.
 - **Changed files** follows the repository containing the selected folder or file, including nested submodules. **Staged** lists changes in the Git index. **Unstaged** lists working copy changes and new files. A file you edit after staging appears in both groups and counts once in the total. Click **All** to return to the workspace repository.
 
@@ -160,6 +160,8 @@ Everyone in the channel sees short grey lines for requests, decisions and change
 ## Terminal sessions
 
 Choose **Ask for terminal access** on the workspace owner’s copy. The owner sees your name, the channel and the workspace. No code is needed. Even **Full access** to files requires separate terminal approval.
+
+A terminal lets the person commit and push with the host’s Git identity and saved login where repository rules allow. The host app logs the member, channel, workspace and opening and closing times. The session log excludes commands and output.
 
 ![Terminal request with session length, Decline and Allow session](../images/terminal-request.png)
 

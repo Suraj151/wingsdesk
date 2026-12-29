@@ -8,6 +8,8 @@ import codecs
 import errno
 import hmac
 import json
+import logging
+from datetime import datetime, timezone
 import os
 import signal
 import struct
@@ -187,7 +189,7 @@ class Session:
                 raise ValueError
 
 
-async def run(ws, folder, opened=None):
+async def run(ws, folder, opened=None, *, peer=None):
     """`opened`: when its access ends, the shell ends and the terminal says why."""
     master, slave = os.openpty()
     process = None
@@ -199,6 +201,8 @@ async def run(ws, folder, opened=None):
                 process = await spawn(folder, master, slave)
         finally:
             os.close(slave)
+        if peer:
+            started = datetime.now(timezone.utc)
         session = Session(ws, master)
         tasks = [asyncio.create_task(session.output()), asyncio.create_task(session.receive())]
         if opened:
@@ -211,6 +215,12 @@ async def run(ws, folder, opened=None):
         code = await asyncio.wait_for(process.wait(), 2)
         await ws.send_json({"type": "exit", "code": code})
     finally:
+        if peer and process is not None:
+            logging.getLogger(__name__).info("Shared terminal %s", json.dumps({
+                "member": peer.name, "member_id": peer.peer, "channel": peer.channel,
+                "workspace": peer.project, "workspace_id": peer.workspace,
+                "opened": started.isoformat(), "closed": datetime.now(timezone.utc).isoformat(),
+            }))
         # A closing WebSocket may cancel us again while the child is being reaped.
         with CancelScope(shield=True):
             for task in tasks:
@@ -271,7 +281,7 @@ async def workspace_terminal(ws: WebSocket):
             sessions = workspace_use.access().pairings
             watch = sessions.bind(pairing, channel, key, opened)
             try:
-                await run(ws, folder, opened)
+                await run(ws, folder, opened, peer=sessions.current(pairing))
             finally:
                 sessions.drop(pairing)
                 watch.cancel()

@@ -1,4 +1,4 @@
-"""Index operations for the local workspace window. Never forwarded to peers."""
+"""Index operations run on the workspace owner’s app. Commit is local only."""
 import os
 import subprocess
 import threading
@@ -10,20 +10,25 @@ _writing = threading.Lock()
 STALE = "Changes have moved on. Refresh Changed files and try again."
 
 
-def apply(gate, link, body):
+def apply(gate, link, body, member=None):
     action = body.get("action")
+    if member is not None:
+        check(action in ("stage", "unstage", "stage_all", "unstage_all"), "Owner only", 403)
+        ticket, rights = gate.ticket(link, member)
+        check(rights["read"] and rights["modify"] and rights["review"] in ("end", "full"), "Edit access required", 403)
     check(action in ("stage", "unstage", "stage_all", "unstage_all", "commit"))
     repo = body.get("repo", "")
     check(isinstance(repo, str) and isinstance(body.get("state"), str))
     check(_writing.acquire(blocking=False), "Another Git operation is running. Try again shortly.", 409)
     try:
-        with gate.session(link) as tx:
+        with gate.session(link, member, write=False) as tx:
+            tx.rights(member)
             root = tx.tree.root
             check(gate.repository(tx.tree, repo)[0] == repo, STALE, 409)
             cwd = root / repo
             node = identity(cwd.stat())[:2]
-        shown = gate.changed(link, None, repo=repo, verify=True)
-        check(shown.get("git") and shown["repo_path"] == repo and shown["tag"] == body["state"], STALE, 409)
+        shown = gate.changed(link, member, repo=repo, verify=True)
+        check(shown.get("git" if member is None else "index") and shown["repo_path"] == repo and shown["tag"] == body["state"], STALE, 409)
         check(not shown["cut"], "Too many changes to show. Use the terminal to review them.", 409)
         check(cwd.resolve() == cwd and identity(cwd.stat())[:2] == node, STALE, 409)
         rows = shown["files"]
@@ -63,11 +68,16 @@ def apply(gate, link, body):
             data = b"".join(os.fsencode(p[len(prefix):]) + b"\0" for p in paths)
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(GIT_LITERAL_PATHSPECS="1", GIT_TERMINAL_PROMPT="0")
+        if member is not None:
+            args[:0] = ["-c", "core.hooksPath=" + os.devnull]
+            check(gate.still(ticket), "Access changed. Refresh first.", 403)
         try:
             result = subprocess.run(["git", "--no-pager", "-c", "core.fsmonitor=false", *args],
                                     cwd=cwd, env=env, input=data, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.PIPE, timeout=60)
             if result.returncode:
+                if member is not None:
+                    raise ChangesError(409, "Git could not update the index. Refresh and try again.")
                 detail = result.stderr[-1000:].decode(errors="replace").strip()
                 raise ChangesError(409, detail or "Git could not complete the operation. Check git status.")
             return {"ok": True}

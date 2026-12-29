@@ -4610,8 +4610,8 @@ input:is([type="checkbox"], [type="radio"]):disabled { cursor: default; opacity:
 #app-main.page-open:not(.beside) > :not(aside, .center-reader) { visibility: hidden; }
 #app-main.page-open:not(.beside) > :not(aside, .center-reader) * { visibility: hidden; }
 @media (min-width: 901px) {
-    #app-main.reader-beside { padding-right: var(--reader-px, 62%); }
-    #app-main.reader-beside > dialog.center-reader { --reader-w: inherit; left: auto; width: min(var(--reader-w, 62%), 100% - 340px); border-left: 1px solid var(--border); }
+    #app-main.reader-beside { padding-left: var(--reader-px, 62%); }
+    #app-main.reader-beside > dialog.center-reader { --reader-w: inherit; right: auto; left: 0; width: min(var(--reader-w, 62%), 100% - 340px); border-right: 1px solid var(--border); }
     #app-main.reader-beside > aside { visibility: hidden; }
     #app-main.page-open.reader-beside > :not(aside, .center-reader), #app-main.page-open.reader-beside > :not(aside, .center-reader) * { visibility: visible; }
 }

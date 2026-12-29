@@ -55,8 +55,8 @@ COMBINE = ("people", "feedback", "saved", "write", "problem")  # a newer one say
 SLOW = "Your connection was slow: the newest text was loaded."
 MOVED = "The folder of this workspace moved. Open the file again from the new folder."
 MOVED_REFUSED = "Not saved: this workspace now uses another folder"  # the Gate's answer (workspace_gate.MOVED)
-OPS = ("open", "push", "pull", "cursor", "leave", "feedback", "versions", "version", "files", "search", "talk", "say", "askedtalk", "askedsay")
-WHOLE = ("open", "files", "search", "talk", "say", "askedtalk", "askedsay")  # about a copy, not about an open file
+OPS = ("open", "push", "pull", "cursor", "leave", "feedback", "versions", "version", "files", "search", "talk", "say", "askedtalk", "askedsay", "index")
+WHOLE = ("open", "files", "search", "talk", "say", "askedtalk", "askedsay", "index")  # about a copy, not about an open file
 _lives = weakref.WeakSet()  # every Live of this app, for access_removed()
 _loop = None  # the loop the files are open in, for a hook that is called from another thread
 
@@ -298,6 +298,8 @@ class Live:
             while len(self.away) >= 500:
                 self.away.pop(next(iter(self.away)))
             self.away[got["doc"]] = channel, owner
+        elif op == "index":
+            check(isinstance(got, dict) and got.get("ok") is True, "Invalid index response", 502)
         elif op in WHOLE:
             check(isinstance(got, dict) and (op == "files" and (got.get("same") is True or isinstance(got.get("folders"), list) and all(isinstance(f, dict) and isinstance(f.get("folder"), str) for f in got["folders"]))
                                              or isinstance(got.get("files"), list) and all(isinstance(f, dict) and isinstance(f.get("path"), str) for f in got["files"])),
@@ -364,6 +366,10 @@ class Live:
             return await self.start(channel, room, member, people[member], own, data)
         if op in WHOLE:
             link = await self.linked(channel, data.get("workspace"))
+            if op == "index":
+                from .workspace_git import apply
+                check(own is not None, "Member required", 403)
+                return await asyncio.to_thread(apply, self.gate, link, data, own)
             where = await asyncio.to_thread(self.where, link)
             if op == "search":
                 return await self.gate.offload(self.gate.search, link, own, data.get("words"), data.get("case") is True,
@@ -404,7 +410,7 @@ class Live:
                     size += sum(len(r["path"]) + 40 for r in f.get("rows", ()))
                     kept.append(f if size <= 2 * self.gate.PAGE_BYTES or not kept else {"folder": f["folder"], "later": True})
                 changed = await asyncio.to_thread(self.gate.changed, link, own, data.get("changes") or "", repo=data.get("repo") or "",
-                                                  force=own is None and data.get("force") is True)
+                                                  force=data.get("force") is True and rights["modify"] and rights["review"] != "before")
                 return {"folders": kept, "changed": changed, **about}
             # An app from before folders were asked one by one: the names of the files, as many as Go to file finds.
             names = await self.gate.offload(self.gate.names, link, own)

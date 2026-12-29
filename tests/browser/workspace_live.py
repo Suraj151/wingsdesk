@@ -146,6 +146,9 @@ with TeamRoom() as maya, LiveRoom() as ben:
         for page in (maya, ben):
             (page.home / ".local").chmod(0o700)
     share(maya, ben)
+    if "--index" in sys.argv:
+        maya.js("(() => { const i = document.querySelector('#input'); i.value = 'Please review the cart changes.'; i.dispatchEvent(new Event('input')); void sendMessage(); })()")
+        ben.wait("[...document.querySelectorAll('#messages .message')].some(m=>m.innerText.includes('cart changes') && m.querySelector('.msg-num')?.textContent === '#' + m.dataset.id.split('-').pop())", "shared message number")
     key = ben.js("activeChannel")
     made = api(maya, "workspaces?channel=launch", {"name": "shop"})["body"]
     shop = (maya.tmp / "shop").resolve()
@@ -185,6 +188,49 @@ with TeamRoom() as maya, LiveRoom() as ben:
         check("a key never shows", ".env" not in page.js(f"{WINDOW}.innerText"))
         open_file(page, "src/cart.py")
     check("the owner's says whose it is", "Yours" in maya.js(f"{WINDOW}.querySelector('.workspace-may').textContent"))
+
+    if "--index" in sys.argv:
+        def press(selector):
+            ben.wait(f"!!document.querySelector('{selector}')", selector)
+            ben.js(f"document.querySelector('{selector}').click()")
+        def staged():
+            return subprocess.check_output(["git", "-C", str(shop), "diff", "--cached", "--name-only"]).decode()
+        ben.js("(() => { const i = document.querySelector('.wt-find'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles:true})); })()")
+        (shop / "notes.md").write_text("Check totals")
+        (shop / "guide.md").write_text("Review tax")
+        press(".wt-refresh:not([hidden])")
+        press("[data-git=stage]")
+        ben.wait("!!document.querySelector('[data-git=unstage]')", "single staged")
+        assert len(staged().splitlines()) == 1
+        assert not ben.js("!!document.querySelector('.wt-commit:not([hidden])')")
+        press(".wt-group-head")
+        ben.wait("!!document.querySelector('.wt-group-head[aria-expanded=false]')", "fold")
+        press(".wt-group-head")
+        press(".workspace-chat")
+        ben.wait("document.querySelector('.workspace-window').getBoundingClientRect().right <= document.querySelector('#messages').getBoundingClientRect().left+1", "chat on right")
+        shot(ben, "member-index")
+        press("[data-git=stage_all]")
+        ben.wait("!document.querySelector('[data-git=stage_all]')", "all staged")
+        assert len(staged().splitlines()) == 2
+        press("[data-git=unstage_all]")
+        ben.wait("!document.querySelector('[data-git=unstage_all]')", "unstaged")
+        assert not staged()
+        assert rights(create=False, modify=False, review="before")["status"] == 200
+        ben.wait("document.querySelector('.wt-refresh')?.hidden && !document.querySelector('[data-git]')", "read access")
+        assert rights(delete=True, review="full")["status"] == 200
+        press(".wt-refresh:not([hidden])")
+        press("[data-git=stage]")
+        press("[data-git=unstage]")
+        ben.wait("!document.querySelector('[data-git=unstage]')", "full access unstage")
+        assert not staged()
+        press(".workspace-chat")
+        ben.wait("!document.querySelector('#app-main.reader-beside')", "chat hidden")
+        # Preview the approval UI without granting anyone a terminal.
+        maya.js("Hub.emit('terminal_pair',{request:{step:'offer',id:'preview',channel:'launch',project:'shop',name:'ben'}})")
+        maya.wait("document.querySelector('.terminal-request')?.innerText.includes('commit and push')", "owner warning")
+        shot(maya, "approval")
+        print("Shared index controls passed")
+        sys.exit(0)
 
     if "--reconnect" in sys.argv:
         def draft(page):
@@ -540,9 +586,9 @@ with TeamRoom() as maya, LiveRoom() as ben:
     click(maya, "File", BOX)
     click(maya, "Chat", WINDOW)
     maya.wait("""(() => { const i = document.querySelector('#input'), r = i.getBoundingClientRect(); return i.checkVisibility({visibilityProperty: true}) && !i.closest('[inert]') && i.contains(document.elementFromPoint(r.x + 9, r.y + 9)); })()""", "the chat stands beside it", 100)
-    maya.wait("(() => { const m = document.querySelector('#app-main').getBoundingClientRect(), r = document.querySelector('#messages').getBoundingClientRect(), w = document.querySelector('.workspace-window').getBoundingClientRect(); return Math.abs((r.left - m.left) - (w.left - r.right)) < 3; })()", "without a gap between them", 100)
+    maya.wait("(() => { const m = document.querySelector('#app-main').getBoundingClientRect(), r = document.querySelector('#messages').getBoundingClientRect(), w = document.querySelector('.workspace-window').getBoundingClientRect(); return Math.abs(w.left - m.left) < 3 && r.left >= w.right - 1 && r.left - w.right < 20; })()", "without a gap between them", 100)
     maya.js(f"document.querySelector('.workspace-grip').dispatchEvent(new KeyboardEvent('keydown', {{key: 'ArrowRight'}}))")
-    check("and the border can be moved", maya.js("localStorage.getItem('wingsdesk-window-width')") == "59")
+    check("and the border can be moved", maya.js("localStorage.getItem('wingsdesk-window-width')") == "65")
     shot(maya, "chat")
     readable(maya, "the window beside the chat")
     # The way back is written on the button, and a question to an agent does not change how the next window opens.
