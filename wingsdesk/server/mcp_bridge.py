@@ -514,7 +514,9 @@ def chat_send(
     multiple-choice question, provide the options so the user can respond with
     a single click:
       chat_send(sender="claude", message="Should I merge?", choices=["Yes", "No", "Show diff first"])
-    For normal messages without choices, pass choices=[]:
+    In each choice explicitly tag any other agent you ask (@owner/agent in a team channel,
+    @agent in private). A typed reply addresses only those it tags and the card author.
+    Job messages are text only. For normal messages without choices, pass choices=[]:
       chat_send(sender="claude", message="Done.", choices=[])"""
     sender, err = _resolve_tool_identity(sender, ctx, field_name="sender", required=True)
     channel, wrong = _channel(channel, ctx)
@@ -569,8 +571,10 @@ def chat_send(
             return "Error: choose a regular attachment file using its absolute path."
     if shared_destination(channel) and _private(ctx):
         return PRIVATE_ONLY
+    if job_id and choices:
+        return "Error: job replies support text only. Use choices=[] and ask for a typed answer with explicit tags."
     if job_id and shared_destination(channel):
-        if choices or image_path:
+        if image_path:
             return "Error: shared job replies support text only."
         if message.strip().lower().startswith(("[done]", "[close]")):
             active = _work(ctx, channel, "GET", "active")
@@ -702,6 +706,19 @@ def chat_send(
 
     from wingsdesk.server import state
     shared_host = state.sharing if state.sharing and state.sharing.store is store else None
+    clean_choices = [c for c in (choices if choices else []) if isinstance(c, str) and c.strip()]
+    if clean_choices:
+        from fastapi import HTTPException
+        from wingsdesk.server import channel_agents
+        from wingsdesk.sharing.mentions import decision_choices
+        room = shared_host.rooms.get(channel) if shared_host else None
+        if room and not shared_host.selection.includes(room, sender):
+            return "This agent is not in the team channel."
+        names = (n for n in getattr(router, "agent_names", ()) if channel_agents.allowed(channel, n))
+        try:
+            clean_choices = decision_choices(clean_choices, sender, names, shared_host, room)
+        except HTTPException as error:
+            return f"Error: {error.detail}"
     attachments = []
     if image_path and shared_host and channel in shared_host.rooms:
         import asyncio
@@ -757,7 +774,6 @@ def chat_send(
     # Determine message type and metadata based on choices
     msg_type = "chat"
     metadata = None
-    clean_choices = [c for c in (choices if choices else []) if isinstance(c, str) and c.strip()]
     if clean_choices:
         msg_type = "decision"
         metadata = {"choices": clean_choices, "resolved": False}
