@@ -6,6 +6,7 @@ Serves two transports for compatibility:
 """
 
 import asyncio
+import concurrent.futures
 import json
 import os
 import time
@@ -488,6 +489,51 @@ def _job_pending(channel, room, job_id):
     return ""
 
 
+def _card_choices(choices, sender, channel, host, room):
+    """The shared member directory lives on the server's SQLite thread."""
+    from fastapi import HTTPException
+    from wingsdesk.server import channel_agents, state
+    from wingsdesk.sharing.mentions import decision_choices
+
+    if not room:
+        names = (n for n in getattr(router, "agent_names", ()) if channel_agents.allowed(channel, n))
+        return decision_choices(choices, sender, names)
+
+    loop = state._event_loop
+    unavailable = "Team channel unavailable. Try again when the server is ready."
+    if loop is None or not loop.is_running():
+        raise HTTPException(503, unavailable)
+
+    def validate():
+        if state.sharing is not host or host.rooms.get(channel) != room or state._event_loop is not loop:
+            raise HTTPException(503, unavailable)
+        if not host.selection.includes(room, sender):
+            raise HTTPException(403, "This agent is not in the team channel.")
+        return decision_choices(choices, sender, (), host, room)
+
+    try:
+        here = asyncio.get_running_loop()
+    except RuntimeError:
+        here = None
+    if here is loop:
+        return validate()
+
+    async def on_server():
+        return validate()
+
+    task = on_server()
+    try:
+        pending = asyncio.run_coroutine_threadsafe(task, loop)
+    except RuntimeError:
+        task.close()
+        raise HTTPException(503, unavailable) from None
+    try:
+        return pending.result(timeout=5)
+    except (TimeoutError, concurrent.futures.CancelledError):
+        pending.cancel()
+        raise HTTPException(503, unavailable) from None
+
+
 def chat_send(
     sender: str,
     message: str,
@@ -707,16 +753,11 @@ def chat_send(
     from wingsdesk.server import state
     shared_host = state.sharing if state.sharing and state.sharing.store is store else None
     clean_choices = [c for c in (choices if choices else []) if isinstance(c, str) and c.strip()]
+    card_room = shared_host.rooms.get(channel) if clean_choices and shared_host else None
     if clean_choices:
         from fastapi import HTTPException
-        from wingsdesk.server import channel_agents
-        from wingsdesk.sharing.mentions import decision_choices
-        room = shared_host.rooms.get(channel) if shared_host else None
-        if room and not shared_host.selection.includes(room, sender):
-            return "This agent is not in the team channel."
-        names = (n for n in getattr(router, "agent_names", ()) if channel_agents.allowed(channel, n))
         try:
-            clean_choices = decision_choices(clean_choices, sender, names, shared_host, room)
+            clean_choices = _card_choices(clean_choices, sender, channel, shared_host, card_room)
         except HTTPException as error:
             return f"Error: {error.detail}"
     attachments = []
@@ -780,6 +821,8 @@ def chat_send(
 
     from wingsdesk.server import state
     sharing = {}
+    if card_room and (state.sharing is not shared_host or shared_host.rooms.get(channel) != card_room):
+        return "Error: Team channel changed. Check the destination before retrying."
     if state.sharing and state.sharing.store is store:
         room = state.sharing.rooms.get(channel)
         if room and not state.sharing.selection.includes(room, sender):
