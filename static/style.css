@@ -2597,7 +2597,13 @@ body.channels-in-sidebar #channel-bar {
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 
-#terminal-questions, #unread-notice {
+#composer-notices {
+    max-height: 25dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+#task-record-warning, #terminal-questions, #unread-notice {
     overflow-wrap: anywhere;
     margin: 4px 10px;
     padding: 6px 10px;
@@ -2610,7 +2616,7 @@ body.channels-in-sidebar #channel-bar {
 
 #unread-notice.hidden { display: none; }
 /* × of one notice: top right of its row, 24 px target, last in reading order */
-#terminal-questions > div { position: relative; padding-right: 28px; }
+#task-record-warning, #terminal-questions > div { position: relative; padding-right: 28px; }
 .notice-close { position: absolute; top: -2px; right: -4px; display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--text); font-size: 18px; font-weight: 400; line-height: 1; cursor: pointer; }
 .notice-close:hover { background: var(--accent-hover); color: var(--text-strong); }
 /* Why a text does not fit, under its field (FieldRoom in core.js) */

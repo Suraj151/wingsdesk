@@ -658,15 +658,18 @@ class RuntimeRegistry:
         was crash-timed-out while the machine slept), reactivate it transparently rather
         than rejecting it — provided its name has not since been freshly re-registered.
         """
+        if not isinstance(token, str) or not token:
+            return None
+        supplied = token.encode()
         result = None
         reactivated = False
         changed = False
         with self._lock:
             for inst in self._instances.values():
-                if inst.token == token:
+                if secrets.compare_digest(inst.token.encode(), supplied):
                     return _inst_dict(inst)
             for name, inst in list(self._reclaimable.items()):
-                if inst.token != token or name in self._instances:
+                if not secrets.compare_digest(inst.token.encode(), supplied) or name in self._instances:
                     continue
                 # Fresh-wins guard: if a live instance already holds this (base, slot),
                 # the token is stale (its identity was superseded by a fresh launch or a

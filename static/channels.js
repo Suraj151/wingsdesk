@@ -48,7 +48,7 @@ function _keepNameBox(list, box, typing) {
 
 /** A dot on a channel that isn't open when something in it waits: its jobs and sessions are listed only while it is open. */
 function _showNeeds(row, name) {
-    const needs = name === window.activeChannel ? [] : [...window.jobsWaiting?.(name) || [], ...window.SessionSetup?.waits(name) ? ['Its session needs you'] : [], ...window.Reviews?.waits(name) || [], ...window.WorkspaceUse?.waits(name) || []];
+    const needs = name === window.activeChannel ? [] : [...window.jobsWaiting?.(name) || [], ...window.SessionSetup?.waits(name) ? ['Its session needs you'] : [], ...window.Reviews?.waits(name) || [], ...window.WorkspaceUse?.waits(name) || [], ...window.TerminalPair?.waits(name) || []];
     let dot = row.querySelector('.channel-needs');
     if (!needs.length) { dot?.remove(); return; }
     if (!dot) {

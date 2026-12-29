@@ -30,6 +30,8 @@ with LiveRoom() as host, LiveRoom() as member:
     msg = "@maya/codex Verify the channel title"
     host.js(f"ws.send(JSON.stringify({{type:'message',text:{json.dumps(msg)},sender:username,channel:activeChannel}}))")
     member.wait("document.querySelector('#messages').innerText.includes('Verify the channel title')", "member read")
+    host.wait("!document.querySelector('#pending-work').hidden", "summary visible")
+    host.js("document.querySelector('#pending-count').click()")
     host.wait("document.querySelector('#pending-list button')?.innerText.includes('Verify')", "tracked")
     headers = {"Authorization": "Bearer " + agent.token}
     with urlopen(Request(host.base + "/api/rules/active?channel=launch", headers=headers), timeout=6) as r:
@@ -48,6 +50,8 @@ with LiveRoom() as host, LiveRoom() as member:
     host.wait("!agentConfig.codex", "heartbeat expired without deregister", 650)
     for text in ("@maya/nobody Unknown", "@all Broadcast", "@maya/codex Check offline"):
         host.js(f"ws.send(JSON.stringify({{type:'message',text:{json.dumps(text)},sender:username,channel:activeChannel}}))")
+    host.wait("!document.querySelector('#pending-work').hidden", "offline summary")
+    host.js("document.querySelector('#pending-count').click()")
     host.wait("document.querySelector('#pending-list button')?.innerText.includes('Check offline')", "offline request listed")
     host.post("/api/heartbeat/" + agent.name, {}, agent.token)
     tasks = context(agent, "launch", 0)["pending_tasks"]

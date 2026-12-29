@@ -100,3 +100,60 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Error", await bridge.chat_read_review(local_id, "beta"))
         bridge._work_context[bridge._key(self.inst)] = ("beta", 0, fx.host.rooms["beta"])
         self.assertIn("Error", await bridge.chat_read_review(local_id, "alpha"))
+
+    async def test_member_attachment_download(self):
+        import hashlib
+        from pathlib import Path
+        fx = self.fx
+        room = fx.host.rooms["alpha"]
+        raw = b"PK\x03\x04" + bytes(range(256)) * 19841
+        ids = []
+        for name in ("bundle.zip", "second.zip"):
+            upload = UploadFile(io.BytesIO(raw), filename=name, size=len(raw))
+            result = await fx.host.files.upload(room, fx.m.member_id, upload, "", lambda: None)
+            ids.append(result["file"]["file_id"])
+        sent = await fx.guest.post(fx.key, "@all", "download-test", ids)
+        mid = sent["message"]["id"]
+        async with asyncio.timeout(5):
+            while mid not in fx.m.messages:
+                await asyncio.sleep(.02)
+        local_id = next(i for (r, i), feed in fx.host.ids.items() if r == room and feed == mid)
+        rows = await fx.guest.local.tool(self.inst, fx.key, mid - 1, 10)
+        self.assertEqual([f["file_id"] for f in rows[0]["attachments"]], ids)
+        for channel, number in (("alpha", local_id), (fx.key, mid)):
+            self.assertIn("choose", await bridge.chat_download_attachment(number, channel))
+            self.assertIn("Error", await bridge.chat_download_attachment(number, channel, "../file"))
+            reply = await bridge.chat_download_attachment(number, channel, ids[0])
+            self.assertFalse(reply.startswith("Error"), reply)
+            info = json.loads(reply)
+            path = Path(info["file_path"])
+            self.addCleanup(path.unlink, missing_ok=True)
+            self.assertEqual(info["sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(path.read_bytes(), raw)
+            self.assertEqual(info["name"], "bundle.zip")
+        self.assertIn("Error", await bridge.chat_download_attachment(local_id, "beta", ids[0]))
+        bridge._work_context[bridge._key(self.inst)] = ("beta", 0, fx.host.rooms["beta"])
+        self.assertIn("Error", await bridge.chat_download_attachment(mid, fx.key, ids[0]))
+
+    async def test_zip_sender_to_member(self):
+        import zipfile
+        from pathlib import Path
+        fx = self.fx
+        archive = fx.root / "one.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("sample", b"payload")
+        with patch.object(bridge, "store", fx.host.store):
+            state.registry.is_pending.return_value = False
+            state.registry.get_bases.return_value = []
+            for channel in (fx.key, "alpha"):
+                result = await asyncio.to_thread(bridge.chat_send, "codex", "archive" + channel, channel=channel, zip_path=str(archive))
+                self.assertIn("Sent", result)
+                if channel == "alpha":  # The running app registers this store callback at startup.
+                    fx.host.record(fx.host.store.get_by_id(fx.host.store.last_id))
+                async with asyncio.timeout(5):
+                    while not any(m.get("attachments") and m["text"] == "archive" + channel for m in fx.m.messages.values()):
+                        await asyncio.sleep(.02)
+                msg = next(m for m in reversed(list(fx.m.messages.values())) if m.get("attachments") and m["text"] == "archive" + channel)
+                got = json.loads(await bridge.chat_download_attachment(msg["id"], fx.key))
+                self.addCleanup(Path(got["file_path"]).unlink, missing_ok=True)
+                self.assertEqual(Path(got["file_path"]).read_bytes(), archive.read_bytes())

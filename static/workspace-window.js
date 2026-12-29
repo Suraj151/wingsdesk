@@ -47,7 +47,8 @@
                 const since = state()?.access;
                 let got;
                 try { got = await kit.ask('/live/' + op, { channel: origin, ...data }); } catch (e) {
-                    if (op !== 'open' || e?.status !== 503 || busy >= 8 || ended()) throw e;
+                    const retries = op === 'open' ? 8 : op === 'files' ? 1 : 0;
+                    if (e?.status !== 503 || busy >= retries || ended()) throw e;
                     await new Promise(r => setTimeout(r, 250 * 2 ** Math.min(busy++, 3) * (0.5 + Math.random())));
                     if (ended()) throw closedError();
                     continue;  // asked again with the rights of now, also when the access changed meanwhile
@@ -137,6 +138,7 @@
         main.append(top, stage);
         // A shell in the workspace's folder, only for the person's own workspace on this computer (the server checks it again).
         let shell = c.own ? window.WorkspaceTerminal?.attach({ main, corner, where: { channel: origin, workspace: w.id, owner: 'me' }, name: w.name, link: w.link_id, folder: w.folder }) : null;
+        if (!c.own && window.TerminalPair) corner.prepend(TerminalPair.button(origin, w, c));
         const divider = el('div', 'workspace-tree-divider');
         body.append(side, divider, main);
         divider.tabIndex = 0;
@@ -313,6 +315,7 @@
         };
         // A reply started before an access change must not restore outdated rights.
         let accessVersion = 0, removals = 0;  // removals: the channel said access was taken away (no more tries then)
+        let lastRefreshError = '';
         async function refresh() {
             if (detached) return;
             const version = accessVersion;
@@ -320,9 +323,14 @@
             try { got = await (lazy ? look(tree.watched(), changesTag) : live('files', { workspace: w.id, owner: c.member, known: tag })); } catch (e) {
                 if (closed || version !== accessVersion) return;
                 if (e.status === 403 || e.status === 404) gone(e.message);
+                else if (e.message !== lastRefreshError && origin === activeChannel) {
+                    lastRefreshError = e.message;
+                    showToast(e.message, 'error');
+                }
                 return;
             }
             if (closed || version !== accessVersion) return;
+            lastRefreshError = '';
             active?.answers?.();  // messages missed without a connection
             crowd = got.people || {};
             allowed = got.members || [];
@@ -1169,7 +1177,7 @@
                 const from = at ? lineAt(text, at.from) : 0, to = at ? lineAt(text, Math.max(at.from, at.to - 1)) : 0;
                 if (!d.classList.contains('with-chat') && innerWidth > 900) beside(true);
                 else if (innerWidth <= 900) close();
-                Tags.compose(`[your question] (in {w}, file ${path}${from ? `, ${from === to ? `line ${from}` : `lines ${from}–${to}`}` : ''})`, { id: w.id, name: w.name });
+                Tags.compose(`[your question] (in {w}, file ${path}${from ? `, ${from === to ? `line ${from}` : `lines ${from}–${to}`}` : ''})`, { id: w.id, name: w.name, owner: c.name });
             }
             t.home = () => { if (views.File && which !== 'File') t.view('File'); };
             t.line = line => { if (editor) editor.goTo?.(startOf(editor.getText(), line)); };

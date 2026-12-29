@@ -21,6 +21,10 @@ with LiveRoom(1140, 660) as room:
     request = int(js(find))
     count = "document.querySelectorAll('#pending-list button').length"
     wait(count + " === 1", "mention appears before classification")
+    wait("document.querySelector('#pending-count').textContent === 'Open requests (1)'", "one summary")
+    check("collapsed on entry", js("!document.querySelector('#pending-work').open"))
+    js("document.querySelector('#pending-count').click()")
+    wait("document.querySelector('#pending-list button').offsetWidth > 0", "visible request")
     worker.tool("chat_send", channel="general", message="Started", reply_to=request, choices=[])
     wait(count + " === 1", "acknowledgment does not close it")
     args = dict(channel="general", message_id=request)
@@ -50,6 +54,7 @@ with LiveRoom(1140, 660) as room:
     find = f"[...document.querySelectorAll('.message')].find(m => m.dataset.rawText === {json.dumps(question)})?.dataset.id"
     wait(f"!!({find})", "question")
     wait(count + " === 1", "pending question")
+    js("document.querySelector('#pending-count').click()")
     worker.tool("chat_expect", action="no_work", channel="general", message_id=int(js(find)), proof="The user asked for a tab name")
     wait("document.querySelector('#pending-list button')?.innerText.includes('No work')", "classification")
     js("document.querySelector('#pending-list button').click()")

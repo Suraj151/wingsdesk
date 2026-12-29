@@ -442,7 +442,7 @@ def telemetry_dir() -> Path:
     return Path(env) if env else Path.home() / ".local/state/wingsdesk/claude-telemetry"
 
 
-def _telemetry(session_id: str, state: str, now: float) -> dict:
+def _telemetry(session_id: str, state: str, now: float, login_at=0) -> dict:
     data = _read_json(telemetry_dir() / f"{session_id}.json", 16 * 1024)
     if not data:
         return {}
@@ -452,7 +452,7 @@ def _telemetry(session_id: str, state: str, now: float) -> dict:
     out: dict = {}
     def fresh(stamp):
         at = data.get(stamp)
-        return isinstance(at, (int, float)) and not isinstance(at, bool) and now - at <= TELEMETRY_MAX_AGE
+        return isinstance(at, (int, float)) and not isinstance(at, bool) and at >= login_at and now - at <= TELEMETRY_MAX_AGE
 
     def take(keys):
         for key, lo, hi in keys:
@@ -498,7 +498,7 @@ def _place(cwd: Path, home: Path) -> tuple[dict, Path, str] | None:
     return entry, home / "projects" / project_slug(cwd), session_id
 
 
-def snapshot(cwd: Path, *, home: Path | None = None, since=None, now: float | None = None) -> dict:
+def snapshot(cwd: Path, *, home: Path | None = None, since=None, now: float | None = None, login_at=0) -> dict:
     """Overview of the newest live Claude Code session in exactly ``cwd``; {} if none."""
     import time
 
@@ -529,7 +529,7 @@ def snapshot(cwd: Path, *, home: Path | None = None, since=None, now: float | No
     if updated is not None:
         out["updated"] = int(updated)
     out.update(_usage(records, since))
-    out.update(_telemetry(session_id, state, now))
+    out.update(_telemetry(session_id, state, now, login_at))
     children = _children(project / session_id)
     if children:
         out["children"] = children

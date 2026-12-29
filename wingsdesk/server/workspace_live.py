@@ -9,6 +9,7 @@ place on the disk), so that windows in #a and #b type into ONE text. What may be
 mark stay per link: each link has its own document ID, its own discussion and its own people.
 """
 import asyncio
+from .workspace_errors import public_error
 import contextlib
 import hashlib
 import json
@@ -340,16 +341,14 @@ class Live:
             try:
                 reply["data"] = await self.do(channel, sender, kind, data)
             except Exception as error:  # the gate's sentences are meant for people; anything else stays here
-                status = getattr(error, "status", None)
-                reply.update(error=str(error) if status else "The other app could not do this.", status=status or 409)
+                status, message = public_error(error)
+                reply.update(error=message, status=status)
                 if status == 403 and self.lost and data.get("workspace"):
                     try:
                         if said := await self.lost(channel, await self.linked(channel, data["workspace"]), sender):
                             reply.update(none=True, error=said)
                     except Exception as error:  # then the first sentence stays
                         log.debug("Access was not looked up: %s", type(error).__name__)
-                if not status:
-                    log.warning("Editing together failed: %s", type(error).__name__)
             await self.send(channel, sender, reply)
 
     # --- The owner's side ---

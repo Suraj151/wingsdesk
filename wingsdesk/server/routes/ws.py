@@ -106,15 +106,23 @@ def _attach_page_writer(websocket: WebSocket) -> asyncio.Task:
 async def websocket_endpoint(websocket: WebSocket):
     from wingsdesk.server.state import session_token, ws_clients
     # --- Security: validate session token on WebSocket connect ---
-    token = websocket.query_params.get("token", "")
-    if token != session_token:
+    import hmac
+    from wingsdesk.server.gate import local_socket, socket_token
+    token = socket_token(websocket)
+    # Native clients can omit Origin. Every client still needs a valid session token.
+    if not local_socket(websocket, state.config.get("server", {}).get("port", 8300), native=True):
+        await websocket.close(code=4003, reason="forbidden origin")
+        return
+    # A browser offering protocols rejects an empty selection before it can read 4003.
+    handshake = {"subprotocol": "wingsdesk"} if "wingsdesk" in websocket.scope.get("subprotocols", []) else {}
+    if not session_token or not hmac.compare_digest(token.encode(), session_token.encode()):
         # Must accept before closing so the browser receives the close frame.
         # Code 4003 triggers an auto-reload in the client to pick up the new token.
-        await websocket.accept()
+        await websocket.accept(**handshake)
         await websocket.close(code=4003, reason="forbidden: invalid session token")
         return
 
-    await websocket.accept()
+    await websocket.accept(**handshake)
     writer = _attach_page_writer(websocket)
     ws_clients.add(websocket)
     page = respond_async.attach(websocket.query_params.get("page"), websocket)  # told when its slow answers are ready
@@ -162,7 +170,10 @@ async def _serve_page(websocket: WebSocket):
     await websocket.send_text(json.dumps({"type": "hats", "data": state.agent_hats}))
 
     # Send jobs
+    check_tasks = getattr(state.expectations, "has_unreadable_tasks", None)
+    task_warning = callable(check_tasks) and await asyncio.to_thread(check_tasks) is True
     await websocket._send_history(json.dumps({"type": "jobs", "data": state.jobs.list_all(),
+        "task_warning": task_warning,
         "damaged": [name for name, store in (("jobs", state.jobs), ("rules", state.rules))
                     if getattr(store, "backup", None)], "set_aside": safe_db.damaged,
         "team_off": state.sharing is None and "team channels" in safe_db.damaged}))

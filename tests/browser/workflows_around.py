@@ -566,7 +566,7 @@ def _(w):
     made_by_other(w, "again-ws", folder(w, "again-ws"), channel="again")
     listed(u, "again-ws", "in #again")
     from websockets.sync.client import connect
-    with connect(w.room.base.replace("http", "ws") + "/ws?token=" + u.js("SESSION_TOKEN"), max_size=None) as win:
+    with connect(w.room.base.replace("http", "ws") + "/ws", subprotocols=["wingsdesk", "session." + u.js("SESSION_TOKEN")], max_size=None) as win:
         win.send(json.dumps({"type": "channel_delete", "name": "again"}))
         u.wait("!channelList.includes('again') && activeChannel === 'general'", "gone here too")
     u.new_channel("again")

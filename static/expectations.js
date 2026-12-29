@@ -373,6 +373,7 @@
         const channel = here();
         if (pendingChannel !== channel) {
             pendingFetch?.abort();
+            area.open = false;
             pendingChannel = channel;
             pendingData = null;
             area.hidden = true;
@@ -393,6 +394,8 @@
                 if (!groups.has(id)) groups.set(id, []);
                 groups.get(id).push(row);
             }
+            const count = [...groups.values()].filter(group => group.some(r => r.phase !== 'no_work')).length;
+            document.getElementById('pending-count').textContent = count ? 'Open requests (' + count + ')' : 'Request decisions';
             const list = document.getElementById('pending-list');
             list.replaceChildren();
             for (const [id, group] of groups) {
@@ -421,7 +424,7 @@
                     for (const row of group) {
                         const status = row.phase === 'no_work' ? 'Classified as no work' : row.phase === 'review' ? 'Awaiting independent review' : row.phase === 'reply' ? 'Awaiting a reply' : STATE[row.state];
                         const block = el('section', 'expect-point');
-                        block.append(el('strong', '', row.words), el('p', '', row.agent + ' · ' + status));
+                        block.append(el('strong', '', row.words), el('p', '', row.agent + ' · ' + status + ' · ' + Math.max(0, Math.floor((Date.now() / 1000 - row.updated) / 60)) + ' min since update'));
                         if (row.reason) block.append(el('p', '', 'Reason — ' + row.reason));
                         if (row.proof) block.append(el('p', '', 'Evidence — ' + row.proof));
                         if (row.note) block.append(el('p', '', 'Review — ' + row.note));
@@ -459,6 +462,7 @@
             }
             if (detail?.open && !groups.has(detail.dataset.order)) detail.close();
             area.hidden = !groups.size;
+            if (area.hidden) area.open = false;
         } catch {
             if (controller === pendingFetch) {
                 area.hidden = true;

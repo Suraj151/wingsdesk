@@ -63,7 +63,7 @@ class ChatFlows(unittest.TestCase):
         self.assertIn("wingsdesk_desktop", page.headers.get("set-cookie", ""))
         token = re.search(r'window\.__SESSION_TOKEN__="([a-f0-9]{64})"', html)[1]
         api.cookies.clear()
-        url = f"ws://127.0.0.1:{port}/ws?token={token}"
+        url = f"ws://127.0.0.1:{port}/ws"
 
         def until(ws, kind):
             deadline = time.monotonic() + 8
@@ -74,13 +74,19 @@ class ChatFlows(unittest.TestCase):
             self.fail(f"Missing {kind} event")
 
         expected = {}
-        with connect(url, open_timeout=5) as ws:
+        with connect(url, subprotocols=["wingsdesk", "session." + token], open_timeout=5) as ws:
             until(ws, "history_complete")
             ws.send(json.dumps({"type": "channel_create", "name": "review"}))
             self.assertIn("review", until(ws, "settings")["data"]["channels"])
             agents = {}
             for name in ("alpha", "beta"):
-                result = api.post("/api/register", json={"base": name}).raise_for_status().json()
+                self.assertEqual(api.post("/api/register", json={"base": name}).status_code, 403)
+                from wingsdesk.server.gate import registration_proof
+                body = json.dumps({"base": name}).encode()
+                headers = {"X-WingsDesk-Registration": registration_proof(key, body), "Content-Type": "application/json"}
+                self.assertEqual(api.post("/api/register", content=body+b" ", headers=headers).status_code, 403)
+                result = api.post("/api/register", content=body, headers=headers).raise_for_status().json()
+                self.assertEqual(api.post("/api/register", content=body, headers=headers).status_code, 403)
                 agents[name] = {"Authorization": "Bearer " + result["token"]}
             for name, channel in (("alpha", "general"), ("beta", "review")):
                 text = f"@{name} check {channel}"
@@ -100,7 +106,7 @@ class ChatFlows(unittest.TestCase):
                 history = api.get("/api/messages", params={"channel": channel},
                                   headers=agents[name]).raise_for_status().json()
                 self.assertEqual([r["text"] for r in history], expected[channel])
-        with connect(url, open_timeout=5) as ws:
+        with connect(url, subprotocols=["wingsdesk", "session." + token], open_timeout=5) as ws:
             history = until(ws, "history")["messages"]
             until(ws, "history_complete")
             for channel, texts in expected.items():

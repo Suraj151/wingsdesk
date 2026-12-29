@@ -1,5 +1,6 @@
 """Owner-local text files. The transport never supplies a root or a command."""
 import atexit
+import base64
 import collections
 from contextlib import contextmanager
 import ctypes
@@ -19,6 +20,23 @@ import uuid
 from .changes import ChangesError
 
 MAX = 512 * 1024
+TRANSFER = 32 * 1024 * 1024
+
+
+def payload(value):
+    return base64.b64decode(value["base64"], validate=True) if isinstance(value, dict) else value.encode()
+
+
+def pack(raw):
+    if len(raw) <= MAX and b"\0" not in raw:
+        try:
+            return raw.decode()
+        except UnicodeDecodeError:
+            pass
+    return {"base64": base64.b64encode(raw).decode("ascii")}
+
+
+
 SECRET = re.compile(r"(^\.|credential|password|secret|token(?!i[sz])|id_(rsa|dsa|ed25519|ecdsa)|"
                     r"(^|[._-])keys?([._-]|$)|\.(env|key|pem|p12|pfx|jks|kdbx|keystore)$)", re.I)
 
@@ -436,10 +454,10 @@ class Tree:
             pass  # somebody else just made it
         return os.open(item, flags, dir_fd=fd)
 
-    def snapshot(self, path):
+    def snapshot(self, path, transfer=False):
         try:
             with self.parent(path) as (fd, name):
-                return self.load(fd, name, path in self.exceptions)
+                return self.load(fd, name, path in self.exceptions, transfer)
         except NoFolder:
             return None, None
 
@@ -462,20 +480,23 @@ class Tree:
                 continue  # not there, or not empty; the one above may still be ours
 
     @staticmethod
-    def load(fd, name, allow_secret=False):
+    def load(fd, name, allow_secret=False, transfer=False):
         try:
             before = os.stat(name, dir_fd=fd, follow_symlinks=False)
         except FileNotFoundError:
             return None, None
         check(not stat.S_ISDIR(before.st_mode), f"“{name}” is a folder. Add a file name behind it, for example {name}/notes.txt.", 409)
-        check(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size <= MAX,
-              "Only text files up to 512 KB can be used here.", 403)
+        check(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size <= (TRANSFER if transfer else MAX),
+              "Only single-link regular files up to 32 MiB can be copied." if transfer else "Only text files up to 512 KB can be used here.", 403)
         with os.fdopen(os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd), "rb") as stream:
             s = os.fstat(stream.fileno())
             check(identity(before) == identity(s), "File changed", 409)
             raw = stream.read(s.st_size + 1)
-            check(len(raw) == s.st_size and b"\0" not in raw, "Unsupported file", 403)
+            check(len(raw) == s.st_size and (transfer or b"\0" not in raw), "Unsupported file", 403)
             check(identity(os.fstat(stream.fileno())) == identity(s), "File changed", 409)
+        if transfer:
+            check(allow_secret or not PRIVATE.search(raw.decode("latin1")), "Protected file", 403)
+            return pack(raw), identity(s)
         text = raw.decode()
         check(allow_secret or not PRIVATE.search(text),
               "Protected file", 403)
@@ -492,7 +513,7 @@ class Tree:
             return False
         return any(SECRET.search(x) for x in names)
 
-    def scan(self, folder):
+    def scan(self, folder, *, transfer=False):
         """The direct entries of one folder: ({file: size}, [folder], a mark that changes with any of them). Links are not
         followed, and what is on another file system, Git's own folders and other repositories' insides are left out."""
         if folder:
@@ -518,7 +539,7 @@ class Tree:
                 if stat.S_ISDIR(s.st_mode):
                     if s.st_dev == self.node[0] and not self.hidden(path, True) and not inside_repository(fd, name):
                         folders[path] = own_repository(fd, name) or ("submodule" if path in modules else "")
-                elif stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and s.st_size <= MAX and not self.hidden(path):
+                elif stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and s.st_size <= (TRANSFER if transfer else MAX) and not self.hidden(path):
                     files[path] = s.st_size
         mark.update(json.dumps(folders).encode())  # a submodule that was added to .gitmodules
         return files, folders, mark.digest()
@@ -652,7 +673,7 @@ class Tree:
 
     WALK_FOLDERS, WALK_NAMES = 256, 4096  # folders read before Git is asked about all their names at once
 
-    def walk_names(self, deadline):
+    def walk_names(self, deadline, *, transfer=False):
         """The same for a folder without Git: the folders in the same order as one by one, with the rules of the tree. Git
         is asked once for a group of folders instead of once for each."""
         queue = collections.deque([""])
@@ -661,7 +682,7 @@ class Tree:
             while queue and len(scans) < self.WALK_FOLDERS and count < self.WALK_NAMES and time.monotonic() < deadline:
                 folder = queue.popleft()
                 try:
-                    scanned = self.scan(folder)
+                    scanned = self.scan(folder, transfer=True) if transfer else self.scan(folder)
                 except (ChangesError, OSError, subprocess.SubprocessError):
                     continue
                 scans.append(scanned)
@@ -688,7 +709,7 @@ class Tree:
         """Writes one file in a single step: whoever reads it sees the old or the new text, never none or half. A save
         by somebody else in between is put back and reported."""
         with self.parent(path, make=text is not None) as (fd, name):
-            check(self.load(fd, name, True)[1] == expected, "File changed. Refresh first.", 409)
+            check(self.load(fd, name, True, True)[1] == expected, "File changed. Refresh first.", 409)
             tmp = self.temps.get(path) or ".wd-" + uuid.uuid4().hex
             ours = linked = False
             try:
@@ -696,7 +717,7 @@ class Tree:
                     out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
                     ours = True
                     with os.fdopen(out, "wb") as stream:
-                        stream.write(text.encode())
+                        stream.write(payload(text))
                         stream.flush()
                         os.fchmod(out, mode & 0o777)
                         os.fsync(out)
@@ -748,13 +769,13 @@ class Tree:
                     current = os.stat(target, dir_fd=fd, follow_symlinks=False)
                     if os.path.samestat(info, current):
                         os.unlink(name, dir_fd=fd)
-                elif info.st_nlink == 1 and info.st_size <= MAX:
+                elif info.st_nlink == 1 and info.st_size <= TRANSFER:
                     # A concurrent editor's version may have been swapped into
                     # this name. Keep it unless its bytes match our journal.
                     with os.fdopen(os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
                                            dir_fd=fd), "rb") as stream:
-                        raw = stream.read(MAX + 1)
-                    if any(t is not None and t.encode().startswith(raw) for t in texts):
+                        raw = stream.read(TRANSFER + 1)
+                    if any(t is not None and payload(t).startswith(raw) for t in texts):
                         os.unlink(name, dir_fd=fd)
 
 

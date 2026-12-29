@@ -1,5 +1,6 @@
 """Who may call the server: the token, origin and loopback checks."""
 
+import hmac
 from pathlib import Path
 
 from fastapi.requests import Request
@@ -42,6 +43,8 @@ def _install_security_middleware(token: str, cfg: dict):
         f"http://localhost:{port}",
     }
 
+    used_registrations = {}
+
     class SecurityMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
             path = request.url.path
@@ -52,8 +55,8 @@ def _install_security_middleware(token: str, cfg: dict):
             # the browser session token, like the rest of the API.
             from wingsdesk.server import gate as desktop_gate
             key = _self.desktop_key
-            token_ok = bool(_self.session_token) and (
-                request.headers.get("x-session-token") or request.query_params.get("token")) == _self.session_token
+            supplied = request.headers.get("x-session-token") or ""
+            token_ok = bool(_self.session_token) and hmac.compare_digest(supplied.encode(), _self.session_token.encode())
             desktop = token_ok or desktop_gate.has_cookie(request.cookies, key)
             if path == "/" or path.startswith("/static/"):
                 return await call_next(request)  # GET / itself decides: app for the desktop, notice otherwise
@@ -81,6 +84,22 @@ def _install_security_middleware(token: str, cfg: dict):
                         {"error": f"forbidden: agent registration is restricted to local loopback. Source {client_ip} is not allowed."},
                         status_code=403,
                     )
+                if path.rstrip("/") == "/api/register":
+                    size = request.headers.get("content-length")
+                    if size and (not size.isdecimal() or len(size) > 10 or int(size) > 65536):
+                        return JSONResponse({"error": "registration too large"}, status_code=413)
+                    proof = request.headers.get("x-wingsdesk-registration", "")
+                    if not token_ok:
+                        if not proof:
+                            return JSONResponse({"error": "Update WingsDesk and restart the agent to register with launcher credentials"}, status_code=403)
+                        body = bytearray()
+                        async for chunk in request.stream():
+                            if len(body) + len(chunk) > 65536:
+                                return JSONResponse({"error": "registration too large"}, status_code=413)
+                            body.extend(chunk)
+                        if not desktop_gate.consume_registration(key, bytes(body), proof, used_registrations):
+                            return JSONResponse({"error": "invalid launcher credentials"}, status_code=403)
+                        request._body = bytes(body)
                 return await call_next(request)
 
             # --- Origin check (blocks cross-origin / DNS-rebinding attacks) ---
@@ -100,11 +119,7 @@ def _install_security_middleware(token: str, cfg: dict):
                 if _self.registry and _self.registry.resolve_token(bearer):
                     return await call_next(request)
 
-            req_token = (
-                request.headers.get("x-session-token")
-                or request.query_params.get("token")
-            )
-            if req_token != _self.session_token:
+            if not token_ok:
                 return JSONResponse(
                     {"error": "forbidden: invalid or missing session token"},
                     status_code=403,
@@ -123,4 +138,4 @@ def _install_security_middleware(token: str, cfg: dict):
 def _overview_local(request: Request):
     from wingsdesk.server.state import session_token
     return (request.client and request.client.host in ("127.0.0.1", "::1", "localhost")
-            and session_token and request.headers.get("x-session-token") == session_token)
+            and session_token and hmac.compare_digest(request.headers.get("x-session-token", "").encode(), session_token.encode()))

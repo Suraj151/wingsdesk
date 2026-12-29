@@ -244,3 +244,19 @@
 .channel-picker-virtual .channel-tag { position: absolute; left: 0; right: 0; height: 31px; box-sizing: border-box; justify-content: space-between; overflow: hidden; white-space: nowrap; }
 .channel-picker-virtual span span { overflow: hidden; text-overflow: ellipsis; }
 .channel-picker-virtual button { flex: none; }
+.copy-path { display: grid; gap: 6px; margin: 14px 0; font-size: 14px; }
+.copy-path input { min-width: 0; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; }
+.terminal-request { overflow-wrap: anywhere; }
+.terminal-request p { margin: 10px 0; line-height: 1.45; }
+.terminal-request.sharing-terminal { width: min(880px, 96vw); max-height: 96vh; }
+.paired-shell { height: min(460px, 52vh); overflow: hidden; }
+.sync-list { max-height: 45vh; overflow: auto; }
+.sync-list label { display:flex; align-items:center; gap:8px; padding:5px 0; overflow-wrap:anywhere; }
+.sync-list input[type=checkbox] { width:auto; flex:none; }
+.sync-panel[open] { position:fixed; inset:auto 12px 12px auto; z-index:50; display:flex; flex-direction:column; max-height:calc(100vh - 24px); }
+.sync-panel .sync-list { min-height:0; flex:1 1 auto; overflow-wrap:anywhere; }
+.sync-panel[hidden], .sync-panel [hidden], .sync-panel.folded > :not(h2):not(.workspace-say) { display:none; }
+.sync-panel h2, .sync-panel .workspace-say { overflow-wrap:anywhere; }
+.sync-panel .sync-fold { float:right; background:transparent; color:inherit; border:0; cursor:pointer; font-size:18px; }
+.sync-panel input[type=search] { flex:1; min-width:90px; width:140px; }
+.sync-panel input[type=search] { padding:7px 9px; background:var(--bg-input, var(--bg-header)); color:var(--text); border:1px solid var(--border-strong); border-radius:var(--radius-md); }

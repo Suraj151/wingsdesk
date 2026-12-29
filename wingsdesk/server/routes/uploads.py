@@ -82,7 +82,8 @@ async def serve_upload(filename: str):
         return JSONResponse({"error": "invalid path"}, status_code=400)
     if filepath.is_file():
         if filepath.suffix.lower() in IMAGE_UPLOAD_EXTS:
-            return FileResponse(filepath)
+            return FileResponse(filepath, headers={"Content-Security-Policy": "sandbox; default-src 'none'",
+                                                   "X-Content-Type-Options": "nosniff"})
         # Documents are downloads, never executable same-origin pages.
         return FileResponse(filepath, media_type="application/octet-stream",
                             filename=filepath.name,

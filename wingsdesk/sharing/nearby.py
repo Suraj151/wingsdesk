@@ -551,7 +551,7 @@ class Nearby:
                 self.watch = None
 
     async def keep_visible(self):
-        told, last = time.monotonic(), time.time()
+        told, last, previous_wait = time.monotonic(), time.time(), 0
         while True:
             self.wake.clear()
             if not self.saved["visible"] or self.closing:
@@ -568,7 +568,12 @@ class Nearby:
                 return
             problem, wait = None, CHECK
             try:
-                if time.time() - last > SLEPT + wait:  # the network has forgotten this computer, and the sockets may be dead
+                # Include sleep during network calls, even when a wake request skips the wait.
+                now = time.time()
+                elapsed = now - last
+                last, expected = now, previous_wait
+                previous_wait = 0
+                if elapsed > SLEPT + expected:  # the network has forgotten this computer, and the sockets may be dead
                     await self.stop()
                 ad = self.ad
                 await self.ensure()
@@ -592,7 +597,7 @@ class Nearby:
                 self.problem = problem
                 self.changed()
             self.tidy()
-            last = time.time()
+            previous_wait = wait
             self.idle.set()
             try:
                 await asyncio.wait_for(self.wake.wait(), wait)

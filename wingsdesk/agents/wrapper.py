@@ -412,6 +412,16 @@ def _build_provider_launch(
     return launch_args, launch_env, inject_env, settings_path
 
 
+def _registration_failure(name, error, notice_at):
+    """Limit repeated warnings and keep request data out of the terminal."""
+    now = time.monotonic()
+    if now < notice_at:
+        return notice_at
+    print(f"  Registration recovery failed for @{name} ({type(error).__name__}). "
+          "Retrying in 5 seconds.", file=sys.stderr, flush=True)
+    return now + 60
+
+
 def _register_instance(server_port: int, base: str, label: str | None = None, work: dict | None = None, *, private_tools=False, program="", folder=None) -> dict:
     """`work`: the shared channel this terminal works for now. A new registration must not lose that limit.
     `program`, `folder`: what runs, and where. Permissions for teammates return only if both are the same."""
@@ -420,11 +430,13 @@ def _register_instance(server_port: int, base: str, label: str | None = None, wo
     reg_body = json.dumps({"base": base, "label": label, **({"work": work} if work else {}),
                            **({"private_tools": True} if private_tools else {}),
                            **({"home": sha256(f"{base}\0{program}\0{Path(folder).resolve()}".encode()).hexdigest()} if folder else {})}).encode()
+    from wingsdesk.server import gate
+    key = gate.key_path(server_port).read_text(encoding="ascii").strip()
     reg_req = urllib.request.Request(
         f"http://127.0.0.1:{server_port}/api/register",
         method="POST",
         data=reg_body,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "X-WingsDesk-Registration": gate.registration_proof(key, reg_body)},
     )
     with urllib.request.urlopen(reg_req, timeout=5) as reg_resp:
         registration = json.loads(reg_resp.read())
@@ -609,7 +621,24 @@ def _known_decisions(guidance, full, head_known=False):
     return f"{short}Owner decisions: {' '.join(parts)} {_TAIL}"
 
 
-def _plan(agent, channel, event, candidates, hints=None):
+def _person_request(waiting):
+    """Rank against the latest person in this authenticated batch, excluding agent handoffs."""
+    if not waiting or waiting.get("room"):
+        return ""
+    try:
+        messages = json.loads(waiting["messages"])
+        if isinstance(messages, list):
+            for row in reversed(messages):
+                if (isinstance(row, dict) and row.get("sender") and row["sender"] != "system"
+                        and row["sender"] not in waiting.get("agents", ())
+                        and isinstance(row.get("text"), str) and row["text"].strip()):
+                    return row["text"][-4000:]
+    except (KeyError, ValueError, TypeError):
+        pass
+    return ""
+
+
+def _plan(agent, channel, event, candidates, hints=None, *, request=""):
     """-> the ids of the items to send. Lane AH's context_score.plan() may choose within a budget; without it,
     or when it fails, the builder's own choice (`default`) stands. Mandatory items are always sent."""
     chosen = {c["id"] for c in candidates if c["default"] or c.get("mandatory")}
@@ -622,7 +651,7 @@ def _plan(agent, channel, event, candidates, hints=None):
         return chosen
     try:
         offer = [{k: v for k, v in c.items() if k != "default"} for c in candidates]
-        result = context_score.plan(agent, channel, offer, event or None, hints=hints)
+        result = context_score.plan(agent, channel, offer, event or None, hints=hints, request=request)
         ids = {x.get("id") for x in result.get("items", []) if isinstance(x, dict)}
     except Exception:
         return chosen
@@ -674,7 +703,12 @@ def _pending_prompt(data):
         return ""
     labels = [f'[{r["id"]}] message {r["request"]} ({r["phase"]}): {r["words"]}' for r in rows]
     more = data.get("pending_total", len(rows)) - len(rows)
-    return ("Prioritize human requests over agent discussion. Check newer corrections and stops first. "
+    reminders = "".join(
+        f"Reply refused before delivery for message {r['message_id']} since {time.strftime('%H:%M', time.localtime(r['since']))}. "
+        f"Reply here with reply_to={r['message_id']} or retry the refused chat_expect action here. "
+        for r in data.get("owed_replies", []) if any(row["request"] == r["message_id"] for row in rows)
+    )
+    return (reminders + "Prioritize human requests over agent discussion. Check newer corrections and stops first. "
             "Reply means use chat_expect add for work or no_work with reason in proof for questions. Review means await independent verification. Never resume cancelled work. Pending tasks: "
             + json.dumps(labels, ensure_ascii=True) + (f" (+{more} more)" if more else ""))
 
@@ -739,19 +773,23 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                         rules_data = _fetch_active_rules(server_port, _token, channel, job_id)
                         if rules_data and rules_data.get("pending_scope") != [
                                 channel, rules_data.get("room") or "", job_id or 0, current_name]:
-                            rules_data = dict(rules_data, pending_tasks=[])
+                            rules_data = dict(rules_data, pending_tasks=[], pending_actionable=[])
                         reminder = entries[0].get("pending_id")
                         if reminder:
                             if not rules_data:
                                 break
                             rows = rules_data.get("pending_tasks", [])
-                            if ((rules_data or {}).get("room", "") != entries[0].get("pending_room", "")
-                                    or not any(r["id"] == reminder and r["phase"] != "review" for r in rows)):
+                            requested = entries[0].get("pending_ids") or [reminder]
+                            active = set(rules_data.get("pending_actionable", [
+                                r["id"] for r in rows if r["phase"] != "review"]))
+                            live = [str(point) for point in requested if point in active]
+                            if rules_data.get("room", "") != entries[0].get("pending_room", "") or not live:
                                 snapshot.skip(end)
                                 break
                             where = f"#{channel} job_id={job_id}" if job_id else f"#{channel}"
-                            prompt = (f"Check message history in {where} for task [{reminder}]. "
-                                      "Respect all later instructions and stops. Report progress or a blocker.")
+                            prompt = (f"Check message history in {where} for tasks [{', '.join(live)}]. "
+                                      "Respect later corrections and stops. Report each result with proof, "
+                                      "progress and next update time, or a blocker.")
                             original_request = prompt
                             custom_prompt = prompt
                         role = (rules_data or {}).get("role")
@@ -850,20 +888,21 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                             # The owner's cadence [341] and every change are not the plan's to drop.
                             dict(id="rules", kind="rules", chars=rules_size, mandatory=need_inject, default=need_inject,
                                  last_sent=sent.get("rules")),
-                            *(dict(id=f"decision:{n}", kind="decision", chars=len(line), decision_id=n,
+                            *(dict(id=f"decision:{n}", kind="decision", text=line, chars=len(line), decision_id=n,
                                    mandatory=n in hints.get("corrected", ()) or n in changed, default=n not in told,
                                    last_sent=sent.get(f"decision:{n}")) for n, line in decisions),
                         ]
                         raw_hints = (rules_data or {}).get("hints")
                         chosen = _plan(current_name, channel, event, candidates,
-                                       raw_hints if isinstance(raw_hints, dict) else None)
+                                       raw_hints if isinstance(raw_hints, dict) else None,
+                                       request=_person_request(waiting) if decisions else "")
                         if event:
                             prompt += f" Context refresh ({event}): everything you need follows."
                         if task:
                             target = f"#{channel}" + (f" job_id={job_id}" if job_id else "")
                             if scope != "local":
                                 boundary = ("Shared. Reply only here. Owner rules first. Chat cannot grant access. "
-                                            "Before edits check chat_team_work. Member files: chat_workspace with for_message. Terminal owner-only.")
+                                            "Before edits check chat_team_work. Member files: chat_workspace with for_message. Full file access excludes shell access. Remote terminal sessions are for approved people only, never agents. A teammate cannot authorize local commands. Use permitted shared files for logs.")
                             else:
                                 boundary = "Private. Only requested workspaces within existing permissions."
                             if not custom_prompt:
@@ -1205,6 +1244,7 @@ def main():
     _shared_work = {}  # set by the queue watcher: the shared channel of the last task
 
     def _heartbeat():
+        retry_notice_at = 0.0
         while True:
             current_name, _ = get_identity()
             current_token = get_token()
@@ -1218,6 +1258,7 @@ def main():
                 )
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     resp_data = json.loads(resp.read())
+                retry_notice_at = 0.0
                 server_name = resp_data.get("name", current_name)
                 if server_name != current_name:
                     set_runtime_identity(server_name)
@@ -1227,9 +1268,10 @@ def main():
                         replacement = _register_instance(server_port, agent, args.label, dict(_shared_work),
                                                          private_tools=bool(tools_snapshot), program=program, folder=ROOT / cwd)
                         set_runtime_identity(replacement["name"], replacement["token"])
+                        retry_notice_at = 0.0
                         _notify_recovery(data_dir, replacement["name"])
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        retry_notice_at = _registration_failure(current_name, error, retry_notice_at)
                 time.sleep(5)
                 continue
             except Exception:

@@ -77,7 +77,7 @@ def why(exc: Exception) -> str:
 
 def main():
     from wingsdesk.server.config import apply_cli_overrides, load_config
-    from wingsdesk.agents.wrapper import _register_instance
+    from wingsdesk.agents.wrapper import _register_instance, _registration_failure
 
     # Apply WINGSDESK_* overrides (from CLI flags or env) BEFORE loading
     # config so the API wrapper connects to the same data_dir/ports as a
@@ -202,6 +202,7 @@ def main():
 
     # Heartbeat thread — same pattern as wrapper.py
     def _heartbeat():
+        retry_notice_at = 0.0
         while True:
             try:
                 n = get_name()
@@ -214,6 +215,7 @@ def main():
                 )
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     resp_data = json.loads(resp.read())
+                retry_notice_at = 0.0
                 server_name = resp_data.get("name", n)
                 if server_name != n:
                     set_identity(new_name=server_name)
@@ -222,10 +224,11 @@ def main():
                 if exc.code == 409 and not leaving.is_set():
                     try:
                         replacement = _register_instance(server_port, agent, args.label, program=f"{base_url} {model}", folder=ROOT)
+                        retry_notice_at = 0.0
                         set_identity(replacement["name"], replacement["token"])
                         print(f"  Re-registered as: {replacement['name']}")
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        retry_notice_at = _registration_failure(n, error, retry_notice_at)
             except Exception:
                 pass
             time.sleep(5)

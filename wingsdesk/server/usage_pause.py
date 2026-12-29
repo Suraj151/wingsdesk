@@ -24,6 +24,8 @@ class UsagePause:
     def __init__(self, data_dir, clock=time.time):
         self.path = Path(data_dir) / "usage_pause.json"
         self.clock = clock
+        self.login_seen = {}
+        self.previous_limits = {}
         self.lock = threading.RLock()
         self.on_change = None
         self.polled = 0.0  # time.monotonic() of the page's last /api/overview: then the server need not look itself
@@ -31,13 +33,27 @@ class UsagePause:
             self.agents = json.loads(self.path.read_text("utf-8"))
             if not isinstance(self.agents, dict):
                 raise ValueError
-        except (OSError, ValueError):
+            for name, row in self.agents.items():
+                if not isinstance(row, dict):
+                    raise ValueError
+                self.login_seen[name] = row.pop("login_seen", 0)
+                for key, until in row.pop("previous_limits", {}).items():
+                    if isinstance(until, (int, float)) and until > self.clock():
+                        self.previous_limits[name, key] = until
+        except (OSError, ValueError, AttributeError):
             self.agents = {}
 
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False, encoding="utf-8") as out:
-            json.dump(self.agents, out)
+            saved = {name: dict(row) for name, row in self.agents.items()}
+            for name, at in self.login_seen.items():
+                if at and name in saved:
+                    saved[name]["login_seen"] = at
+            for (name, key), until in self.previous_limits.items():
+                if until > self.clock():
+                    saved.setdefault(name, {}).setdefault("previous_limits", {})[key] = until
+            json.dump(saved, out)
         os.chmod(out.name, 0o600)
         os.replace(out.name, self.path)
         if self.on_change:
@@ -105,11 +121,42 @@ class UsagePause:
         return {n: {"since": r["since"], "until": r.get("until"), "held": len(r.get("held", [])) + r.get("dropped", 0)}
                 for n, r in self.agents.items() if r.get("since")}
 
+    def _switch(self, name, login):
+        # Keep held messages in the normal queue. release_due hands them over once.
+        with self.lock:
+            at = login["at"]
+            if at <= self.login_seen.get(name, 0):
+                return False
+            self.login_seen[name] = at
+            row = self.agents.get(name, {})
+            if row.get("since", 0) >= at:
+                return False
+            if row.get("since"):
+                self.previous_limits[name, login["previous"]] = row.get("until")
+            self.previous_limits = {k:v for k,v in self.previous_limits.items() if v and v > self.clock()}
+            until = self.previous_limits.pop((name, login["current"]), None)
+            if until:
+                row.pop("released", None)
+                return self.limit(name, until)
+            if row.get("since"):
+                row["until"] = self.clock()
+                self._save()
+                return True
+            return False
+
     def observe(self, rows):
         """Overview readings: a "limited" state pauses the agent."""
+        from wingsdesk.agents.account_change import latest
+        login = latest(self.path.parent)
         changed = False
         for row in rows:
             name = row.get("name")
+            if name and row.get("provider") == "claude" and login.get("at"):
+                if row.get("account_choice") or row.get("state") == "offline":
+                    continue
+                if self._switch(name, login):
+                    changed = True
+                    continue
             if name and row.get("state") == "limited":
                 changed |= self.limit(name, row.get("limit_reset") or None)
         return changed

@@ -35,14 +35,25 @@ class WorkspaceTerminal(unittest.TestCase):
         workspaces.link(self.data, self.row["link_id"], self.folder)
         self.url = "http://127.0.0.1:8300"
         self.headers = {"origin": self.url, "cookie": gate.COOKIE + "=" + gate.cookie_value("test-key")}
-        self.query = dict(channel="general", workspace=self.row["id"], owner="me", token="test-token")
+        self.query = dict(channel="general", workspace=self.row["id"], owner="me")
         app = FastAPI()
         app.include_router(terminal.routes)
         self.client = self.enterContext(TestClient(app, base_url=self.url, client=("127.0.0.1", 1234)))
 
     def connect(self, **changes):
+        token = changes.pop("token", "test-token")
         return self.client.websocket_connect(self.url.replace("http:", "ws:") + "/api/terminal?" +
-                                             urlencode({**self.query, **changes}), headers=self.headers)
+                                             urlencode({**self.query, **changes}), headers=self.headers,
+                                             subprotocols=["wingsdesk", "session." + token])
+
+    def test_query_token_alone_cannot_launch_a_terminal(self):
+        address = self.url.replace("http:", "ws:") + "/api/terminal?" + urlencode(dict(self.query, token="test-token"))
+        with patch.object(terminal, "spawn") as spawn:
+            with self.assertRaises(WebSocketDisconnect) as refused:
+                with self.client.websocket_connect(address, headers=self.headers):
+                    self.fail("accepted query credentials")
+            self.assertEqual(refused.exception.code, 1008)
+            spawn.assert_not_called()
 
     def test_requires_desktop_cookie_token_matching_origin_and_local_peer(self):
         with patch.object(terminal, "spawn") as spawn:
@@ -53,7 +64,7 @@ class WorkspaceTerminal(unittest.TestCase):
                     with self.connect(token=token):
                         self.fail("accepted invalid connection")
             fake = SimpleNamespace(client=SimpleNamespace(host="10.1.2.3"), headers={"host": "127.0.0.1:8300",
-                                   "origin": self.url}, query_params=self.query,
+                                   "origin": self.url, "sec-websocket-protocol": "wingsdesk, session.test-token"}, query_params=self.query,
                                    cookies={gate.COOKIE: gate.cookie_value("test-key")})
             self.assertFalse(terminal.authorized(fake))
             spawn.assert_not_called()
@@ -85,6 +96,34 @@ class WorkspaceTerminal(unittest.TestCase):
                 self.assertEqual(msg["type"], "output", msg)
                 chunks.append(msg["data"])
                 ws.send_json(dict(type="ack", size=len(msg["data"].encode("utf-16-le")) // 2))
+
+    def test_owner_approved_local_shell_is_single_use(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        access = workspace_use.access()
+        key = "d" * 32
+        sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        body = dict(channel="general", member="b", workspace=self.row["id"], id=key, step="offer", sdp=sdp)
+        who = lambda channel: ("room", "owner", {"owner": "Alice", "b": "Bob"})
+        with patch.multiple(access, who=who, write=AsyncMock(), announce=AsyncMock()):
+            asyncio.run(access.pairings.signal("general", "b", body, incoming=True))
+            with self.connect(pair=key) as ws:
+                self.assertEqual(ws.receive_json()["type"], "error")
+            endpoint = "/api/workspace-use/terminal-pair"
+            answer = dict(body, step="answer", offer=sdp, minutes=7)
+            self.assertEqual(self.client.post(endpoint, json=answer).status_code, 403)
+            headers = {**self.headers, "x-session-token": "test-token"}
+            response = self.client.post(endpoint, json=answer, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            with self.connect(pair=key) as ws:
+                ws.send_json(dict(type="input", data="pwd; exit\r"))
+                output = ""
+                while (frame := ws.receive_json())["type"] == "output":
+                    output += frame["data"]
+                self.assertIn(str(self.folder), output)
+                self.assertEqual(frame["type"], "exit")
+            with self.connect(pair=key) as ws:
+                self.assertEqual(ws.receive_json()["type"], "error")
 
     def test_real_cwd_tty_resize_unicode_and_exit(self):
         text = self.session("pwd -P; stty size; test -t 0 && printf 'ok%s\\n' '🌙'; exit 7", 7)

@@ -332,7 +332,7 @@ class Membership:
         self.member_id, self.name = row["member_id"], row["name"]
         self.channel, self.owner, self.channel_id = row["channel"], row["owner"], row.get("channel_id")
         self.live_supported = False
-        self.agent_images = self.own_delete = False
+        self.agent_zip = self.agent_images = self.own_delete = False
         self.once = False                  # The host makes nothing twice when the same request comes again (server/once.py)
         self.unanswered = deque(maxlen=200)  # ids of requests to a host that would
         self.agent_tags = False            # The host knows agents as owner/agent
@@ -419,8 +419,9 @@ class Membership:
         changed = raw.get("reactions")
         reactions = {int(k): _reactions(v) for k, v in list(changed.items())[:1000]
                      if isinstance(k, str) and k.isdecimal() and len(k) < 17 and int(k) not in removed} if isinstance(changed, dict) else {}
-        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"work_mentions":raw.get("work_mentions"),"letters":_number(raw.get("letters")),"team":_number(raw.get("team")),"quick":raw.get("quick") is True,"once":raw.get("once") is True,"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "barred": [n for n in raw["barred"][:MEMBERS*AGENTS] if _line(n)] if isinstance(raw.get("barred"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
+        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"handoffs":raw.get("handoffs"),"work_mentions":raw.get("work_mentions"),"letters":_number(raw.get("letters")),"team":_number(raw.get("team")),"quick":raw.get("quick") is True,"once":raw.get("once") is True,"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "barred": [n for n in raw["barred"][:MEMBERS*AGENTS] if _line(n)] if isinstance(raw.get("barred"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
                 "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access"),MEMBERS*AGENTS if raw.get("live") is True else AGENTS),
+                "agent_zip": raw.get("agent_zip") is True,
                 "agent_images": raw.get("agent_images") is True, "own_delete": raw.get("own_delete") is True,
                 "agent_tags": raw.get("agent_tags") is True, "removed": removed, "revision": revision, "reactions": reactions,
                 "messages": [found[i] for i in sorted(found)], "more": raw["more"],
@@ -520,6 +521,7 @@ class Membership:
         self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
         back = self.status != "live"
         self.allow_agents, self.agent_access, self.status = reply["allow_agents"], reply["agent_access"], "live"
+        self.agent_zip = reply.get("agent_zip", False)
         self.agent_images = reply.get("agent_images", False)
         self.own_delete = reply.get("own_delete", False)
         self.once = reply.get("once", False)

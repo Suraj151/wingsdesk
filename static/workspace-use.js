@@ -70,7 +70,9 @@
     const grants = () => channel + JSON.stringify(data.workspaces.map(w => [w.id, w.copies.map(c => [c.member, c.state, c.rights])]));
     /** What waits for this person, and everyone's copies. Asked for when something changed, never on a timer. */
     let newest = null;  // the load that counts now: one that a newer load took over ends with that newer one
+    const syncPanels = new Map();
     function load(listing = false) {
+        for (const [origin, panel] of syncPanels) panel.hidden = origin !== activeChannel;
         return newest = loadNow(listing);
     }
     async function loadNow(listing) {
@@ -279,6 +281,12 @@
         for (const c of w.copies) {
             const row = line(`${c.name}/${w.name}`, { removed: removedLabel(channel) + '. Ask for access.', waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} denied access.`, moved: `${c.name} changed the folder. Ask for access to the new folder.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
             if (c.state === 'allowed' && c.rights?.read) row.append(button('Open files', () => files(w, c), 'review-main'));
+            if (window.TerminalPair) row.append(TerminalPair.button(channel, w, c));
+            if (w.linked && c.state === 'allowed' && c.rights?.review === 'full' && c.rights.read) {
+                const origin = channel;
+                row.append(button('Copy file…', () => copyFile(origin, w, c)),
+                    button('Sync files…', () => syncFiles(origin, w, c)));
+            }
             if (canAsk(c.state)) row.append(button('Ask for access', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
             out.push(row);
         }
@@ -299,6 +307,186 @@
         d.addEventListener('close', () => d.remove());
         (over || document.body).append(d);
         return d;
+    }
+
+    function syncFiles(origin, w, c) {
+        const existing = syncPanels.get(origin);
+        if (existing) {
+            existing.classList.remove('folded');
+            existing.focus();
+            return;
+        }
+        const d = dialog('Sync to ' + c.name + '/' + w.name);
+        d.classList.add('sync-panel');
+        syncPanels.set(origin, d);
+        d.addEventListener('close', () => syncPanels.delete(origin));
+        const base = {channel:origin, workspace:w.id, owner:c.member};
+        const status = el('p', 'workspace-say'), list = el('div', 'sync-list');
+        const tools = el('div', 'review-share-row'), actions = el('div', 'review-share-row');
+        const go = button('Copy selected', copy, 'review-main');
+        const refresh = button('Compare again', compare);
+        const filter = el('input');
+        filter.type = 'search';
+        filter.placeholder = 'Filter files';
+        filter.setAttribute('aria-label', filter.placeholder);
+        let copying = false, stop = false, plan = [];
+        const close = button('Cancel', () => {
+            if (!copying) return d.close();
+            stop = true;
+            close.disabled = true;
+            status.textContent = 'Stopping after this file…';
+        });
+        const fold = button('−', () => {
+            const folded = d.classList.toggle('folded');
+            fold.textContent = folded ? '+' : '−';
+            fold.setAttribute('aria-label', folded ? 'Expand sync' : 'Minimise sync');
+        }, 'sync-fold');
+        fold.setAttribute('aria-label', 'Minimise sync');
+        d.querySelector('h2').prepend(fold);
+        d.addEventListener('cancel', e => {
+            if (copying) { e.preventDefault(); close.click(); }
+        });
+        status.setAttribute('role', 'status');
+        function select(checked) {
+            if (copying) return;
+            for (const x of plan) if (!x.row.hidden) x.box.checked = checked;
+            update();
+        }
+        filter.oninput = () => {
+            for (const x of plan) x.row.hidden = !x.item.path.toLowerCase().includes(filter.value.toLowerCase());
+        };
+        tools.append(filter, button('Select visible', () => select(true)), button('Clear visible', () => select(false)));
+        actions.append(close, refresh, go);
+        d.append(el('p', 'review-dim', 'Copies new and changed files from your folder. Removes nothing. Excludes Git metadata, ignored and protected files, links and files over 32 MiB.'), tools, list, status, actions);
+        d.show();
+        function update() {
+            const selected = plan.filter(x => x.box.checked);
+            const bytes = selected.reduce((n, x) => n + x.item.size, 0);
+            go.textContent = 'Copy ' + selected.length + ' selected';
+            go.disabled = !selected.length;
+            status.textContent = selected.length + ' selected · ' + bytes.toLocaleString() + ' bytes';
+        }
+        async function copy() {
+            if (copying || go.disabled || origin !== activeChannel) return;
+            copying = go.disabled = refresh.disabled = true;
+            stop = false;
+            close.textContent = 'Stop';
+            tools.hidden = true;
+            const selected = plan.filter(x => x.box.checked);
+            for (const x of plan) { x.box.disabled = true; x.row.hidden = !x.box.checked; }
+            let done = 0, failed = 0;
+            for (const {item, row} of selected) {
+                if (stop || !d.open) break;
+                status.textContent = 'Copying ' + (done + failed + 1) + ' of ' + selected.length + ' · ' + item.path;
+                try {
+                    const r = await ask('/copy', {...base, path:item.path, source:item.source, destination:item.destination});
+                    if (!r.matched) throw Error('Files changed. Compare again.');
+                    row.textContent = 'Verified · ' + item.path;
+                    done++;
+                } catch (err) {
+                    row.textContent = 'Not copied · ' + item.path + ' · ' + err.message;
+                    failed++;
+                }
+            }
+            copying = close.disabled = refresh.disabled = false;
+            close.textContent = 'Done';
+            go.hidden = true;
+            if (stop || failed) {
+                status.textContent = (stop ? 'Stopped. ' : '') + done + ' verified · ' + failed + ' failed · ' +
+                    (selected.length - done - failed) + ' remaining. Compare again to continue.';
+                return;
+            }
+            await compare();
+        }
+        async function compare() {
+            if (copying || refresh.disabled) return;
+            refresh.disabled = go.disabled = go.hidden = tools.hidden = true;
+            plan = [];
+            filter.value = '';
+            list.replaceChildren();
+            status.textContent = 'Comparing folders…';
+            try {
+                const r = await ask('/copy', {...base, compare_all:true});
+                if (!d.open) return;
+                for (const item of r.changed) {
+                    const row = el('label'), box = el('input');
+                    box.type = 'checkbox';
+                    box.checked = true;
+                    box.onchange = update;
+                    row.append(box, el('span', '', (item.destination ? 'Replace · ' : 'Add · ') + item.path));
+                    list.append(row);
+                    plan.push({item, row, box});
+                }
+                for (const path of r.skipped) list.append(el('p', '', 'Could not verify · ' + path));
+                if (plan.length) {
+                    tools.hidden = go.hidden = false;
+                    update();
+                } else {
+                    status.textContent = '0 changed · ' + r.same + ' identical · ' + r.skipped.length + ' skipped';
+                    close.textContent = 'Done';
+                }
+            } catch (err) {
+                status.textContent = err.message;
+            } finally {
+                refresh.disabled = false;
+            }
+        }
+        compare();
+    }
+
+    function copyFile(origin, w, c) {
+        const d = dialog('Copy file to ' + c.name + '/' + w.name);
+        const label = el('label', 'copy-path', 'File in your copy of ' + w.name);
+        const field = el('input'), status = el('p', 'workspace-say'), actions = el('div', 'review-share-row');
+        field.placeholder = 'src/example.ts';
+        field.autocomplete = 'off';
+        label.append(field);
+        status.setAttribute('role', 'status');
+        const close = button('Cancel', () => d.close());
+        const go = button('Compare', submit, 'review-main');
+        let preview;
+        function reset() {
+            preview = null;
+            go.textContent = 'Compare';
+            go.disabled = !field.value;
+            status.textContent = 'Copy one file up to 32 MiB to the same path. Other files stay unchanged.';
+        }
+        async function submit() {
+            if (go.disabled) return;
+            const copying = !!preview;
+            field.disabled = go.disabled = true;
+            close.disabled = copying;
+            status.textContent = copying ? 'Copying and verifying…' : 'Comparing files…';
+            try {
+                const result = await ask('/copy', { channel: origin, workspace: w.id, owner: c.member,
+                    path: field.value, ...preview });
+                if (!d.open) return;
+                if (result.matched) {
+                    status.textContent = copying ? 'Copied and verified. Both files match.' : 'Both files already match.';
+                    close.textContent = 'Done';
+                    go.hidden = true;
+                    return;
+                }
+                preview = { source: result.source, destination: result.destination };
+                go.textContent = result.destination ? 'Replace file' : 'Copy file';
+                status.textContent = result.size.toLocaleString() + ' bytes · ' + (result.destination
+                    ? 'The destination differs. Replace it with your copy?' : 'The destination has no file at this path.');
+            } catch (error) {
+                reset();
+                status.textContent = error.message;
+            } finally {
+                field.disabled = close.disabled = false;
+                go.disabled = !field.value;
+            }
+        }
+        d.oncancel = e => { if (close.disabled) e.preventDefault(); };
+        field.oninput = () => { go.hidden = false; close.textContent = 'Cancel'; reset(); };
+        field.onkeydown = e => { if (e.key === 'Enter' && !preview) { e.preventDefault(); submit(); } };
+        actions.append(close, go);
+        d.append(label, status, actions);
+        reset();
+        d.showModal();
+        field.focus();
     }
 
     // --- The owner chooses what is allowed ---

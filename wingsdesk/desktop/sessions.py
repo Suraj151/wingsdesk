@@ -149,6 +149,7 @@ class Switch:
         self.ticket = None
         self.next_session = None
         self.compact = None
+        self.change_model = None
         self.permissions = None
         self.managed_pane = None
         self.published_pane = None
@@ -170,6 +171,13 @@ class Switch:
             except OSError:
                 return False
             self.ticket = ticket
+            if self.change_model:
+                try:
+                    ticket.with_suffix(".model-ready").unlink(missing_ok=True)
+                    with ticket.with_suffix(".model-ready").open("xb") as marker:
+                        marker.write(ticket.read_bytes())
+                except OSError:
+                    self.change_model = None
             if self.permissions:
                 try:
                     ticket.with_suffix(".live-ready").touch(mode=0o600, exist_ok=False)
@@ -178,6 +186,11 @@ class Switch:
         if self.managed_pane:
             pane = self.managed_pane()
             if pane != self.published_pane:
+                if self.published_pane and self.change_model:
+                    # An automatic CLI restart can keep the wrapper token.
+                    # Retire the old generation before consuming any requests.
+                    self.close()
+                    return False
                 marker = ticket.with_suffix(".pane")
                 try:
                     marker.unlink(missing_ok=True)
@@ -190,6 +203,8 @@ class Switch:
         if self.compact and not ticket.with_suffix(".switch").exists():
             from wingsdesk.desktop.compact import consume
             consume(ticket, self.compact)
+            if self.change_model:
+                consume(ticket, self.change_model, model=True)
             if self.permissions:
                 consume(ticket, self.permissions, permissions=True)
         request = ticket.with_suffix(".switch")
@@ -215,6 +230,8 @@ class Switch:
         if self.ticket:
             self.published_pane = None
             self.ticket.with_suffix(".pane").unlink(missing_ok=True)
+            self.ticket.with_suffix(".model").unlink(missing_ok=True)
+            self.ticket.with_suffix(".model-ready").unlink(missing_ok=True)
             self.ticket.with_suffix(".compact").unlink(missing_ok=True)
             self.ticket.with_suffix(".permissions").unlink(missing_ok=True)
             self.ticket.with_suffix(".live-ready").unlink(missing_ok=True)
@@ -325,6 +342,7 @@ def run_managed(run_agent, options, control, provider, folder, initial, marker=N
     def connect(send):
         nonlocal delivery, watching
         delivery = send
+        switch.change_model = getattr(send, "change_model", None)
         switch.compact = getattr(send, "compact", None)
         switch.permissions = getattr(send, "permissions", None)
         switch.managed_pane = getattr(send, "managed_pane", None)

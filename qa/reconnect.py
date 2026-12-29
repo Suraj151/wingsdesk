@@ -53,8 +53,8 @@ async def check(root):
 
     try:
         await start()
-        async with httpx.AsyncClient(trust_env=False) as client:
-            reg = (await client.post(url+'/api/register', json={'base':'claude'})).raise_for_status().json()
+        from tests.browser.live_harness import register_agent
+        reg = await asyncio.to_thread(register_agent, root, int(web), {"base": "claude"})
         proxy = McpIdentityProxy('http://127.0.0.1:'+http, '/mcp', reg['name'], reg['token'],
                                  require_auth=True, resilient_http=True)
         proxy.start()

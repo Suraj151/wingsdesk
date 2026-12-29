@@ -162,7 +162,7 @@ with LiveRoom() as room, LiveRoom() as other:
     for ask, end in ((create, "made"), (rename, "refused"), (rename, "renamed")):
         create("again")
         d.wait("activeChannel === 'again'", "the channel")
-        with (connect(room.base.replace("http", "ws") + "/ws?token=" + d.js("SESSION_TOKEN"), max_size=None) as other_page,
+        with (connect(room.base.replace("http", "ws") + "/ws", subprotocols=["wingsdesk", "session." + d.js("SESSION_TOKEN")], max_size=None) as other_page,
               closing(sqlite3.connect(room.tmp / "data" / "workspaces.sqlite3", isolation_level=None)) as db):
             db.execute("BEGIN IMMEDIATE")  # another part of the app writes there
             other_page.send(json.dumps(dict(type="channel_delete", name="again")))  # in a second window

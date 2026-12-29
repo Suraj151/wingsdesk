@@ -115,6 +115,16 @@ def uid():
 def display(item):
     old, new = item["old"], item["new"]
     path = item["path"]
+    if isinstance(old, dict) or isinstance(new, dict):
+        from .workspace_files import payload
+        import hashlib
+        def summary(value):
+            if value is None:
+                return "missing"
+            raw = payload(value)
+            return f"{len(raw)} bytes, SHA-256 {hashlib.sha256(raw).hexdigest()}"
+        return dict(path=path, status="added" if old is None else "modified", binary=True, edits=[],
+                    diff=f"Before: {summary(old)}\nAfter: {summary(new)}", additions=0, deletions=0)
     # Full context. Avoid quadratic matching for repeated lines in generated files.
     a, b = [(text or "").splitlines(True) for text in (old, new)]
     lines = difflib.unified_diff(a, b, "a/" + path, "b/" + path, n=max(len(a), len(b)))
@@ -235,7 +245,7 @@ class Gate:
                         if tree.node == plan["node"]:
                             for f in plan["files"]:
                                 tree.tidy(f["path"], f.get("tmp"), (f["old"], f["new"]))
-                                text, stamp = tree.snapshot(f["path"])
+                                text, stamp = tree.snapshot(f["path"], transfer=True)
                                 if text == f["new"] != f["old"]:
                                     restored = tree.replace(f["path"], stamp, f["old"], f["mode"])
                                     if plan.get("scope"):
@@ -1099,6 +1109,30 @@ class Gate:
                 found.setdefault(path, []).append(json.loads(data))
             return found
 
+    def receive_copy(self, link, member, file, upload, agent, people, limit):
+        from .workspace_files import pack, payload
+        from .workspace_transfer import digest, rebuild
+        path = file.get("path")
+        parts(path)
+        ticket, literals = upload
+        with self.session(link, member) as tx:
+            rights = tx.rights(member, limit)
+            check(tx.ticket == ticket, "Access changed during transfer", 409)
+            check(rights["read"] and rights["review"] == "full" and tx.tree.allowed([path]),
+                  "Full access to this file required", 403)
+            old, stamp = tx.tree.snapshot(path, transfer=True)
+            check(rights["create" if old is None else "modify"], "Permission required", 403)
+            previous = None if old is None else payload(old)
+            check(digest(previous) == file.get("version"), "Destination changed", 409)
+            raw = rebuild(previous, file, literals)
+            check(path in tx.tree.exceptions or not PRIVATE.search(raw.decode("latin1")), "Protected file", 403)
+            new = pack(raw)
+            check(old != new, "Nothing changed")
+            record = dict(id=uid(), member=member, agent=agent, at=time.time(), revision=rights["revision"],
+                          files=[dict(path=path, old=old, new=new, before=stamp)], people=people, also=list(limit[0]))
+            tx.apply(record)
+            return dict(id=record["id"], status="applied", paths=[path])
+
     def submit(self, link, member, files, agent="", people=(), limit=((), ())):
         """`people`: the names that stand at this version of the files. `limit`: see rights()."""
         check(isinstance(files, list) and 1 <= len(files) <= 20 and isinstance(agent, str) and len(agent) <= 64)
@@ -1414,7 +1448,7 @@ class Transaction:
         files = record["files"]
         check(len(self.tree.allowed([f["path"] for f in files])) == len(files), "File no longer available", 403)
         for f in files:
-            check(self.tree.snapshot(f["path"]) == (f["old"], f["before"]), "File changed. Refresh first.", 409)
+            check(self.tree.snapshot(f["path"], transfer=True) == (f["old"], f["before"]), "File changed. Refresh first.", 409)
         self.plan([(f["path"], f["old"], f["new"], f["before"][-1] if f["before"] else 0o600, f["before"]) for f in files])
         for f in files:
             stamp = f["before"]
@@ -1423,14 +1457,14 @@ class Transaction:
             f["made"] = {p: node for p, node in self.tree.made.items() if f["path"].startswith(p + "/")}
         self.renamed([(f["path"], f["old"], f["new"]) for f in files])
         for f in files:
-            if f["new"] is not None:
+            if isinstance(f["new"], str) and not isinstance(f["old"], dict):
                 self.keep_version(f["path"], f["old"], f["new"], sorted(set(record.get("people") or ())))
         if record["member"] is not None:  # the owner's own work is nothing to look through
             self.save("history", record["id"], record)
 
     def reverse(self, files):
         for f in files:
-            check(self.tree.snapshot(f["path"]) == (f["new"], f["after"]), "File changed since the edit", 409)
+            check(self.tree.snapshot(f["path"], transfer=True) == (f["new"], f["after"]), "File changed since the edit", 409)
         if files:
             self.plan([(f["path"], f["new"], f["old"], f["after"][-1] if f["after"] else 0o600, f["after"]) for f in files])
         for f in files:
@@ -1488,7 +1522,7 @@ class Transaction:
                 items[path]["records"].append(record["id"])
         for path, item in items.items():
             try:
-                item["conflict"] |= self.tree.snapshot(path) != (item["new"], item["after"])
+                item["conflict"] |= self.tree.snapshot(path, transfer=True) != (item["new"], item["after"])
             except (OSError, UnicodeError, ChangesError):
                 item["conflict"] = True
         return version(json.dumps(ids)), items

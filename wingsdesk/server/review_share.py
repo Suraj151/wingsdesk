@@ -176,7 +176,7 @@ async def shared_workspaces(inst, channel, scope):
     return entries
 
 
-async def attachment(inst, channel, scope, message_id):
+async def message_files(inst, channel, scope, message_id):
     from . import state
     from .routes import shared
     from .store import reserved_channel
@@ -191,6 +191,15 @@ async def attachment(inst, channel, scope, message_id):
         if not msg or msg.get("channel") != channel or (room, message_id) not in host.ids:
             raise ValueError("Missing message")
         files = host.db.execute("SELECT * FROM files WHERE room=? AND uid=?", (room, msg["uid"]))
+    return room, [dict(f) for f in files]
+
+
+async def attachment(inst, channel, scope, message_id):
+    from . import state
+    from .routes import shared
+    from .store import reserved_channel
+    guest, host = shared.guest, state.sharing
+    room, files = await message_files(inst, channel, scope, message_id)
     matches = [f for f in files if f["name"].endswith(".wdreview.json")]
     if len(matches) != 1 or not 0 < matches[0]["size"] <= LIMIT:
         raise ValueError("Review unavailable")

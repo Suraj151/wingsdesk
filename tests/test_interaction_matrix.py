@@ -71,11 +71,22 @@ class InteractionMatrix(unittest.TestCase):
                         request = Request(dict(type="http", method=method, path=path,
                                                client=(ip, 1), headers=headers, query_string=b""))
                         if path.startswith(("/api/register", "/api/deregister/", "/api/heartbeat/")):
-                            allowed = ip == "127.0.0.1" and not origin
+                            allowed = ip == "127.0.0.1" and not origin and (path != "/api/register" or token == "test")
                         elif path == "/api/roles" and method == "GET":
                             allowed = token == "test" or not origin
                         else:
                             allowed = token == "test" and origin != "https://example.invalid"
                         self.assertEqual((await gate.dispatch(request, inert)).status_code,
                                          204 if allowed else 403)
+                from wingsdesk.server import gate as credentials
+                body = b'{"base":"codex"}'
+                async def receive():
+                    return {"type":"http.request", "body":body, "more_body":False}
+                with patch.object(state, "desktop_key", "test-launch-key"):
+                    proof = credentials.registration_proof("test-launch-key", body)
+                    for signature, expected in (("invalid", 403), (proof, 204), (proof, 403)):
+                        request = Request(dict(type="http", method="POST", path="/api/register",
+                                               client=("127.0.0.1", 1), query_string=b"",
+                                               headers=[(b"x-wingsdesk-registration", signature.encode())]), receive)
+                        self.assertEqual((await gate.dispatch(request, inert)).status_code, expected)
             asyncio.run(run())

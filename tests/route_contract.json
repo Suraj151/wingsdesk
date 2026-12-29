@@ -2697,6 +2697,20 @@
    "status_code": null
   },
   {
+   "path": "/api/workspace-use/copy",
+   "kind": "APIRoute",
+   "name": "copy_file",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/workspace-use/decide",
    "kind": "APIRoute",
    "name": "decide",
@@ -2824,6 +2838,20 @@
    "params": {
     "body": "body <class 'dict'> Body({})"
    },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/terminal-pair",
+   "kind": "APIRoute",
+   "name": "pair",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "named"
+   ],
+   "params": {},
    "status_code": null
   },
   {

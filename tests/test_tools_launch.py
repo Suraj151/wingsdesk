@@ -11,6 +11,18 @@ from wingsdesk.agents import wrapper
 class PrivateLaunch(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        key = self.home / "desktop.key"
+        key.write_text("test-launch-key", encoding="ascii")
+        self.enterContext(patch("wingsdesk.server.gate.key_path", return_value=key))
+
+    def test_registration_retry_warns_once_per_minute_without_request_details(self):
+        with patch.object(wrapper.time, "monotonic", side_effect=[1, 6, 61]), patch("builtins.print") as out:
+            deadline = 0
+            for _ in range(3):
+                deadline = wrapper._registration_failure("test", ValueError("secret"), deadline)
+            self.assertEqual(out.call_count, 2)
+            self.assertIn("ValueError", str(out.call_args_list))
+            self.assertNotIn("secret", str(out.call_args_list))
 
     def test_registration_requires_acknowledgement(self):
         with patch("urllib.request.urlopen") as request, patch.object(wrapper, "_leave") as leave:

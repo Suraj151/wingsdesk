@@ -72,6 +72,8 @@ async def get_active_rules(request: Request):
                 points = mcp_bridge._expectations(channel, inst["name"])
             if hasattr(points, "pending_tasks"):
                 pending = points.pending_tasks(channel, inst["name"])
+                # Only the local ledger can retire a reminder. An unavailable thread hides it for this prompt.
+                owed = mcp_bridge.owed_for_prompt(inst, channel, job, pending=pending, room=data.get("room"))
                 if job and pending:
                     if team_job:
                         try:
@@ -83,9 +85,11 @@ async def get_active_rules(request: Request):
                     else:
                         live = {m["id"] for m in thread.get("messages", []) if not m.get("deleted")}
                         pending = [r for r in pending if r["request"] in live]
+                        owed = [r for r in owed if r["message_id"] in live]
                 if pending:
                     data["pending_scope"] = [channel, data.get("room") or "", job, inst["name"]]
-                    data["pending_tasks"] = pending[:6]
+                    _prioritize_replies(data, pending, owed)
+                    data["pending_actionable"] = [r["id"] for r in pending if r["phase"] != "review"]
                     data["pending_total"] = len(pending)
             if not data.get("room") and (text := mcp_bridge.expected(inst["name"], channel, job)):
                 data["expectations"] = text
@@ -243,3 +247,11 @@ async def apply_local_rule(request: Request):
         from wingsdesk.server.broadcast import _broadcast
         await _broadcast(json.dumps({"type":"rules_remind","data":{}}))
     return result
+
+def _prioritize_replies(data, pending, owed):
+    """Select reminders before the six-row prompt limit, preserving order within a request."""
+    if owed:
+        rank = {r["message_id"]: i for i, r in enumerate(owed)}
+        pending = sorted(pending, key=lambda r: rank.get(r["request"], len(rank)))
+        data["owed_replies"] = owed[:6]
+    data["pending_tasks"] = pending[:6]

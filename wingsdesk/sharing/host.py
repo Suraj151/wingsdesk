@@ -182,6 +182,9 @@ class Host:
         """)
         with self.db:
             self.db.execute("DELETE FROM ended WHERE at<?", (time.time() - TELL,))
+        from .discussions import Discussions
+        self.discussions = Discussions(self)
+        self.discussion_limits = lambda channel: (100, False)
         self.relay = Relay(self)
         self.letters = letters.Letters(self.db)
         self.team = teamwork.TeamWork(self.db)
@@ -219,7 +222,7 @@ class Host:
                 uid = msg["uid"]
                 existing = known.get(uid)
                 if existing is None:
-                    self.record(msg)  # A crash may have occurred before the feed insert.
+                    self.record(msg, recovering=True)  # A crash may have occurred before the feed insert.
                 elif existing[0] == room:
                     self.ids[room, msg["id"]] = existing[1]
                     self.messages[uid] = msg
@@ -559,7 +562,7 @@ class Host:
         except (OSError, sqlite3.Error):
             log.exception("A line for a team channel could not be saved")
 
-    def record(self, msg):
+    def record(self, msg, recovering=False):
         room = self.rooms.get(msg.get("channel"))
         if not room or msg.get("shared_channel_id") != room or msg.get("type") not in TOLD:
             return
@@ -589,6 +592,11 @@ class Host:
             return  # Saved twice in the chat, after an error. Everybody has the first one.
         self.ids[(room, msg["id"])] = row[0]
         self.messages[uid] = msg
+        if added.rowcount and not recovering and msg["type"] == "chat":
+            if msg.get("origin") == "agent":
+                self.discussions.route(msg, *self.discussion_limits(msg["channel"]))
+            else:
+                self.discussions.start(msg)
 
     def shared_number(self, channel, number):
         """What the guests call this app's message: they count only what was shared. None for one they don't have."""
@@ -712,7 +720,7 @@ class Host:
                     reply = self.messages[target[0]]["id"]
             if data.agent_id:
                 offer = self.one("SELECT * FROM offers WHERE member=? AND id=?", member["id"], data.agent_id)
-                if not offer or any(f["kind"] != "image" for f in files):
+                if not offer or any(f["kind"] != "image" and not f["name"].lower().endswith(".zip") for f in files):
                     raise HTTPException(409, "Agent unavailable")
                 from wingsdesk.sharing.mentions import agent_text
                 text = agent_text(self, member["room"], member["id"], data.text)
@@ -768,8 +776,12 @@ class Host:
         if request.url.scheme == "https" and self.lan.route:
             info["routes"] = [r.wire() for r in self.lan.routes]
         info.update(self.work(room).sync(member["id"],work_since))
-        info["agent_images"] = info["own_delete"] = True
+        info["agent_zip"] = info["agent_images"] = info["own_delete"] = True
         info["inbox"] = self.relay.inbox(member["id"])
+        info["handoffs"] = [
+            dict(wake, number=row["id"]) for row in rows[:100]
+            for wake in self.discussions.for_message(self.messages[row["uid"]], member["id"])
+        ]
         info["barred"] = self.relay.barred(member["id"])
         info["letters"] = self.letters.newest(room, member["id"])
         info["team"] = self.team.version(room)

@@ -4,7 +4,9 @@ When you ask for something or decide something, an agent takes down what you exp
 
 ## Open requests
 
-Select a channel and look under **Open requests** in the left panel. When space is tight, scroll within that list to reach the other requests. Select a request to see who has it, which points still need work, and what evidence is waiting for a second agent to check. Press **Esc** or **×** to close the details. **Stop reminders** removes the request from tracking on this computer. It leaves running programs alone.
+If a channel switch blocks an agent’s reply, WingsDesk reminds that agent in the original channel or job. It saves only the request number and time. It never sends the reply automatically.
+
+Select a channel and expand **Open requests** in the left panel. The count includes each request once, even when several agents share it. If only questions marked **No work** remain, the section reads **Request decisions**. When space is tight, scroll within that list to reach the other requests. Select a request to see who has it, which points still need work, and what evidence is waiting for a second agent to check. Press **Esc** or **×** to close the details. **Stop reminders** removes the request from tracking on this computer. It leaves running programs alone.
 
 ![A request with one point awaiting review and one open point](../images/open-requests.png)
 
@@ -14,7 +16,15 @@ Choose **No work** to read the reason. **Dismiss** removes that entry. If you in
 
 ![A question with the reason the agent recorded](../images/request-classification.png)
 
-WingsDesk checks recorded work every 30 seconds. After 10 minutes without a recorded update, it can remind an idle agent. After 20 minutes it posts a notice. It can repeat hourly, with up to three notices while an agent is unavailable. An agent may be active elsewhere. Use the evidence on the request to check progress.
+WingsDesk checks recorded work every 30 seconds. After 10 minutes without a recorded update, an idle agent can receive one private reminder covering the requests due together in that conversation. While work remains unresolved, the reminder can repeat after an hour when the agent is idle. Routine reminders stay out of chat. If the agent is unavailable and work has gone two hours without an update, WingsDesk posts a single notice for the affected requests. Existing chat history stays intact.
+
+### Work with a time
+
+When a request names a time ("in 2 hours", "till morning"), WingsDesk keeps it as the due time. At half time and ten minutes before the due time, it asks the agent once to answer **On time** or **Will slip**. The ten-minute question is asked only when that moment lies after the request itself, and when both moments fall together the agent is asked once. If the agent says nothing for five minutes after it was really asked, you get one notice. A delay with a new time moves the due time and you are told once. At the due time without a delivery you get one **overdue** notice. If the computer slept or WingsDesk was closed over a checkpoint, the agent is asked late, not blamed for silence; if it was closed over the due time, you get the overdue notice only. Delivered, withdrawn and deleted requests are left alone.
+
+![The notice above the message box when reminder files cannot be read](../images/task-records-warning.png)
+
+If reminder files can't be read at start, a notice stays above the message box until you close it: **Some task records could not be read.** It names no channel: the reminders of several channels may be affected. Check the original requests, and use **Help → Repair WingsDesk… → Copy report** to ask for help. [Go back](../DESKTOP.md#repair-wingsdesk) can restore a reminder file from a saved copy.
 
 ## The line under an answer
 
@@ -71,7 +81,7 @@ A decision is your own words from a message. A [rule](jobs.md) is an instruction
 
 - Team requests and job points stay in separate records on this computer under `task-ledgers`. Other computers do not share this list. Private decisions stay private.
 - Team and job messages support task points. Include the channel and job number when asking an agent to check job evidence.
-- An agent decides what it takes down. If it forgets, WingsDesk reminds it once for each request. It can still miss a point, word "when it applies" badly, or miss that you changed an earlier decision. Look at the line, and correct it with **Not what I meant** or **Undo**.
+- An agent decides what it takes down. If it forgets, WingsDesk groups outstanding requests in a private reminder. It can still miss a point, word "when it applies" badly, or miss that you changed an earlier decision. Look at the line, and correct it with **Not what I meant** or **Undo**.
 - **Export** in Settings doesn't include them yet.
 - A channel keeps up to 500 decisions and 1500 points. **Decisions** shows the count, for example “198 of 500”, and says so when little room is left. A decision that changes an earlier one always fits.
 

@@ -51,6 +51,29 @@ class ExpectationDelivery(unittest.TestCase):
                              [record, record, dict(record, room="other"), dict(record, pending_scope=["general", "", 7, "codex"])])
         self.assertEqual(["Check switch" in text for text in prompts], [True, True, False, False])
 
+    def test_grouped_reminder_rechecks_all_ids_beyond_preview(self):
+        entry = dict(channel="general", pending_id=1, pending_ids=list(range(1, 31)))
+        record = dict(pending_scope=["general", "", 0, "codex"], pending_actionable=list(range(2, 31)))
+        prompt, = self.watch([entry], [record])
+        self.assertIn("tasks [" + ", ".join(map(str, range(2, 31))) + "]", prompt)
+        self.assertNotIn("tasks [1,", prompt)
+        self.watch([entry], [dict(record, pending_scope=["other", "", 0, "codex"])], skipped=1)
+
+    def test_person_words_choose_decision_under_tight_budget(self):
+        guidance = ('Owner decisions: [1] editing: “Preserve indentation” '
+                    '[2] testing: “Verify reconnect” ' + wrapper._TAIL)
+        for word, other in [('indentation', 'reconnect'), ('reconnect', 'indentation')]:
+            batch = [dict(sender="owner", text=word),
+                     dict(sender="claude", text=(other + " ") * 10)]
+            waiting = dict(messages=json.dumps(batch), agents=["claude"], last=2)
+            with patch("wingsdesk.server.context_score.budget", return_value=(100, "small")), \
+                    patch.object(wrapper, "_report_delivered"):
+                prompt, = self.watch([dict(channel="general")],
+                                     [dict(expectations=guidance, waiting=waiting)])
+            chosen = prompt.split("Owner decisions: ")[-1]
+            self.assertIn(word, chosen)
+            self.assertNotIn(other, chosen)
+
     def test_stopped_reminder_skipped_before_paste(self):
         prompts = self.watch([dict(channel="general", pending_id=8), dict(channel="general", prompt="next")],
                              [{}, {}], skipped=1)

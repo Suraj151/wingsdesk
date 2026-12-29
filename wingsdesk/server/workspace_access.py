@@ -5,6 +5,7 @@ its gate (workspace_gate.py) holds the rights and is the only one that reads or 
 the verified one of the letter, never one written inside it.
 """
 import asyncio
+from .workspace_errors import public_error
 import hashlib
 import json
 import logging
@@ -90,6 +91,10 @@ class Access:
     def __init__(self, folder, gate, entries, execute, who, announce, latest=lambda channel: 0, whose=None, request=None):
         """`entries(channel)`: the channel's workspaces; `execute(channel, method, path, data)`: the verified way to the
         host; `who(channel)` -> (room, own member ID, {member ID: name}); `announce(event)`: to the open pages."""
+        from wingsdesk.server.terminal_requests import Pairings
+        from .workspace_transfer import Uploads
+        self.uploads = Uploads()
+        self.pairings = Pairings(self)
         self.folder = folder
         self.gate, self.entries, self.execute, self.who, self.announce = gate, entries, execute, who, announce
         self.whose = whose or who  # the same, and in a private channel only this person
@@ -261,6 +266,12 @@ class Access:
 
     async def handle(self, channel, room, member, kind, body, number=0):
         workspace = body.get("workspace")
+        if kind == "termpair":
+            try:
+                await self.pairings.signal(channel, member, body, incoming=True)
+            except HTTPException:
+                pass  # stale, duplicated or malformed offers cannot block the channel
+            return False
         if kind == "reply":
             future, owner = self.waiting.get(body.get("ref"), (None, None))
             if future and owner == member and not future.done():
@@ -362,7 +373,29 @@ class Access:
             by, limit = await self.allowed(channel, link, member, body.get("message"), agent) if asked else ("", ((), ()))
             if kind == "files":
                 what = body.get("what")  # an older app doesn't know it and sends the folder's entries: the asking app says so
-                if what == "changes":  # every changed file, staged and not staged
+                if what == "transfer":
+                    from .workspace_transfer import snapshot, digest, hashes
+                    path = body.get("path")
+                    if "paths" in body:
+                        from .workspace_transfer import versions
+                        result = {"versions": await asyncio.to_thread(versions, self.gate, link, member, body["paths"], limit)}
+                    elif "upload" in body:
+                        def ticket():
+                            with self.gate.reading(link, member) as tx:
+                                rights = tx.rights(member, limit)
+                                if not (rights["read"] and rights["review"] == "full" and isinstance(path, str)
+                                        and tx.tree.allowed([path])):
+                                    raise ChangesError(403, "Full access required")
+                                return tx.ticket
+                        result = self.uploads.accept((room, link, member, path), await asyncio.to_thread(ticket), body)
+                    else:
+                        raw = await asyncio.to_thread(snapshot, self.gate, link, member, path, limit)
+                        version = await asyncio.to_thread(digest, raw)
+                        result = {"version": version}
+                        if raw and body.get("compare") == version:
+                            result["hashes"] = await asyncio.to_thread(hashes, raw)
+                    reply["data"] = {"transfer": result}
+                elif what == "changes":  # every changed file, staged and not staged
                     reply["data"] = {"changes": await asyncio.to_thread(self.gate.changed_files, link, member, body.get("folder") or "", limit)}
                 elif what == "find":  # Go to file: names with these letters
                     reply["data"] = {"find": await self.gate.offload(self.gate.find, link, member, body.get("words"), limit)}
@@ -383,7 +416,13 @@ class Access:
                 reply["data"] = await asyncio.to_thread(*work)
             else:
                 note, name = text(body.get("note", ""), NOTE, "note"), self.who(channel)[2].get(member, "") + (f"/{agent}" if agent else "")  # who stands in Versions
-                done = await asyncio.to_thread(lambda: self.gate.submit(link, member, body.get("files"), agent=agent, people=[by or name], limit=limit))
+                files = body.get("files")
+                if isinstance(files, list) and len(files) == 1 and isinstance(files[0], dict) and files[0].get("op") == "transfer":
+                    file = files[0]
+                    upload = self.uploads.take((room, link, member, file.get("path")), file.get("upload"))
+                    done = await asyncio.to_thread(self.gate.receive_copy, link, member, file, upload, agent, [by or name], limit)
+                else:
+                    done = await asyncio.to_thread(lambda: self.gate.submit(link, member, files, agent=agent, people=[by or name], limit=limit))
                 reply.update(data={"status": done["status"], "paths": done["paths"]}, workspace=workspace, agent=agent)
                 with self.db:
                     self.db.execute("INSERT OR REPLACE INTO received VALUES(?,?,?,?,?)",
@@ -391,16 +430,14 @@ class Access:
             if asked and kind != "change":  # it may have been taken back while the files were read
                 await self.allowed(channel, link, member, body.get("message"), agent)
         except Exception as error:  # the gate's sentences are meant for people; anything else stays here
-            said = getattr(error, "status", None)
+            said, message = public_error(error)
             reply.pop("data", None)
-            reply["error"] = str(error) if said else "The other app could not do this."
+            reply.update(error=message, status=said)
             if said == 403 and not asked and not str(error).startswith(REMOVED):
                 # The other app may still show a permission that ended with the folder: it is told, so that it can ask again.
                 await self.moved(channel, workspace, link, await asyncio.to_thread(self.gate.moved, link))
                 if said := await self.lost(channel, link, member):
                     reply.update(none=True, error=said)
-            if not said:
-                log.warning("Workspace request failed: %s", type(error).__name__)
         if kind == "change":
             self.answer_is(room, number, reply)
         try:
@@ -459,12 +496,15 @@ class Access:
             said = reply.get("error")
             if reply.get("none") is True:
                 await self.ended(channel, body.get("workspace"), owner)
-            raise HTTPException(409, said if short(said) and said else "Not possible now")
+            status = reply.get("status")
+            raise HTTPException(status if type(status) is int and status in (429, 503) else 409, said if short(said) and said else "Not possible now")
         # The other app is another person's computer: only the form that was asked for goes on to the page.
         if kind == "files" and body.get("what"):
             what = body["what"]
             if not isinstance(data, dict) or not isinstance(data.get(what), dict):
                 raise HTTPException(409, OLDER)
+            if what == "transfer":
+                return ref, data[what]
             rows = data[what].get(what if what == "changes" else "files")
             good = isinstance(rows, list) and all(isinstance(f, dict) and short(f.get("path")) and (what != "changes" or short(f.get("status"))) for f in rows)
             data = data[what]
@@ -891,7 +931,7 @@ class Access:
             for member in w.get("copies", []):
                 if member != me and member in people:
                     got = mine.get((w["id"], member))
-                    copies.append(dict(member=member, name=people[member], state=got["state"] if got else "none", waiting=waiting.get(member, 0),
+                    copies.append(dict(member=member, terminal_host="owner" in (me, member), name=people[member], state=got["state"] if got else "none", waiting=waiting.get(member, 0),
                                        rights=json.loads(got["rights"]) if got else None))
             own = await asyncio.to_thread(self.gate.view, w["link_id"]) if w["linked"] else {"grants": [], "requests": [], "history": []}
             if moved := own.pop("moved", None):

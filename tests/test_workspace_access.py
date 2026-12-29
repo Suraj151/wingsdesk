@@ -198,6 +198,147 @@ class AccessTest(unittest.TestCase):
                 await asyncio.gather(*batch)
         await asyncio.wait_for(drain(), 5)
 
+    def test_terminal_offers_are_directed_and_bound_to_a_member(self):
+        async def work(maya, ben, carol):
+            key = "d" * 32
+            sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+            offer = dict(step="offer", id=key, workspace=self.id, sdp=sdp)
+            await ben.pairings.signal("launch", "owner", offer)
+            await self.settle()
+            self.assertEqual(maya.pairings.current(key).peer, "b")
+            self.assertNotIn(key, carol.pairings.items)
+            with self.assertRaises(HTTPException):
+                await maya.pairings.signal("launch", "c", dict(offer, step="answer", offer=sdp, minutes=7))
+            await maya.pairings.signal("launch", "b", dict(offer, step="answer", offer=sdp, minutes=7))
+            await self.settle()
+            self.assertTrue(ben.pairings.current(key).answered)
+            self.assertEqual(ben.pairings.current(key).minutes, 7)
+            await ben.pairings.signal("launch", "owner", dict(offer, step="end"))
+            await self.settle()
+            self.assertNotIn(key, maya.pairings.items)
+        self.run_(work)
+
+    def test_transfer_failure_preserves_destination(self):
+        from wingsdesk.server.workspace_transfer import digest, send
+        async def work(maya, ben, carol):
+            base = ben.gate.data
+            source = base.parent / "src"
+            source.mkdir()
+            link = workspaces.local({"server": {"data_dir": str(base)}}, "launch", "shop")[0]["link_id"]
+            workspaces.link(base, link, source)
+            ben.linked = unittest.mock.AsyncMock(return_value=link)
+            await ben.ask("launch", self.id, "owner")
+            await self.settle()
+            await maya.answer("launch", self.id, "b", dict(self.RIGHTS, delete=True, review="full"), True)
+            await self.settle()
+            path = source / "a.txt"
+            path.write_bytes(b"z" * 1200000)
+            target = self.shop / "a.txt"
+            async def publish():
+                return await send(ben, "launch", self.id, "owner", "a.txt", "codex", None, digest(b"one\n"))
+            original = ben.call
+            async def interrupted(*args, **kwargs):
+                if kwargs.get("offset"):
+                    raise TimeoutError
+                return await original(*args, **kwargs)
+            with patch.object(ben, "call", interrupted), self.assertRaises(TimeoutError):
+                await publish()
+            self.assertEqual(target.read_bytes(), b"one\n")
+            self.assertTrue(maya.uploads.pending)
+            with patch("wingsdesk.server.workspace_transfer.time", Mock(monotonic=lambda: time.monotonic() + 91)):
+                maya.uploads.expire()
+            self.assertFalse(maya.uploads.pending)
+            change = ben.change
+            async def conflict(*args):
+                target.write_bytes(b"local")
+                return await change(*args)
+            with patch.object(ben, "change", conflict), self.assertRaises(HTTPException):
+                await publish()
+            self.assertEqual(target.read_bytes(), b"local")
+            target.write_bytes(b"one\n")
+            async def revoke(*args):
+                await maya.answer("launch", self.id, "b", None)
+                await self.settle()
+                return await change(*args)
+            with patch.object(ben, "change", revoke), self.assertRaises(HTTPException):
+                await publish()
+            self.assertEqual(target.read_bytes(), b"one\n")
+        self.run_(work)
+
+    def test_folder_sync(self):
+        from wingsdesk.server.workspace_transfer import compare, send
+        async def work(maya, ben, carol):
+            base = ben.gate.data
+            source = base.parent / "src"
+            source.mkdir()
+            link = workspaces.local({"server": {"data_dir": str(base)}}, "launch", "shop")[0]["link_id"]
+            workspaces.link(base, link, source)
+            ben.linked = unittest.mock.AsyncMock(return_value=link)
+            await ben.ask("launch", self.id, "owner")
+            await self.settle()
+            await maya.answer("launch", self.id, "b", dict(self.RIGHTS, delete=True, review="full"), True)
+            await self.settle()
+            (source / "sub").mkdir()
+            for i in range(13):
+                (source / "sub" / str(i)).write_bytes(bytes([i])* (650000 if i == 0 else 32))
+            (source / ".env").write_text("secret")
+            (source / "link").symlink_to(source / ".env")
+            async def plan():
+                return await compare(ben, "launch", self.id, "owner", None)
+            first = await plan()
+            self.assertEqual(len(first["changed"]), 13)
+            for item in first["changed"]:
+                await send(ben, "launch", self.id, "owner", item["path"], "", None, item["destination"], item["source"])
+            self.assertEqual((await plan())["same"], 13)
+            self.assertFalse((self.shop / ".env").exists())
+            self.assertEqual((self.shop / "a.txt").read_text(), "one\n")
+        self.run_(work)
+
+    def test_copy_large_and_binary(self):
+        from wingsdesk.server.workspace_transfer import send
+        async def work(maya, ben, carol):
+            base = ben.gate.data
+            source = base.parent / "src"
+            source.mkdir()
+            link = workspaces.local({"server": {"data_dir": str(base)}}, "launch", "shop")[0]["link_id"]
+            workspaces.link(base, link, source)
+            ben.linked = unittest.mock.AsyncMock(return_value=link)
+            async def copy(name, version=None):
+                return await send(ben, "launch", self.id, "owner", name, "codex", None, version)
+            (source / "a.txt").write_bytes(b"x" * 1400000)
+            await ben.ask("launch", self.id, "owner")
+            await self.settle()
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            with self.assertRaises(HTTPException):
+                await copy("a.txt")
+            await maya.answer("launch", self.id, "b", dict(self.RIGHTS, delete=True, review="full"), True)
+            await self.settle()
+            for name, data in [("a.txt", b"x" * 1400000), ("test.wasm", bytes(range(256)) * 20000), ("empty", b"")]:
+                (source / name).write_bytes(data)
+                preview = await copy(name)
+                self.assertFalse(preview["matched"])
+                with self.assertRaises(ChangesError):
+                    await copy(name, "wrong")
+                self.assertTrue((await copy(name, preview["destination"]))["matched"])
+                self.assertEqual((self.shop / name).read_bytes(), data)
+                with patch("wingsdesk.server.workspace_transfer.hashes") as blocks:
+                    self.assertTrue((await copy(name))["matched"])
+                    blocks.assert_not_called()
+            binary = source / "test.wasm"
+            with binary.open("r+b") as stream:
+                stream.seek(2500000)
+                stream.write(b"changed!")
+            diff = await copy("test.wasm")
+            changed = await copy("test.wasm", diff["destination"])
+            self.assertEqual(changed["transferred"], 65536)
+            self.assertEqual(binary.read_bytes(), (self.shop / "test.wasm").read_bytes())
+            review = maya.gate.review(self.link, "b")
+            maya.gate.close_review(self.link, "b", [], ["a.txt", "test.wasm", "empty"], review["revision"])
+            self.assertEqual((self.shop / "a.txt").read_text(), "one\n")
+            self.assertFalse((self.shop / "test.wasm").exists())
+        self.run_(work)
+
     RIGHTS = dict(read=True, create=True, modify=True, delete=False, review="end", exceptions=[])
 
     def test_nothing_without_an_answer_and_nothing_for_others(self):

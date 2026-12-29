@@ -146,8 +146,8 @@ class Tag(Case):
 
         def open_terminal(channel):
             key = keys[channel]
-            ws = connect(f"ws://127.0.0.1:{self.app.port}/api/terminal?token={self.app.desktop['x-session-token']}"
-                         f"&channel={channel}&workspace={key}&owner=me", additional_headers=self.app.terminal_headers(), open_timeout=10)
+            ws = connect(f"ws://127.0.0.1:{self.app.port}/api/terminal?channel={channel}&workspace={key}&owner=me",
+                         subprotocols=["wingsdesk", "session." + self.app.desktop["x-session-token"]], additional_headers=self.app.terminal_headers(), open_timeout=10)
             self.addCleanup(ws.close)
             return ws
 
@@ -423,7 +423,7 @@ class Hostile(Case):
         """One folder tagged in 300 channels: each lists it once, All workspaces once, untag of all but one, quick enough."""
         from websockets.sync.client import connect
         names = [f"ch{n:03}" for n in range(300)]
-        with connect(f"ws://127.0.0.1:{self.app.port}/ws?token={self.app.desktop['x-session-token']}", open_timeout=10) as ws:
+        with connect(f"ws://127.0.0.1:{self.app.port}/ws", subprotocols=["wingsdesk", "session." + self.app.desktop['x-session-token']], open_timeout=10) as ws:
             for name in names:
                 ws.send(json.dumps({"type": "channel_create", "name": name}))
             wait(lambda: set(names) <= set(self.app.settings()["channels"]), "300 channels", 120)

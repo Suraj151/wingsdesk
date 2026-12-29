@@ -509,7 +509,7 @@ class Scale(unittest.TestCase):
         got = dict(bytes=0, frames=0, workspaces=0)
         token = owner.desktop["x-session-token"]
         try:
-            async with websockets.connect(f"ws://127.0.0.1:{owner.port}/ws?token={token}", max_size=None,
+            async with websockets.connect(f"ws://127.0.0.1:{owner.port}/ws", subprotocols=["wingsdesk", "session." + token], max_size=None,
                                           additional_headers=owner.desktop) as ws:
                 end = time.monotonic() + seconds
                 with contextlib.suppress(TimeoutError):

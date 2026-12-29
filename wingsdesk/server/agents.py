@@ -60,6 +60,8 @@ class AgentTrigger:
         }
         if kwargs.get("pending_id"):
             entry["pending_id"] = kwargs["pending_id"]
+            if kwargs.get("pending_ids"):
+                entry["pending_ids"] = kwargs["pending_ids"]
             entry["pending_room"] = kwargs.get("pending_room", "")
         if kwargs.get("member_ticket"):
             entry["member_ticket"] = kwargs["member_ticket"]

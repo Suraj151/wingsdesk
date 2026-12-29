@@ -161,10 +161,13 @@ def main():
 
     from fastapi import Request as _Request
 
+    host = config.get("server", {}).get("host", "127.0.0.1")
+    port = config.get("server", {}).get("port", 8300)
+
     @app.get("/")
     async def index(request: _Request):
         key = _app_module.desktop_key
-        if not desktop_gate.is_desktop(request.headers, key):
+        if not desktop_gate.local_host(request.headers.get("host", ""), port) or not desktop_gate.is_desktop(request.headers, key):
             # Ordinary browser tabs get a notice only: no session token, no room data.
             return HTMLResponse(desktop_gate.NOTICE_HTML, status_code=403, headers={"Cache-Control": "no-store"})
         # Read index.html fresh each request so changes take effect without restart.
@@ -202,8 +205,6 @@ def main():
 
     # Run web server
     import uvicorn
-    host = config.get("server", {}).get("host", "127.0.0.1")
-    port = config.get("server", {}).get("port", 8300)
 
     # --- Security: warn if binding to a non-localhost address ---
     if host not in ("127.0.0.1", "localhost", "::1"):
@@ -236,7 +237,7 @@ def main():
     print(f"  MCP SSE:  http://{host}:{sse_port}/sse   (Gemini)")
     print(f"  Data:    {data_dir}")
     print(f"  Agents auto-trigger on @mention")
-    print(f"\n  Session token: {session_token}\n")
+
 
     # websockets-sansio, where this uvicorn has it: the older "websockets"
     # implementation fails an internal check when it waits on a slow page from two
@@ -262,6 +263,18 @@ def main():
     from wingsdesk.server.calm_server import Calm
     server = Calm(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl, timeout_graceful_shutdown=3,
                                            ws_per_message_deflate=host not in ("127.0.0.1", "localhost", "::1")))
+    # Uvicorn also logs websocket URLs through its error logger.
+
+    class SessionFilter(logging.Filter):
+        def filter(self, record):
+            message = record.getMessage()
+            if session_token in message:
+                record.msg = message.replace(session_token, "[redacted]")
+                record.args = ()
+            return True
+
+    for name in ("uvicorn.error", "uvicorn.access"):
+        logging.getLogger(name).addFilter(SessionFilter())
     server.run(sockets=[sock])
 
 

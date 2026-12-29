@@ -54,9 +54,12 @@ Choose **WingsDesk → Quick actions** or press **Ctrl+K** (**⌘K** on macOS). 
 **Help → Repair WingsDesk…** opens by itself when the app can't start or its page doesn't load.
 
 - **Go back** uses the settings of an earlier start that worked. Messages, jobs and rules stay as they are. Only a file that can't be read any more comes from the restore point.
+  Reminder files (the list of what you asked for, per channel and job) are covered too. Go back replaces only a reminder file that can't be read, and only from a saved copy that can be read. A file without such a copy is put aside unchanged, and the result names it: the channel and job whose reminders could not be recovered, or "unidentified channel" when the file is too damaged to tell, and the place where the original is kept. For the reminders of your own private channels, which share one file, it says that several channels may be affected and names none. Read that result: after Go back the app starts clean even when some reminders were not recovered.
 - **Start fresh** puts the chat and the agent settings aside and begins empty. **Bring back…** undoes it.
 - **Copy report** has versions, unreadable files and the last starts. It has no messages and no keys.
 - **Open data folder** shows where this window's chat is stored.
+
+![The result of Go back when the reminders of one job could not be recovered](images/repair-result.png)
 
 Half a minute after a good start the app saves a restore point: the settings, messages, jobs, rules and workspace links, not the uploaded files. They lie in `~/.wingsdesk/backups`, readable only by you. The newest three and the last one of four earlier days stay. A message you delete in the chat stays in them until they are replaced, but its files are deleted at once: if you go back to such a restore point, the message is there again without them. What was put aside stays until you delete it there yourself.
 

@@ -381,12 +381,19 @@ class Waking(Room):
         mine = await self.offer(self.sam, "helper")
         first = (await self.say(self.sam, "first")).json()["message"]["id"]
         for text in CALLS:
-            self.assertLessEqual(await self.woken(self.sam, text, reply_to=first), {"claude"}, text)
-            self.assertEqual(await self.woken(self.ben, text, reply_to=first), set(), text)
-            # What this member's own agent writes starts nothing, also not through its person's permission.
-            self.assertEqual(await self.woken(self.sam, text, agent_id=mine[0]), set(), text)
+            with self.subTest(text=text):
+                self.assertLessEqual(await self.woken(self.sam, text, reply_to=first), {"claude"}, text)
+                self.assertEqual(await self.woken(self.ben, text, reply_to=first), set(), text)
+                # Agent handoffs require a qualified target. Neither @all nor @claude names Maya.
+                expected = {"claude"} if text.lower() == "@maya/claude" else set()
+                self.assertEqual(await self.woken(self.sam, text, agent_id=mine[0]), expected, text)
         self.assertEqual(await self.woken(self.sam, "@codex @claude please"), {"claude"})
         self.assertIsNone(state.sharing.policy.context("two", "claude"))
+        row = (await self.owner.get("one")).json()["access"][0]
+        (await self.owner.post("one/agents/remove", json=dict(
+            member_id=self.sam.id, agent_id=row["agent_id"]))).raise_for_status()
+        self.assertEqual(await self.woken(self.sam, "@maya/claude", agent_id=mine[0]), set())
+        self.assertEqual(await self.woken(self.sam, "@maya/claude"), set())
 
     async def test_a_members_agent_with_the_name_of_the_owners_agent_starts_nothing(self):
         twin, = await self.offer(self.ben, "claude")

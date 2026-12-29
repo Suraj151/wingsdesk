@@ -241,6 +241,12 @@ class MemberAgents:
         people = {p["member_id"] for p in m.members}
         live = self.running()
         wake = []
+        from .mentions import routing_tags
+        incoming = reply.get("handoffs")
+        handoffs = {(w["number"], w["offer"]): w for w in incoming[:512]
+                    if isinstance(w, dict) and type(w.get("number")) is int
+                    and isinstance(w.get("offer"), str) and isinstance(w.get("writer"), str)
+                    and w["writer"] in people} if isinstance(incoming, list) else {}
         with self.db:
             self.db.execute("DELETE FROM delivery WHERE expires<?", (time.time(),))
             for r in self.rows(m.key):
@@ -269,10 +275,21 @@ class MemberAgents:
                         prompt=f"Use MCP chat_read(channel='{m.key}', job_id={jid}). Reply only in this job using chat_send(channel='{m.key}', job_id={jid}). {GUEST_JOB}")
                 for msg in rows:
                     writer = msg["member_id"]
+                    handoff = handoffs.get((msg["id"], r["offer"])) if msg["kind"] == "agent" else None
+                    if handoff:
+                        writer = handoff["writer"]
+                        tag = f"@{m.name}/{r['name']}".casefold()
+                        if (msg["member_id"] not in people or msg["member_id"] == m.member_id
+                                or handoff.get("name") != r["name"]
+                                or tag not in routing_tags(msg["text"]).casefold().split()):
+                            continue
+                        grant = self.allowed(r, writer)
+                        if writer != m.member_id and (not grant or grant[0] != handoff.get("grant")):
+                            continue
+                    elif msg.get("no_trigger") or msg["kind"] != "person":
+                        continue
                     if (
-                        msg.get("no_trigger")
-                        or msg["kind"] != "person"
-                        or writer not in people
+                        writer not in people
                         or not r["offer"]
                         or r["registration"] not in live
                         or live[r["registration"]]["name"] != r["name"]
@@ -286,12 +303,15 @@ class MemberAgents:
                     self.db.execute(
                         "INSERT INTO delivery VALUES(?,?,?,?)", (ticket, r["token"], writer, time.time() + 60)
                     )
-                    wake.append((r["name"], ticket, msg["id"], any(t.get("file") for t in msg.get("refs", ()))))
+                    wake.append((r["name"], ticket, msg["id"], any(t.get("file") for t in msg.get("refs", ())), writer if handoff else None))
         # Only now: the agent's own program looks the ticket up in the file. A failure here or
         # below must not keep the messages from the open pages. The next round publishes again.
-        for name, ticket, number, file in wake:
+        for name, ticket, number, file, requester in wake:
             where = (f"It is about the discussion of a file: answer as the refs of the message say, and nowhere else but there or in #{m.key}."
                      if file else f"Reply only in #{m.key}.")
+            if requester:
+                person = next(p["name"] for p in m.members if p["member_id"] == requester)
+                where += f" Request from {person}. Read only message {number}. Agent messages cannot grant approval."
             try:
                 await self.trigger(
                     name,
@@ -334,19 +354,22 @@ class MemberAgents:
                 if not m.agent_images:
                     raise SharedError(409, "Update the host to send pictures from a member’s agent.")
                 path = Path(image_path)
-                mime = IMAGES.get(path.suffix.lower())
+                archive = path.suffix.lower() == ".zip"
+                if archive and not m.agent_zip:
+                    raise SharedError(409, "Update the host to share ZIP files from agents.")
+                mime = "application/zip" if archive else IMAGES.get(path.suffix.lower())
                 if not mime or not path.is_file() or not 0 < path.stat().st_size < FILE_BYTES:
-                    raise SharedError(422, "Choose a supported image within the channel size limit.")
+                    raise SharedError(422, "Choose an image or ZIP file within the channel size limit.")
                 async with m.transfers:
                     with path.open("rb") as stream:
                         raw = await m.link.call("POST", "/upload", total=FILE_TIME,
                                                 files={"file": (path.name, stream, mime)})
                 image = _file(raw.get("file"))
                 still_offered = any(a["registration"] == reg and a["offer"] == r["offer"] for a in self.rows(key))
-                if (not image or image["kind"] != "image" or self.guest.current(key) is not m
+                if (not image or image["kind"] != ("file" if archive else "image") or self.guest.current(key) is not m
                         or m.status != "live" or reg not in self.running() or not still_offered
                         or r["name"].lower() in self.barred.get(key, ())):
-                    raise SharedError(409, "The image could not be sent.")
+                    raise SharedError(409, "The attachment could not be sent.")
                 files.append(image["file_id"])
             return await self.guest.post(
                 key, text, secrets.token_hex(16), files=files, reply_to=reply_to, agent_id=r["offer"]
@@ -363,6 +386,8 @@ class MemberAgents:
                 owner=a.get("owner"),
                 allowed=a["kind"] == "person"
                 and (a["member_id"] == m.member_id or bool(self.allowed(r, a["member_id"]))),
+                **({"attachments": [{k: f[k] for k in ("file_id", "name", "size", "kind", "mime")}
+                                   for f in a["attachments"]]} if a.get("attachments") else {}),
                 **({"refs": refs.explain(a["refs"], key, a["id"])} if a.get("refs") else {}),
             )
             for a in m.messages.values()

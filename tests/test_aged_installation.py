@@ -151,7 +151,7 @@ class Installed:
     def page(self, wanted):
         """What the server tells a page that opens, up to the event `wanted`."""
         from websockets.sync.client import connect
-        with connect(f"ws://127.0.0.1:{self.port}/ws?token={self.token}", max_size=None,
+        with connect(f"ws://127.0.0.1:{self.port}/ws", subprotocols=["wingsdesk", "session." + self.token], max_size=None,
                      additional_headers=self.headers) as ws:
             while (event := json.loads(ws.recv(timeout=10))).get("type") != wanted:
                 pass
@@ -522,7 +522,7 @@ class Damaged(Real):
             with self.assertRaises(HTTPError):
                 place.agent()("lost")
             from websockets.sync.client import connect
-            with connect(f"ws://127.0.0.1:{place.port}/ws?token={place.token}", max_size=None, additional_headers=place.headers) as ws:
+            with connect(f"ws://127.0.0.1:{place.port}/ws", subprotocols=["wingsdesk", "session." + place.token], max_size=None, additional_headers=place.headers) as ws:
                 ws.send(json.dumps(dict(type="message", text="lost too", channel="general")))
                 while (event := json.loads(ws.recv(timeout=10)))["type"] != "error":
                     pass

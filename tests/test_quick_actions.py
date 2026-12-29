@@ -81,7 +81,7 @@ class QuickActions(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("WINGSDESK_TEST_QT") == "1", "set WINGSDESK_TEST_QT=1 for Qt tests")
     def test_real_room_and_window(self):
         p = subprocess.run([sys.executable, "qa/desktop_room.py"], cwd=ROOT, capture_output=True,
-                           text=True, timeout=90, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+                           text=True, timeout=90, env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --disable-gpu-compositing"))
         self.assertEqual(p.returncode, 0, p.stderr[-2000:])
         self.assertIn("PASS desktop room", p.stdout)
 

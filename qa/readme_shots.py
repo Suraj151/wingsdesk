@@ -100,7 +100,7 @@ class Shots:
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    with LiveRoom(1280, 800) as room:
+    with LiveRoom(1280, 800, desktop_picture=True) as room:
         for source in (AGENTS, CHANGES):
             room.call("Page.addScriptToEvaluateOnNewDocument", source=source)
         room.open_page()

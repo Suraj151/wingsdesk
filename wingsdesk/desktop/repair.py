@@ -1,5 +1,6 @@
 """Help → Repair WingsDesk…: go back to a restore point, start fresh, or copy a report. Also shown when the app can't open."""
 import contextlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -90,6 +91,36 @@ def run(where, work, server=None):
         if owned:
             server.stopping = threading.Event()
             server.start()
+
+
+def went_back(value):
+    """Explain which reminders are missing even when the next startup is clean."""
+    from wingsdesk import channel_name
+    from wingsdesk.server.expectations import task_destination
+
+    names, lost, folder = value
+    if not names and not lost:
+        return "Nothing had to change: the settings are the same as at that time."
+    lines = ["Went back. Changed: " + ", ".join(names) + "."] if names else []
+    for name in lost:
+        path = folder / name
+        if name == "data/expectations.json":
+            lines.append("Local task reminders could not be recovered. Several channels may be affected.")
+        elif name.startswith("data/task-ledgers/") and not name.endswith("-numbers.json"):
+            where = "for an unidentified channel"
+            try:
+                channel, _, job = task_destination(path, json.loads(path.read_text("utf-8")))
+                if channel_name.JOINABLE.fullmatch(channel):
+                    where = f"for #{channel}" + (f" (job {job})" if job else "")
+            except (ValueError, OSError, RecursionError):
+                pass  # The file may be too damaged to identify its channel.
+            lines.append(f"Task reminders {where} could not be recovered.")
+        else:
+            lines.append(f"No readable copy of {name} was available. WingsDesk starts without it.")
+        lines.append(f"Original file kept at {path}")
+    if names:
+        lines.append(f"The files from before are in {folder}.")
+    return "\n".join(lines)
 
 
 def show(parent, where, error="", server=None, done=None):
@@ -183,14 +214,6 @@ def show(parent, where, error="", server=None, done=None):
         choice.addItem("No restore point yet")
         choice.setEnabled(False)
 
-    def went_back(value):
-        names, lost, folder = value
-        if not names and not lost:
-            return "Nothing had to change: the settings are the same as at that time."
-        return " ".join(filter(None, (
-            names and f"Went back. Changed: {', '.join(names)}.",
-            lost and f"No copy to go back to, so WingsDesk starts without: {', '.join(lost)}.",
-            f"The files from before are in {folder}.")))
     row("Go back to settings that worked. Messages, jobs and rules stay as they are, unless their file is broken.", "Go back…",
         lambda: act("Go back?", f"Use the settings from {choice.currentText()}?{running}",
                     lambda p=choice.currentData(): restore.go_back(where, p), went_back), bool(ready), choice)

@@ -14,11 +14,11 @@ import struct
 import sys
 
 from anyio import CancelScope
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Request, Depends
 
 from wingsdesk.server import gate, state, workspaces
 from wingsdesk.server.changes import ChangesError
-from wingsdesk.server.routes import workspace_use
+from wingsdesk.server.routes import workspace_use, sharing
 from wingsdesk.server.workspace_live import removed_text, worded
 
 routes = APIRouter()
@@ -67,11 +67,9 @@ if folder_moved not in workspaces.folder_moved_hooks:
 def authorized(ws):
     # HTTP middleware does not run on WebSocket upgrades.
     port = state.config.get("server", {}).get("port", 8300)
-    host = ws.headers.get("host", "")
-    token = ws.query_params.get("token", "")
+    token = gate.socket_token(ws)
     return (ws.client and ws.client.host in ("127.0.0.1", "::1")
-            and host in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}")
-            and ws.headers.get("origin") == "http://" + host
+            and gate.local_socket(ws, port)
             and state.session_token and hmac.compare_digest(token.encode(), state.session_token.encode())
             and gate.has_cookie(ws.cookies, state.desktop_key))
 
@@ -238,12 +236,19 @@ async def run(ws, folder, opened=None):
                     await process.wait()
 
 
+@routes.post("/api/workspace-use/terminal-pair", dependencies=[Depends(sharing.guard)])
+async def pair(request: Request, body: workspace_use.Sent):
+    if not gate.has_cookie(request.cookies, state.desktop_key):
+        raise HTTPException(403, "Local desktop required")
+    return await workspace_use.access().pairings.signal(body.get("channel", ""), body.get("member"), body)
+
+
 @routes.websocket("/api/terminal")
 async def workspace_terminal(ws: WebSocket):
     if not authorized(ws):
         await ws.close(code=1008)
         return
-    await ws.accept()
+    await ws.accept(subprotocol="wingsdesk" if "wingsdesk" in ws.scope.get("subprotocols", []) else None)
     try:
         if os.name != "posix":
             raise HTTPException(400, "The workspace terminal requires Linux or macOS.")
@@ -261,7 +266,18 @@ async def workspace_terminal(ws: WebSocket):
         folder = await asyncio.to_thread(workspaces.root, state.config, link)
         if opened.why:
             raise HTTPException(403, opened.why)
-        await run(ws, folder, opened)
+        pairing = q.get("pair")
+        if pairing:
+            sessions = workspace_use.access().pairings
+            watch = sessions.bind(pairing, channel, key, opened)
+            try:
+                await run(ws, folder, opened)
+            finally:
+                sessions.drop(pairing)
+                watch.cancel()
+                await asyncio.gather(watch, return_exceptions=True)
+        else:
+            await run(ws, folder, opened)
     except WebSocketDisconnect:
         return
     except (HTTPException, ChangesError, OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:

@@ -39,7 +39,7 @@
                 const hot = !!window.WorkspaceUse?.waiting(id);
                 const note = [hot && 'Needs you', terminals(window.WorkspaceTerminal?.shellCount(activeChannel, id) || 0)].filter(Boolean).join(' · ');
                 return [...(mine ? [{ ...row, go: go('me'), name: w.name, on: on || seen('me'), shown: seen('me'), note, hot }] : []),
-                    ...copies.map((c, i) => ({ ...row, go: go(c.member), name: `${c.owner}/${w.name}`, tag: w.name, note: c.note, on: on && !mine && !i || seen(c.member), shown: seen(c.member) }))];
+                    ...copies.map((c, i) => ({ ...row, go: go(c.member), name: `${c.owner}/${w.name}`, tag: w.name, owner: c.owner, note: c.note, on: on && !mine && !i || seen(c.member), shown: seen(c.member) }))];
             }).sort((a, b) => !!b.hot - !!a.hot),
             tag: () => true,
         },
@@ -76,7 +76,7 @@
                 hash.title = 'Put into your message';
                 hash.setAttribute('aria-label', `Put ${item.name} into your message`);
                 hash.onmousedown = e => e.preventDefault();  // the cursor stays in the message
-                hash.onclick = () => Tags.insert({ type: kind, id: item.id, name: item.tag || item.name });
+                hash.onclick = () => Tags.insert({ type: kind, id: item.id, name: item.tag || item.name, ...(item.owner && {owner:item.owner}) });
                 row.append(hash);
             }
             const name = el('button', 'side-name');

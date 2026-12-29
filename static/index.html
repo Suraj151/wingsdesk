@@ -49,7 +49,7 @@
         document.addEventListener('DOMContentLoaded', () => { for (const kind of kinds) removeEventListener(kind, hold, true); }, { once: true });
     })();
     </script>
-    <link rel="stylesheet" href="/static/style.css?v=325">
+    <link rel="stylesheet" href="/static/style.css?v=327">
     <link rel="stylesheet" href="/static/sessions.css?v=245">
     <link rel="stylesheet" href="/static/jobs.css?v=248">
     <link rel="icon" type="image/png" sizes="48x48" href="/static/wingsdesk-48.png?v=1">
@@ -59,12 +59,12 @@
     <link rel="stylesheet" href="/static/desktop.css?v=17">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=4">
     <link rel="stylesheet" href="/static/activity.css?v=5">
-    <link rel="stylesheet" href="/static/expectations.css?v=3">
+    <link rel="stylesheet" href="/static/expectations.css?v=4">
     <link rel="stylesheet" href="/static/help.css?v=4">
     <link rel="stylesheet" href="/static/recipients.css?v=7">
     <script src="/static/desktop.js?v=10"></script>
     <link rel="stylesheet" href="/static/changes.css?v=11">
-    <link rel="stylesheet" href="/static/reviews.css?v=21">
+    <link rel="stylesheet" href="/static/reviews.css?v=22">
     <link rel="stylesheet" href="/static/live.css?v=6">
     <link rel="stylesheet" href="/static/workspace-tree.css?v=7">
     <link rel="stylesheet" href="/static/workspace-window.css?v=20">
@@ -126,10 +126,10 @@
                 </div>
                 <div id="channel-sidebar-list"></div>
                 <button type="button" id="side-all-channels" class="side-more" onclick="AllChannels.open()" aria-haspopup="dialog" aria-expanded="false">All channels</button>
-                <section id="pending-work" aria-label="Open requests" hidden>
-                    <div class="channel-sidebar-header">Open requests</div>
+                <details id="pending-work" aria-label="Open requests" hidden>
+                    <summary id="pending-count">Open requests</summary>
                     <div class="side-list" id="pending-list"></div>
-                </section>
+                </details>
                 <div class="channel-sidebar-header side-head" id="side-head-workspace">
                     <button type="button" class="side-fold" aria-expanded="true" aria-controls="side-workspace">Workspaces <span class="side-count" id="side-workspace-count"></span></button>
                     <button type="button" class="channel-sidebar-header-add" onclick="SideLists.add('workspace')" title="New workspace" aria-label="New workspace">+</button>
@@ -341,8 +341,6 @@
                 </div>
                 <div id="messages"></div>
                 <div id="empty-chat" hidden></div>
-                <div id="terminal-questions" role="status" hidden></div>
-                <div id="unread-notice" class="hidden" role="status"></div>
                 <div id="activity-bar" role="group" aria-label="Happening now" hidden></div>
             </main>
         </div>
@@ -350,6 +348,11 @@
         <div id="scroll-anchor" class="hidden" onclick="scrollToBottom()"><span class="unread-badge">0</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
 
         <footer>
+            <div id="composer-notices">
+                <div id="task-record-warning" role="alert" hidden></div>
+                <div id="terminal-questions" role="status" hidden></div>
+                <div id="unread-notice" class="hidden" role="status"></div>
+            </div>
             <div id="schedules-bar" class="hidden">
                 <div class="schedules-bar-summary">
                     <svg class="schedules-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
@@ -619,16 +622,16 @@
     <script src="/static/sessions.js?v=241"></script>
     <script src="/static/attachments.js?v=12"></script>
     <script src="/static/channel-data.js?v=2"></script>
-    <script src="/static/jobs.js?v=280"></script>
+    <script src="/static/jobs.js?v=282"></script>
     <script src="/static/job-copy.js?v=4"></script>
     <script src="/static/drag-line.js?v=2"></script>
     <script src="/static/read-marks.js?v=4"></script>
-    <script src="/static/channels.js?v=271"></script>
+    <script src="/static/channels.js?v=272"></script>
     <script src="/static/all-channels.js?v=5"></script>
     <script src="/static/left-rail.js?v=3"></script>
     <script src="/static/channel-picker.js?v=5"></script>
     <script src="/static/skills-page.js?v=5"></script>
-    <script src="/static/expectations.js?v=4"></script>
+    <script src="/static/expectations.js?v=5"></script>
     <script src="/static/rules-panel.js?v=257"></script>
     <script src="/static/activity.js?v=7"></script>
     <script src="/static/help.js?v=14"></script>
@@ -636,9 +639,9 @@
     <script src="/static/voice.js?v=2"></script>
     <script src="/static/changes.js?v=23"></script>
     <script src="/static/suggestions.js?v=3"></script>
-    <script src="/static/tags.js?v=18"></script>
+    <script src="/static/tags.js?v=19"></script>
     <script src="/static/workspaces.js?v=31"></script>
-    <script src="/static/side-lists.js?v=21"></script>
+    <script src="/static/side-lists.js?v=22"></script>
     <script src="/static/code-colors.js?v=3"></script>
     <script src="/static/reviews.js?v=13"></script>
     <script src="/static/review-share.js?v=4"></script>
@@ -646,9 +649,10 @@
     <script src="/static/emoji.js?v=1"></script>
     <script src="/static/file-feedback.js?v=9"></script>
     <script src="/static/workspace-tree.js?v=16"></script>
-    <script src="/static/workspace-terminal.js?v=10"></script>
-    <script src="/static/workspace-window.js?v=35"></script>
-    <script src="/static/workspace-use.js?v=33"></script>
+    <script src="/static/workspace-terminal.js?v=12"></script>
+    <script src="/static/terminal-pair.js?v=2"></script>
+    <script src="/static/workspace-window.js?v=37"></script>
+    <script src="/static/workspace-use.js?v=34"></script>
     <script src="/static/team-work.js?v=8"></script>
     <script src="/static/workspace-lines.js?v=4"></script>
     <script src="/static/people.js?v=5"></script>
@@ -659,7 +663,7 @@
     <script src="/static/recipients.js?v=15"></script>
     <script src="/static/schedule-edit.js?v=5"></script>
     <script src="/static/save-decision.js?v=3"></script>
-    <script src="/static/chat.js?v=387"></script>
+    <script src="/static/chat.js?v=389"></script>
     <script src="/static/markdown-preview.js?v=2"></script>
     <script src="/static/composer.js?v=3"></script>
     <script src="/static/editor-links.js?v=2"></script>
