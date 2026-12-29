@@ -69,3 +69,28 @@ def routing_tags(text):
     for _ in _map(text, collect):
         pass
     return " ".join(tags)
+
+
+def decision_choices(choices, sender, names, host=None, room=None):
+    """Require visible addressees before a person clicks. Never infer consent from prose."""
+    shared = bool(host and room)
+    if shared:
+        names = host.selection.names(room)
+    others = {name.casefold() for name in names if name.casefold() != sender.casefold()}
+    if shared:
+        others.update(row[0].casefold() for row in host.db.execute(
+            "SELECT DISTINCT o.name FROM offers o JOIN members m ON m.id=o.member WHERE m.room=?", (room,)))
+    others.difference_update(("all", "both"))
+    result = []
+    for index, choice in enumerate(choices, 1):
+        # Mask code, URLs, escaped examples and existing mentions before checking plain names.
+        plain = _TOKEN.sub(" ", choice)
+        for word in re.findall(r"(?<![\w@.-])[\w-]+(?:/[\w-]+)?", plain):
+            if word.split("/")[-1].casefold() in others:
+                form = "@owner/agent" if shared else "@agent"
+                raise HTTPException(422, f"Choice {index} names {word}. Tag the intended agent with {form} "
+                                         "in the choice, or reword it if nobody else should be asked.")
+        result.append(agent_text(host, room, "owner", choice) if shared else choice)
+    if len(set(result)) != len(set(choices)):
+        raise HTTPException(422, "Two choices have the same agent tags. Make the choices distinct.")
+    return result
