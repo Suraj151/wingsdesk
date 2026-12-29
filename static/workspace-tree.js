@@ -220,7 +220,7 @@ window.WorkspaceTree = (() => {
         let gitChain = Promise.resolve(), gitTurn = 0;
         function gitDo(action, paths, text = '') {
             if (!gitOn) return;
-            if (action === 'commit' && (commit.disabled)) return;
+            if (action === 'commit' && (commitBox.hidden || commit.disabled)) return;
             const turn = gitTurn, from = repository;
             gitChain = gitChain.then(() => turn === gitTurn && from === repository ? gitRun(action, paths, text) : undefined);
             return gitChain;
@@ -757,11 +757,12 @@ window.WorkspaceTree = (() => {
         observer.observe(tree.box); observer.observe(changes.box);
         const api = {update, select, setFolder,
             /** Stage, unstage and commit are offered: an own workspace whose repository takes them, with its whole list known. */
-            setGit(on) {
+            setGit(on, canCommit = true) {
                 on = canGit && !!on;
                 if (on === gitOn) return;
                 gitOn = on;
-                again.hidden = commitBox.hidden = !on;
+                again.hidden = !on;
+                commitBox.hidden = !on || !canCommit;
                 part_sig_reset(); rebuild();
             },
             /** The folders that are open now, with the tag of what is shown: the window asks only for these again. */

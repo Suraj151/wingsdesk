@@ -545,7 +545,8 @@ class Gate:
         and for what is not. Only Git repository boundaries remain folder rows."""
         check(isinstance(repo, str) and len(repo) <= 1024)
         with self.reading(link, member) as tx:
-            check(tx.rights(member, limit)["read"], "Read access required", 403)
+            rights = tx.rights(member, limit)
+            check(rights["read"], "Read access required", 403)
             tree, ticket = tx.tree, tx.ticket
         base, repo_kind = self.repository(tree, repo)
         try:
@@ -594,15 +595,17 @@ class Gate:
         if result and member is None:
             totals = dict(staged=sum(1 for s, _ in result.sides.values() if s), unstaged=sum(1 for _, u in result.sides.values() if u),
                           changed=len(result.sides))
-        local = member is None and bool(result and result.git and fresh and not busy)
+        ready = bool(result and result.git and fresh and not busy)
+        local = member is None and ready
+        index = member is not None and ready and rights["modify"] and rights["review"] in ("end", "full")
         # git_state includes index timestamps for cache invalidation. For a
         # click only the actual staged diff and HEAD must match the list.
-        state = [link, str(tree.root), tree.node, fresh[0], result.index_changes, result.stamps] if local else None
+        state = [link, str(tree.root), tree.node, fresh[0], result.index_changes, result.stamps, rights["revision"]] if local or index else None
         tag = version(json.dumps([base, rows, cut, busy, state, totals]))
         self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
         if known == tag:
             return dict(tag=tag, same=True)
-        return dict(tag=tag, repo_path=base, repo_kind=repo_kind, files=rows, cut=cut, **({"totals": totals} if totals else {}), **({"git": True} if local else {}), **({"pending": True} if busy else {}))
+        return dict(tag=tag, repo_path=base, repo_kind=repo_kind, files=rows, cut=cut, **({"totals": totals} if totals else {}), **({"git": True} if local else {"index": True} if index else {}), **({"pending": True} if busy else {}))
 
     def changed_files(self, link, member, folder="", limit=((), ())):
         """Every changed file of the copy that this member may see, for an agent: {changes: [{path, status, staged?, unstaged?}],

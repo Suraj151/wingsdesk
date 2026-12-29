@@ -33,6 +33,10 @@
         if (hosting) bar.append(approve);
         d.setAttribute('aria-label', title.textContent);
         d.append(title, node('p', '#' + (window.Shared?.label?.(channel) || channel) + ' · ' + project), state, bar);
+        const warning = node('p', hosting
+            ? 'This person can also commit and push from this computer using your Git identity and saved credentials.'
+            : 'Terminal access can also let you commit and push using the other person’s Git identity and saved credentials.');
+        d.insertBefore(warning, bar);
         if (hosting) d.insertBefore(duration, bar);
         document.body.append(d);
         let pc, pipe, socket, term, timer, ready = false, approved = false, closed = false, waiting = hosting;
@@ -74,6 +78,7 @@
             if (Date.now() >= deadline) return end('Terminal approval expired.');
             timeout(deadline - Date.now());
             exit.textContent = 'End session';
+            warning.remove();
             state.textContent = (hosting ? name + ' controls this terminal' : 'Connected') + ' · ' + minutes + (minutes === 1 ? ' minute' : ' minutes');
             const box = node('div', '', 'paired-shell');
             d.classList.add('sharing-terminal');

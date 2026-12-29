@@ -31,7 +31,7 @@ Open **All workspaces** to see workspace cards across channels. The current chan
 
 Use **Find a file by name** to filter names and paths. To search inside files, select the magnifying glass beside the workspace name. Select **…** below the search box to include or exclude files. Choose **× Close search** or press **Escape** in the box to return to the file list.
 
-Close the last file tab to see **Workspace tools** in the center of the editor. The guide shows actions available to you, including live editing, Discussion and Ask an agent. Only the folder owner sees Terminal and Git controls.
+Close the last file tab to see **Workspace tools** in the center of the editor. The guide shows actions available to you, including live editing, Discussion and Ask an agent. The owner can open a local terminal. Teammates can request a separate terminal session.
 
 ![Workspace tools showing how to tag a workspace in any channel and search its files](../images/workspace-guide.png)
 
@@ -67,7 +67,9 @@ Select a submodule in the file tree. For a folder named `firmware`, **Changes in
 
 ## Stage, unstage and commit
 
-In your own workspace's window, **Changed files** offers the basic Git steps, as in VS Code:
+In a Git workspace, **Changed files** works like VS Code Source Control. With **Edit** or **Full access**, you can stage and unstage visible files in the owner’s working copy. Everyone using that copy sees the change. Read-only access and edits awaiting prior review leave the index controls hidden.
+
+![A teammate’s staged and unstaged files on the left, editor in the middle and numbered chat on the right](../images/workspace-shared-index.png)
 
 - Hover over a file and click **+** to stage it, or **−** under **Staged** to unstage it.
 - **+** on the **Unstaged** heading stages every file of the group; **−** on **Staged** unstages them all.
@@ -78,7 +80,7 @@ In your own workspace's window, **Changed files** offers the basic Git steps, as
 - The counts are Git's own: **Staged (N)** and **Unstaged (N)** count every file there, and the number beside **Changed files** counts each file once. Hidden files (ignored by `.gitignore`, or with a key-like name) are counted, never named, and only in your own workspace.
 - Quick clicks are done one after the other, in the order you made them.
 - If the files changed meanwhile, for example in a terminal, nothing is done: the window says so and shows the list as it is now. Check it and click again.
-- These steps are only offered for your own workspaces on this computer, in a Git repository, once the whole list of changes is known. Members never get them in your workspace.
+- Both apps need to support shared staging. Controls appear when the complete list is available. Only the owner can commit from the explorer. A teammate needs a separately approved [terminal session](workspace-access.md#terminal-sessions) to commit or push from that computer.
 
 ![Changed files with staged and unstaged groups and the two-line commit message box showing Ctrl+Enter](../images/workspace-git.png)
 

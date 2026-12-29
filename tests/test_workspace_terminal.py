@@ -115,13 +115,18 @@ class WorkspaceTerminal(unittest.TestCase):
             headers = {**self.headers, "x-session-token": "test-token"}
             response = self.client.post(endpoint, json=answer, headers=headers)
             self.assertEqual(response.status_code, 200, response.text)
-            with self.connect(pair=key) as ws:
+            with self.assertLogs("wingsdesk.server.routes.workspace_terminal", "INFO") as logs, self.connect(pair=key) as ws:
                 ws.send_json(dict(type="input", data="pwd; exit\r"))
                 output = ""
                 while (frame := ws.receive_json())["type"] == "output":
                     output += frame["data"]
                 self.assertIn(str(self.folder), output)
                 self.assertEqual(frame["type"], "exit")
+            self.assertEqual(len(logs.output), 1)
+            for field in ('"member": "Bob"', '"workspace_id"', '"opened"', '"closed"'):
+                self.assertIn(field, logs.output[0])
+            self.assertNotIn("pwd", logs.output[0])
+            self.assertNotIn(str(self.folder), logs.output[0])
             with self.connect(pair=key) as ws:
                 self.assertEqual(ws.receive_json()["type"], "error")
 

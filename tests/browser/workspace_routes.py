@@ -59,7 +59,7 @@ def main():
         a.wait("!!document.querySelector('#messages .msg-tag')", 'delivered')
         print('PASS keyboard tag after join')
         a.click('#messages .msg-tag')
-        a.wait("document.querySelector('#workspace-list .active')?.innerText.includes('later')", 'received link opens right row')
+        a.wait("document.querySelector('.workspace-window[open] .review-side')?.innerText.includes('later')", 'received link opens the tagged workspace')
         print('PASS received tag')
         b.click('#side-workspace .side-more')
         b.wait("document.querySelector('#workspace-list').innerText.includes('maya/later')", 'All workspaces')

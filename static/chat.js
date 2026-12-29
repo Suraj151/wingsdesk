@@ -1972,7 +1972,7 @@ function appendMessage(msg, options = {}) {
         const ownerHtml = isSelf || (who && !owner) ? '' : `<span class="msg-owner"${who ? ' data-agent="1"' : ''}>${owner ? escapeHtml(owner) + '/' : ''}</span>`;
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
-        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${window.escapeHtml(msg.time || '')}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}</div>`;
+        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${window.escapeHtml(msg.time || '')}</span><span class="msg-num">#${escapeHtml(String(msg.id).split('-').pop())}</span></div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}</div>`;
         const picker = el.querySelector('[data-role-picker]');
         if (picker) picker.onclick = () => showBubbleRolePicker(picker, msg.sender);
         el._canReact = !msg.type || msg.type === 'chat' || msg.type === 'decision';
