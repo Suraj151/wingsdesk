@@ -69,12 +69,19 @@ class CheckedInput:
             return await self.app(scope, receive, send)
         message = await receive()
         parts, more = [message.get("body", b"")], message.get("more_body", False)
-        if not self._json(scope) and (parts[0] or more or message["type"] != "http.request"):  # a file: passed on as it comes
+        registration = scope["path"].rstrip("/") == "/api/register"
+        size = len(parts[0])
+        if registration and size > 65536:
+            return await JSONResponse({"error": "registration too large"}, status_code=413)(scope, receive, send)
+        if not registration and not self._json(scope) and (parts[0] or more or message["type"] != "http.request"):  # a file: passed on as it comes
             ready = [message]
             return await self.app(scope, lambda: self._next(ready, receive), send)
         while more:
             message = await receive()
             parts.append(message.get("body", b""))
+            size += len(parts[-1])
+            if registration and size > 65536:
+                return await JSONResponse({"error": "registration too large"}, status_code=413)(scope, receive, send)
             more = message.get("more_body", False)
         if message["type"] == "http.disconnect":
             return

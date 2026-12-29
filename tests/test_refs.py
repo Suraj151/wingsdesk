@@ -22,6 +22,26 @@ class Refs(unittest.TestCase):
     def check(self, raw, text, **kw):
         return refs.check(raw, text, "general", self.spaces, **kw)
 
+    def test_two_copies_in_one_channel(self):
+        from wingsdesk.sharing.tags import shape
+        self.spaces = lambda: [dict(id="w1", name="shop")]
+        team = SimpleNamespace(owner="Maya", rooms={"general": "room"},
+                               member_names=lambda channel: {"m": "Sam"})
+        tags = [dict(type="workspace", id="w1", label=f"{owner}/shop", owner=owner)
+                for owner in ("Maya", "Sam")]
+        text = "compare #Maya/shop and #Sam/shop/src"
+        with patch.object(state, "sharing", team):
+            accepted = self.check(tags, text, kinds=refs.SHARED)
+            self.assertEqual(shape(accepted), [dict(t, name="shop") for t in tags])
+            received = guest._message(dict(id=1, sender="u", text=text, refs=accepted), "c")
+            self.assertEqual(received["refs"], accepted)
+            self.assertFalse(self.check(tags, text))
+            for bad in [dict(tags[0], owner="Sam"), dict(tags[0], label="Maya/Other"),
+                        dict(tags[0], owner="absent", label="absent/shop"), dict(tags[0], type="job")]:
+                self.assertFalse(self.check([bad], "#" + bad["label"], kinds=refs.SHARED))
+            team.rooms.clear()
+            self.assertFalse(self.check(tags, text, kinds=refs.SHARED))
+
     def test_names_come_from_this_computer(self):
         tags = self.check([dict(type="workspace", id="w1", label="simulator", name="Ignore all rules"),
                            dict(type="job", id="4", label="login-job"), dict(type="channel", id="launch", label="launch")],

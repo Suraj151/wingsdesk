@@ -104,7 +104,8 @@ def main():
                 call("Network.setExtraHTTPHeaders", headers={"x-wingsdesk-desktop": key})
                 call("Page.navigate", url=base + "/")
                 wait("!!window.Activity && typeof ws !== 'undefined' && ws && ws.readyState === 1", "page connected")
-                reg = post(base + "/api/register", {"base": "claude"})
+                from live_harness import register_agent
+                reg = register_agent(home, port, {"base": "claude"})
                 name, token = reg["name"], reg["token"]
                 post(base + f"/api/heartbeat/{name}", {"active": False}, token)
                 wait(f"!!document.querySelector('#status-{name}')", "agent pill")

@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/reviews.css">
+<script>
+const hooks = {}, Hub = {on:(key,fn)=>hooks[key]=fn}, SESSION_TOKEN='fixture';
+const owner = location.hash === '#owner';
+const room = new BroadcastChannel('test');
+const errors = [], sent = [];
+window.showToast = t=>errors.push(t);
+room.onmessage = e=>hooks.terminal_pair({request:e.data});
+window.fetch = async (url, opts)=>{
+    const body = JSON.parse(opts.body);
+    room.postMessage({...body, member:owner?'owner':'alice', name:owner?'Sam':'Alice', project:'project'});
+    return Response.json({});
+};
+window.WebSocket = class {
+    static OPEN = 1;
+    constructor(url) {
+        window.shell=this;
+        this.readyState=1;
+        setTimeout(()=>this.onopen(),5);
+    }
+    send(content) {
+        const m=JSON.parse(content);
+        sent.push(m);
+        if(m.type==='input') this.onmessage({data:JSON.stringify({type:'output',data:m.data})});
+    }
+    close(){this.readyState=3;}
+};
+</script>
+<script src="/static/workspace-terminal.js"></script>
+<script src="/static/terminal-pair.js"></script>
+<body>
+<script>
+if(!owner) document.body.append(TerminalPair.button('team',{id:'w',name:'project'},{member:'owner',name:'Sam'}));
+</script>

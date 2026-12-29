@@ -27,6 +27,29 @@ class Expectations(unittest.TestCase):
         self.path = Path(self.dir.name) / "expectations.json"
         self.s = ExpectationStore(str(self.path))
 
+    def test_bad_destinations_warn_once_and_keep_valid_neighbour(self):
+        good = self.s.ledger("general", "room", 1)
+        good.add(said(10, "keep it simple"), [point("keep it simple", "forms")], "claude")
+        folder = self.path.parent / "task-ledgers"
+        for i, raw in enumerate(("{", "{}", '{"destination":["private","secret",2]}', "null")):
+            (folder / f"{i}.json").write_text(raw)
+        reopened = ExpectationStore(self.path)
+        with self.assertLogs("wingsdesk.server.expectations") as logs:
+            self.assertTrue(reopened.has_unreadable_tasks())
+            self.assertEqual(len(reopened.ledgers()), 2)
+            self.assertTrue(reopened.has_unreadable_tasks())
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn("secret", logs.output[0])
+        self.assertEqual((folder / "0.json").read_text(), "{")
+        self.assertEqual(reopened.ledgers()[1]._rows[0]["message_id"], 10)
+
+    def test_invalid_waiting_list_is_preserved_and_warns(self):
+        self.assertFalse(self.s.has_unreadable_tasks())
+        self.path.write_text('{"points":[],"waiting":null}')
+        reopened = ExpectationStore(self.path)
+        self.assertTrue(reopened.has_unreadable_tasks())
+        self.assertEqual(Path(reopened.backup).read_bytes(), self.path.read_bytes())
+
     def add(self, number=1, words="keep it simple", when="making a form", channel="general", by="claude", **more):
         return self.s.add(said(number, f"@all {words} please", channel), [point(words, when, **more)], by)[0]
 

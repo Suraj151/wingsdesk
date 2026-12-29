@@ -63,7 +63,7 @@ class Watch(TestCase):
                 self.state.expectations = ExpectationStore(self.path)
                 queue()
                 await asyncio.sleep(0)
-                self.assertEqual(db.execute("SELECT channel FROM feed").fetchall(), [("room",)])
+                self.assertEqual(db.execute("SELECT channel FROM feed").fetchall(), [])
 
         asyncio.run(exercise())
         task_watch.schedule(self.state, self.bridge)  # the server loop has closed
@@ -76,7 +76,7 @@ class Watch(TestCase):
         self.tick(1200)
         self.tick(1800)
         self.state.agents.trigger_sync.assert_called_once()
-        self.state.store.add.assert_called_once()
+        self.state.store.add.assert_not_called()
 
     def test_scope_and_review(self):
         self.assertFalse(self.points.pending_tasks("elsewhere"))
@@ -100,7 +100,7 @@ class Watch(TestCase):
         self.state.store.get_recent.return_value = [dict(sender="a", reply_to=5, timestamp=self.now + 800)]
         self.tick(801)
         self.state.agents.trigger_sync.assert_called_once()
-        self.state.store.add.assert_called_once()
+        self.state.store.add.assert_not_called()
 
     def test_current_reply_and_deleted(self):
         self.state.store.get_recent.return_value = [dict(sender="a", reply_to=4, timestamp=self.now + 800)]
@@ -153,7 +153,8 @@ class Watch(TestCase):
         self.state.jobs = Mock()
         self.state.jobs.get.return_value = dict(status="done", channel="room", messages=[self.msg])
         self.tick(1201)
-        self.state.jobs.add_message.assert_called_once()
+        self.state.jobs.add_message.assert_not_called()
+        self.assertEqual(self.state.agents.trigger_sync.call_args.kwargs["job_id"], 1)
 
     def test_room_replaced(self):
         ledger = self.points.ledger("room", "old", 0)
@@ -185,7 +186,7 @@ class Watch(TestCase):
         with self.assertLogs(task_watch.log, level="ERROR"):
             self.tick(1300)
             self.tick(1400)
-        self.state.sharing.notice.assert_called_once()
+        self.state.sharing.notice.assert_not_called()
         self.state.store.add.assert_called_once()
         self.assertEqual(self.state.store.add.call_args.kwargs["channel"], "private")
 
@@ -195,7 +196,8 @@ class Watch(TestCase):
         self.state.jobs = Mock()
         self.state.jobs.get.return_value = dict(status="open", channel="room", messages=[self.msg])
         self.tick(1201)
-        self.assertEqual(self.state.jobs.add_message.call_args.args[:2], (7, "system"))
+        self.state.jobs.add_message.assert_not_called()
+        self.assertEqual(self.state.agents.trigger_sync.call_args.kwargs["job_id"], 7)
         self.state.store.add.assert_not_called()
 
     def test_reply_does_not_end_tracking_and_owner_stop_survives_restart(self):
@@ -213,7 +215,7 @@ class Watch(TestCase):
         self.state.agents.is_available.return_value = False
         for i in range(6):
             self.tick(1200 + i * 3600)
-        self.assertEqual(self.state.store.add.call_count, 3)
+        self.state.store.add.assert_called_once()
         self.assertIn("unavailable", self.state.store.add.call_args.args[1])
 
     def test_message_numbers_never_cross_job_or_channel_on_deletion(self):
@@ -265,3 +267,48 @@ class Watch(TestCase):
             self.assertEqual(self.state.agents.trigger_sync.call_args.args[0], "a")
             self.assertFalse(self.state.router.get_targets("a", "@b more", "room"))
             self.assertTrue(self.state.router.is_paused("room"))
+
+    def test_thirty_requests_one_wake_per_hour_no_history(self):
+        for i in range(5, 34):
+            self.points.assigned("room", dict(self.msg, id=i), "a")
+        self.state.store.get_by_id.side_effect = lambda i: dict(self.msg, id=i)
+        for i in range(10):
+            self.tick(1250 + i * 3600)
+            self.tick(1250 + i * 3600 + 3599)
+            self.state.expectations = ExpectationStore(self.path)
+        self.state.store.add.assert_not_called()
+        self.assertEqual(self.state.agents.trigger_sync.call_count, 10)
+        ids = self.state.agents.trigger_sync.call_args.kwargs["pending_ids"]
+        self.assertEqual(len(set(ids)), 30)
+
+    def test_busy_defers_hourly_retry_without_catchup_burst(self):
+        self.tick(600)
+        self.bridge.is_active.return_value = True
+        self.tick(4200)
+        self.tick(7800)
+        self.state.agents.trigger_sync.assert_called_once()
+        self.bridge.is_active.return_value = False
+        self.tick(8000)
+        self.tick(11599)
+        self.assertEqual(self.state.agents.trigger_sync.call_count, 2)
+        self.tick(11600)
+        self.assertEqual(self.state.agents.trigger_sync.call_count, 3)
+
+    def test_review_does_not_mask_unfinished_point(self):
+        task = self.points.add(self.msg, [dict(words="switch", when="toggle", scope="task")], "a")[0]
+        self.points.report(task["id"], "room", 4, "delivered", "proof", "a")
+        self.tick(1250)
+        self.assertEqual(self.state.agents.trigger_sync.call_args.kwargs["pending_ids"], [1])
+
+    def test_grouped_unavailable_alert_after_two_hours(self):
+        self.state.agents.is_available.return_value = False
+        for i in range(5, 34):
+            self.points.assigned("room", dict(self.msg, id=i), "a")
+        self.state.store.get_by_id.side_effect = lambda i: dict(self.msg, id=i)
+        self.tick(7199)
+        self.state.store.add.assert_not_called()
+        self.tick(7201)
+        self.state.expectations = ExpectationStore(self.path)
+        self.tick(15000)
+        self.state.store.add.assert_called_once()
+        self.assertIn("30 open requests", self.state.store.add.call_args.args[1])

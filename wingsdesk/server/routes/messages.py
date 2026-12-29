@@ -14,9 +14,15 @@ routes = APIRouter()
 async def get_messages(request: Request, since_id: int = 0, limit: int = 50, channel: str = ""):
     ch = channel if channel else None
     from wingsdesk.server.security import _resolve_authenticated_agent
-    from wingsdesk.server.mcp_bridge import _private_messages
+    from wingsdesk.server.mcp_bridge import _private_messages, _work_context, _key
+    inst = _resolve_authenticated_agent(request)
+    if inst and _work_context.get(_key(inst)):
+        return JSONResponse({"error": "Use the scoped team tools."}, status_code=403)
     rows = state.store.get_since(since_id, channel=ch) if since_id else state.store.get_recent(limit, channel=ch)
-    if (_resolve_authenticated_agent(request) or {}).get("private_tools"):
+    if inst:
+        rows = [r for r in rows if not reserved_channel(r.get("channel", "general"))
+                and channel_agents.allowed(r.get("channel", "general"), inst["name"])]
+    if inst and inst.get("private_tools"):
         return _private_messages(rows)
     return rows
 
@@ -37,6 +43,9 @@ async def api_send(request: Request):
     if not inst:
         return JSONResponse({"error": "invalid or expired token"}, status_code=403)
 
+    from wingsdesk.server.mcp_bridge import _work_context, _key
+    if _work_context.get(_key(inst)):
+        return JSONResponse({"error": "Use the scoped team tools."}, status_code=403)
     sender = inst["name"]
     body = await request.json()
     text = body.get("text", "").strip()
@@ -50,7 +59,7 @@ async def api_send(request: Request):
     if not channels.known(channel):
         return JSONResponse({"error": "This channel was deleted."}, status_code=404)
     room = state.sharing.rooms.get(channel) if state.sharing else None
-    if room and not state.sharing.selection.includes(room, sender):
+    if room and (inst.get("private_tools") or not state.sharing.selection.includes(room, sender)):
         return JSONResponse({"error": "This agent is not in the team channel."}, status_code=403)
     if not channel_agents.allowed(channel, sender):
         return JSONResponse({"error": "This agent is not in this channel."}, status_code=403)

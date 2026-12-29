@@ -70,6 +70,7 @@ def current(*, create=False):
                     lambda: set(state.config.get("agents", {})) | set(state.registry.get_all_names()), state.config,
                     _running_agents, lambda: state.registry.get_all(), changed,
                     lambda: state.registry.channel_upgrade_instances())
+        host.discussion_limits = lambda channel: (state.router.max_hops, state.router.is_paused(channel)) if state.router else (100, False)
         loop = asyncio.get_running_loop()
         def removed(ids):
             if state.sharing is host:

@@ -1038,7 +1038,7 @@ def _(w):
     u.wait("document.querySelector('#pins-list').innerText.includes('No pinned messages')", "the list again, still empty")
     from websockets.sync.client import connect
     def meanwhile():
-        with connect(w.room.base.replace("http", "ws") + "/ws?token=" + u.js("SESSION_TOKEN"), max_size=None) as other:
+        with connect(w.room.base.replace("http", "ws") + "/ws", subprotocols=["wingsdesk", "session." + u.js("SESSION_TOKEN")], max_size=None) as other:
             other.send(json.dumps({"type": "todo_add", "id": number}))
             time.sleep(.3)
     u.drop_line(meanwhile)
@@ -1055,7 +1055,7 @@ def _(w):
     number = int(u.message("A secret said by mistake").split("'")[1])
     from websockets.sync.client import connect
     def meanwhile():
-        with connect(w.room.base.replace("http", "ws") + "/ws?token=" + u.js("SESSION_TOKEN"), max_size=None) as other:
+        with connect(w.room.base.replace("http", "ws") + "/ws", subprotocols=["wingsdesk", "session." + u.js("SESSION_TOKEN")], max_size=None) as other:
             other.send(json.dumps({"type": "delete", "ids": [number]}))
             time.sleep(.3)
     u.drop_line(meanwhile)
@@ -1192,7 +1192,7 @@ def _(w):
 def _(w):
     u = w.user
     from websockets.sync.client import connect
-    with connect(w.room.base.replace("http", "ws") + "/ws?token=" + u.js("SESSION_TOKEN"), max_size=None) as other:
+    with connect(w.room.base.replace("http", "ws") + "/ws", subprotocols=["wingsdesk", "session." + u.js("SESSION_TOKEN")], max_size=None) as other:
         other.send(json.dumps({"type": "update_settings", "data": {"username": "noor", "font": "serif"}}))
         u.wait("document.querySelector('#sender-label').textContent === 'noor' && document.body.classList.contains('font-serif')", "name and font follow")
         other.send(json.dumps({"type": "update_settings", "data": {"username": "", "font": "sans"}}))

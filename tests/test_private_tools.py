@@ -20,8 +20,8 @@ class PrivateTools(unittest.IsolatedAsyncioTestCase):
         self.folder = self.enterContext(tempfile.TemporaryDirectory())
         self.reg = RuntimeRegistry(self.folder)
         self.reg.seed({"claude": {}})
-        self.enterContext(patch.multiple(state, registry=self.reg, _event_loop=None, sharing=SimpleNamespace(rooms={"shop":"r"}), create=True))
-        self.enterContext(patch.multiple(mcp, registry=self.reg, room_settings={"channels":["general","shop"]}, _presence={}))
+        self.enterContext(patch.multiple(state, registry=self.reg, _event_loop=None, sharing=SimpleNamespace(rooms={"shop":"r"}, selection=SimpleNamespace(includes=lambda room, name: True)), create=True))
+        self.enterContext(patch.multiple(mcp, registry=self.reg, _cursors={}, _last_read_channel={}, _last_read_job_id={}, room_settings={"channels":["general","shop"]}, _presence={}))
         result = await register_agent(FakeRequest(body=dict(base="claude", private_tools=True)))
         self.instance = json.loads(result.body)
         self.ctx = auth_ctx(self.instance["token"])
@@ -68,7 +68,15 @@ class PrivateTools(unittest.IsolatedAsyncioTestCase):
             await queue.trigger("claude", channel="general")
             append.assert_called_once()
 
+    async def test_excluded_agent_cannot_read_shared_history(self):
+        with patch.object(state.sharing.selection, "includes", return_value=False) as includes:
+            await self.check_private_history()
+            includes.assert_any_call("r", "claude")
+
     async def test_read_without_channel_omits_shared_history(self):
+        await self.check_private_history()
+
+    async def check_private_history(self):
         from wingsdesk.server.store import MessageStore
         store = MessageStore(self.folder + "/messages.jsonl")
         store.add("maya", "private text", channel="general")

@@ -102,6 +102,16 @@ class World:
              f"each message once at both: {len(want)}, {len(self.at_guest())}, {len(self.at_host())}", 60)
 
 
+def both_pages_open(w):
+    from tests.page_socket import Page
+    with Page(w.host) as host, Page(w.guest) as guest:
+        text = "both pages " + secrets.token_hex(8)
+        w.post(text, text)
+        w.same([text])
+        host.send()
+        guest.send()
+
+
 def killed_while_posting(w):
     for victim in (w.host, w.guest, w.host):
         sent, stop = [], threading.Event()
@@ -244,7 +254,7 @@ def main():
     with tempfile.TemporaryDirectory() as root:
         w = World(Path(root), args.host, args.guest)
         try:
-            for case in (killed_while_posting, killed_during_upload, jobs, other_address, either_order, asleep, removed_while_away):
+            for case in (both_pages_open, killed_while_posting, killed_during_upload, jobs, other_address, either_order, asleep, removed_while_away):
                 if args.only in case.__name__:
                     print(case.__name__, flush=True)
                     try:

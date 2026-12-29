@@ -73,7 +73,11 @@ def check(state, bridge, now=None):
     try:
         for store in state.expectations.ledgers():
             seen = set()
-            rows = store.pending_tasks()
+            reminders = {}
+            unavailable = {}
+            _, room, job = store._destination or ("", "", 0)
+            # A newer delivery awaiting review must not hide unfinished work on the same request.
+            rows = [r for r in store.pending_tasks() if r["phase"] != "review"]
             requests = {}
             for row in rows:
                 requests.setdefault((row["agent"], row["channel"]), set()).add(row["request"])
@@ -82,10 +86,28 @@ def check(state, bridge, now=None):
                     key = row["agent"], row["channel"], row["request"]
                     if key not in seen:
                         seen.add(key)
-                        _check_row(state, bridge, store, now, row, len(requests[key[:2]]) == 1)
+                        action = _check_row(state, bridge, store, now, row, len(requests[key[:2]]) == 1)
+                        if action == "reminder":
+                            reminders.setdefault(key[:2], []).append(row["id"])
+                        elif action == "unavailable":
+                            unavailable.setdefault(key[:2], []).append(row["request"])
                 except Exception:
                     failed = True
                     log.exception("Cannot check pending point %s", row.get("id"))
+            for (agent, channel), ids in reminders.items():
+                state.agents.trigger_sync(agent, channel=channel, pending_id=ids[0], pending_ids=ids,
+                                          pending_room=room, job_id=job or None, named=False)
+            for (agent, channel), ids in unavailable.items():
+                count_text = "One open request has" if len(ids) == 1 else f"{len(ids)} open requests have"
+                text = (f"{agent} is unavailable. {count_text} had no update "
+                        "for two hours. Reassign them if needed.")
+                if job:
+                    jobs = state.sharing.work(room).jobs if room else state.jobs
+                    jobs.add_message(job, "system", text, msg_type="system")
+                elif room:
+                    state.sharing.notice(channel, text)
+                else:
+                    state.store.add("system", text, msg_type="system", channel=channel)
     except Exception:
         failed = True
         log.exception("Cannot open task records")
@@ -103,7 +125,7 @@ def check(state, bridge, now=None):
 def _check_row(state, bridge, store, now, row, sole):
     _, room, job = store._destination or ("", "", 0)
     agent, channel, request = row["agent"], row["channel"], row["request"]
-    if now - row["updated"] < 600:
+    if not row.get("deadline") and now - row["updated"] < 600:
         return
     if room:
         host = state.sharing
@@ -132,6 +154,51 @@ def _check_row(state, bridge, store, now, row, sole):
     elif not bridge._by_person(original):
         return
     recent = thread["messages"][-50:] if job else state.store.get_recent(50, channel=channel)
+    if row.get("deadline"):
+        from wingsdesk.server.due import checkpoints, revised_time
+        import re
+        replies = [m for m in recent if m.get("sender") == agent and m.get("reply_to") == request
+                   and not m.get("deleted") and row["deadline_start"] <= m.get("timestamp", 0) <= now
+                   and re.match(r"^(?:on time|will slip)\b", m.get("text", "").strip(), re.I)]
+        answer = max(replies, key=lambda m: m["timestamp"], default=None)
+        if answer:
+            slip = answer["text"].strip().lower().startswith("will slip")
+            store.deadline_answer(row, answer["timestamp"], "will_slip" if slip else "on_time",
+                                  revised_time(answer["text"], answer["timestamp"]) if slip else None)
+        due = row["deadline"]
+        marks = [t for t in checkpoints(row["deadline_start"], due) if t <= now]
+        answered = row.get("answered_at", -1)
+        if now >= due:
+            kind, stamp, note = "deadline_overdue", due, "is overdue"
+        elif row.get("deadline_status") == "will_slip" and row.get("deadline_slip", -1) < answered:
+            kind, stamp, note = "deadline_slip", answered, "reported a delay"
+        elif marks and answered < marks[-1]:
+            stamp = marks[-1]
+            # The first check may be hours late after sleep. Older stores kept
+            # only the checkpoint, which is the best available prior ask time.
+            if row.get("deadline_ask") == stamp:
+                if now < row.get("deadline_asked_at", stamp) + 300:
+                    return
+                kind, note = "deadline_silent", "has no confirmed delivery update"
+            else:
+                kind, note = "deadline_ask", "needs a reply of On time or Will slip"
+        else:
+            return
+        if store.claim_notice(row, kind, stamp, asked_at=now):
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(due))
+            text = f"{agent}, request {request} due {when} {note}."
+            if kind == "deadline_slip" and answer and answer["timestamp"] == answered:
+                detail = " ".join(answer["text"].split())
+                text += " " + detail[:300]
+            if job:
+                jobs.add_message(job, "system", text, msg_type="system")
+            elif room:
+                host.notice(channel, text)
+            else:
+                state.store.add("system", text, msg_type="system", channel=channel)
+            if kind == "deadline_ask" and not state.router.is_paused(channel) and state.agents.is_available(agent):
+                return "reminder"
+        return
     progress = max((m.get("timestamp", 0) for m in recent
                     if m.get("reply_to") == request and m.get("sender") == agent), default=0)
     if sole:
@@ -148,28 +215,12 @@ def _check_row(state, bridge, store, now, row, sole):
     paused = state.router.is_paused(channel)
     busy = bridge.is_active(agent)
     unavailable = not state.agents.is_available(agent)
-    if paused or age >= 1200:
-        interval = last + max(0, (age - 1200) // 3600) * 3600
-        final = unavailable and interval >= last + 7200
-        if final:
-            interval = last + 7200
-        if store.claim_notice(row, "alert", interval):
-            reason = ("Agent replies are paused." if paused else
-                      "Agent active, awaiting a request update." if busy else "No recent update on this request.")
-            text = (f"{reason} {agent}, message {request}, pending {row['phase']}, "
-                    f"{int(age // 60)} minutes since the last recorded update.")
-            if final:
-                text += " Agent unavailable. Hourly notices stopped."
-            if job:
-                jobs.add_message(job, "system", text, msg_type="system")
-            elif room:
-                host.notice(channel, text)
-            else:
-                state.store.add("system", text, msg_type="system", channel=channel)
+    if unavailable and age >= 7200 and row["phase"] != "review":
+        if store.claim_notice(row, "alert", last + 7200):
+            return "unavailable"
     # An automatic hop pause blocks agent-to-agent routing. A single direct reminder
     # of an already recorded human task never forwards the message that hit the cap.
     if ((not paused or row["phase"] == "work") and not guest and row["phase"] != "review" and not busy
-            and state.agents.is_available(agent) and bridge.last_job(agent) in (None, job)
-            and store.claim_notice(row, "reminder", last)):
-        state.agents.trigger_sync(agent, channel=channel, pending_id=row["id"], pending_room=room,
-                                  job_id=job or None, named=False)
+            and not unavailable and bridge.last_job(agent) in (None, job)
+            and store.claim_notice(row, "reminder", last, retry_at=now)):
+        return "reminder"

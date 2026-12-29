@@ -340,6 +340,7 @@ def add_stop_menu(menu, ui, start=None):
     class StopBridge(QtCore.QObject):
         requested = QtCore.Signal(str, str)
         switching = QtCore.Signal(str, str)
+        model = QtCore.Signal(str, str, object)
         compact = QtCore.Signal(str, str, object)
         permissions = QtCore.Signal(str, str, object)
         account = QtCore.Signal(str, object, object)
@@ -406,6 +407,31 @@ def add_stop_menu(menu, ui, start=None):
             finally:
                 if not future.done():
                     future.set_result(None)
+                self.busy = False
+
+        @QtCore.Slot(str, str, object)
+        def confirm_model(self, name, model, future):
+            if future.done():
+                return
+            if getattr(self, "busy", False):
+                future.set_result(False)
+                return
+            self.busy = True
+            try:
+                box = MessageBox(ui.window.native)
+                box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+                box.setWindowTitle("Change session model")
+                box.setText(f"Switch @{name} to {model} when idle?")
+                box.setInformativeText("This affects the whole local session across its channels. "
+                                       "The request expires after five minutes. Permissions and launch settings stay unchanged.")
+                go = box.addButton("Change model", box.ButtonRole.AcceptRole)
+                cancel = box.addButton(box.StandardButton.Cancel)
+                box.setDefaultButton(cancel)
+                box.setEscapeButton(cancel)
+                box.exec()
+                if not future.done():
+                    future.set_result(box.clickedButton() is go)
+            finally:
                 self.busy = False
 
         @QtCore.Slot(str, str, object)
@@ -478,6 +504,7 @@ def add_stop_menu(menu, ui, start=None):
     bridge = StopBridge(menu)
     bridge.requested.connect(bridge.review)
     bridge.switching.connect(bridge.switch)
+    bridge.model.connect(bridge.confirm_model)
     bridge.compact.connect(bridge.confirm_compact)
     bridge.permissions.connect(bridge.choose_permissions)
     bridge.account.connect(bridge.review_account)

@@ -43,7 +43,7 @@
         { cat: 'agents', id: 'setting-hops', move: function () { return byId('setting-hops').closest('.sched-num-wrap'); },
           label: 'Agent replies in a row', room: true,
           note: 'How often agents may answer each other before they pause.',
-          help: 'This stops agents from talking to each other without end. Any message from you lets them go on and starts the count again. Range 1 to 50.' },
+          help: 'This stops agents from talking to each other without end. Any message from you lets them go on and starts the count again. Range 1 to 1,000. The default is 100.' },
         { cat: 'rules', id: 'setting-rules-refresh', label: 'Remind agents of the rules', room: true,
           note: 'How often agents get the rules again.',
           help: 'In long work agents can forget the rules. A reminder every few messages helps, and uses a little more of your agent plan. “Only when a rule changes” sends them once after each change.' },

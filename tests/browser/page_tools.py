@@ -142,7 +142,7 @@ class OtherWindow:
     """A second window of the same person, as far as the server can tell."""
 
     def __init__(self, page):
-        self.ws = connect(page.base.replace("http", "ws") + "/ws?token=" + page.js("SESSION_TOKEN"), max_size=None)
+        self.ws = connect(page.base.replace("http", "ws") + "/ws", subprotocols=["wingsdesk", "session." + page.js("SESSION_TOKEN")], max_size=None)
         threading.Thread(target=lambda: [0 for _ in self.ws], daemon=True).start()  # read what it is told, or the server waits
 
     def send(self, type, **fields):

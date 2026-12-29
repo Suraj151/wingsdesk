@@ -220,7 +220,7 @@ def of(msg):
 
 def check(raw, text, channel, workspaces, kinds=KINDS):
     """The tags that stand in the text and exist here, with the names they have here."""
-    lists, found = {}, []
+    lists, found, members = {}, [], None
     for r in shape(raw):
         if r["type"] not in kinds or not re.search(rf"(?<!\S)\(*#{re.escape(r['label'])}(?![\w-])", text):
             continue
@@ -230,6 +230,14 @@ def check(raw, text, channel, workspaces, kinds=KINDS):
             if r["type"] not in lists:
                 lists[r["type"]] = _known(r["type"], channel, workspaces)
             name = lists[r["type"]].get(r["id"])
+        if name and r.get("owner") and not r.get("file"):
+            from wingsdesk.server import state
+            if kinds is not SHARED or not state.sharing or channel not in state.sharing.rooms:
+                continue
+            if members is None:
+                members = {state.sharing.owner, *state.sharing.member_names(channel).values()}
+            if r["owner"] not in members or r["label"] != f"{r['owner']}/{name}":
+                continue
         if name and r["label"] not in [f["label"] for f in found]:
             if kinds is SHARED:
                 r.pop("start", None)  # only this computer's own jobs are started by a message

@@ -98,6 +98,8 @@ class Agent:
     permission_mode: str | None = None
     asks: str = ""  # what its terminal asks, in our own words: "asks whether it may trust this folder."
 
+    prompt_open: bool = False
+
     def line(self) -> str:
         model = f" ({self.model})" if self.model else ""
         state = "model choice needed" if self.model_choice else _ALERTS.get(self.state, self.state)
@@ -152,7 +154,7 @@ def parse_overview(payload) -> Snapshot:
         model = model if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]{1,80}", model) else ""
         asks = row.get("asks") if state in ("question", "signin") and isinstance(row.get("asks"), str) else ""
         agents.append(Agent(name, label, state, model, row.get("model_choice") is True,
-                            row.get("account_choice") is True, permission_mode(row), asks[:160]))
+                            row.get("account_choice") is True, permission_mode(row), asks[:160], bool(row.get("approval") or row.get("asks"))))
     ready = payload.get("ready_jobs") if isinstance(payload, dict) else None
     jobs = frozenset(tuple(r) for r in ready if isinstance(r, list) and len(r) == 2
                      and all(type(v) in (int, float) for v in r)) if isinstance(ready, list) else frozenset()
@@ -354,6 +356,8 @@ class DesktopApi:
 
     def __init__(self, ui: "DesktopUi"):
         self._ui = ui
+        self._model_lock = threading.Lock()
+        self._model_pending = set()
 
     def _trusted(self) -> bool:
         win = self._ui.window
@@ -367,7 +371,14 @@ class DesktopApi:
         if not self._trusted():
             return None
         snap = self._ui.snapshot
+        with self._model_lock:
+            pending = self._model_pending.copy()
+        names = []
+        if pending:
+            from wingsdesk.desktop.agents import live_instances
+            names = [n for n, row in live_instances(self._ui.data_dir).items() if row["token"] in pending]
         return {"ok": snap.ok, "waiting": len(snap.waiting),
+                **({"modelPending": names} if names else {}),
                 "agents": [{"name": a.name, "label": a.label, "state": a.state, "model": a.model}
                            for a in snap.agents]}
 
@@ -430,6 +441,76 @@ class DesktopApi:
             return "unavailable"
         from wingsdesk.agents.claude_account import review
         return review(self._ui, name, self._trusted)
+
+    def request_model(self, name, model):
+        """Native owner confirmation only. Pin the request to one wrapper generation."""
+        from concurrent.futures import Future, TimeoutError
+        from wingsdesk.agents.claude_launch import MODELS
+        from wingsdesk.agents.live_model import readiness, command, matches
+        from wingsdesk.desktop.agents import control_path, live_instances
+        from wingsdesk.desktop.compact import submit
+        ui = self._ui
+        bridge = getattr(ui, "stop_bridge", None)
+        if (os.name == "nt" or not self._trusted() or not isinstance(name, str)
+                or not _NAME.fullmatch(name) or not command("claude", model) or model not in MODELS
+                or not hasattr(bridge, "model") or getattr(getattr(ui, "room_server", None), "guest", False)):
+            return "unavailable"
+        row = live_instances(ui.data_dir).get(name, {})
+        if row.get("base") != "claude":
+            return "unavailable"
+        token = row["token"]
+        ticket = control_path(ui.data_dir, token).with_suffix(".sessions")
+        marker = ticket.with_suffix(".model-ready")
+        with self._model_lock:
+            if token in self._model_pending:
+                return "pending"
+            self._model_pending.add(token)
+        future = Future()
+        try:
+            if ticket.is_symlink() or marker.is_symlink() or not marker.is_file():
+                return "legacy"
+            nonce = ticket.read_text("ascii")
+            if not re.fullmatch("[0-9a-f]{32}", nonce) or marker.read_text("ascii") != nonce:
+                return "unavailable"
+            bridge.model.emit(name, model, future)
+            if not future.result(timeout=90):
+                return "cancelled"
+            deadline = time.monotonic() + 300
+            sent = False
+            while time.monotonic() < deadline:
+                current = live_instances(ui.data_dir).get(name, {})
+                if (ui._stop.is_set() or not self._trusted() or getattr(getattr(ui, "room_server", None), "guest", False)
+                        or current.get("token") != token or current.get("base") != "claude"
+                        or ticket.is_symlink() or ticket.read_text("ascii") != nonce
+                        or any(ticket.with_suffix(ext).exists() for ext in (".switch", ".stop"))):
+                    return "cancelled"
+                snap = ui.snapshot
+                agent = next((a for a in snap.agents if a.name == name), None)
+                if not snap.ok or not agent:
+                    return "unavailable"
+                if matches(model, agent.model, MODELS):
+                    return "active"
+                if sent:
+                    time.sleep(.5)
+                    continue
+                # The trusted native owner click is the capability. No web-supplied identity.
+                verdict, _ = readiness(dict(vars(agent), provider="claude", models=MODELS), model)
+                if verdict == "refuse":
+                    return "unavailable"
+                if verdict == "send" and not agent.prompt_open:
+                    result = submit(ui, name, token, ticket, nonce, model=model)
+                    if result != "sent":
+                        return result
+                    sent = True
+                    deadline = time.monotonic() + 20
+                time.sleep(.5)
+            return "unconfirmed" if sent else "expired"
+        except (OSError, ValueError, TimeoutError):
+            future.cancel()
+            return "unavailable"
+        finally:
+            with self._model_lock:
+                self._model_pending.discard(token)
 
     def request_compact(self, name):
         return self._terminal_action(name, False)
@@ -715,15 +796,26 @@ class DesktopUi:
             self.tray = None  # No tray: closing the window then quits normally.
         self._thread = threading.Thread(target=self._poll, name="desktop-poll", daemon=True)
         self._thread.start()
-        if self.tray and hasattr(self, "room_server") and not getattr(self.room_server, "guest", False):
+        if hasattr(self, "room_server") and not getattr(self.room_server, "guest", False):
             threading.Thread(target=self._watch_accounts, name="desktop-accounts", daemon=True).start()
 
     def _watch_accounts(self):
         from wingsdesk.desktop.accounts import LoginWatch, change_message
+        from wingsdesk.agents.account_change import remember
         watch = LoginWatch()
+
+        def update():
+            try:
+                remember(self.data_dir, watch.known.get("claude"))
+            except OSError:
+                pass  # Retry on the next login event.
+
+        update()
         while not self._stop.wait(5):
             changes = watch.check()
-            if changes and self.notifier.enabled and not self._stop.is_set():
+            if changes:
+                update()
+            if changes and self.tray and self.notifier.enabled and not self._stop.is_set():
                 self.tray.login_notice("\n".join(change_message(*pair) for pair in changes))
 
     def show(self):

@@ -34,6 +34,53 @@ class PauseTest(unittest.TestCase):
         self.queued = []
         self.agents.on_queued = lambda name, channel: self.queued.append((name, channel))
 
+    def test_private_generation(self):
+        from wingsdesk.agents.account_change import latest, remember
+        identity = ("in", "test@example.invalid")
+        remember(self.dir, identity)
+        marker = latest(self.dir)
+        self.assertNotIn(identity[1], (self.dir / "login-generation.json").read_text())
+        self.assertEqual(len(marker["current"]), 64)
+        remember(self.dir, identity)
+        self.assertEqual(latest(self.dir), marker)
+        with tempfile.TemporaryDirectory() as other:
+            remember(other, identity)
+            self.assertNotEqual(marker["current"], latest(other)["current"])
+
+    def test_login_change_and_return(self):
+        from unittest.mock import patch
+        from wingsdesk.agents.account_change import remember
+        pause = self.agents.pause
+        until = self.clock() + 3600
+        rows = [dict(name="team", provider="claude", state="working")]
+        with patch("wingsdesk.agents.account_change.time.time", self.clock):
+            remember(self.dir, ("in", "first"))
+            pause.limit("team", until)
+            pause.limit("other", until)
+            self.clock.now += 10
+            remember(self.dir, ("in", "first"))
+            self.assertFalse(pause.observe(rows))
+            remember(self.dir, ("in", "second"))
+            self.assertFalse(pause.observe([dict(rows[0], account_choice=True)]))
+            self.assertTrue(pause.observe(rows))
+            self.assertEqual(self.agents.release_due(), ["team"])
+            self.assertFalse(self.agents.release_due())
+            self.assertTrue(pause.paused("other"))
+            pause = UsagePause(self.dir, self.clock)
+            self.assertFalse(pause.observe(rows))
+            self.clock.now += 10
+            remember(self.dir, ("in", "first"))
+            self.assertTrue(pause.observe(rows))
+            self.assertEqual(pause.paused("team")["until"], until)
+
+    def test_prior_login_quota_does_not_follow_session(self):
+        from unittest.mock import patch
+        from wingsdesk.agents import claude_overview as overview
+        data = dict(updated=100, weekly_updated=50, weekly_left=0, reset=500,
+                    failed_at=50, failure="limited", session_updated=100, session_left=80)
+        with patch.object(overview, "_read_json", return_value=data):
+            self.assertEqual(overview._telemetry("x", "idle", 100, 90), {"session_left": 80})
+
     def tearDown(self):
         self.tmp.cleanup()
 

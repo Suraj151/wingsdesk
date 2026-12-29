@@ -26,6 +26,102 @@ class Restore(unittest.TestCase):
         self.db("workspaces", "shop")
         self.place = restore.Place(self.root, self.data, self.room, self.home)
 
+    def task_file(self, job):
+        from wingsdesk.server.expectations import ExpectationStore
+        store = ExpectationStore(self.data / "expectations.json").ledger("general", "room", job)
+        store._save()
+        return store._path
+
+    def test_task_repair_preserves_original_and_healthy_neighbour(self):
+        from wingsdesk.server.expectations import ExpectationStore
+        path, other = self.task_file(1), self.task_file(2)
+        original = path.read_bytes()
+        point = restore.save(self.place)
+        name = "data/task-ledgers/" + path.name
+        other.write_bytes(other.read_bytes() + b"  ")
+        healthy = other.read_bytes()
+        path.write_text('{"points":[],"destination":["general","room",3]}')
+        broken = path.read_bytes()
+        def warning():
+            return ExpectationStore(self.data / "expectations.json").has_unreadable_tasks()
+        self.assertTrue(warning())
+        self.assertIsNone(restore.save(self.place))
+        changed, lost, kept = restore.go_back(self.place, point)
+        self.assertEqual((changed, lost), ([name], []))
+        self.assertEqual((kept / name).read_bytes(), broken)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(other.read_bytes(), healthy)
+        self.assertFalse(warning())
+        self.assertEqual(restore.go_back(self.place, point), ([], [], None))
+
+    def test_task_restore_without_good_copy_keeps_original_and_recovers_settings(self):
+        empty = restore.save(self.place)
+        path = self.task_file(1)
+        point = restore.save(self.place)
+        saved = point / "data/task-ledgers" / path.name
+        path.write_bytes(b"broken")
+        settings = self.data / "settings.json"
+        for corrupt in (True, False):
+            with self.subTest(corrupt=corrupt):
+                path.write_bytes(b"broken")
+                settings.write_text("{}")
+                if corrupt:
+                    saved.write_text('{"points":null}')
+                else:
+                    saved.unlink()
+                changed, lost, kept = restore.go_back(self.place, empty)
+                self.assertIn("data/settings.json", changed)
+                self.assertEqual(json.loads(settings.read_text()), {"title": "Shop"})
+                self.assertEqual(lost, ["data/task-ledgers/" + path.name])
+                self.assertEqual((kept / lost[0]).read_bytes(), b"broken")
+                self.assertFalse(path.exists())
+
+    def test_bad_task_shapes_are_unreadable(self):
+        from wingsdesk.server.expectations import task_rows, task_destination
+        path = self.data / "expectations.json"
+        for raw in ([], {"points": [1]}, {"points": "x"}, {"points": [], "waiting": 2}):
+            with self.subTest(raw=raw):
+                path.write_text(json.dumps(raw))
+                self.assertFalse(restore.readable(path))
+                with self.assertRaises(ValueError):
+                    task_rows(raw)
+        ledger = self.task_file(1)
+        bad = {"points": [], "destination": [1, 2]}
+        ledger.write_text(json.dumps(bad))
+        with self.assertRaises(ValueError):
+            task_destination(ledger, bad)
+        self.assertFalse(restore.readable(ledger))
+        numbers = ledger.with_name(ledger.stem + "-numbers.json")
+        numbers.write_text("[]")
+        self.assertFalse(restore.readable(numbers))
+
+    def test_historical_tasks_without_waiting_or_deadlines(self):
+        from wingsdesk.server.expectations import ExpectationStore
+        path = self.data / "expectations.json"
+        row = dict(id=1, words="keep", when="always", channel="general", by="codex", message_id=12)
+        path.write_text(json.dumps({"points": [row]}))
+        ledger = self.task_file(1)
+        ledger.write_text(json.dumps({"points": [row], "destination": ["general", "room", 1]}))
+        store = ExpectationStore(path)
+        self.assertFalse(store.has_unreadable_tasks())
+        self.assertEqual([s._rows[0]["words"] for s in store.ledgers()], ["keep", "keep"])
+        self.assertIsNotNone(restore.save(self.place))
+
+    def test_task_start_fresh_undo_and_linked_directory(self):
+        path = self.task_file(1)
+        old = path.read_bytes()
+        kept = restore.start_fresh(self.place)
+        self.assertFalse(path.exists())
+        restore.undo_fresh(self.place, kept)
+        self.assertEqual(path.read_bytes(), old)
+        outside = self.home / "outside"
+        path.parent.rename(outside)
+        path.parent.symlink_to(outside, target_is_directory=True)
+        point = restore.save(self.place)
+        self.assertFalse((point / "data/task-ledgers").exists())
+        restore.start_fresh(self.place)
+        self.assertEqual(path.read_bytes(), old)
+
     def db(self, name, value):
         conn = sqlite3.connect(self.data / (name + ".sqlite3"))
         conn.execute("PRAGMA journal_mode=WAL")

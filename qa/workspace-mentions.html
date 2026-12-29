@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Testing</title>
+<link rel="stylesheet" href="../static/style.css">
+<style>footer{position:absolute;bottom:0;width:100%}body{min-height:0}#result{display:none}</style>
+<div id="result"></div>
+<footer><div id="tag-menu" class="hidden" role="listbox"></div>
+<div id="input-row"><span class="sender-label">Maya</span><textarea id="input" rows="1"></textarea></div></footer>
+<script>
+let activeChannel='team', username='Maya', SESSION_TOKEN='test', opened=[], requests=[];
+const Shared=window.Shared={is:()=>activeChannel==='team',host:()=>false,me:()=>username};
+let copies=[{name:'Sam',member:'m'}];
+window.WorkspaceUse={holders:()=>copies,load:async()=>{},enter:(id,m)=>opened.push(m)};
+window.fetch=async (url,options)=>{
+    if(url==='/api/workspace-use/live/files'){
+        const {path,owner}=JSON.parse(options.body);
+        if(owner!=='m'||path!=='remote.rs') throw Error('wrong discussion');
+        return {ok:true,json:async()=>({files:[{path,mark:'a'.repeat(24)}]})};
+    }
+    const owner=new URL(url,location.href).searchParams.get('owner');
+    requests.push(owner);
+    await new Promise(done=>setTimeout(done,owner?220:5));
+    return {ok:true,json:async()=>({tags:[{type:'file',name:owner?'remote.rs':'local.rs'}]})};
+};
+window.onerror=msg=>document.title=msg;
+</script>
+<aside id="channel-sidebar" hidden><div id="changes-panel" class="hidden"></div></aside>
+<script>
+window.requestAnimationFrame=callback=>setTimeout(callback, 1);
+const board={jobs:[]}, updateNeeds=()=>{}, keepPlace=()=>()=>{};
+window.initialOf=s=>s[0];
+for(const kind of ['job','workspace','skill']){
+    document.querySelector('aside').insertAdjacentHTML('beforeend',`<div id="side-${kind}"></div><span id="side-${kind}-count"></span>`);
+}
+Object.assign(WorkspaceUse,{copies:()=>copies.map(c=>({member:c.member,owner:c.name})),waiting:()=>false});
+</script>
+<script src="../static/side-lists.js"></script>
+<script src="../static/tags.js"></script>
+<script>
+(async()=>{
+    const input=document.querySelector('textarea'), result=document.querySelector('#result');
+    const rows=()=>[...document.querySelectorAll('#tag-menu:not(.hidden) .mention-name')].map(t=>t.textContent);
+    const type=text=>{input.focus();input.value=text;Tags.update()};
+    const key=key=>Tags.key(new KeyboardEvent('keydown',{key}));
+    const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+    const wait=ms=>new Promise(done=>setTimeout(done,ms));
+    input.oninput=Tags.update;
+    Tags.known('team',[{id:'w',name:'shop',linked:true}]);
+    type('#');
+    check(rows().join()==='Maya/shop,Sam/shop','picker');
+    key('Tab');
+    type(input.value+'#Sam/sh');
+    key('ArrowDown'); key('Enter');
+    const refs=Tags.refs(input.value);
+    check(refs.map(t=>t.owner).join()==='Maya,Sam','keyboard');
+    result.textContent=input.value;
+    Tags.decorate(result,refs);
+    result.querySelectorAll('button').forEach(b=>b.click());
+    await wait(1);
+    check(opened.join()==='me,m','open each copy');
+    Tags.clear();type('#Sam');
+    document.querySelector('.tag-item').dispatchEvent(new MouseEvent('mousedown'));
+    check(input.value==='#Sam/shop ','mouse');
+    type(input.value+'/');await wait(160);
+    type('#Maya/shop/');await wait(300);
+    check(requests.includes('m') && rows().join()==='local.rs','slow owner switch '+rows());
+    type('#Sam/shop/');await wait(420);key('Tab');
+    check(input.value.trim()==='#Sam/shop/remote.rs','file '+input.value);
+    Tags.clear();type('');
+    await wait(10);
+    document.querySelectorAll('#side-workspace .side-hash')[1].click();
+    check(Tags.refs(input.value)[0].owner==='Sam','sidebar');
+    Tags.clear();type('');
+    Tags.compose('review {w}',{id:'w',name:'shop',owner:'Sam'});
+    check(input.value==='review #Sam/shop','file question');
+    Tags.clear();type('');
+    type('#Sam/shop/remote.rs#discussion');await wait(5);
+    check(Tags.refs(input.value)[0]?.file==='a'.repeat(24) && !input.value.includes('remote.rs'),'discussion');
+    Tags.clear();type('');
+    const dialog=document.createElement('textarea');
+    document.body.append(dialog);
+    const release=Tags.borrow(dialog,[]);
+    dialog.focus();dialog.value='#Sam';dialog.dispatchEvent(new Event('input'));key('Tab');
+    check(Tags.refs(dialog.value)[0].owner==='Sam','dialog');
+    release();dialog.remove();
+    Tags.restore(refs);
+    check(Tags.refs('#Sam/shop').length===1,'draft restore');
+    Tags.clear();
+    check(Tags.refs('#Sam/shop and #Maya/shop').length===2,'typed references');
+    let card=null;
+    window.Workspaces={open:id=>card=id};
+    copies=[];result.querySelectorAll('button')[1].click();await wait(1);
+    check(card==='w' && opened.length===2,'removed owner must not open local files');
+    copies=Array.from({length:300},(_,i)=>({name:'Member'+i,member:String(i)}));
+    type('#Member299'); check(rows()[0]==='Member299/shop','large channel');
+    activeChannel='private';Tags.clear();Tags.known('private',[{id:'w',name:'shop',linked:true}]);type('#');
+    check(rows().join()==='shop','private');
+    activeChannel='team'; copies=[{name:'Sam',member:'m'}];
+    Tags.known('team',[{id:'w',name:'shop',linked:true}]);type('#shop');
+    document.title='PASS';
+})().catch(e=>document.title=e.stack);
+</script>

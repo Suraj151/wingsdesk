@@ -93,6 +93,87 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         await self.owner.post("one/revoke", json={"member_id":who})
         self.assertEqual((await search(**query)).status_code, 403)
 
+    async def test_shared_discussion_replies(self):
+        from wingsdesk.sharing.guest import Guest
+        from wingsdesk.sharing.member_agents import MemberAgents
+        from wingsdesk.server.router import Router
+
+        self.agents = {"lead": dict(label="Lead", state="active", identity_id="lead", epoch=1)}
+        secret = await self.invite(uses=2)
+        host = state.sharing
+        room = host.rooms["one"]
+        trigger = AsyncMock()
+        self.enterContext(patch.multiple(state, router=Router(["lead"], max_hops=3),
+                                        session_engine=None, agents=Mock(trigger=trigger)))
+        self.enterContext(patch.object(mcp_bridge, "mentions"))
+        self.enterContext(patch.object(dispatch, "broadcast", new_callable=AsyncMock))
+
+        async def until(check):
+            async with asyncio.timeout(6):
+                while not check():
+                    await asyncio.sleep(.02)
+
+        async def join(name):
+            inst = dict(name="bot", identity_id=name, epoch=1, label="Bot", state="active")
+            local = Guest(self.home/name, AsyncMock(), vault=Mock())
+            self.addAsyncCleanup(local.close)
+            calls = AsyncMock()
+            local.local = MemberAgents(local, lambda: {"bot":inst}, calls)
+            await local.open()
+            key = (await local.join(str(self.guest.base_url)+"#"+secret, name, ["bot"]))["channel"]["key"]
+            m = local.get(key)
+            await until(lambda: local.local.rows(key)[0]["offer"])
+            offer = local.local.rows(key)[0]["offer"]
+            host.relay.ask("one", "owner", offer)
+            await until(lambda: m.public()["requests"])
+            await local.local.change(m, "decide", id=m.public()["requests"][0]["id"], allow=True)
+            return local, m, calls, inst
+
+        a, first, calls, inst = await join("East")
+        b, second, other, inst2 = await join("West")
+
+        def post(sender, text, **kw):
+            msg = self.store.add(sender, text, channel="one", sharing=dict(shared_channel_id=room, member_id="owner", **kw))
+            host.record(msg)
+            return msg
+
+        post("lead", "@East/bot no request", origin="agent")
+        await until(lambda: any("no matching active request" in x["text"] for x in first.messages.values()))
+        calls.assert_not_called()
+        request = post("Maya", "@lead please check")
+        host.discussions.start(request, "lead")
+        post("lead", "`@East/bot` quoted", origin="agent")
+        post("lead", "@East/bot review", origin="agent")
+        await until(lambda: calls.await_count)
+        self.assertIn("Request from Maya", calls.call_args.kwargs["prompt"])
+        self.assertTrue(calls.call_args.kwargs["guest"])
+        await a.local.tool(inst, first.key, 0, 20, "@Maya/lead answer")
+        answer = next(m for m in host.messages.values() if m["text"] == "@Maya/lead answer")
+        await dispatch._handle_new_message(answer)
+        trigger.assert_awaited_once()
+        self.assertTrue(trigger.call_args.kwargs["guest"])
+        await dispatch._handle_new_message(answer)
+        trigger.assert_awaited_once()
+        follow = self.store.add("lead", "@East/bot continue discussion", channel="one", reply_to=request["id"],
+                                sharing=dict(shared_channel_id=room, member_id="owner", origin="agent"))
+        host.record(follow)
+        host.record(follow)
+        await until(lambda: calls.await_count == 2)
+        post("lead", "@West/bot over limit", origin="agent")
+        await until(lambda: any("stopped after 3" in x["text"] for x in second.messages.values()))
+        other.assert_not_called()
+        post("Maya", "@East/bot continue")
+        await until(lambda: calls.await_count == 3)
+        await a.local.tool(inst, first.key, 0, 20, "@West/bot second opinion")
+        await until(lambda: other.await_count == 1)
+        self.assertIn("Request from Maya", other.call_args.kwargs["prompt"])
+        calls.assert_awaited()
+        with host.db:
+            host.db.execute("DELETE FROM relay_requests WHERE writer='owner'")
+        await b.local.tool(inst2, second.key, 0, 20, "@East/bot after revocation")
+        await until(lambda: any("access unavailable" in x["text"] for x in first.messages.values()))
+        self.assertEqual(calls.await_count, 3)
+
     async def test_member_owned_agent(self):
         from wingsdesk.sharing.guest import Guest, SharedError
         from wingsdesk.sharing.member_agents import MemberAgents

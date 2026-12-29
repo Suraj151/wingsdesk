@@ -180,7 +180,9 @@ class LoginWatch:
         if provider == "claude":
             data = json.loads(out)
             # A plan change is not an account change. Without a name there is nothing to compare.
-            who = json.dumps([data.get("email"), data.get("orgId")]) if data.get("email") else ""
+            if status["state"] == "in" and not data.get("email"):
+                return None
+            who = json.dumps([data.get("email"), data.get("orgId")])
         return status["state"], hashlib.sha256(who.encode()).hexdigest() if status["state"] == "in" else ""
 
     def check(self):

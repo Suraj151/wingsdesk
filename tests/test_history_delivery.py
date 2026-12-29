@@ -35,6 +35,50 @@ class HistoryDeliveryTests(unittest.TestCase):
                             'ws_clients': set()}.items():
             self.stack.enter_context(patch.object(state, name, value))
 
+    def test_socket_addresses(self):
+        from wingsdesk.server.gate import local_socket
+        for host in ("127.0.0.1:8300", "localhost:8300", "[::1]:8300", "other:8300", "localhost:8301", ""):
+            for origin in (None, "http://" + host, "https://" + host, "http://other:8300"):
+                for native in (False, True):
+                    headers = {"host": host}
+                    if origin is not None:
+                        headers["origin"] = origin
+                    allowed = host in ("127.0.0.1:8300", "localhost:8300", "[::1]:8300")
+                    want = allowed and ((native and origin is None) or origin == "http://" + host)
+                    self.assertEqual(local_socket(Mock(headers=headers), 8300, native=native), want)
+
+    def test_startup_reports_unreadable_tasks_without_details(self):
+        from unittest.mock import AsyncMock
+        send = AsyncMock()
+        socket = Mock(headers={"host": "localhost:8300", "sec-websocket-protocol": "wingsdesk, session.test"},
+                      scope={"subprotocols": ["wingsdesk", "session.test"]}, query_params={},
+                      accept=AsyncMock(), send_text=send, receive_text=AsyncMock(side_effect=WebSocketDisconnect()))
+        with patch.object(state, "expectations", Mock(has_unreadable_tasks=Mock(return_value=True))):
+            asyncio.run(ws.websocket_endpoint(socket))
+        frames = [json.loads(call.args[0]) for call in send.call_args_list]
+        self.assertEqual([f["task_warning"] for f in frames if f["type"] == "jobs"], [True])
+
+    def test_expired_browser_negotiates_protocol_to_receive_reload_code(self):
+        from unittest.mock import AsyncMock
+        expired = Mock(headers={"origin": "http://localhost:8300", "host": "localhost:8300",
+                                "sec-websocket-protocol": "wingsdesk, session.expired"},
+                       scope={"subprotocols": ["wingsdesk", "session.expired"]},
+                       accept=AsyncMock(), close=AsyncMock())
+        asyncio.run(ws.websocket_endpoint(expired))
+        expired.accept.assert_awaited_once_with(subprotocol="wingsdesk")
+        self.assertEqual(expired.close.await_args.kwargs["code"], 4003)
+        self.assertFalse(state.ws_clients)
+
+    def test_pre_update_query_session_gets_reload_close_code(self):
+        from unittest.mock import AsyncMock
+        old = Mock(headers={"origin": "http://localhost:8300", "host": "localhost:8300"},
+                   query_params={"token": "test"}, scope={"subprotocols": []},
+                   accept=AsyncMock(), close=AsyncMock())
+        asyncio.run(ws.websocket_endpoint(old))
+        old.accept.assert_awaited_once_with()
+        self.assertEqual(old.close.await_args.kwargs["code"], 4003)
+        self.assertFalse(state.ws_clients)
+
     def test_one_look_for_all_channels_gives_what_one_look_for_each_gave(self):
         import random
         pick = random.Random(3)
@@ -58,8 +102,10 @@ class HistoryDeliveryTests(unittest.TestCase):
         self_test = self
 
         class Socket:
-            query_params = {"token": "test"}
-            async def accept(self): pass
+            headers = {"host": "localhost:8300", "sec-websocket-protocol": "wingsdesk, session.test"}
+            scope = {"subprotocols": ["wingsdesk", "session.test"]}
+            query_params = {}
+            async def accept(self, subprotocol=None): pass
             async def send_text(self, raw): pass
             async def send_json(self, event): self_test.assertEqual(event["type"], "error")  # a wrong value is answered in words
             async def receive_text(self):
@@ -75,14 +121,16 @@ class HistoryDeliveryTests(unittest.TestCase):
         sockets = weakref.WeakSet()
 
         class Page:
-            query_params = {"token": "test"}
+            headers = {"host": "localhost:8300", "sec-websocket-protocol": "wingsdesk, session.test"}
+            scope = {"subprotocols": ["wingsdesk", "session.test"]}
+            query_params = {}
             def __init__(self):
                 sockets.add(self)
                 self.ready = asyncio.Event()
                 self.disconnect = asyncio.Event()
                 self.ids = []
 
-            async def accept(self): pass
+            async def accept(self, subprotocol=None): pass
 
             async def receive_text(self):
                 self.ready.set()
@@ -127,8 +175,10 @@ class HistoryDeliveryTests(unittest.TestCase):
         async def run():
             ready = asyncio.Event()
             class Socket:
-                query_params = {'token': 'test'}
-                async def accept(self): pass
+                headers = {"host": "localhost:8300", "sec-websocket-protocol": "wingsdesk, session.test"}
+                scope = {"subprotocols": ["wingsdesk", "session.test"]}
+                query_params = {}
+                async def accept(self, subprotocol=None): pass
                 async def receive_text(self):
                     ready.set()
                     await asyncio.Event().wait()
@@ -167,9 +217,11 @@ class HistoryDeliveryTests(unittest.TestCase):
     def read_connection(self, interrupt=False):
         frames = []
         class Socket:
-            query_params = {'token': 'test'}
+            headers = {"host": "localhost:8300", "sec-websocket-protocol": "wingsdesk, session.test"}
+            scope = {"subprotocols": ["wingsdesk", "session.test"]}
+            query_params = {}
             interrupted = False
-            async def accept(self): pass
+            async def accept(self, subprotocol=None): pass
             async def receive_text(self): raise WebSocketDisconnect()
             async def send_text(socket, raw):
                 event = json.loads(raw)

@@ -484,6 +484,23 @@ def run_agent(
         finally:
             input_lock.release()
 
+    def change_model(model):
+        from wingsdesk.agents.live_model import command as model_command
+        from wingsdesk.agents.claude_launch import MODELS
+        from wingsdesk.desktop.compact import send_slash
+        provider = Path(command).stem.lower()
+        line = model_command(provider, model)
+        if not line or model not in MODELS:
+            return "unavailable"
+        if not input_lock.acquire(blocking=False):
+            return "busy"
+        try:
+            return send_slash(identity, provider, line)
+        finally:
+            input_lock.release()
+
+    if Path(command).stem.lower() == "claude":
+        deliver.change_model = change_model
     deliver.managed_pane = lambda: identity
     deliver.permissions = permissions
     deliver.compact = compact

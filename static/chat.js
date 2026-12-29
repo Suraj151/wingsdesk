@@ -1313,6 +1313,14 @@ function showConnectionLost(lost) {
     if (!lost && status?.textContent === UNSENT) status.textContent = AGAIN;
 }
 
+function sessionSocket(url) {
+    if (!SESSION_TOKEN) {
+        showToast('Session expired. Reload the page.', 'error');
+        return null;
+    }
+    return new WebSocket(url, ['wingsdesk', `session.${SESSION_TOKEN}`]);
+}
+
 function connectWebSocket() {
     try {
         unseen.push(...JSON.parse(sessionStorage.getItem(UNSEEN) || '[]'));
@@ -1328,7 +1336,8 @@ function connectWebSocket() {
     pendingHistory = [];
     pendingLiveEvents = [];
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(SESSION_TOKEN)}&page=${window.Held?.page || ''}`);
+    ws = sessionSocket(`${proto}://${location.host}/ws?page=${window.Held?.page || ''}`);
+    if (!ws) return;
 
     ws.onopen = () => {
         console.log('WebSocket connected');
@@ -1849,10 +1858,10 @@ function appendMessage(msg, options = {}) {
                 ${body ? `<div class="proposal-body">${body}</div>` : ''}
                 ${isPending ? `
                     <div class="proposal-actions">
-                        <button class="proposal-accept" onclick="acceptProposal(${msg.id})">Accept</button>
-                        <button class="proposal-request-changes" onclick="requestChangesProposal(${msg.id})">Request Changes</button>
-                        <button class="proposal-request-changes" onclick="CardSend.job(${msg.id})">Send to…</button>
-                        <button class="proposal-dismiss" onclick="dismissProposal(${msg.id})">Dismiss</button>
+                        <button class="proposal-accept" data-card-action="acceptProposal" data-card-id="${Number(msg.id)}">Accept</button>
+                        <button class="proposal-request-changes" data-card-action="requestChangesProposal" data-card-id="${Number(msg.id)}">Request Changes</button>
+                        <button class="proposal-request-changes" data-card-action="job" data-card-id="${Number(msg.id)}">Send to…</button>
+                        <button class="proposal-dismiss" data-card-action="dismissProposal" data-card-id="${Number(msg.id)}">Dismiss</button>
                     </div>
                 ` : `
                     <div class="proposal-status-resolved">${status === 'accepted' ? 'Accepted' : 'Dismissed'}</div>
@@ -1876,9 +1885,9 @@ function appendMessage(msg, options = {}) {
                 <div class="rule-proposal-text">${ruleText}</div>
                 ${isPending ? `
                     <div class="proposal-actions">
-                        <button class="proposal-accept" onclick="resolveRuleProposal(${msg.id}, 'activate', this)">Activate</button>
-                        <button class="proposal-request-changes" onclick="resolveRuleProposal(${msg.id}, 'draft', this)">Add to drafts</button>
-                        <button class="proposal-dismiss" onclick="dismissRuleProposal(${msg.id}, this)">Dismiss</button>
+                        <button class="proposal-accept" data-card-action="resolveRuleProposalActivate" data-card-id="${Number(msg.id)}">Activate</button>
+                        <button class="proposal-request-changes" data-card-action="resolveRuleProposalDraft" data-card-id="${Number(msg.id)}">Add to drafts</button>
+                        <button class="proposal-dismiss" data-card-action="dismissRuleProposal" data-card-id="${Number(msg.id)}">Dismiss</button>
                     </div>
                 ` : `
                     <div class="proposal-status-resolved">${status === 'activated' ? 'Activated' : status === 'drafted' ? 'Added to drafts' : 'Dismissed'}</div>
@@ -1944,7 +1953,7 @@ function appendMessage(msg, options = {}) {
                 const parentText = parentEl.dataset.rawText || parentEl.querySelector('.msg-text')?.textContent || '';
                 const truncated = parentText.length > 80 ? parentText.slice(0, 80) + '...' : parentText;
                 const parentColor = parentEl.querySelector('.msg-sender')?.style.color || 'var(--text-dim)';
-                replyHtml = `<div class="reply-quote" onclick="scrollToMessage('${msg.reply_to}')"><span class="reply-sender" style="color: ${parentColor}">${escapeHtml(parentSender)}</span> ${escapeHtml(truncated)}</div>`;
+                replyHtml = `<div class="reply-quote" data-card-action="scrollToMessage" data-card-id="${Number(msg.reply_to)}"><span class="reply-sender" style="color: ${parentColor}">${escapeHtml(parentSender)}</span> ${escapeHtml(truncated)}</div>`;
             }
         }
 
@@ -1957,13 +1966,15 @@ function appendMessage(msg, options = {}) {
         el._drawnWith = drawnWith(msg.sender, msg.text);
         const senderRole = _agentRoles[msg.sender] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
-        const rolePillHtml = who || !ROLES_ENABLED ? '' : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole ? escapeHtml(senderRole) : 'Choose a role'}</button>` : '';
+        const rolePillHtml = who || !ROLES_ENABLED ? '' : !isSelf ? `<button class="${roleClass}" data-role-picker title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole ? escapeHtml(senderRole) : 'Choose a role'}</button>` : '';
         // In a shared channel an agent is owner/agent. The slot is there for its own agents too: the channel may be shared later.
         const owner = window.Shared?.ownerOf(msg) || '';
         const ownerHtml = isSelf || (who && !owner) ? '' : `<span class="msg-owner"${who ? ' data-agent="1"' : ''}>${owner ? escapeHtml(owner) + '/' : ''}</span>`;
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
-        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}</div>`;
+        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header">${ownerHtml}<span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${window.escapeHtml(msg.time || '')}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}</div>`;
+        const picker = el.querySelector('[data-role-picker]');
+        if (picker) picker.onclick = () => showBubbleRolePicker(picker, msg.sender);
         el._canReact = !msg.type || msg.type === 'chat' || msg.type === 'decision';
         if (el._canReact && msg.reactions) MessageReactions.render(el, msg.reactions);
         if (options.parked) el._pendingTools = true;
@@ -4994,7 +5005,7 @@ window._preserveScroll = _preserveScroll;
 function styleHashtags(html) {
     // "Match and skip" pattern: consume HTML tags first (to skip hex colors in
     // style attributes like color: #da7756), then match real hashtags in text.
-    return html.replace(/<[^>]*>|((?:^|\s))(#([a-zA-Z][a-zA-Z0-9_-]{0,39}))\b/g,
+    return html.replace(/<[^>]*>|((?:^|\s))(#([a-zA-Z][a-zA-Z0-9_-]{0,39}))(?![a-zA-Z0-9_/-])\b/g,
         (match, prefix, fullHash, tag) => {
             if (tag === undefined) return match; // HTML tag — skip
             const lower = tag.toLowerCase();
@@ -6044,3 +6055,34 @@ function initHelpTour() {
 // --- Start ---
 
 document.addEventListener('DOMContentLoaded', function() { init(); initHelpTour(); });
+
+// Delegation also covers cards inserted by history, search and live updates.
+document.addEventListener('click', event => {
+    const button = event.target.closest?.('[data-card-action]');
+    if (!button || button.disabled) return;
+    const id = Number(button.dataset.cardId);
+    const message = Number(button.dataset.cardMessage);
+    if (!Number.isSafeInteger(id) || (button.hasAttribute('data-card-message') && !Number.isSafeInteger(message))) return;
+    switch (button.dataset.cardAction) {
+        case 'breadcrumb': return openJobFromBreadcrumb(id, button.dataset.cardOwn === 'true');
+        case 'startDeleteJobMessage': return startDeleteJobMessage(id, message);
+        case 'confirmDeleteJobMessage': return confirmDeleteJobMessage(id, message);
+        case 'cancelDeleteJobMessage': return cancelDeleteJobMessage(id, message);
+        case 'acceptSuggestion': return acceptSuggestion(id, message);
+        case 'dismissSuggestion': return dismissSuggestion(id, message);
+        case 'scrollToSessionOutput': return scrollToSessionOutput(id);
+        case 'showConvertToJobModal': return showConvertToJobModal(id);
+        case 'dismissDraft': return dismissDraft(id, button);
+        case 'runDraft': return runDraft(id);
+        case 'saveDraft': return saveDraft(id, button);
+        case 'session': return CardSend.session(id);
+        case 'acceptProposal': return acceptProposal(id);
+        case 'requestChangesProposal': return requestChangesProposal(id);
+        case 'job': return CardSend.job(id);
+        case 'dismissProposal': return dismissProposal(id);
+        case 'resolveRuleProposalActivate': return resolveRuleProposal(id, 'activate', button);
+        case 'resolveRuleProposalDraft': return resolveRuleProposal(id, 'draft', button);
+        case 'dismissRuleProposal': return dismissRuleProposal(id, button);
+        case 'scrollToMessage': return scrollToMessage(String(id));
+    }
+}, true);

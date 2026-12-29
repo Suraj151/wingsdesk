@@ -43,6 +43,10 @@ Click a count or press Enter on it to see who reacted. Filter by emoji or choose
 
 The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). In a team channel one message can have up to 65,536 characters, for the host and for members. A longer one is not sent: it comes back into the message box with its files, so you can shorten it or send it in parts. Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
 
+In a shared channel, type `#` to [choose a workspace by owner](workspace-access.md). Use `#Sam/shop` for the workspace and `#Sam/shop/src` for its files.
+
+![Choose between two copies of the same workspace](../images/workspace-mentions.png)
+
 A mention wakes an agent through its launcher. The agent reads the channel via MCP and can mention another agent. A per-channel loop guard pauses repeated agent exchanges. You can still address an agent directly.
 
 **All channels**, under the channel list in the left panel, opens every channel as a card in the middle: its kind (private or team), for a team channel how many people are in it, its unread count and last loaded message, with **Open**, **Rename** and **Delete**. Type in **Find a channel** to filter by name, and sort by name or last message. The list shows 100 cards at a time and adds more as you scroll, so it stays quick with thousands of channels. Rename and Delete work as in the left panel, with the same checks and the same question before deleting. #general can only be opened. A team channel someone else hosts has **Leave** instead, with the same question as in its Members window. One that ended or was deleted says so and has **Remove from my list**. When the channels are in the top bar (always in a window 760 px wide or less), **All** beside **+** opens the same page.

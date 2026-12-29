@@ -100,7 +100,7 @@ Open your workspace's window and click **Terminal** in its corner, or press Ctrl
 - Close a terminal tab to end that shell. Reloading or quitting WingsDesk or losing the terminal connection also ends the shell. You can keep up to 16 terminals open across workspaces.
 - It works on Linux and macOS; on Windows the panel says the terminal is not available yet.
 - The shell is your normal login shell with your normal user rights: it can do whatever you can do in a terminal of your own, no more and no less.
-- The shell runs on this computer as you. It is offered only for your own workspaces: members, agents and other computers cannot open it, and the page never sends a folder or command of its own; the server starts the shell in the workspace's registered folder.
+- Your local terminal tabs stay private. A [terminal access request](workspace-access.md#terminal-sessions) opens a separate shell only after you approve the named person.
 - When a shell ends, its tab says so; press **+** for a new one.
 
 ![Two terminal tabs under the files and Terminal running in the left panel](../images/workspace-terminal.png)

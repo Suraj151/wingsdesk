@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Running</title>
+<script>
+const activeChannel='team', Busy={wait:(_,promise)=>promise};
+let error='';
+function showToast(message){error=message}
+</script>
+<script src="../static/workspace-window.js"></script>
+<script>
+(async()=>{
+ for(const code of [429,503,409]){
+    let count=0;
+    const kit={ask:async path=>{
+        if(path!='/live/files')throw Error(path);
+        count++;
+        throw Object.assign(Error(code===429?'Wait one minute':'Offline'),{status:code});
+    }};
+    await WorkspaceWindow.open({id:'w'},{member:'other'},kit);
+    if(count!==(code===503?2:1)||error!==(code===429?'Wait one minute':'Offline'))throw Error(code+' '+count+' '+error);
+ }
+ document.title='PASS';
+})().catch(e=>document.title=e.message);
+</script>

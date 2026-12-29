@@ -446,6 +446,74 @@
         auto: ['Automatic review', 'Claude evaluates actions automatically. Some actions run without asking you.']
     };
     const drafts = new Map();
+    const switches = new Map();
+    let modelPending = [], checkingModels = false;
+    async function refreshPendingModels() {
+        if (checkingModels || !window.pywebview?.api?.request_model || !window.pywebview.api.status) return;
+        checkingModels = true;
+        try {
+            const names = (await window.pywebview.api.status())?.modelPending || [];
+            if (JSON.stringify(names) !== JSON.stringify(modelPending)) {
+                modelPending = names;
+                rendered = '';
+                if (dialog.open) renderCards();
+            }
+        } catch { /* native API checks duplicate requests independently */ }
+        finally { checkingModels = false; }
+    }
+    function sessionModel(a, box) {
+        if (a.state === 'offline') return;
+        if (a.provider !== 'claude' || !window.pywebview?.api?.request_model) {
+            box.append(el('small', 'Model changes for this agent apply at next launch.'));
+            return;
+        }
+        const row = el('label', 'Session model', 'ov-line');
+        const select = el('select');
+        select.name = 'sessionModel';
+        select.setAttribute('aria-label', a.name + ' session model');
+        select.add(new Option(a.model || 'Choose model…', ''));
+        for (const m of a.models || []) {
+            if (m !== 'default' && m !== a.model) select.add(new Option(m, m));
+        }
+        const item = switches.get(a.name);
+        const current = item?.registered === a.registered_at ? item : null;
+        const note = el('small', current?.message || 'Switch when idle. Launch settings stay unchanged.');
+        note.setAttribute('role', 'status');
+        if (current?.sent && a.model && (a.model === current.model || a.model === current.reported)) note.textContent = 'Active model: ' + a.model;
+        select.disabled = !!current?.busy || modelPending.includes(a.name);
+        if (!current?.busy && select.disabled) note.textContent = 'A model change is pending.';
+        select.onchange = async event => {
+            const model = select.value;
+            select.value = '';
+            if (!event.isTrusted || !model || select.disabled) return;
+            const pending = {model, registered:a.registered_at, busy:true,
+                message:'Confirm in WingsDesk. Waiting for the agent to finish…'};
+            switches.set(a.name, pending);
+            select.disabled = true;
+            note.textContent = pending.message;
+            let status;
+            try { status = await window.pywebview.api.request_model(a.name, model); }
+            catch { status = 'unavailable'; }
+            pending.busy = false;
+            select.disabled = false;
+            pending.sent = ['sent','active'].includes(status);
+            if (pending.sent) {
+                const ids = a.models.filter(m => m.startsWith('claude-' + model + '-'));
+                pending.reported = ids.length === 1 ? ids[0] : model;
+            }
+            pending.message = status === 'active' ? 'Active model: ' + model : pending.sent ? 'Requested ' + model + '. Waiting for the reported model.' :
+                ({legacy:'Restart the agent to enable live changes.', cancelled:'Change cancelled.',
+                  busy:'Check for a prompt or clear the agent’s input line first.', expired:'Request expired. Choose again.',
+                  pending:'A change is already pending.', unconfirmed:'The agent did not confirm the switch. Check the terminal.'})[status]
+                  || 'Session change unavailable. Check the terminal.';
+            if (status !== 'pending') modelPending = modelPending.filter(n => n !== a.name);
+            note.textContent = pending.message;
+            rendered = '';
+            renderCards();
+        };
+        row.append(select);
+        box.append(row, note);
+    }
     const savedNotice = new Map();
     function updateSave(button) {
         if (button.dataset.saving === 'true') return;
@@ -536,6 +604,7 @@
         }
         if (a.provider === 'gemini')
             box.append(el('small', 'Gemini folder trust and tool requests stay in its terminal. Model availability depends on your CLI and account.'));
+        sessionModel(a, box);
         box.append(el('strong','Next launch'), menu('Model', a.models || ['default'], 'model'),
                    menu('Default permissions for new sessions', a.choices, 'preset'), description, info, submit);
         return box;
@@ -1304,6 +1373,10 @@
                 }
             }
             list.inert = false;
+            for (const [name, entry] of switches) {
+                if (!agents.some(a => a.name === name && a.registered_at === entry.registered && a.state !== 'offline'))
+                    switches.delete(name);
+            }
             latest = agents;
             if (!agents.some(a => a.name === requested)) requested = null;
             window.UsagePause.set(agents);
@@ -1321,6 +1394,7 @@
                 stripKey = key;
             }
             if (!dialog.open) return;
+            refreshPendingModels();
             renderCards();
         } catch {
             if (request !== loading) return;

@@ -503,7 +503,9 @@ class Matrix(unittest.IsolatedAsyncioTestCase):
         class Fake:  # the WebSocket of a terminal tab
             client = SimpleNamespace(host="127.0.0.1")
             headers = {"host": "127.0.0.1:8300", "origin": "http://127.0.0.1:8300"}
-            query_params = dict(channel=channel, workspace=workspace, owner=owner, token=TOKEN)
+            scope = {"subprotocols": ["wingsdesk", "session." + TOKEN]}
+            headers["sec-websocket-protocol"] = "wingsdesk, session." + TOKEN
+            query_params = dict(channel=channel, workspace=workspace, owner=owner)
             accept, close = AsyncMock(), AsyncMock()
 
             async def send_json(self, m):

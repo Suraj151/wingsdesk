@@ -24,6 +24,14 @@ Your own agent can do it as well. For example, ask `@codex fix the total in maya
 
 ![The owner reviews a teammate’s changes line by line](../images/workspace-review.png)
 
+## Copy a file between computers
+
+In **Workspaces**, choose **Copy file…** beside the member’s copy. Both computers must have the workspace linked and the destination must grant Full access. Enter a relative path in your own folder and choose **Compare**. Choose **Copy file** for a new file or **Replace file** to overwrite the other copy. If either file changes, compare again.
+
+![Compare a file before replacing it](../images/workspace-copy.png)
+
+Text and binary files up to 32 MiB can be copied. Matching blocks stay on the receiving computer. An interrupted upload leaves the old file in place. Check the result with **Compare** if the connection drops while saving. The owner can review or undo a copy like other direct changes.
+
 ## Limits and details
 
 ### The files window
@@ -57,9 +65,15 @@ Everyone who may read the file can write in its **Discussion**. Only the person 
 
 Colours follow the file name. Click **Find** at the bottom to search in the open file. The arrow beside a line number hides or shows a block. Ctrl+Z takes back your own typing. Ctrl+[ and Ctrl+] change the indentation. On a Mac use Command in place of Ctrl. Tab moves to the next control.
 
-**Naming a file in a message**
+**Choosing a workspace in chat**
 
-Type `#`, the workspace and `/`, for example `#shop/src`. The list shows the folders and files you may read in the owner’s copy, as in a private channel. If you name a person or their agent with `@`, it is that person’s copy. You can also type a name that does not exist yet. If the list is empty, it says why.
+Type `#` and search by owner or workspace. Click a row or use the arrow keys and Enter. You can name both copies in one message, for example `Compare #Maya/shop with #Sam/shop`. The **#** beside a copy in the left panel selects that copy too.
+
+![Two workspace owners in the chat picker](../images/workspace-mentions.png)
+
+Add `/` to browse files, for example `#Sam/shop/src`. An explicit owner stays selected even when you address another person with `@`. A workspace mention does not grant access. Each reader can open only what the owner allows in that channel.
+
+For a name without an owner, such as `#shop/src`, the file picker still uses the person or agent you address with `@` when available.
 
 **Suggestions and answers**
 
@@ -110,7 +124,7 @@ Going back to the earlier folder doesn’t bring the old permissions back. Choos
 
 The channel’s host passes requests and files on. Open a folder only in a channel whose host you trust. Give editing rights only to people whose code you would run, because a changed script or test runs when you start it.
 
-Access covers this one folder. It never includes the terminal or other folders. Only the owner’s own app writes to the folder, so the owner’s WingsDesk has to be running. If another program changes an open file, its text appears for everyone. A suggestion never overwrites a file that changed in the meantime. Text files up to 512 KB are supported. A suggestion or an agent’s change can hold up to 20 files.
+Access covers this one folder. It never includes the terminal or other folders. Only the owner’s own app writes to the folder, so the owner’s WingsDesk has to be running. If another program changes an open file, its text appears for everyone. A suggestion never overwrites a file that changed in the meantime. The editor supports text files up to 512 KB. A suggestion or an agent’s change can hold up to 20 files.
 
 **A teammate’s agent works in your workspace**
 
@@ -142,3 +156,25 @@ Everyone in the channel sees short grey lines for requests, decisions and change
 - **Windows.** **Open files** for your own folder, and opening it to teammates, currently work on Linux and macOS. On Windows you can still use a teammate’s workspace.
 
 [All feature guides](../../README.md#feature-docs) · [Next guide · Jobs, rules and pins](jobs.md)
+
+## Terminal sessions
+
+Choose **Ask for terminal access** on the workspace owner’s copy. The owner sees your name, the channel and the workspace. No code is needed. Even **Full access** to files requires separate terminal approval.
+
+![Terminal request with session length, Decline and Allow session](../images/terminal-request.png)
+
+Choose a session length from 1 to 1,440 whole minutes (default 15). **Allow session** lets only the named person use a separate shell on your computer. They can run programs as you and access files outside the workspace. Choose **Decline** if you don’t trust them with that access. Agents cannot use this session.
+
+Either person can choose **End session** to disconnect. Changes remain and detached programs can keep running. A new session requires fresh approval.
+
+## Sync files
+
+With **Full access**, choose **Sync files…** beside the destination workspace. Review **Add** and **Replace**, clear any files you want to leave alone, then choose **Copy selected**. Each file can be up to 32 MiB. The comparison excludes protected and ignored files, links and Git metadata.
+
+![Select files to add or replace](../images/workspace-sync.png)
+
+**Stop** finishes the current file. Compare again to continue. Files found only at the destination stay there. **0 changed** means the compared source files match. Check the skipped count separately.
+
+**Filter files** narrows the list. **Select visible** and **Clear visible** affect only the rows shown. The copy count includes selected files outside the filter. Minimise the panel with **−** and reopen it with **+**. Copying continues when you switch channels. Return to the original channel for the result.
+
+If one file fails, the panel lists the reason and continues with the others. An agent compares the folders and copies files individually under the same permissions, then reports which files were copied and which were skipped.

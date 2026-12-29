@@ -339,8 +339,9 @@ class TerminalInTwoChannels(unittest.TestCase):
         self.client = self.enterContext(TestClient(app, base_url=self.url, client=("127.0.0.1", 1234)))
 
     def connect(self, channel):
-        query = dict(channel=channel, workspace=self.rows[channel]["id"], owner="me", token="test-token")
-        return self.client.websocket_connect(self.url.replace("http:", "ws:") + "/api/terminal?" + urlencode(query), headers=self.headers)
+        query = dict(channel=channel, workspace=self.rows[channel]["id"], owner="me")
+        return self.client.websocket_connect(self.url.replace("http:", "ws:") + "/api/terminal?" + urlencode(query), headers=self.headers,
+                                             subprotocols=["wingsdesk", "session.test-token"])
 
     def pid(self, ws, name):
         ws.send_json(dict(type="input", data=f"echo $$ > {name}\r"))

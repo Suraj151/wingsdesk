@@ -23,7 +23,7 @@ SETTINGS = ("config.toml", "config.local.toml", "data/settings.json", "data/over
             "data/overview-gemini.json", "data/desktop-pairing.json", "room/.claude/settings.local.json",
             "room/.codex/config.toml", "room/.codex/hooks.json")
 # What people made: messages, jobs, rules and so on. Going back leaves these, unless the file can't be read any more.
-CONTENT = ("data/*.json", "data/*.jsonl", "data/*.sqlite3")
+CONTENT = ("data/task-ledgers/*.json", "data/*.json", "data/*.jsonl", "data/*.sqlite3")
 PASSING = re.compile(r"(?:registry|renames|mcp_cursors)\.json|.*_queue\.jsonl|queue\..*")
 
 
@@ -48,7 +48,7 @@ class Place:
     def files(self, patterns):
         for pattern in patterns:
             base = self.path(pattern)
-            if base is None:
+            if base is None or (pattern.startswith("data/task-ledgers/") and base.parent.is_symlink()):
                 continue
             for path in (sorted(base.parent.glob(base.name)) if "*" in base.name else [base]):
                 if path.is_file() and not path.is_symlink() and not PASSING.fullmatch(path.name):
@@ -62,7 +62,14 @@ def readable(path):
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
                 return db.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
         if path.suffix == ".json":
-            json.loads(path.read_text("utf-8"))
+            raw = json.loads(path.read_text("utf-8"))
+            if path.parent.name == "task-ledgers" and path.name.endswith("-numbers.json"):
+                return isinstance(raw, dict) and type(raw.get("next")) is int and raw["next"] > 0
+            if path.name == "expectations.json" or path.parent.name == "task-ledgers":
+                from wingsdesk.server.expectations import task_destination, task_rows
+                task_rows(raw)
+                if path.parent.name == "task-ledgers":
+                    task_destination(path, raw)
         elif path.suffix == ".toml":
             import tomllib
             tomllib.loads(path.read_text("utf-8"))
@@ -71,7 +78,7 @@ def readable(path):
             lines = [line for line in path.read_text("utf-8", "replace").splitlines() if line.strip()]
             return not lines or any(_is_json(line) for line in lines[-50:])
         return True
-    except (OSError, ValueError, sqlite3.Error):
+    except (OSError, ValueError, RecursionError, sqlite3.Error):
         return False
 
 
@@ -167,7 +174,8 @@ def go_back(place, point):
     lost = []
     for name, path in place.files(CONTENT):
         if name not in SETTINGS and not readable(path):
-            copy = next((p / name for p in points(place) if (p / name).is_file()), None)
+            copy = next((p / name for p in points(place) if not (p / name).parent.is_symlink()
+                         and not (p / name).is_symlink() and (p / name).is_file() and readable(p / name)), None)
             if copy:
                 sources[name] = copy
             else:
@@ -190,6 +198,8 @@ def undo_fresh(place, kept):
     kept = Path(kept)
     if kept.parent != place.store or not kept.name.startswith("before-") or not kept.is_dir():
         raise ValueError("These files were not put aside by WingsDesk.")
+    if (kept / "data/task-ledgers").exists() and (place.data / "task-ledgers").is_symlink():
+        raise ValueError("Cannot restore task records through a linked folder.")
     again = start_fresh(place)
     for path in sorted(p for p in kept.rglob("*") if p.is_file()):
         target = place.path(path.relative_to(kept).as_posix())

@@ -9,10 +9,13 @@ Shared rooms and jobs each use a separate local ledger. A point never leaves the
 """
 
 from collections import Counter
+import hashlib
 import json
+import logging
 import math
 import re
 import time
+import threading
 
 from wingsdesk.server.work_store import Store
 
@@ -81,6 +84,26 @@ def _report(r):
             and all(isinstance(r.get(k, ""), str) for k in ("proof", "by", "checked_by", "note")))
 
 
+def task_destination(path, raw):
+    dest = raw.get("destination") if isinstance(raw, dict) else None
+    if not (isinstance(dest, list) and len(dest) == 3 and isinstance(dest[0], str)
+            and isinstance(dest[1], str) and _number(dest[2]) and (dest[1] or dest[2])
+            and path.stem == hashlib.sha256(json.dumps(dest[1:]).encode()).hexdigest()):
+        raise ValueError("Invalid task destination")
+    return dest
+
+
+def task_rows(raw):
+    rows = raw.get("points") if isinstance(raw, dict) else None
+    Store._check_rows(rows)
+    for r in rows:
+        if not all(isinstance(r.get(k), str) for k in ("words", "when", "channel", "by")) or not _number(r.get("message_id")):
+            raise ValueError("Invalid point")
+    if not isinstance(raw.get("waiting", []), list):
+        raise ValueError("Invalid waiting list")
+    return rows
+
+
 class ExpectationStore(Store):
     def __init__(self, path):
         super().__init__(path)
@@ -90,10 +113,11 @@ class ExpectationStore(Store):
         self._ledgers = {}
         self._destination = None
         self._loaded_ledgers = False
+        self._scan_lock = threading.Lock()
+        self._unreadable = False
 
     def ledger(self, channel, room, job):
         """Call only after access checks. Room identity survives a reused channel name."""
-        import hashlib
         if not room and not job:
             return self
         # Job ids are unique on this server or in this team. A rename keeps the same identity.
@@ -107,31 +131,43 @@ class ExpectationStore(Store):
                 self._ledgers[key] = ledger
             return self._ledgers[key]
 
+    def loaded_ledger(self, room, job):
+        """Recover local assignments once after restart without contacting any destination."""
+        if not room and not job:
+            return self
+        self.ledgers()
+        with self._lock:
+            return self._ledgers.get(json.dumps([room or "", job or 0]))
+
     def ledgers(self):
         """Reopen saved task ledgers once after restart, including jobs with no new mentions."""
-        if not self._loaded_ledgers:
-            for path in (self._path.parent / "task-ledgers").glob("*.json"):
-                try:
-                    dest = json.loads(path.read_text("utf-8")).get("destination")
-                    if (isinstance(dest, list) and len(dest) == 3 and isinstance(dest[0], str)
-                            and isinstance(dest[1], str) and _number(dest[2])):
+        with self._scan_lock:
+            if not self._loaded_ledgers:
+                for path in (self._path.parent / "task-ledgers").glob("*.json"):
+                    if path.name.endswith("-numbers.json"):
+                        continue  # next-id metadata, not a destination
+                    try:
+                        dest = task_destination(path, json.loads(path.read_text("utf-8")))
                         self.ledger(*dest)
-                except (ValueError, OSError, AttributeError):
-                    continue
-            self._loaded_ledgers = True
+                    except (ValueError, OSError, AttributeError, RecursionError):
+                        if not self._unreadable:
+                            logging.getLogger(__name__).warning("Could not read one or more task ledgers")
+                        self._unreadable = True
+                self._loaded_ledgers = True
         with self._lock:
             return [self, *self._ledgers.values()]
+
+    def has_unreadable_tasks(self):
+        stores = self.ledgers()
+        return self._unreadable or any(store.backup for store in stores)
 
     def _load(self, *, recover=False):
         if recover:
             self._next_id, self._rows = self._kept_next or 1, []
         try:
             raw = json.loads(self._path.read_text("utf-8"))
-            rows = raw.get("points") if isinstance(raw, dict) else None
-            self._check_rows(rows)
+            rows = task_rows(raw)
             for r in rows:
-                if not all(isinstance(r.get(k), str) for k in ("words", "when", "channel", "by")) or not _number(r.get("message_id")):
-                    raise ValueError("Invalid point")
                 if r.get("scope") not in SCOPES:
                     r["scope"] = "task"       # damaged: the narrowest, never everywhere
                 if r.get("kind") not in KINDS:
@@ -253,7 +289,22 @@ class ExpectationStore(Store):
         self._waiting = [r for r in self._waiting if (r["channel"], r["message_id"], r["by"]) != (channel, request, agent)]
         return len(self._waiting) != count
 
-    def claim_notice(self, task, kind, since):
+    def deadline_answer(self, task, at, status, revised=None):
+        """Remember an authenticated reply even after it leaves the recent message window."""
+        with self._lock:
+            row = next((r for r in self._rows if r["id"] == task["id"]), None)
+            if (not row or _gone(row) or row.get("stopped") or row["updated"] != task["updated"]
+                    or row["channel"] != task["channel"] or row["by"] != task["agent"]
+                    or row["message_id"] != task["request"] or status not in ("on_time", "will_slip")
+                    or at <= row.get("answered_at", -1) or at < row["deadline_start"]):
+                return
+            row.update(answered_at=at, deadline_status=status)
+            if status == "will_slip" and revised and revised > at:
+                row.update(deadline_start=at, deadline=revised)
+            self._save()
+            task.update(answered_at=at, deadline_status=status, deadline=row["deadline"], deadline_start=row["deadline_start"])
+
+    def claim_notice(self, task, kind, since, *, retry_at=None, asked_at=None):
         """Persist once per progress interval without making the notice itself progress."""
         with self._lock:
             if task["phase"] == "reply":
@@ -262,9 +313,12 @@ class ExpectationStore(Store):
             else:
                 row = next((r for r in self._rows if r["id"] == task["id"]), None)
             if (not row or _gone(row) or row.get("stopped") or row.get("reason") or row["updated"] != task["updated"]
-                    or row.get(kind, -1) >= since):
+                    or (row.get(kind, -1) >= since and
+                        (retry_at is None or retry_at - row.get(kind, -1) < 3600))):
                 return False
-            row[kind] = since
+            row[kind] = since if retry_at is None else retry_at
+            if kind == "deadline_ask":
+                row["deadline_asked_at"] = since if asked_at is None else asked_at
             self._save()
             return True
 
@@ -282,7 +336,8 @@ class ExpectationStore(Store):
                     continue
                 phase = "review" if report and report["state"] == "delivered" else "work"
                 rows.append(dict(id=row["id"], request=row["message_id"], channel=row["channel"],
-                                 agent=row["by"], words=row["words"], updated=row["updated"], phase=phase))
+                                 agent=row["by"], words=row["words"], updated=row["updated"], phase=phase,
+                                 **({k: row[k] for k in ("deadline", "deadline_start", "answered_at", "deadline_status", "deadline_slip", "deadline_ask", "deadline_asked_at") if k in row})))
             for r in self._waiting:
                 if r.get("stopped") or (r.get("reason") and not include_reasons):
                     continue
@@ -398,6 +453,14 @@ class ExpectationStore(Store):
                 if here is None:
                     here = known[key] = dict(id=self._next_id + len(made), message_id=message["id"], channel=channel, by=str(by)[:64],
                                              created=now, updated=now, reports=[], watch_task=row["scope"] == "task", **row)
+                    if here["watch_task"]:
+                        from wingsdesk.server.due import due_time
+                        start = message.get("timestamp")
+                        if not isinstance(start, (int, float)):
+                            start = now
+                        deadline = due_time(row["words"], start) or due_time(text, start)
+                        if deadline is not None:
+                            here.update(deadline=deadline, deadline_start=start)
                     made.append(here)
                 elif row["scope"] == "channel" and here["scope"] == "task" and here.get("asked_scope") != "":  # "" says: the person chose
                     changed.setdefault(here["id"], {}).update(scope="channel", **({"asked_scope": row["asked_scope"]} if "asked_scope" in row else {}))
@@ -487,6 +550,10 @@ class ExpectationStore(Store):
                 raise ExpectationError(f"Point {point_id} was replaced by point {row['replaced_by']}.")
             if row.get("withdrawn"):
                 raise ExpectationError(f"The person took point {point_id} back in message {row['withdrawn']['message_id']}.")
+            from wingsdesk.server.due import may_report
+            allowed, reason = may_report(row, state)
+            if not allowed:
+                raise ExpectationError(reason)
             own = row["channel"] == channel and row["message_id"] == request
             if not own and not (self._holds(row, channel) and (row["channel"] != channel or request > row["message_id"])):
                 raise ExpectationError(f"Point {point_id} doesn't hold for message {request}.")

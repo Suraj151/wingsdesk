@@ -40,7 +40,7 @@ class Killed(unittest.TestCase):
     def page(self):
         s = self.server
         token = s.desktop["x-session-token"]
-        return connect(f"ws://127.0.0.1:{s.port}/ws?token={token}", origin=f"http://127.0.0.1:{s.port}", max_size=None,
+        return connect(f"ws://127.0.0.1:{s.port}/ws", subprotocols=["wingsdesk", "session." + token], origin=f"http://127.0.0.1:{s.port}", max_size=None,
                        additional_headers={"x-wingsdesk-desktop": s.desktop["x-wingsdesk-desktop"]})
 
     def kill(self):

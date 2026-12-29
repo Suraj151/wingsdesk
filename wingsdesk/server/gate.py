@@ -19,6 +19,7 @@ import hmac
 import os
 from pathlib import Path
 import secrets
+import time
 
 HEADER = "x-wingsdesk-desktop"
 COOKIE = "wingsdesk_desktop"
@@ -78,6 +79,57 @@ def write_key(port: int, home: Path | None = None, key: str | None = None) -> st
 def is_desktop(headers, key: str) -> bool:
     value = headers.get(HEADER, "")
     return bool(key) and len(value) == len(key) and hmac.compare_digest(value.encode(), key.encode())
+
+
+def registration_proof(key: str, body: bytes) -> str:
+    stamp = f"{int(time.time())}.{secrets.token_hex(16)}"
+    return stamp + "." + _signature(key, stamp, body)
+
+
+def _signature(key, stamp, body):
+    return hmac.new(key.encode(), b"native registration " + stamp.encode() + b" " + body, hashlib.sha256).hexdigest()
+
+
+def consume_registration(key, body, proof, used):
+    """Verify and consume on the server event loop with no intervening await."""
+    if not key or len(proof) > 128:
+        return False
+    try:
+        stamp, signature = proof.rsplit(".", 1)
+        issued, nonce = stamp.split(".")
+        issued = int(issued)
+    except ValueError:
+        return False
+    now = int(time.time())
+    if not now - 30 <= issued <= now + 5 or not hmac.compare_digest(
+            signature.encode(), _signature(key, stamp, body).encode()):
+        return False
+    for name in [name for name, expiry in used.items() if expiry < now]:
+        del used[name]
+    if stamp in used:
+        return False
+    used[stamp] = issued + 30
+    return True
+
+
+def local_host(host, port):
+    return host in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}")
+
+
+def local_socket(ws, port, *, native=False):
+    """Desktop pages use local HTTP. Native chat clients may omit Origin."""
+    host = ws.headers.get("host", "")
+    origin = ws.headers.get("origin")
+    return (local_host(host, port)
+            and ((native and origin is None) or origin == "http://" + host))
+
+
+def socket_token(ws):
+    # Session credentials stay out of URLs and access logs.
+    for protocol in ws.headers.get("sec-websocket-protocol", "").split(","):
+        if protocol.strip().startswith("session."):
+            return protocol.strip()[8:]
+    return ""
 
 
 def cookie_value(key: str) -> str:

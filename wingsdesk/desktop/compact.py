@@ -15,14 +15,16 @@ def idle(ui, name, token):
             and any(a.name == name and a.state == "idle" for a in ui.snapshot.agents))
 
 
-def submit(ui, name, token, ticket, nonce, mode=None):
+def submit(ui, name, token, ticket, nonce, mode=None, *, model=None):
     """Run on the API worker, never block the Qt event loop."""
     if not idle(ui, name, token):
         return "busy"
     if ticket.is_symlink() or ticket.read_text("ascii") != nonce:
         return "unavailable"
     key = secrets.token_hex(16)
-    request = ticket.with_suffix(".permissions" if mode else ".compact")
+    request = ticket.with_suffix(".model" if model else ".permissions" if mode else ".compact")
+    if model:
+        mode = model
     payload = nonce + ":" + key + (":" + mode if mode else "")
     reply = ticket.with_suffix("." + key)
     fd, temp = tempfile.mkstemp(dir=ticket.parent)
@@ -48,15 +50,15 @@ def submit(ui, name, token, ticket, nonce, mode=None):
         reply.unlink(missing_ok=True)
 
 
-def consume(ticket, callback, *, permissions=False):
-    request = ticket.with_suffix(".permissions" if permissions else ".compact")
+def consume(ticket, callback, *, permissions=False, model=False):
+    request = ticket.with_suffix(".model" if model else ".permissions" if permissions else ".compact")
     if not request.is_file() or request.is_symlink():
         return
     try:
-        if request.stat().st_size > 100 or time.time() - request.stat().st_mtime > 4:
+        if request.stat().st_size > (146 if model else 100) or time.time() - request.stat().st_mtime > 4:
             return
         nonce, key, *args = request.read_text("ascii").split(":")
-        if len(args) != int(permissions) or (permissions and not re.fullmatch("[a-zA-Z0-9_-]{1,32}", args[0])):
+        if len(args) != int(permissions or model) or (permissions and not re.fullmatch("[a-zA-Z0-9_-]{1,32}", args[0])):
             return
         if not re.fullmatch("[0-9a-f]{32}", nonce) or nonce != ticket.read_text("ascii") or not re.fullmatch("[0-9a-f]{32}", key):
             return
@@ -79,7 +81,10 @@ def send_slash(identity, provider, command):
     from wingsdesk.agents.wrapper_unix import _owned_pane
     from wingsdesk.approvals.requests import parse_prompt
     if command != "/compact" and (command != "/permissions" or provider != "codex"):
-        return "unavailable"
+        from wingsdesk.agents.live_model import command as model_command
+        from wingsdesk.agents.claude_launch import MODELS
+        if not command or command not in (model_command(provider, m) for m in MODELS):
+            return "unavailable"
     pane = _owned_pane(identity)
     if not pane or provider not in ("codex", "claude"):
         return "unavailable"

@@ -197,7 +197,7 @@ window._messageRenderers['job_created'] = function (el, msg) {
         el.dataset.hiddenReason = 'no-job-data';
     }
     if (actId) {
-        el.innerHTML = `<span class="job-breadcrumb-link" onclick="openJobFromBreadcrumb(${actId}${own ? ', true' : ''})" title="Open job">
+        el.innerHTML = `<span class="job-breadcrumb-link" data-card-action="breadcrumb" data-card-id="${Number(actId)}" data-card-own="${own}" title="Open job">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px;margin-right:4px;opacity:0.6"><rect x="2" y="1" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="8" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
             ${ready ? 'Ready to check' : 'New job'}: <em>${window.escapeHtml(msg.text.replace(/^(Job created|Ready to check): /, ''))}</em></span>`;
     } else {
@@ -1168,7 +1168,7 @@ function _animateRemoveJobMessage(msgEl) {
 function _renderJobMsgDeleteDefault(actions, jobId, msgId) {
     if (!actions) return;
     actions.classList.remove('confirming');
-    actions.innerHTML = `<button class="job-msg-del-btn" onclick="startDeleteJobMessage(${jobId}, ${msgId})">DEL</button>`;
+    actions.innerHTML = `<button class="job-msg-del-btn" data-card-action="startDeleteJobMessage" data-card-id="${Number(jobId)}" data-card-message="${Number(msgId)}">DEL</button>`;
 }
 
 function startDeleteJobMessage(jobId, msgId, event) {
@@ -1191,8 +1191,8 @@ function startDeleteJobMessage(jobId, msgId, event) {
     actions.classList.add('confirming');
     actions.innerHTML = `
         <span class="job-msg-delete-label">Delete?</span>
-        <button class="job-msg-confirm-yes" onclick="confirmDeleteJobMessage(${jobId}, ${msgId})">Yes</button>
-        <button class="job-msg-confirm-no" onclick="cancelDeleteJobMessage(${jobId}, ${msgId})">No</button>
+        <button class="job-msg-confirm-yes" data-card-action="confirmDeleteJobMessage" data-card-id="${Number(jobId)}" data-card-message="${Number(msgId)}">Yes</button>
+        <button class="job-msg-confirm-no" data-card-action="cancelDeleteJobMessage" data-card-id="${Number(jobId)}" data-card-message="${Number(msgId)}">No</button>
     `;
     _clearJobMsgDeleteTimer(jobId, msgId);
     const key = `${jobId}:${msgId}`;
@@ -1243,7 +1243,7 @@ function appendJobMessage(msg) {
     const msgId = Number(msg.id);
     const canDelete = Number.isFinite(msgId);
     const deleteActionHtml = canDelete
-        ? `<div class="job-msg-actions"><button class="job-msg-del-btn" onclick="startDeleteJobMessage(${board.openId}, ${msgId})">DEL</button></div>`
+        ? `<div class="job-msg-actions"><button class="job-msg-del-btn" data-card-action="startDeleteJobMessage" data-card-id="${Number(board.openId)}" data-card-message="${Number(msgId)}">DEL</button></div>`
         : '';
 
     if (msg.type === 'suggestion') {
@@ -1252,13 +1252,13 @@ function appendJobMessage(msg) {
             <div class="job-msg-header">
                 <span class="suggestion-pill">Suggestion</span>
                 <span class="job-msg-sender" style="color: ${window.readableColor(senderColor)}">${window.escapeHtml(msg.sender)}</span>
-                <span class="job-msg-time">${msg.time || ''}</span>
+                <span class="job-msg-time">${window.escapeHtml(msg.time || '')}</span>
                 ${deleteActionHtml}
             </div>
             <div class="job-msg-text">${jobText(msg.text)}</div>
             <div class="suggestion-actions">${resolved
                 ? `<span class="suggestion-resolved">${window.escapeHtml(resolved)}</span>`
-                : `<button class="suggestion-accept" onclick="acceptSuggestion(${board.openId}, ${msg.id})">Accept</button><button class="suggestion-dismiss" onclick="dismissSuggestion(${board.openId}, ${msg.id})">Dismiss</button>`
+                : `<button class="suggestion-accept" data-card-action="acceptSuggestion" data-card-id="${Number(board.openId)}" data-card-message="${Number(msg.id)}">Accept</button><button class="suggestion-dismiss" data-card-action="dismissSuggestion" data-card-id="${Number(board.openId)}" data-card-message="${Number(msg.id)}">Dismiss</button>`
             }</div>
         `;
     } else {
@@ -1273,7 +1273,7 @@ function appendJobMessage(msg) {
         div.innerHTML = `
             <div class="job-msg-header">
                 <span class="job-msg-sender" style="color: ${window.readableColor(senderColor)}">${window.escapeHtml(msg.sender)}</span>
-                <span class="job-msg-time">${msg.time || ''}</span>
+                <span class="job-msg-time">${window.escapeHtml(msg.time || '')}</span>
                 ${deleteActionHtml}
             </div>
             ${msg.text ? `<div class="job-msg-text">${jobText(msg.text)}</div>` : ''}
@@ -2406,6 +2406,13 @@ window.warnDamagedBoard = function (damaged, channel = '') {
 
 Hub.on('jobs', function (event) {
     window.warnDamagedBoard(event.damaged);
+    if (event.task_warning && !boardWarnings.has('task-records')) {
+        boardWarnings.add('task-records');
+        const box = document.getElementById('task-record-warning');
+        box.textContent = 'Some task records could not be read. Check the original requests before relying on reminders. For help, use Help → Repair WingsDesk… → Copy report.';
+        box.appendChild(noticeClose('Close task warning', () => { box.hidden = true; }));
+        box.hidden = false;
+    }
     if (event.set_aside?.length && !boardWarnings.has('files')) {
         boardWarnings.add('files');
         const off = event.team_off ? ' Team channels are off now: only the agents you had added to them can work there. Restart WingsDesk to try again.' : '';

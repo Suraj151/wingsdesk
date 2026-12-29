@@ -94,7 +94,7 @@ class ModelServer(Server):
         from websockets.sync.client import connect
         from wingsdesk.server import gate
         token, key = self.desktop["x-session-token"], self.desktop["x-wingsdesk-desktop"]
-        return connect(f"ws://127.0.0.1:{self.port}{path}?token={token}{query}", origin=f"http://127.0.0.1:{self.port}",
+        return connect(f"ws://127.0.0.1:{self.port}{path}?{query.lstrip('&')}", subprotocols=["wingsdesk", "session." + token], origin=f"http://127.0.0.1:{self.port}",
                        max_size=None, additional_headers={"x-wingsdesk-desktop": key, "Cookie": f"{gate.COOKIE}={gate.cookie_value(key)}"},
                        open_timeout=10)
 

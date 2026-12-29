@@ -11,7 +11,7 @@ class Page:
     """One open window. `send` gives what came back, up to the answer to a last question that the server always answers."""
 
     def __init__(self, app):
-        self.ws = connect(f"ws://127.0.0.1:{app.port}/ws?token={app.desktop['x-session-token']}", open_timeout=10, max_size=None)
+        self.ws = connect(f"ws://127.0.0.1:{app.port}/ws", subprotocols=["wingsdesk", "session." + app.desktop['x-session-token']], open_timeout=10, max_size=None)
         self.first = self._until("history_complete")
 
     def _until(self, kind, seconds=15):

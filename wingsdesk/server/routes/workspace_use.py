@@ -353,6 +353,17 @@ async def read(body: Sent):
     return await run(access().read(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("path"), body.get("want", ""), side=body.get("side") or "all"))
 
 
+@routes.post("/copy")
+async def copy_file(body: Sent):
+    from wingsdesk.server.workspace_transfer import send, compare
+    if body.get("compare_all") is True:
+        return await run(compare(access(), body.get("channel"), body.get("workspace"), body.get("owner"), None))
+    if "destination" in body and not isinstance(body.get("source"), str):
+        raise HTTPException(422, "Compare files first")
+    return await run(send(access(), body.get("channel"), body.get("workspace"), body.get("owner"),
+                          body.get("path"), "", None, body.get("destination"), body.get("source")))
+
+
 @routes.post("/change")
 async def change(body: Sent):
     return await run(access().change(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("files"), body.get("note", ""),

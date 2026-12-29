@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Testing</title>
+<link rel="stylesheet" href="../static/style.css">
+<link rel="stylesheet" href="../static/reviews.css">
+<div id="workspace-asks"></div>
+<div id="changes-panel" class="hidden"></div>
+<script>
+let activeChannel='team'; const  SESSION_TOKEN='test', Hub={on(){}}, WorkspaceWindow={current:()=>null};
+window.Shared={label:x=>x,is:()=>true,status:()=> 'live'};
+const member={member:'m',name:'Sam',state:'allowed',rights:{review:'full',read:true,create:true,modify:true,delete:true}};
+const w={linked:true,name:'shop',id:'w',grants:[],answers:[],asks:[],requests:[],copies:[member]};
+const requests=[];
+window.onerror=msg=>document.title=msg;
+window.onunhandledrejection=e=>document.title=e.reason;
+window.fetch=async (url,opts)=>{
+    if (!opts.body) return Response.json({me:'owner',workspaces:[w]});
+    const body=JSON.parse(opts.body);
+    requests.push(body);
+    await new Promise(r=>setTimeout(r,120));
+    if(body.compare_all) return Response.json({same:2,skipped:[],changed:requests.length>1?[]:[
+        {path:'src/main.ts',source:'a',destination:'b',size:1024},
+        {path:'assets/logo.png',source:'c',destination:'',size:4096}]});
+    if(location.hash==='#syncfail' && body.path==='src/main.ts')return Response.json({detail:'Version changed'},{status:409});
+    if(body.path==='assets/logo.png')return Response.json({matched:true});
+    return Response.json({size:5120000,source:'a',destination:'b',matched:body.destination==='b'});
+};
+</script>
+<script src="../static/workspace-use.js"></script>
+<script>
+(async()=>{
+    document.title="loading"; await WorkspaceUse.load(); document.title="loaded";
+    const row=WorkspaceUse.rows('w')[0];
+    document.body.append(row);
+    if(location.hash.startsWith('#sync')){
+        row.querySelectorAll('button')[2].click();
+        await new Promise(r=>setTimeout(r,250));
+        const d=document.querySelector('dialog'), go=d.querySelector('.review-main');
+        if(!go.textContent.includes('2 selected') || d.scrollWidth>d.clientWidth)throw Error('sync preview');
+        if(d.matches(':modal'))throw Error('blocked app');
+        if(location.hash==='#syncfilter'){
+            const filter=d.querySelector('input[type=search]');
+            filter.value='logo'; filter.oninput();
+            [...d.querySelectorAll('button')].find(b=>b.textContent==='Clear visible').click();
+            if(!go.textContent.includes('1 selected'))throw Error('filter');
+            d.querySelector('.sync-fold').click();
+            if(d.querySelector('.sync-list').offsetHeight)throw Error('fold');
+        }else if(location.hash!=='#sync'){
+            go.click(); go.click();
+            if(location.hash==='#syncstop')[...d.querySelectorAll('button')].find(b=>b.textContent==='Stop').click();
+            if(location.hash==='#syncswitch'){
+                activeChannel='other'; await WorkspaceUse.load();
+                if(!d.hidden)throw Error('cross-channel panel');
+                activeChannel='team'; await WorkspaceUse.load();
+                if(d.hidden)throw Error('panel lost');
+            }
+            await new Promise(r=>setTimeout(r,650));
+            if(location.hash==='#syncfail' ? requests.length!==3 || !d.textContent.includes('Version changed') || !d.textContent.includes('1 verified · 1 failed') :
+                location.hash==='#syncstop' ? requests.length!==2 || !d.textContent.includes('Stopped') :
+                requests.length!==4 || !d.textContent.includes('0 changed'))throw Error('sync result '+d.innerText);
+        }
+        document.title='PASS';return;
+    }
+    row.querySelectorAll('button')[1].click();
+    const d=document.querySelector('dialog'), input=d.querySelector('input'), go=d.querySelector('.review-main');
+    input.value='public/display_reader_bg.wasm';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+    go.click();
+    await new Promise(r=>setTimeout(r,250));
+    if(requests.length!==1 || go.textContent!=='Replace file' || d.scrollWidth>d.clientWidth) throw Error('preview');
+    if(!location.hash){
+        go.click();go.click();
+        await new Promise(r=>setTimeout(r,250));
+        if(requests.length!==2 || requests[1].owner!=='m' || requests[1].source!=='a' || !d.textContent.includes('verified')) throw Error('transfer');
+    }
+    document.title='PASS';
+})().catch(e=>document.title=String(e));
+</script>

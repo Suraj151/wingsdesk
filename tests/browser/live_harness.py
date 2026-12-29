@@ -65,13 +65,30 @@ def free_port():
             return port
 
 
+def register_agent(home, port, body):
+    """Sign exactly the bytes sent, using only the throwaway server's key."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from wingsdesk.server import gate
+    key = gate.key_path(port, home).read_text(encoding="ascii").strip()
+    data = json.dumps(body).encode()
+    headers = {"Content-Type": "application/json",
+               "X-WingsDesk-Registration": gate.registration_proof(key, data)}
+    request = Request(f"http://127.0.0.1:{port}/api/register", data, headers)
+    with urlopen(request, timeout=10) as response:
+        return json.load(response)
+
+
 class LiveRoom:
-    def __init__(self, width=1280, height=800):
+    def __init__(self, width=1280, height=800, *, desktop_picture=False):
+        self.desktop_picture = desktop_picture
         self.width, self.height = width, height
         self.seq = 0
 
     # --- HTTP API (as an agent) ---
     def post(self, path, body, token=None):
+        if path == "/api/register" and token is None:
+            return register_agent(self.home, int(self.base.rsplit(":", 1)[1]), body)
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
@@ -156,6 +173,8 @@ class LiveRoom:
                     json.dump(found, out)
 
     def open_page(self):
+        if self.desktop_picture and not self.js("matchMedia('(hover:hover)').matches && matchMedia('(pointer:fine)').matches"):
+            raise RuntimeError("Chrome did not provide a desktop pointer for pictures")
         self.keep_coverage()
         self.call("Page.navigate", url=self.base + "/")
         self.wait("typeof ws !== 'undefined' && ws && ws.readyState === 1 && !!document.querySelector('#input')",
@@ -175,7 +194,10 @@ class LiveRoom:
         self.chrome = None
         try:
             key = self._start_server()
-            self.chrome = subprocess.Popen([chrome, "--headless", "--mute-audio", "--remote-debugging-port=0",
+            # Headless Chrome has no pointer. Only desktop documentation needs a mouse.
+            media = (["--blink-settings=primaryHoverType=2,availableHoverTypes=2,"
+                      "primaryPointerType=4,availablePointerTypes=4"] if self.desktop_picture else [])
+            self.chrome = subprocess.Popen([chrome, "--headless", *media, "--mute-audio", "--remote-debugging-port=0",
                                             f"--user-data-dir={self._profile.name}", "--no-first-run",
                                             "--js-flags=--expose-gc", "about:blank"], stderr=subprocess.DEVNULL)
             port_file = Path(self._profile.name) / "DevToolsActivePort"

@@ -51,3 +51,5 @@
 #pending-detail .expect-point strong { color: var(--text-strong); }
 #pending-detail .expect-hint { display: block; margin: 6px 0 10px; color: var(--text-muted); }
 #pending-detail .expect-point small { margin-bottom: 0; }
+#pending-count { cursor: pointer; padding: 6px 12px; font-size: var(--fs-main); color: inherit; }
+#pending-count:hover { background: var(--white-06); }

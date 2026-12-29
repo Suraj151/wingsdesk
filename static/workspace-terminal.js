@@ -150,11 +150,11 @@
             const s = { label: `Terminal ${++count}`, box, term, ended: false };
             const url = new URL('/api/terminal', location.href);
             url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-            if (window.SESSION_TOKEN) url.searchParams.set('token', window.SESSION_TOKEN);
             url.searchParams.set('channel', where.channel);
             url.searchParams.set('workspace', where.workspace);
             if (where.owner) url.searchParams.set('owner', where.owner);
-            const ws = new WebSocket(url);
+            const ws = sessionSocket(url);
+            if (!ws) { term.dispose(); box.remove(); return null; }
             const send = msg => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
             function connected(on) {
                 if (on === !!s.connected) return;
@@ -271,5 +271,5 @@
         return { mount };
     }
 
-    window.WorkspaceTerminal = { attach, forget, hasShell, shellCount };
+    window.WorkspaceTerminal = { attach, forget, hasShell, shellCount, loadXterm, colors };
 })();

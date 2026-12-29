@@ -123,7 +123,7 @@ class App(Server):
     def channel(self, kind, **event):
         """Create, rename or delete a channel the way the page does, over its WebSocket."""
         from websockets.sync.client import connect
-        with connect(f"ws://127.0.0.1:{self.port}/ws?token={self.desktop['x-session-token']}", open_timeout=10) as ws:
+        with connect(f"ws://127.0.0.1:{self.port}/ws", subprotocols=["wingsdesk", "session." + self.desktop['x-session-token']], open_timeout=10) as ws:
             ws.send(json.dumps(dict(event, type=kind)))
             time.sleep(.6)
 
@@ -150,7 +150,7 @@ class Events(threading.Thread):
 
     def run(self):
         from websockets.sync.client import connect
-        with connect(f"ws://127.0.0.1:{self.app.port}/ws?token={self.app.desktop['x-session-token']}", open_timeout=10,
+        with connect(f"ws://127.0.0.1:{self.app.port}/ws", subprotocols=["wingsdesk", "session." + self.app.desktop['x-session-token']], open_timeout=10,
                      max_size=None) as ws:
             self.ready.set()
             while not self.stop.is_set():

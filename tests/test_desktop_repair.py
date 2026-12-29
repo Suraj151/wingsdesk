@@ -99,6 +99,45 @@ class Repair(unittest.TestCase):
         self.assertEqual((self.root / "config.toml").read_text(), "[server]\n")
         self.assertIn("opens again", told[0])
 
+    def test_missing_file_explains_startup_and_location(self):
+        restore.save(self.place)
+        (self.place.data / "rules.json").write_bytes(b"broken")
+        _, _, told = self.press("Go back…")
+        self.assertIn("No readable copy of data/rules.json was available.", told[0])
+        self.assertIn("WingsDesk starts without it.", told[0])
+        kept = restore.set_aside(self.place)[0] / "data/rules.json"
+        self.assertIn(str(kept), told[0])
+        self.assertEqual(kept.read_bytes(), b"broken")
+
+    def test_missing_reminders_named_in_repair_result(self):
+        from wingsdesk.server.expectations import ExpectationStore
+        restore.save(self.place)
+        root = self.place.data / "expectations.json"
+        ledger = ExpectationStore(root).ledger("design", "room", 12)
+        ledger._save()
+        import json
+        raw = json.loads(ledger._path.read_text())
+        raw["points"] = ["private words"]
+        ledger._path.write_text(json.dumps(raw))
+        _, _, told = self.press("Go back…")
+        self.assertIn("Task reminders for #design (job 12) could not be recovered", told[0])
+        self.assertNotIn("private words", told[0])
+        kept = restore.set_aside(self.place)[0] / "data/task-ledgers" / ledger._path.name
+        self.assertIn(str(kept), told[0])
+        self.assertEqual(json.loads(kept.read_text()), raw)
+
+    def test_unidentifiable_task_record_does_not_guess_channel(self):
+        for raw in ("{", '{"destination":["wrong","room",1]}'):
+            name = "data/task-ledgers/broken.json"
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(raw)
+            result = repair.went_back(([], [name, "data/expectations.json"], self.home))
+            self.assertIn("unidentified channel", result)
+            self.assertIn("Several channels", result)
+            self.assertNotIn("#wrong", result)
+            self.assertIn(str(path), result)
+
     def test_no_restore_point_yet(self):
         result, shown, _ = self.press("Go back…")
         self.assertFalse(result)
@@ -113,6 +152,21 @@ class Repair(unittest.TestCase):
         self.press("Bring back…", server, lambda: done.append(1))
         self.assertIn("secret words", (self.place.data / "wingsdesk_log.jsonl").read_text())
         self.assertEqual(len(done), 2)
+
+    def test_task_repair_stops_owned_server_and_restarts_cleanly(self):
+        from wingsdesk.server.expectations import ExpectationStore
+        root = self.place.data / "expectations.json"
+        ledger = ExpectationStore(root).ledger("general", "room", 1)
+        ledger._save()
+        original = ledger._path.read_bytes()
+        restore.save(self.place)
+        ledger._path.write_bytes(b"broken")
+        server = Server(self.place.data)
+        self.addCleanup(server.close)
+        self.press("Go back…", server)
+        self.assertEqual(server.calls, ["start", "close", "start"])
+        self.assertEqual(ledger._path.read_bytes(), original)
+        self.assertFalse(ExpectationStore(root).has_unreadable_tasks())
 
     def test_another_server_is_never_disturbed(self):
         other = Server(self.place.data)

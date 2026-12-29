@@ -51,6 +51,8 @@ def worker(cfg, instances, status, name, worker_id):
 def collect(cfg, instances, status):
     entries = []
     directory = cfg.get("server", {}).get("data_dir", "./data")
+    from .account_change import latest
+    login_at = latest(directory).get("at", 0)
     sources = _sources(cfg, instances)
     counts = Counter(src for n, src in sources.items() if status.get(n, {}).get("available"))
     providers = Counter(cli for cli, _ in sources.values())
@@ -72,6 +74,8 @@ def collect(cfg, instances, status):
                     if cli == "codex":
                         picked = selected_session(directory, instances[name])
                         row.update(adapter.snapshot(cwd, since=registered, session=picked))
+                    elif cli == "claude" and login_at:
+                        row.update(adapter.snapshot(cwd, since=registered, login_at=login_at))
                     else:
                         row.update(adapter.snapshot(cwd, since=registered))
                     workers.finish(row)

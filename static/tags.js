@@ -1,6 +1,6 @@
 // # tags: workspaces, jobs, rules and channels in one list beside the message box, then reviews, results and commits.
 // Files and folders come only after a workspace and are written like a path: #online-shop/src/cart.py.
-// Only an entry the person picks becomes a tag (type, id and name travel with the message). Typed text stays text.
+// Picked tags carry an ID. Typed skills and explicit #owner/workspace names resolve against the current channel.
 (function () {
     'use strict';
     const KINDS = { workspace: 'Workspace', job: 'Job', rule: 'Rule', skill: 'Skill', channel: 'Channel', review: 'Review', result: 'Result', commit: 'Commit', folder: 'Folder', file: 'File' };
@@ -92,7 +92,10 @@
     let problem = '', busy = false, asked = 0, told = false, done = '';  // of the list of files; done: a path that was picked, so its list stays closed
     /** A permission was given, changed or taken back: what was listed or is still on its way belongs to the old one. */
     function forget() {
-        if (!moreFor || moreFor.split('\n')[1] === '') return;
+        if (!moreFor || moreFor.split('\n')[1] === '') {
+            if (document.activeElement === box()) update();
+            return;
+        }
         ++lookup;
         clearTimeout(timer);
         [more, exact, moreFor, pending, sendWhenReady, busy, problem] = [[], null, '', null, null, false, ''];
@@ -105,7 +108,11 @@
             if (pending) pending = here;
             return;
         }
-        if (owner !== lookOwner) moreFor = '';
+        if (owner !== lookOwner) {
+            moreFor = '';
+            more = [];
+            exact = null;
+        }
         lookOwner = owner;
         problem = '';
         busy = !!space;
@@ -150,12 +157,23 @@
         }, 120);
     }
 
+    // A shared ID names the project. The owner distinguishes its copies without granting access.
+    const myName = () => window.Shared?.me(activeChannel) || username;
+    function workspaceRows() {
+        return workspaces.flatMap(w => {
+            const row = { type: 'workspace', id: String(w.id), name: w.name };
+            if (!shared()) return [row];
+            const owners = (window.WorkspaceUse?.holders(w.id) || []).map(c => c.name);
+            if (w.linked) owners.unshift(myName());
+            return owners.length ? owners.map(owner => ({
+                ...row, owner, label: owner + '/' + word(w.name), shows: owner + '/' + w.name,
+            })) : [row];
+        });
+    }
+
     function all() {
         const shared = window.Shared?.is(activeChannel) || window.Shared?.host();
-        const list = [...workspaces.map(w => {
-            const others = w.linked ? [] : window.WorkspaceUse?.copies(w.id) || [];  // only another member has it: say whose it is
-            return { type: 'workspace', id: String(w.id), name: w.name, ...(others.length === 1 ? { shows: `${others[0].owner}/${w.name}` } : {}) };
-        }), ...more];
+        const list = [...workspaceRows(), ...more];
         for (const j of window.channelJobs?.() || []) list.push({ type: 'job', id: String(j.id), name: j.title });
         for (const r of window.channelRules?.() || []) list.push({ type: 'rule', id: String(r.id), name: r.text });
         if (!shared) {  // skills are for private channels in this version
@@ -164,7 +182,12 @@
         if (!shared) {  // the names of this person's other channels are nobody else's business
             for (const c of (window.channelList || []).filter(c => !window.Shared?.is(c))) list.push({ type: 'channel', id: c, name: c });
         }
-        return list.map(t => ({ ...t, label: ['file', 'folder'].includes(t.type) ? pathLabel(t) : word( ['rule', 'commit', 'result', 'review'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) })).filter(t => t.label);
+        return list.map(t => {
+            if (t.label) return t;
+            const short = ['rule', 'commit', 'result', 'review'].includes(t.type);
+            const name = short ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name;
+            return { ...t, label: ['file', 'folder'].includes(t.type) ? pathLabel(t) : word(name) };
+        }).filter(t => t.label);
     }
 
     /** Only the list. An Enter that waits for the answer stays: the list also goes when it is drawn again without rows. */
@@ -191,9 +214,10 @@
         const channel = activeChannel, text = input.value;
         const old = resolving.get(input);
         if (old?.text === text && old.channel === channel) return;
-        const space = workspaces.find(w => word(w.name).toLowerCase() === match[1].toLowerCase());
+        const selected = shared() && workspaceRows().find(r => r.owner === match[1] && match[2].startsWith(word(r.name) + '/'));
+        const space = selected || workspaces.find(w => word(w.name).toLowerCase() === match[1].toLowerCase());
         if (!space || loaded !== channel) return;
-        const path = match[2], owner = copyOf(space, text) || 'me';
+        const path = selected ? match[2].slice(word(space.name).length + 1) : match[2], owner = copyOf(space, text) || 'me';
         const who = owner === 'me' ? window.Shared?.me(channel) || username
             : window.WorkspaceUse?.holders(space.id).find(c => c.member === owner)?.name;
         if (!who) return;
@@ -250,10 +274,17 @@
         resolving.delete(input);
         const normalize = value => value.toLowerCase().replace(/[\s_-]+/gu, ' ');
         // A picked workspace ends with a space, so "#online-shop /" means the same as "#online-shop/".
-        const inside = PATH.exec(before);
-        const space = inside && (workspaces.find(w => picked.some(p => p.type === 'workspace' && p.id === String(w.id) && p.label === inside[2]))
+        let inside = PATH.exec(before);
+        const qualified = shared() && /(?:^|[\s(])#(([\p{L}\p{N}_-]+\/[\p{L}\p{N}_-]*) ?\/([^\n#]{0,299}))$/u.exec(before);
+        const prefix = shared() && /(?:^|[\s(])#([\p{L}\p{N}_-]+\/[\p{L}\p{N}_-]*)$/u.exec(before);
+        const rows = qualified || prefix ? workspaceRows() : [];
+        // Resolve the two-part name before treating the first slash as a file path.
+        const selected = qualified && rows.find(t => t.label === qualified[2]);
+        if (selected) inside = qualified;
+        else if (prefix && rows.some(t => t.label?.toLowerCase().startsWith(prefix[1].toLowerCase()))) inside = null;
+        const space = selected || inside && (workspaces.find(w => picked.some(p => p.type === 'workspace' && p.id === String(w.id) && p.label === inside[2]))
             || workspaces.find(w => normalize(word(w.name)) === normalize(inside[2])));
-        const m = space ? inside : /(?:^|[\s(])#((?:\p{L}[\p{L}\p{N}_ -]{0,159})?)$/u.exec(before);
+        const m = space ? inside : prefix || /(?:^|[\s(])#((?:[\p{L}\p{N}][\p{L}\p{N}_ -]{0,159})?)$/u.exec(before);
         if (!m || !space && picked.some(p => m[1].startsWith(p.label + ' '))) {
             closedAt = -1;
             clearTimeout(timer);
@@ -292,7 +323,7 @@
         files = false;
         query = m[1];
         start = from;
-        at = old ? shown.findIndex(t => t.type === old.type && t.id === old.id) : -1;
+        at = old ? shown.findIndex(t => t.type === old.type && t.id === old.id && t.owner === old.owner) : -1;
         draw();
     }
 
@@ -329,6 +360,7 @@
     function copyOf(space, text) {
         if (!shared()) return '';
         const others = window.WorkspaceUse?.holders(space.id) || [];
+        if (space.owner) return space.owner === myName() ? '' : others.find(c => c.name === space.owner)?.member;
         const asked = others.find(c => new RegExp(`(^|\\s)@${c.name.replace(/[^\p{L}\p{N}_-]/gu, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'iu').test(text));
         return (asked || !space.linked && (others.find(c => c.state === 'allowed') || others[0]) || {}).member || '';
     }
@@ -365,7 +397,7 @@
     function pick(i) {
         const t = shown[i], input = box();
         if (t.discussion) {
-            input.setRangeText('#' + word(files.name) + '/' + t.name + '#discussion', start, input.selectionStart, 'end');
+            input.setRangeText('#' + (files.label || word(files.name)) + '/' + t.name + '#discussion', start, input.selectionStart, 'end');
             input.dispatchEvent(new Event('input', {bubbles:true}));
             return;
         }
@@ -383,8 +415,8 @@
 
     /** In a shared channel the workspace is the tag, and the path stands behind it as text: the others know no files of this list. */
     function write(t, input) {
-        const label = query.slice(0, query.search(/ ?\//)), id = String(files.id), end = input.selectionStart;
-        if (!picked.some(p => p.label === label)) picked = picked.concat({ type: 'workspace', id, name: files.name, label });
+        const label = files.label || query.slice(0, query.search(/ ?\//)), id = String(files.id), end = input.selectionStart;
+        if (!picked.some(p => p.label === label)) picked = picked.concat({ type: 'workspace', id, name: files.name, label, ...(files.owner && {owner: files.owner}) });
         const way = `#${label}/${t.name}${t.type === 'folder' ? '/' : ' '}`;
         input.value = input.value.slice(0, start) + way + input.value.slice(end).replace(/^ /, '');
         input.setSelectionRange(start + way.length, start + way.length);
@@ -404,7 +436,7 @@
         input.value = text.slice(0, start) + '#' + label + gap + (gap ? rest.replace(/^ /, '') : rest);
         const to = caret > end ? caret + input.value.length - text.length : start + label.length + 2;
         input.setSelectionRange(to, to);
-        picked = picked.filter(p => p.label !== label).concat({ type: t.type, id: t.id, name: t.name, label });
+        picked = picked.filter(p => p.label !== label).concat({ type: t.type, id: t.id, name: t.name, label, ...(t.owner && {owner: t.owner}) });
         hide();
         input.focus();
         input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -414,10 +446,11 @@
         {w} becomes the tag. Words in [ ] are selected, so typing replaces them. */
     function compose(words, space, type = 'workspace', start = false, agent = null) {
         window.showChat?.();
-        const input = box(), label = word(space.name);
+        const owner = type === 'workspace' && shared() && (space.owner || workspaceRows().find(t => t.id === String(space.id) && t.owner === myName())?.owner);
+        const input = box(), label = (owner ? owner + '/' : '') + word(space.name);
         const id = String(space.id), taken = picked.some(p => p.label === label && (p.type !== type || p.id !== id));
         const tag = taken ? `${label}-${type}` : label, who = agent || window.Recipients?.current('').names?.[0] || window.Recipients?.running()[0];
-        picked = picked.filter(p => p.label !== tag).concat({ type, id, name: space.name, label: tag, ...(start && { start }) });
+        picked = picked.filter(p => p.label !== tag).concat({ type, id, name: space.name, label: tag, ...(owner && {owner}), ...(start && { start }) });
         const text = `${who ? `@${who} ` : ''}${words.replace('{w}', '#' + tag)}`, old = input.value.trimEnd();
         const from = old ? old.length + 1 : 0, gap = text.indexOf('[');
         input.value = (old ? old + '\n' : '') + text;
@@ -437,7 +470,11 @@
         const before = shown.length && prefix.slice(start) === '#' + query
             ? prefix.slice(0, start)
             : prefix.replace(/(^|[\s(])#[\p{L}\p{N}_-]*$/u, '$1');
-        const name = word(['rule'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) || `${t.type}-${t.id}`;
+        if (shared() && t.type === 'workspace') {
+            const row = workspaceRows().find(r => r.id === String(t.id) && (!t.owner || t.owner === r.owner));
+            if (row) t = row;
+        }
+        const name = t.label || word(['rule'].includes(t.type) ? t.name.split(/\s+/).slice(0, 5).join(' ') : t.name) || `${t.type}-${t.id}`;
         const label = picked.some(p => p.label === name && (p.type !== t.type || p.id !== t.id)) ? `${name}-${t.type}-${t.id}` : name;
         const put = `${before && !/[\s(]$/.test(before) ? ' ' : ''}#${label} `;
         picked = picked.filter(p => p.label !== label).concat({ ...t, label });
@@ -498,8 +535,16 @@
     /** A #skill-name typed by hand, not picked from the list, travels as that skill too, unless the word was picked as something else. */
     const typedSkills = text => window.Shared?.is(activeChannel) || window.Shared?.host() ? [] : (window.channelSkills?.() || [])
         .filter(s => has(text, s.name) && !picked.some(p => p.label === s.name)).map(s => ({ type: 'skill', id: s.uid, name: s.name, label: s.name }));
+    function typedCopies(text) {
+        if (!shared() || !text.includes('#') || !text.includes('/')) return [];
+        const labels = new Set(Array.from(text.matchAll(/(?:^|[\s(])#([\w-]+\/[\w-]+)/g), m => m[1]));
+        for (const p of picked) labels.delete(p.label);
+        return labels.size ? workspaceRows().filter(t => t.owner && labels.has(t.label)) : [];
+    }
     /** The tags that are still in the text. */
-    const refs = text => [...picked.filter(p => has(text, p.label)), ...typedSkills(text)].slice(0, 10)
+    const refs = text => [...picked.filter(p => has(text, p.label)), ...typedSkills(text),
+        ...typedCopies(text)
+            .map(({type, id, owner, name, label}) => ({type, id, owner, name, label}))].slice(0, 10)
         .map(p => p.start && !new RegExp(`\\bstart #${p.label}(?![\\p{L}\\p{N}_-])`, 'u').test(text) ? { ...p, start: undefined } : p);  // reworded: then it is a question
     const restore = list => { for (const r of list || []) if (!picked.some(p => p.label === r.label)) picked.push(r); };
     const clear = () => { picked = []; goOn(); hide(); };
@@ -511,7 +556,8 @@
         const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
         while (walk.nextNode()) if (!walk.currentNode.parentElement.closest('code, pre, a')) nodes.push(walk.currentNode);
         for (const node of nodes) {
-            const parts = node.textContent.split(/(#[\p{L}\p{N}_-]+)/u);
+            const parts = node.textContent.split(/(#[\p{L}\p{N}_-]+(?:\/[\p{L}\p{N}_-]+)?)/u)
+                .flatMap(p => p.startsWith('#') && p.includes('/') && !known.has(p) ? [p.slice(0,p.indexOf('/')), p.slice(p.indexOf('/'))] : [p]);
             if (!parts.some(p => known.has(p))) continue;
             const frag = document.createDocumentFragment();
             for (const p of parts) {
@@ -535,6 +581,14 @@
         if (r.file) {
             const found = await window.WorkspaceUse?.fileOf(r.owner, r.name, r.file, activeChannel, 'Discussion');
             return found ? found.open() : showToast(`You can’t open this file. ${r.owner} decides who may use this workspace.`, 'info');
+        }
+        if (r.type === 'workspace' && r.owner) {
+            const channel = activeChannel;
+            await window.WorkspaceUse.load();
+            if (channel !== activeChannel) return;
+            const member = r.owner === myName() ? 'me' : window.WorkspaceUse.holders(r.id).find(c => c.name === r.owner)?.member;
+            if (member && window.WorkspaceUse.enter(r.id, member)) return;
+            return window.Workspaces?.open(r.id);
         }
         if (r.type === 'channel') return window.switchChannel(r.id);
         if (r.type === 'job') {

@@ -49,9 +49,9 @@ window._messageRenderers['session_start'] = function (el, msg) {
 
 window._messageRenderers['session_end'] = function (el, msg) {
     el.classList.add('system-msg', 'session-banner', 'session-banner-end');
-    const outputId = msg.metadata?.output_message_id;
-    const jumpLink = outputId ? ` <button type="button" class="session-output-link" onclick="scrollToSessionOutput(${outputId})">View result</button>` : '';
-    const jobLink = outputId ? ` <button type="button" class="session-output-link" onclick="showConvertToJobModal(${outputId})">Make it a job</button>` : '';
+    const outputId = Number.isSafeInteger(msg.metadata?.output_message_id) && msg.metadata.output_message_id;
+    const jumpLink = outputId ? ` <button type="button" class="session-output-link" data-card-action="scrollToSessionOutput" data-card-id="${Number(outputId)}">View result</button>` : '';
+    const jobLink = outputId ? ` <button type="button" class="session-output-link" data-card-action="showConvertToJobModal" data-card-id="${Number(outputId)}">Make it a job</button>` : '';
     el.innerHTML = `<span class="session-banner-icon">&#9632;</span> <strong>${window.escapeHtml(msg.text)}</strong>${jumpLink}${jobLink}`;
 };
 
@@ -84,7 +84,7 @@ window._messageRenderers['session_draft'] = function (el, msg) {
     const tmpl = meta.template || {};
     const draftId = meta.draft_id || '';
     const proposedBy = meta.proposed_by || '?';
-    const revision = meta.revision || 1;
+    const revision = Number.isSafeInteger(meta.revision) ? meta.revision : 1;
     const proposedByColor = window.getColor ? window.getColor(proposedBy) : 'var(--text-dim)';
 
     // Check if superseded by a newer revision
@@ -110,8 +110,8 @@ window._messageRenderers['session_draft'] = function (el, msg) {
                 <div class="proposal-body session-proposal-desc">This draft needs changes before it can be run or saved.</div>
                 <ul class="session-draft-errors">${errorList}</ul>
                 <div class="proposal-actions">
-                    <button class="proposal-request-changes" onclick="requestDraftChanges('${window.escapeHtml(draftId)}', '${window.escapeHtml(proposedBy)}', ${msg.id})">Request Changes</button>
-                    <button class="proposal-dismiss" onclick="dismissDraft(${msg.id}, this)">Dismiss</button>
+                    <button class="proposal-request-changes" data-request-draft>Request Changes</button>
+                    <button class="proposal-dismiss" data-card-action="dismissDraft" data-card-id="${Number(msg.id)}">Dismiss</button>
                 </div>
             </div>`;
     } else {
@@ -148,11 +148,11 @@ window._messageRenderers['session_draft'] = function (el, msg) {
                     ${phasesDetailHtml}
                 </div>
                 <div class="proposal-actions">
-                    <button class="proposal-accept" onclick="runDraft(${msg.id})">Run</button>
-                    <button class="proposal-request-changes session-draft-btn-save" onclick="saveDraft(${msg.id}, this)">Save Template</button>
-                    <button class="proposal-request-changes" onclick="requestDraftChanges('${window.escapeHtml(draftId)}', '${window.escapeHtml(proposedBy)}', ${msg.id})">Request Changes</button>
-                    <button class="proposal-request-changes" onclick="CardSend.session(${msg.id})">Send to…</button>
-                    <button class="proposal-dismiss" onclick="dismissDraft(${msg.id}, this)">Dismiss</button>
+                    <button class="proposal-accept" data-card-action="runDraft" data-card-id="${Number(msg.id)}">Run</button>
+                    <button class="proposal-request-changes session-draft-btn-save" data-card-action="saveDraft" data-card-id="${Number(msg.id)}">Save Template</button>
+                    <button class="proposal-request-changes" data-request-draft>Request Changes</button>
+                    <button class="proposal-request-changes" data-card-action="session" data-card-id="${Number(msg.id)}">Send to…</button>
+                    <button class="proposal-dismiss" data-card-action="dismissDraft" data-card-id="${Number(msg.id)}">Dismiss</button>
                 </div>
             </div>`;
         // Supersede older revisions of the same draft
@@ -160,6 +160,8 @@ window._messageRenderers['session_draft'] = function (el, msg) {
             setTimeout(() => _supersedePreviousDrafts(draftId, revision), 0);
         }
     }
+    const request = el.querySelector('[data-request-draft]');
+    if (request) request.onclick = () => requestDraftChanges(draftId, proposedBy, msg.id);
 };
 
 // ---------------------------------------------------------------------------
@@ -510,10 +512,11 @@ function requestDraftChanges(draftId, proposedBy, msgId) {
     inputRow.innerHTML = `
         <textarea class="draft-changes-textarea" rows="2" placeholder="What changes do you want?"></textarea>
         <div class="draft-changes-btns">
-            <button class="session-draft-btn run" onclick="submitDraftChanges('${window.escapeHtml(draftId)}', '${window.escapeHtml(proposedBy)}', ${msgId})">Send</button>
+            <button class="session-draft-btn run" data-submit-draft>Send</button>
             <button class="session-draft-btn dismiss" onclick="dismissDraftChanges(this)">Cancel</button>
         </div>
     `;
+    inputRow.querySelector('[data-submit-draft]').onclick = () => submitDraftChanges(draftId, proposedBy, msgId);
     actions.after(inputRow);
     const ta = inputRow.querySelector('textarea');
     ta.focus();

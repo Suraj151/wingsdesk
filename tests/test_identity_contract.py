@@ -130,13 +130,11 @@ class AppAuthEndpointTests(unittest.TestCase):
         self.registry.seed({"claude": {"label": "Claude", "color": "#da7756"}})
         self.store = MessageStore(str(Path(self.tmp.name) / "messages.jsonl"))
 
-        state.registry = self.registry
-        state.store = self.store
-        mcp_bridge.store = self.store
-        mcp_bridge.registry = self.registry
-        mcp_bridge._presence.clear()
-        mcp_bridge._activity.clear()
-        mcp_bridge._cursors.clear()
+        self.enterContext(mock.patch.multiple(state, registry=self.registry, store=self.store))
+        self.enterContext(mock.patch.multiple(
+            mcp_bridge, store=self.store, registry=self.registry,
+            _presence={}, _activity={}, _cursors={},
+        ))
 
     def test_heartbeat_requires_valid_token_for_registered_agent(self):
         inst = self.registry.register("claude")
