@@ -1,4 +1,7 @@
 """Exercise the agent tool, persisted choice, and actual request targeting."""
+import asyncio
+import sqlite3
+import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +23,14 @@ class Cards(unittest.TestCase):
             owner="Maya", store=self.store, rooms={"team": "r"}, agents=lambda: self.names,
             selection=SimpleNamespace(names=lambda room: self.names, includes=lambda room, name: True),
             db=SimpleNamespace(execute=lambda sql, args: [("remote",)]))
+        loop = asyncio.new_event_loop()
+        thread = threading.Thread(target=loop.run_forever, daemon=True)
+        thread.start()
+        self.addCleanup(loop.close)
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(loop.call_soon_threadsafe, loop.stop)
+        self.enterContext(patch.object(state, "_event_loop", loop))
+        self.assertTrue(asyncio.run_coroutine_threadsafe(asyncio.sleep(0, True), loop).result(3))
         self.enterContext(patch.multiple(state, sharing=self.host, room_settings={"channels": ["general", "team"]}))
         self.enterContext(patch.multiple(
             bridge, store=self.store, registry=None, jobs=None, router=Router(self.names),
@@ -84,3 +95,58 @@ class Cards(unittest.TestCase):
         _, error = self.store.resolve_decision(card["id"], "Maya", "No")
         self.assertIsNone(error)
         self.assertEqual(self.store.get_recent()[-1]["text"], "@claude No")
+
+    def test_worker_sends_against_server_sqlite(self):
+        async def exercise():
+            with patch.object(state, "_event_loop", asyncio.get_running_loop()):
+                db = sqlite3.connect(":memory:")
+                try:
+                    db.executescript("""
+                        CREATE TABLE members(id, room);
+                        CREATE TABLE offers(member, name);
+                        INSERT INTO members VALUES (1, 'r'), (2, 'elsewhere');
+                        INSERT INTO offers VALUES (1, 'remote'), (2, 'unknown');
+                    """)
+                    with patch.object(self.host, "db", db):
+                        self.assertIn("Sent", await asyncio.to_thread(self.send, "@codex writes"))
+                        self.assertIn("Tag the intended", await asyncio.to_thread(self.send, "remote writes"))
+                        self.assertIn("Sent", self.send("unknown writes"))
+                        for _ in range(10):
+                            self.assertIn("Sent", await asyncio.to_thread(self.send, "@Ben/remote writes"))
+                finally:
+                    db.close()
+        asyncio.run(exercise())
+
+    def test_unavailable_loop_blocks_only_shared_cards(self):
+        stopped = asyncio.new_event_loop()
+        self.addCleanup(stopped.close)
+        for loop in (None, stopped):
+            with patch.object(state, "_event_loop", loop):
+                self.assertIn("unavailable", self.send("@codex writes"))
+                self.assertIn("Sent", self.send("@codex writes", "general"))
+                self.assertIn("Sent", bridge.chat_send("claude", "Plain", [], channel="team"))
+        self.assertFalse(any(m.get("type") == "decision" and m["channel"] == "team"
+                             for m in self.store.get_recent()))
+
+    def test_room_replaced_before_validation(self):
+        schedule = asyncio.run_coroutine_threadsafe
+
+        def replace_room(task, loop):
+            self.host.rooms["team"] = "replacement"
+            return schedule(task, loop)
+
+        with patch.object(asyncio, "run_coroutine_threadsafe", replace_room):
+            self.assertIn("unavailable", self.send("@codex writes"))
+        self.assertFalse(self.store.get_recent())
+
+    def test_room_changes_after_validation(self):
+        validate = bridge._card_choices
+
+        def replace_room(*args):
+            result = validate(*args)
+            self.host.rooms["team"] = "replacement"
+            return result
+
+        with patch.object(bridge, "_card_choices", replace_room):
+            self.assertIn("changed", self.send("@codex writes"))
+        self.assertFalse(self.store.get_recent())
