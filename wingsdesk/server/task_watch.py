@@ -74,6 +74,7 @@ def check(state, bridge, now=None):
         for store in state.expectations.ledgers():
             seen = set()
             reminders = {}
+            deadlines = {}
             unavailable = {}
             _, room, job = store._destination or ("", "", 0)
             # A newer delivery awaiting review must not hide unfinished work on the same request.
@@ -81,13 +82,18 @@ def check(state, bridge, now=None):
             requests = {}
             for row in rows:
                 requests.setdefault((row["agent"], row["channel"]), set()).add(row["request"])
+            # Distinct deadlines in one message each need a check.
+            rows.sort(key=lambda r: not bool(r.get("deadline")))
             for row in rows:
                 try:
-                    key = row["agent"], row["channel"], row["request"]
+                    key = row["agent"], row["channel"], row["request"], row.get("deadline")
                     if key not in seen:
                         seen.add(key)
                         action = _check_row(state, bridge, store, now, row, len(requests[key[:2]]) == 1)
-                        if action == "reminder":
+                        if isinstance(action, tuple):
+                            deadlines.setdefault(key[:2], {})[str(row["id"])] = action
+                            reminders.setdefault(key[:2], []).append(row["id"])
+                        elif action == "reminder":
                             reminders.setdefault(key[:2], []).append(row["id"])
                         elif action == "unavailable":
                             unavailable.setdefault(key[:2], []).append(row["request"])
@@ -95,8 +101,12 @@ def check(state, bridge, now=None):
                     failed = True
                     log.exception("Cannot check pending point %s", row.get("id"))
             for (agent, channel), ids in reminders.items():
-                state.agents.trigger_sync(agent, channel=channel, pending_id=ids[0], pending_ids=ids,
-                                          pending_room=room, job_id=job or None, named=False)
+                events = deadlines.get((agent, channel), {})
+                queued = state.agents.trigger_sync(agent, channel=channel, pending_id=ids[0], pending_ids=ids,
+                                          pending_room=room, job_id=job or None, named=bool(events),
+                                          deadline_events=events)
+                if events and queued is not False:
+                    store.notice_queued(events)
             for (agent, channel), ids in unavailable.items():
                 count_text = "One open request has" if len(ids) == 1 else f"{len(ids)} open requests have"
                 text = (f"{agent} is unavailable. {count_text} had no update "
@@ -120,6 +130,15 @@ def check(state, bridge, now=None):
                 state.store.add("system", "Some request checks failed twice. Check the WingsDesk log.",
                                 msg_type="system", channel=channel)
                 break
+
+
+def _notice(agent, request, due, kind):
+    note = {"deadline_ask": "needs a reply of On time or Will slip",
+            "deadline_silent": "has no confirmed delivery update",
+            "deadline_slip": "reported a delay",
+            "deadline_overdue": "is overdue"}[kind]
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(due))
+    return f"{agent}, request {request} due {when} {note}."
 
 
 def _check_row(state, bridge, store, now, row, sole):
@@ -166,27 +185,34 @@ def _check_row(state, bridge, store, now, row, sole):
             store.deadline_answer(row, answer["timestamp"], "will_slip" if slip else "on_time",
                                   revised_time(answer["text"], answer["timestamp"]) if slip else None)
         due = row["deadline"]
+
+        def pending_notice():
+            if not row.get("deadline_pending") or state.router.is_paused(channel) or not state.agents.is_available(agent):
+                return
+            version = row["deadline_notice"]
+            return request, _notice(agent, request, version[2], version[0]), version
+
         marks = [t for t in checkpoints(row["deadline_start"], due) if t <= now]
         answered = row.get("answered_at", -1)
         if now >= due:
-            kind, stamp, note = "deadline_overdue", due, "is overdue"
+            kind, stamp = "deadline_overdue", due
         elif row.get("deadline_status") == "will_slip" and row.get("deadline_slip", -1) < answered:
-            kind, stamp, note = "deadline_slip", answered, "reported a delay"
+            kind, stamp = "deadline_slip", answered
         elif marks and answered < marks[-1]:
             stamp = marks[-1]
             # The first check may be hours late after sleep. Older stores kept
             # only the checkpoint, which is the best available prior ask time.
             if row.get("deadline_ask") == stamp:
                 if now < row.get("deadline_asked_at", stamp) + 300:
-                    return
-                kind, note = "deadline_silent", "has no confirmed delivery update"
+                    return pending_notice()
+                kind = "deadline_silent"
             else:
-                kind, note = "deadline_ask", "needs a reply of On time or Will slip"
+                kind = "deadline_ask"
         else:
-            return
+            return pending_notice()
         if store.claim_notice(row, kind, stamp, asked_at=now):
-            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(due))
-            text = f"{agent}, request {request} due {when} {note}."
+            row["deadline_pending"] = True
+            text = _notice(agent, request, due, kind)
             if kind == "deadline_slip" and answer and answer["timestamp"] == answered:
                 detail = " ".join(answer["text"].split())
                 text += " " + detail[:300]
@@ -196,9 +222,7 @@ def _check_row(state, bridge, store, now, row, sole):
                 host.notice(channel, text)
             else:
                 state.store.add("system", text, msg_type="system", channel=channel)
-            if kind == "deadline_ask" and not state.router.is_paused(channel) and state.agents.is_available(agent):
-                return "reminder"
-        return
+        return pending_notice()
     progress = max((m.get("timestamp", 0) for m in recent
                     if m.get("reply_to") == request and m.get("sender") == agent), default=0)
     if sole:

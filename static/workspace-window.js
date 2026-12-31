@@ -136,9 +136,9 @@
         const top = el('div', 'workspace-top');
         top.append(bar, corner);
         main.append(top, stage);
-        // A shell in the workspace's folder, only for the person's own workspace on this computer (the server checks it again).
+        // Local and approved peer shells use the same workspace panel.
         let shell = c.own ? window.WorkspaceTerminal?.attach({ main, corner, where: { channel: origin, workspace: w.id, owner: 'me' }, name: w.name, link: w.link_id, folder: w.folder }) : null;
-        if (!c.own && window.TerminalPair) corner.prepend(TerminalPair.button(origin, w, c));
+        let unmountPair;
         const divider = el('div', 'workspace-tree-divider');
         body.append(side, divider, main);
         divider.tabIndex = 0;
@@ -235,6 +235,10 @@
             rows.push(el('li', '', 'Open Discussion to comment on a file or reply to a teammate.'));
             if (!c.gone) rows.push(el('li', '', 'Select lines and choose Ask an agent to add them to your Chat draft.'));
             if (shell) rows.push(el('li', '', 'Use Terminal to run commands in this folder on Linux or macOS.'));
+            else if (!c.own && window.TerminalPair?.active(origin, w.id, c.member).length) {
+                rows.push(el('li', '', 'Use Terminal to run commands in this folder on the workspace owner’s computer.'));
+            }
+            if (gitTip.parentNode === tips) rows.push(gitTip);
             tips.replaceChildren(...rows);
         }
         function showGit(changed) {
@@ -275,7 +279,7 @@
             shown = '';
             repo = '';
             const page = folder => look([folder], changesTag).then(r => { take(r); return r.folders[0]; });
-            tree = WorkspaceTree.mount(treeBox, { key, channel: origin, rights, onOpen: (path, how = {}) => show(path, 0, how.keep, how.changed), onAction: action,
+            tree = WorkspaceTree.mount(treeBox, { key, channel: origin, rights, onOpen: (path, how = {}) => show(path, 0, how.keep, how.changed, how.side, true), onAction: action,
                 onRepository: base => { repo = base; changesTag = ''; refresh(); },
                 // Only the local route accepts commits. A peer can request index operations.
                 ...(lazy ? { git: async (action, paths, message) => {
@@ -520,6 +524,7 @@
                 say.textContent = !n ? (got.cut ? 'Nothing found in the first seconds. Search for a more exact word.' : 'Nothing found.') : `${n} ${n === 1 ? 'line' : 'lines'} in ${got.files.length} ${got.files.length === 1 ? 'file' : 'files'}${got.cut ? '. There are more: type more letters.' : ''}`;
                 list.replaceChildren(...got.files.map(f => {
                     const group = el('div', 'workspace-hit'), name = el('strong', '', f.path);
+                    if (f.ignored) name.dataset.ignored = 'true';
                     group.append(name, ...f.lines.map(l => {
                         const b = button('', () => show(f.path, l.line), 'workspace-hit-line');
                         b.append(el('span', 'review-dim', String(l.line)), el('span', 'workspace-hit-text'));
@@ -622,7 +627,7 @@
         }
 
         // --- Tabs ---
-        async function show(path, line = 0, keep = false, changed = false) {
+        async function show(path, line = 0, keep = false, changed = false, side = 'all', fromTree = false) {
             if (!path || closed || detached) return;
             let t = tabs.get(path);
             if (!t) {
@@ -633,9 +638,11 @@
             }
             if (keep || line) t.preview = false;
             select(t);
+            const request = t.request = {};
             await (t.ready ||= t.start());
-            if (closed || !tabs.has(path)) return;
-            if (changed) t.view?.('Changes');
+            if (closed || tabs.get(path) !== t || t.request !== request) return;
+            if (changed || t.deleted) t.view('Changes', side);
+            else if (fromTree || line) t.home();
             if (line) t.line(line);
             return t;
         }
@@ -708,8 +715,8 @@
                 const about = info(path), old = draft?.files?.find(f => f.path === path && f.op !== 'delete');
                 if (about?.status === 'deleted') {
                     frame(['Changes']);
-                    t.view('Changes');
-                    tell('Deleted since the last commit.');
+                    t.deleted = true;
+                    tell('Deleted');
                     over = true;
                     return;
                 }
@@ -724,7 +731,7 @@
                 if (old && suggests()) await suggest(old.text);
             };
             function frame(names) {
-                tools.replaceChildren(...names.map(name => views[name] = button(name, () => t.view(which === name && name !== 'File' ? 'File' : name))), el('span', 'review-words workspace-path', path.split('/').slice(0, -1).join('/')), state);
+                tools.replaceChildren(...names.map(name => views[name] = button(name, () => t.view(which === name && views.File && name !== 'File' ? 'File' : name))), el('span', 'review-words workspace-path', path.split('/').slice(0, -1).join('/')), state);
                 box.replaceChildren(tools, place, view, aside);
                 box.classList.remove('split');
                 view.hidden = aside.hidden = true;
@@ -998,7 +1005,9 @@
                 MarkdownPreview.show(pane, editor?.getText() ?? field?.value ?? '', { path, open: async to => (there(to) ?? (lazy ? await tree.ensure(to) : false)) ? show(to, 0, true) : showToast(`${to} isn’t in this workspace.`) });
             }
             // --- Beside the text ---
-            t.view = name => {
+            let viewVersion = 0;
+            t.view = (name, side = 'all') => {
+                viewVersion++;
                 which = name;
                 for (const n in views) views[n].setAttribute('aria-pressed', String(n === name));
                 place.hidden = ['Preview', 'Changes', 'Versions'].includes(name);
@@ -1007,7 +1016,7 @@
                 box.classList.toggle('split', name === 'Discussion');
                 view.replaceChildren();
                 if (name === 'Preview') preview();
-                if (name === 'Changes') changes();
+                if (name === 'Changes') changes(side, viewVersion);
                 if (name === 'Versions') versions();
                 if (name === 'Discussion') {
                     feedback ||= FileFeedback.open(aside, { items, editor, path, channel: origin, mentions, onDraft: dot, replies: inChat, toChat,
@@ -1068,14 +1077,15 @@
                 if (feedback?.hasDraft()) views.Discussion.textContent += ' · Draft';
                 views.Discussion.classList.toggle('news', fresh);
             }
-            async function changes() {
+            async function changes(side, version) {
                 view.append(el('p', 'review-empty', 'Loading…'));
                 try {
-                    const got = await kit.ask('/read', { channel: origin, workspace: w.id, owner: c.member, path, want: 'changes' });
-                    if (which !== 'Changes') return;
-                    if (!got.diff) return view.replaceChildren(el('p', 'review-empty', 'Nothing changed since the last commit.'));
+                    const got = await kit.ask('/read', { channel: origin, workspace: w.id, owner: c.member, path, want: 'changes', side });
+                    if (dead || version !== viewVersion) return;
+                    if ((got.side || 'all') !== side) throw Error('Update WingsDesk on the workspace owner’s computer to see this comparison.');
+                    if (!got.diff) return view.replaceChildren(el('p', 'review-empty', side === 'all' ? 'Nothing changed since the last commit.' : 'No ' + side + ' changes.'));
                     Changes.workspaceDiff(view, got, path);
-                } catch (e) { if (which === 'Changes') view.replaceChildren(el('p', 'review-empty', e.message)); }
+                } catch (e) { if (!dead && version === viewVersion) view.replaceChildren(el('p', 'review-empty', e.message)); }
             }
             /** Earlier texts. Bringing one back is a change like any other: everyone sees it, and it can be taken back the same way. */
             async function versions() {
@@ -1259,6 +1269,8 @@
             accessVersion++;
             clearTimeout(timer);
             detached = true;
+            unmountPair?.();
+            unmountPair = null;
             shell?.destroy();
             shell = null;
             if (c.own) window.WorkspaceTerminal?.forget(origin, w.id);
@@ -1316,6 +1328,8 @@
             current = null;
             window.SideLists?.draw();
             for (const t of [...tabs.values()]) t.end();
+            unmountPair?.();
+            unmountPair = null;
             shell?.destroy();
             size.disconnect();
             tree.destroy();
@@ -1331,6 +1345,7 @@
         });
         mode(false);
         if (!openReader(d)) { tree.destroy(); clearInterval(every); return; }
+        unmountPair = window.TerminalPair?.mount({main, corner, channel:origin, w, c, onChange:guide});
         // The chat gets exactly what the window leaves free.
         const size = new ResizeObserver(() => requestAnimationFrame(() => {
             if (closed) return;
@@ -1370,5 +1385,26 @@
         else if (!active) tree.focusFind();
         return current;
     }
-    window.WorkspaceWindow = { open, current: () => current, shows: (id, member) => !!current?.is(activeChannel, id, member) };
+    // Terminal permission is independent of file access. No editor or file API is
+    // opened when the member has only terminal permission.
+    function terminalOnly(w, c) {
+        const channel = activeChannel;
+        if (!window.TerminalPair?.active(channel, w.id, c.member).length) return;
+        const d = el('dialog', 'review-dialog workspace-window');
+        const body = el('div', 'review-body'), main = el('section', 'workspace-main');
+        const top = el('div', 'workspace-top'), corner = el('div', 'workspace-corner');
+        const name = c.name + '/' + w.name;
+        d.setAttribute('aria-label', name);
+        const x = button('×', () => closeReader(), 'review-x');
+        x.setAttribute('aria-label', 'Close');
+        corner.append(x);
+        top.append(el('div', 'workspace-tabs', name), corner);
+        main.append(top, el('div', 'workspace-stage'));
+        body.append(main);
+        d.append(body);
+        if (!openReader(d)) return;
+        const destroy = TerminalPair.mount({main, corner, channel, w, c});
+        d.addEventListener('cancel', destroy, {once:true});
+    }
+    window.WorkspaceWindow = { open, terminalOnly, current: () => current, shows: (id, member) => !!current?.is(activeChannel, id, member) };
 })();

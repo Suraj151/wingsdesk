@@ -294,6 +294,36 @@ class AccessTest(unittest.TestCase):
             self.assertEqual((self.shop / "a.txt").read_text(), "one\n")
         self.run_(work)
 
+    def test_folder_sync_of_tracked_dot_files(self):
+        from tests.submodule_fixture import git
+        from wingsdesk.server.workspace_transfer import compare, send
+
+        async def work(maya, ben, carol):
+            base = ben.gate.data
+            source = base.parent / "src"
+            source.mkdir()
+            link = workspaces.local({"server": {"data_dir": str(base)}}, "launch", "shop")[0]["link_id"]
+            workspaces.link(base, link, source)
+            ben.linked = unittest.mock.AsyncMock(return_value=link)
+            await maya.answer("launch", self.id, "b", dict(self.RIGHTS, delete=True, review="full"), True)
+            await self.settle()
+            for folder in (source, self.shop):
+                git(folder, "init", "-q")
+                (folder / ".editorconfig").write_text("incoming" if folder == source else "old")
+                (folder / ".env").write_text("hidden" if folder == source else "protected")
+                git(folder, "add", ".editorconfig", ".env")
+            (source / ".cache").mkdir()
+            (source / ".cache/local").write_text("private")
+            plan = await compare(ben, "launch", self.id, "owner", None)
+            self.assertEqual([item["path"] for item in plan["changed"]], [".editorconfig"])
+            self.assertEqual(plan["skipped"], [])
+            row = plan["changed"][0]
+            await send(ben, "launch", self.id, "owner", row["path"], "", None, row["destination"], row["source"])
+            self.assertEqual((self.shop / ".editorconfig").read_text(), "incoming")
+            self.assertEqual((self.shop / ".env").read_text(), "protected")
+            self.assertFalse((self.shop / ".cache").exists())
+        self.run_(work)
+
     def test_copy_large_and_binary(self):
         from wingsdesk.server.workspace_transfer import send
         async def work(maya, ben, carol):
@@ -522,6 +552,35 @@ class AccessTest(unittest.TestCase):
             self.assertEqual((await ben.read("launch", self.id, "owner", "a.txt"))["text"], "one\n")
         self.run_(work)
 
+    def test_shared_dot_names_in_suggestions_search_changes_and_diff(self):
+        from tests.submodule_fixture import git
+        from wingsdesk.server import refs
+        from wingsdesk.server.routes import workspace_use
+        git(self.shop, "init", "-q")
+        (self.shop / ".github").mkdir()
+        tracked = ".github/build.yml"
+        for path in (tracked, ".github/local.yml", ".env", ".editorconfig"):
+            (self.shop / path).write_text("staged example\n")
+        git(self.shop, "add", tracked, ".env", ".editorconfig")
+        (self.shop / tracked).write_text("later example\n")
+
+        async def work(maya, ben, carol):
+            await maya.answer("launch", self.id, "b", self.RIGHTS)
+            await self.settle()
+            with patch.object(workspace_use, "access", return_value=ben):
+                rows = await refs.shared_paths("launch", ".github/", self.id, "owner")
+                self.assertEqual([r["name"] for r in rows], [tracked])
+            args = ("launch", self.id, "owner")
+            self.assertEqual([r["path"] for r in (await ben.find(*args, "yml"))["files"]], [tracked])
+            self.assertEqual({r["path"] for r in (await ben.changes(*args))["changes"] if r["path"].startswith(".")},
+                             {tracked, ".editorconfig"})
+            for side, expected in (("staged", "+staged example"), ("unstaged", "+later example")):
+                self.assertIn(expected, (await ben.read(*args, tracked, "changes", None, side=side))["diff"])
+                for path in (".env", ".github/local.yml"):
+                    with self.assertRaises(HTTPException):
+                        await ben.read(*args, path, "changes", None, side=side)
+        self.run_(work)
+
     def test_names_for_the_tag_list_need_permission_and_ask_the_owner_once(self):
         async def work(maya, ben, carol):
             async def refused(who=ben):
@@ -533,6 +592,10 @@ class AccessTest(unittest.TestCase):
             await maya.answer("launch", self.id, "b", self.RIGHTS)
             await self.settle()
             (self.shop / ".env").write_text("SECRET=1")
+            (self.shop / ".gitignore").write_text("*.log\n")
+            (self.shop / "big.log").write_text("ignored")
+            (self.shop / ".hidden").mkdir()
+            (self.shop / ".hidden" / "inside.txt").write_text("hidden")
             real, calls = ben.deep, []
             async def files(*args):
                 calls.append(args)
@@ -543,6 +606,13 @@ class AccessTest(unittest.TestCase):
             self.assertTrue(all(f == found[0] for f in found))
             self.assertIn("a.txt", found[0])
             self.assertNotIn(".env", found[0])
+            from wingsdesk.server import refs
+            from wingsdesk.server.routes import workspace_use
+            with patch.object(workspace_use, "access", return_value=ben):
+                for query, expected in (("", ["a.txt"]), ("a.txt", ["a.txt"]), ("big", []),
+                                        (".gitignore", []), (".hidden/", []), ("inside", [])):
+                    rows = await refs.shared_paths("launch", query, self.id, "owner")
+                    self.assertEqual([r["name"] for r in rows], expected, query)
             await refused(carol)
             # Taken back while the answer is on its way.
             ben.listed.clear()

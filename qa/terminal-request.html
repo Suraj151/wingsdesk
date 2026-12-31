@@ -2,36 +2,52 @@
 <meta charset="utf-8">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/reviews.css">
+<link rel="stylesheet" href="/static/workspace-window.css">
+<style>main { display:flex; flex-direction:column; width:100%; height:100vh; }</style>
 <script>
-const hooks = {}, Hub = {on:(key,fn)=>hooks[key]=fn}, SESSION_TOKEN='fixture';
+const hooks = {}, Hub = {on:(key,fn)=>(hooks[key]??=[]).push(fn)}, SESSION_TOKEN='fixture';
 const owner = location.hash === '#owner';
 const room = new BroadcastChannel('test');
-const errors = [], sent = [];
+const errors = [], sent = [], shells = [], signals = [];
+const sessionSocket = url=>new WebSocket(url);
 window.showToast = t=>errors.push(t);
-room.onmessage = e=>hooks.terminal_pair({request:e.data});
+room.onmessage = e=>hooks.terminal_pair.forEach(fn=>fn({request:e.data}));
 window.fetch = async (url, opts)=>{
     const body = JSON.parse(opts.body);
+    signals.push(body);
     room.postMessage({...body, member:owner?'owner':'alice', name:owner?'Sam':'Alice', project:'project'});
     return Response.json({});
 };
 window.WebSocket = class {
     static OPEN = 1;
     constructor(url) {
+        this.url=String(url);
+        shells.push(this);
         window.shell=this;
-        this.readyState=1;
-        setTimeout(()=>this.onopen(),5);
+        this.readyState=0;
+        setTimeout(()=>{
+            if(this.readyState===0){this.readyState=1; this.onopen?.();}
+        },5);
     }
     send(content) {
         const m=JSON.parse(content);
         sent.push(m);
         if(m.type==='input') this.onmessage({data:JSON.stringify({type:'output',data:m.data})});
     }
-    close(){this.readyState=3;}
+    close(){
+        if(this.readyState===3) return;
+        this.readyState=3;
+        queueMicrotask(()=>this.onclose?.({code:1000}));
+    }
 };
 </script>
 <script src="/static/workspace-terminal.js"></script>
 <script src="/static/terminal-pair.js"></script>
 <body>
+<main><div class="workspace-corner"></div><div style="flex:1"></div></main>
 <script>
-if(!owner) document.body.append(TerminalPair.button('team',{id:'w',name:'project'},{member:'owner',name:'Sam'}));
+const main = document.querySelector('main'), corner = main.firstElementChild;
+const mount = ()=>TerminalPair.mount({main,corner,channel:'team',w:{id:'w',name:'project'},
+    c:owner?{own:true,member:'me'}:{member:'owner',name:'Sam'}});
+let destroy = mount();
 </script>

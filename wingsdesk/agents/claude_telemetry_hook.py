@@ -32,6 +32,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from wingsdesk.agents.live_model import claude_family
+
 MAX_STDIN = 1024 * 1024
 _SID = re.compile(r"[A-Za-z0-9-]{1,80}")
 _NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
@@ -79,6 +81,10 @@ def _pct_left(block):
 
 def statusline_fields(data: dict) -> dict:
     out: dict = {}
+    model = data.get("model")
+    model_id = model.get("id") if isinstance(model, dict) else None
+    if claude_family(model_id):
+        out["active_model"] = model_id
     ctx = data.get("context_window")
     if isinstance(ctx, dict):
         size = _num(ctx.get("context_window_size"))
@@ -122,6 +128,11 @@ def statusline_fields(data: dict) -> dict:
 
 def hook_fields(data: dict, now: float) -> dict | None:
     event = data.get("hook_event_name")
+    if event == "PostModelSwitch":
+        model = data.get("to_model")
+        if not data.get("agent_id") and claude_family(model):
+            return {"active_model": model}
+        return None
     if event == "StopFailure":
         # Never persist raw error details, response text or unrecognized values.
         kind = data.get("error")
@@ -189,7 +200,8 @@ def record(sid: str, fields: dict, now: float, folder: Path | None = None) -> No
     # (tool use, prompts) never make an old weekly figure look fresh.
     # Each window has its own freshness: a context-only refresh never
     # makes an older weekly or 5-hour figure look current.
-    for stamp, keys in (("context_updated", ("capacity", "context_left")),
+    for stamp, keys in (("model_updated", ("active_model",)),
+                        ("context_updated", ("capacity", "context_left")),
                         ("weekly_updated", ("weekly_left", "reset")),
                         ("session_updated", ("session_left", "session_reset"))):
         if any(fields.get(k) is not None for k in keys):
@@ -223,6 +235,23 @@ def main(argv: list[str]) -> int:
             fields = hook_fields(data, now)
             if fields:
                 record(sid, fields, now)
+                directory = os.environ.get("WINGSDESK_CLAUDE_MODEL_DIR")
+                if (directory and data.get("hook_event_name") == "PostModelSwitch"
+                        and data.get("source") in ("command", "picker") and "requested_model" in data):
+                    from wingsdesk.agents.launch_settings import remember_claude, models
+                    choice = data["requested_model"]
+                    allowed = models("claude")
+                    if choice is None:  # Explicit default in the model-switch protocol.
+                        choice = "default"
+                    elif choice == "":
+                        choice = claude_family(data.get("to_model"))
+                    elif isinstance(choice, str) and choice not in allowed:
+                        choice = claude_family(choice) or claude_family("claude-" + choice)
+                    if choice in allowed:
+                        try:
+                            remember_claude(directory, choice)
+                        except ValueError:
+                            pass  # Leave invalid permission settings untouched.
     except OSError:
         pass  # telemetry must never break the CLI
     if mode == "statusline" and "--" in argv:

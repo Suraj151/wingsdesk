@@ -51,6 +51,24 @@ class ExpectationDelivery(unittest.TestCase):
                              [record, record, dict(record, room="other"), dict(record, pending_scope=["general", "", 7, "codex"])])
         self.assertEqual(["Check switch" in text for text in prompts], [True, True, False, False])
 
+    def test_deadline_events_are_scoped_and_rechecked_at_delivery(self):
+        for room, job in [("", 0), ("shared", 0), ("", 7), ("shared", 7)]:
+            version = ["deadline_overdue", 2800, 2800]
+            entry = dict(channel="general", pending_id=1, pending_ids=[1, 2], pending_room=room,
+                         deadline_events={"1": [101, "stopped notice", version], "2": [102, "request 102 is overdue.", version]})
+            if job:
+                entry["job_id"] = job
+            record = dict(room=room, pending_scope=["general", room, job, "codex"], pending_actionable=[2],
+                          deadline_notices={"1": version, "2": version})
+            self.watch([entry], [dict(record, deadline_notices={})], skipped=1)
+            self.watch([entry], [dict(record, deadline_notices={"2": ["deadline_ask", 3300, 4400]})], skipped=1)
+            prompt, = self.watch([entry], [record])
+            self.assertIn("request 102 is overdue.", prompt)
+            self.assertIn("reply_to=102", prompt)
+            self.assertNotIn("stopped notice", prompt)
+            self.watch([entry], [dict(record, pending_actionable=[])], skipped=1)
+            self.watch([entry], [dict(record, pending_scope=["general", room, job, "claude"])], skipped=1)
+
     def test_grouped_reminder_rechecks_all_ids_beyond_preview(self):
         entry = dict(channel="general", pending_id=1, pending_ids=list(range(1, 31)))
         record = dict(pending_scope=["general", "", 0, "codex"], pending_actionable=list(range(2, 31)))

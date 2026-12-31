@@ -762,6 +762,7 @@
         }
         note.classList.toggle('problem', !!(removed || away || closed));
 
+        sharedCommandHint(input.value);
         render.placeholder ??= input.dataset.placeholder || input.placeholder;
         input.dataset.placeholder = inJoined ? `Message #${label(activeChannel)}` : render.placeholder;
         if (!input.classList.contains('slash-hint-active')) input.placeholder = input.dataset.placeholder;
@@ -903,7 +904,11 @@
     async function send(text) {
         const key = activeChannel, channel = joined.get(key), input = $('input');
         if (!channel || channel.status === 'removed' || !filesFit(pendingAttachments)) return;
-        if (/^\/(status|usage|compact|stop|exit|switch)\b/i.test(text) || composerCommand(text)) { blocked('Commands'); return; }
+        if (sharedCommand(text)) {
+            sharedCommandHint(text);
+            blocked('Commands');
+            return;
+        }
         // Use the same recipient rules as the host, including two-person channels.
         const who = channel.agent_access || channel.agents ? Recipients.current(text) : null;
         if (who) text = Recipients.address(text, who);

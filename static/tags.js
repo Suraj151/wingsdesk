@@ -380,6 +380,7 @@
         told = false;
         menu.replaceChildren(...shown.map((t, i) => {
             const row = el('div', 'mention-item tag-item' + (i === at ? ' active' : ''));
+            if (t.ignored) row.dataset.ignored = 'true';
             row.id = 'tag-option-' + i;
             row.setAttribute('role', 'option');
             row.setAttribute('aria-selected', String(i === at));

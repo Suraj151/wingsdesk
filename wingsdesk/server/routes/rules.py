@@ -90,6 +90,8 @@ async def get_active_rules(request: Request):
                     data["pending_scope"] = [channel, data.get("room") or "", job, inst["name"]]
                     _prioritize_replies(data, pending, owed)
                     data["pending_actionable"] = [r["id"] for r in pending if r["phase"] != "review"]
+                    data["deadline_notices"] = {str(r["id"]): r["deadline_notice"] for r in pending
+                                                if r.get("deadline_notice") and r["deadline_notice"][2] == r.get("deadline")}
                     data["pending_total"] = len(pending)
             if not data.get("room") and (text := mcp_bridge.expected(inst["name"], channel, job)):
                 data["expectations"] = text

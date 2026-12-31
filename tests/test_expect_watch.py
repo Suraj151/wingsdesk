@@ -302,8 +302,10 @@ class Watch(TestCase):
 
     def test_grouped_unavailable_alert_after_two_hours(self):
         self.state.agents.is_available.return_value = False
-        for i in range(5, 34):
-            self.points.assigned("room", dict(self.msg, id=i), "a")
+        # Make all requests reach two hours on the same tick even under heavy load.
+        with patch("wingsdesk.server.expectations.time.time", return_value=self.now):
+            for i in range(5, 34):
+                self.points.assigned("room", dict(self.msg, id=i), "a")
         self.state.store.get_by_id.side_effect = lambda i: dict(self.msg, id=i)
         self.tick(7199)
         self.state.store.add.assert_not_called()

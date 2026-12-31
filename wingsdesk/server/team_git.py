@@ -9,7 +9,7 @@ import tempfile
 import time
 
 from .changes import _git, ChangesError
-from .workspace_files import SECRET
+from .workspace_files import SECRET, Tree
 
 
 def _run(root, *args, allowed=(0,)):
@@ -38,9 +38,14 @@ def _base(root, a, b):
     return _line(root, "merge-base", a, b, allowed=(0, 1)) if a and b else ""
 
 
-def _visible(name):
+def _visible(name, tree):
     parts = name.split("/")
-    return (not any(SECRET.search(p) or p.lower() in {"dist", "node_modules"} for p in parts)
+    if any(p.startswith(".") for p in parts):
+        if tree.hidden(name):
+            return False
+    elif any(SECRET.search(p) for p in parts):
+        return False
+    return (not any(p.lower() in {"dist", "node_modules"} for p in parts)
             and not parts[-1].lower().endswith((".lock", ".lockb", "-lock.json", "-lock.yaml", "shrinkwrap.json")))
 
 
@@ -120,8 +125,9 @@ def _files(root, base, key, wanted=None):
                      "--exclude-standard", "--", ".").split(b"\0")[:-1]:
         paths.setdefault(os.fsdecode(name), ("000000", ""))
     files, more = [], 0
+    tree = Tree(top, ())
     for name in sorted(paths):
-        if not _visible(name) or (wanted is not None and name not in wanted):
+        if not _visible(name, tree) or (wanted is not None and name not in wanted):
             continue
         if name.encode(errors="replace") != os.fsencode(name):  # not UTF-8, so it can't be told to anyone
             more += 1

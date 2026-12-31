@@ -41,6 +41,19 @@ def shot(page, name):
         (SHOTS / f"use-{name}.png").write_bytes(base64.b64decode(page.call("Page.captureScreenshot", format="png")["data"]))
 
 
+def terminal_click(page, text, within):
+    # TerminalPair.action requires trusted browser input.
+    reach(page, within)
+    x, y = page.js(f"""(() => {{
+        const b = [...{within}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text)} && b.checkVisibility());
+        b.scrollIntoView({{block: 'center'}});
+        const r = b.getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+    }})()""")
+    for event in ("mousePressed", "mouseReleased"):
+        page.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="left", clickCount=1)
+
+
 def click(page, text, within="document"):
     reach(page, within)
     page.wait(f"[...({within})?.querySelectorAll('button') || []].some(b => b.textContent === {json.dumps(text)} && b.checkVisibility({{visibilityProperty: true}}))", "button " + text, 400)
@@ -200,7 +213,8 @@ with LiveRoom() as maya, LiveRoom() as ben:
         ben.wait("[...document.querySelectorAll('#tag-menu:not(.hidden) .mention-name')].some(e => e.textContent === 'maya/shop')", "# offers it: " + what)
         ben.js("document.querySelector('#tag-menu .tag-item').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}))")
         got = ben.js("[document.querySelector('#input').value, Tags.refs(document.querySelector('#input').value)]")
-        check("and the tag means this workspace: " + what, got[0] == "a test file in #shop " and [r["id"] for r in got[1]] == [made["id"]], got)
+        # static/tags.js:160-170. A shared ID identifies the project. The owner selects the copy.
+        check("and the tag means this workspace: " + what, got[0] == "a test file in #maya/shop " and got[1][0].get("owner") == "maya" and [r["id"] for r in got[1]] == [made["id"]], got)
         ben.js("(() => { const i = document.querySelector('#input'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); Tags.clear(); i.blur(); })()")
         if page_open:
             ben.js("Changes.toggle(true)")
@@ -225,26 +239,69 @@ with LiveRoom() as maya, LiveRoom() as ben:
     ben.js("window.pywebview = {api: {choose_workspace_folder: async () => window.__pick}}; Workspaces.refresh()")
     ben.js("new Promise(r => setTimeout(r, 600))")
     words = ben.js(f"[...{card}.querySelectorAll('button')].map(b => [b.textContent, b.classList.contains('review-main')])")
-    check("Ask for access is the only thing to do on the card", words == [["×", False], ["Ask for access", True]], words)
+    # static/workspace-use.js:289-291 and terminal-pair.js:286-288 offer a separate request without granting a shell.
+    check("Workspace access is primary and terminal permission is separate", words == [["×", False], ["Ask for terminal access", False], ["Ask for access", True]], words)
     words = ben.js(card + ".innerText")
-    check("and no words about folders or files", words.split("\n")[-2:] == ["maya/shop", "Ask for access"] and "older" not in words, words)
+    check("and no words about folders or files", [line for line in words.split("\n") if line != "Ask for terminal access"][-2:] == ["maya/shop", "Ask for access"] and "older" not in words, words)
     shot(ben, "ask-first")
     check("never where it is", str(shop) not in ben.js("document.documentElement.innerHTML") + json.dumps(api(ben, f"workspace-use?channel={key}")))
     base = {"channel": key, "workspace": made["id"], "owner": "owner"}
 
-    def local_actions_denied(role):
-        check(f"{role} cannot use the owner's terminal or Git",
-              not ben.js(f"!!{WINDOW}.querySelector('.workspace-terminal-button, .wt-git, .wt-commit')"))
+    def local_actions_denied(role, stages):
+        """`stages`: Edit and Full access may stage and unstage (docs/features/workspaces.md); nobody else's window ever commits."""
+        seen = lambda css: ben.js(f"[...{WINDOW}.querySelectorAll({json.dumps(css)})].filter(b => b.checkVisibility({{visibilityProperty: true}})).map(b => b.className + ' ' + (b.title || b.textContent))")
+        there = ben.js(f"[...{WINDOW}.querySelectorAll('.workspace-terminal-button')].map(b => b.textContent)")
+        check(f"{role} has no Terminal button without terminal access", there == [], there)
+        found = seen(".wt-commit, .wt-commit *")
+        check(f"{role} sees no commit box", found == [], found)
+        if not stages:
+            found = seen(".wt-git") + ben.js(f"[...{WINDOW}.querySelectorAll('[data-git]')].map(b => b.title)")
+            check(f"{role} has no refresh, stage or unstage button", found == [], found)
+        # The commit box is in the page but hidden: using it all the same must send nothing.
+        sent = ben.js(f"""(async () => {{
+            const box = {WINDOW}.querySelector('.wt-commit'), real = window.fetch, sent = [];
+            if (!box) return sent;
+            const text = box.querySelector('textarea'), commit = box.querySelector('button');
+            window.fetch = (...a) => {{ if (/live\\/(git|index)/.test(String(a[0]?.url || a[0]))) sent.push(a[1]?.body || String(a[0])); return real.apply(window, a); }};
+            try {{
+                text.value = 'test'; commit.disabled = false; commit.click();
+                commit.disabled = false; text.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true}}));
+                await new Promise(r => setTimeout(r, 300));
+            }} finally {{ window.fetch = real; text.value = ''; text.dispatchEvent(new Event('input')); }}
+            return sent;
+        }})()""")
+        check(f"{role} cannot use the hidden commit box", sent == [], sent)
         for action in ("stage_all", "commit"):
             result = api(ben, "workspace-use/live/git", dict(base, action=action, message="test"))
             check(f"{role} Git {action} denied by server", result["status"] == 403, result)
+        # The way a teammate's window stages: never a commit, and nothing at all without the right to edit.
+        for action in ("commit",) if stages else ("commit", "stage_all", "unstage_all"):
+            result = api(ben, "workspace-use/live/index", dict(base, action=action, message="test", repo="", state=""))
+            check(f"{role} index {action} denied by the owner's app", result["status"] == 403, result)
 
     no = api(ben, "workspace-use/read", {**base, "path": "README.md"})
     check("nothing can be read before maya allows it", no["status"] >= 400 and "Shop" not in json.dumps(no), no)
     shot(ben, "ask")
     click(ben, "Ask for access", "document.querySelector('#workspace-list')")
     says(ben, "#workspace-list", "Waiting for maya to give permission.", "ben waits")
-    check("while waiting there is nothing to click on it", [b for b in ben.js(f"[...{card}.querySelectorAll('button')].map(b => b.textContent)") if b != "×"] == [])
+    # workspace-use.js:287-291 keeps the terminal request independent of file state.
+    # tests/test_terminal_requests.py:23-56 checks agent denial and named-person approval.
+    waiting_read = api(ben, "workspace-use/read", {**base, "path": "README.md"})
+    check("Pending access cannot read the file", waiting_read["status"] >= 400 and "Shop" not in json.dumps(waiting_read), waiting_read)
+    check("No terminal grant while waiting", ben.js(f"TerminalPair.active(activeChannel, {json.dumps(made['id'])}, 'owner').length") == 0)
+    pending = ben.js(f"[...{card}.querySelectorAll('button')].map(b => b.textContent)")
+    check("Waiting for file access leaves only the independent terminal request and close", pending == ["×", "Ask for terminal access"], pending)
+    # terminal-pair.js:32-53,230-247. An offer needs a separate human answer.
+    terminal_click(ben, "Ask for terminal access", card)
+    maya.wait("document.querySelector('.terminal-request[open] h2')?.textContent === 'ben requests terminal access'", "named terminal offer", 600)
+    check("Terminal offer gives no shell", ben.js(f"TerminalPair.active(activeChannel, {json.dumps(made['id'])}, 'owner').length") == 0 and
+          not ben.js("!!document.querySelector('.workspace-terminal-button')"))
+    denied = api(ben, "workspace-use/read", {**base, "path": "README.md"})
+    check("Terminal offer gives no file access", denied["status"] >= 400 and "Shop" not in json.dumps(denied), denied)
+    terminal_click(maya, "Decline", "document.querySelector('.terminal-request[open]')")
+    ben.wait("!document.querySelector('.terminal-request[open]')", "terminal refusal closes the request", 600)
+    ben.wait("[...document.querySelectorAll('.toast--visible')].some(t => t.textContent === 'Terminal access was not granted. Select Ask for terminal access to try again.')", "Ben sees the refusal and next action", 300)
+    says(ben, "#workspace-list", "Waiting for maya to give permission.", "file request stays pending after terminal refusal")
     shot(ben, "waiting")
     ben.wait(f"{side}.join() === 'maya/shop Waiting for maya'", "the left panel says so too")
     tagged("waiting")
@@ -256,7 +313,10 @@ with LiveRoom() as maya, LiveRoom() as ben:
     shot(ben, "given")
     click(ben, "Open files", "document.querySelector('#workspace-list')")
     files_ready(ben)
+    # workspace_terminal.py:48,64,69 positively checks the same Terminal button.
+    check("Read access alone grants no terminal", ben.js(f"TerminalPair.active(activeChannel, {json.dumps(made['id'])}, 'owner').length") == 0 and not ben.js(f"!!{WINDOW}.querySelector('.workspace-terminal-button')"))
     check("what ben may do stands beside the name", ben.js(f"{WINDOW}.querySelector('.workspace-may').textContent") == "Read only")
+    local_actions_denied("Read only", False)
     check("hidden files stay hidden", not find_files(ben, "env") and not find_files(ben, "build") and not find_files(ben, ".git/") and "README.md" in find_files(ben, "read"))
     check("nothing to make a file with", not ben.js(f"!!{WINDOW}.querySelector('.wt-tool[aria-label*=\"ew file\"]')"))
     for path in (".env", "build.log", ".git/config", "../shop/.env", "/etc/hostname", "src/../.env"):
@@ -651,7 +711,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     files_ready(ben)
     open_file(ben, "README.md")
     wait_text(ben, "The shop\n", "ben sees the text before")
-    local_actions_denied("Edit")
+    local_actions_denied("Edit", True)
     check("who may edit writes in it", not file_locked(ben) and not ben.js(f"!!{OPENED}.querySelector('.workspace-suggest')"))
     def take_back():
         got = api(maya, "workspace-use/review", {"channel": "launch", "workspace": made["id"], "member": ben_id})["body"]
@@ -744,7 +804,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     time.sleep(1.5)
     check("a double click opens one window", ben.js("document.querySelectorAll('.workspace-window').length") == 1)
     files_ready(ben, 4)
-    local_actions_denied("Full access")
+    local_actions_denied("Full access", True)
     check("the new files are listed", {"win.txt", "mixed.txt", evil} <= find_files(ben, "").keys(), find_files(ben, ""))
     open_file(ben, evil)
     wait_text(ben, "<script>window.__hit=1</script>\n", "a file with code in its name")

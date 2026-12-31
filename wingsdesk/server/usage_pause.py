@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+from wingsdesk.agents.live_model import claude_family
+
 RETRY = 3600   # reset time unknown: try the agent again with the next message after one hour
 GRACE = 120    # after a hand-over, an old "limited" reading must not pause the agent again at once
 KEEP = 200     # kept messages per agent; older ones are counted, not listed
@@ -63,25 +65,33 @@ class UsagePause:
         row = self.agents.get(name)
         return row if row and row.get("since") else None
 
-    def limit(self, name, until=None):
+    def limit(self, name, until=None, *, family=None):
         """The agent reported its usage limit. `until`: the reset time in Unix seconds, if known."""
         with self.lock:
             row = self.agents.setdefault(name, {})
             now = self.clock()
             until = until if isinstance(until, (int, float)) and until > now else None
             if not row.get("since"):
-                if now - row.get("released", 0) < GRACE:
+                if not family and now - row.get("released", 0) < GRACE:
                     return False
+                limits = row.get("model_limits", {})
                 row.clear()
+                if limits:
+                    row["model_limits"] = limits
                 row.update(since=now, until=until, held=[], dropped=0)
                 from wingsdesk.server import agent_profile
                 agent_profile.event(name, "limit", until=until)
-            elif until and row.get("until") != until:
+            elif (until and row.get("until") != until) or row.get("family") != family:
                 row["until"] = until
                 from wingsdesk.server import agent_profile
                 agent_profile.event(name, "limit_until", until=until)
             else:
                 return False
+            if family:
+                row["family"] = family
+                row.setdefault("model_limits", {})[family] = until
+            else:
+                row.pop("family", None)
             self._save()
             return True
 
@@ -104,6 +114,8 @@ class UsagePause:
             from wingsdesk.server import agent_profile
             agent_profile.event(name, "limit_end")
             self.agents[name] = {"released": self.clock()}
+            if row.get("model_limits"):
+                self.agents[name]["model_limits"] = row["model_limits"]
             self._save()
             return held, dropped
 
@@ -129,6 +141,8 @@ class UsagePause:
                 return False
             self.login_seen[name] = at
             row = self.agents.get(name, {})
+            row.pop("model_limits", None)
+            row.pop("family", None)
             if row.get("since", 0) >= at:
                 return False
             if row.get("since"):
@@ -140,6 +154,34 @@ class UsagePause:
                 return self.limit(name, until)
             if row.get("since"):
                 row["until"] = self.clock()
+                self._save()
+                return True
+            return False
+
+    def _observe_model(self, name, row):
+        """Use a verified model change, never a Next launch preference, to drain held work."""
+        with self.lock:
+            current = self.agents.get(name, {})
+            family = row.get("limit_model")
+            until = row.get("limit_reset")
+            if row.get("state") == "limited":
+                return self.limit(name, until, family=family if until else None)
+            if row.get("state") != "idle" or row.get("busy") or row.get("approval") or row.get("asks"):
+                return False
+            active = claude_family(row.get("model"))
+            if not active or row.get("weekly_left") == 0 or row.get("session_left") == 0:
+                return False
+            if current.get("since") and not current.get("family") and not family:
+                return False
+            if family and until and until > self.clock():
+                current = self.agents.setdefault(name, {})
+                current.setdefault("model_limits", {})[family] = until
+            reset = current.get("model_limits", {}).get(active)
+            if reset and reset > self.clock():
+                row.update(state="limited", limit_reset=reset, limit_model=active)
+                return self.limit(name, reset, family=active)
+            if current.get("since") and active != (current.get("family") or family):
+                current["until"] = self.clock()
                 self._save()
                 return True
             return False
@@ -157,7 +199,9 @@ class UsagePause:
                 if self._switch(name, login):
                     changed = True
                     continue
-            if name and row.get("state") == "limited":
+            if name and row.get("provider") == "claude":
+                changed |= self._observe_model(name, row)
+            elif name and row.get("state") == "limited":
                 changed |= self.limit(name, row.get("limit_reset") or None)
         return changed
 
@@ -179,7 +223,12 @@ def handover(entries, dropped=0):
 
     A team channel's prompt must never carry private text, so shared destinations stay apart."""
     groups = {}
+    deferred = []
     for e in entries:
+        if e.get("deadline_events"):
+            # Must pass the wrapper's live task and room checks after the pause.
+            deferred.append(e)
+            continue
         key = (e.get("selection_version"), e.get("member_ticket"),
                e.get("channel") if e.get("selection_version") or e.get("member_ticket") else None)
         groups.setdefault(key, []).append(e)
@@ -205,4 +254,4 @@ def handover(entries, dropped=0):
         if ticket:
             entry["member_ticket"] = ticket
         out.append(entry)
-    return out
+    return out + deferred

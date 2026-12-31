@@ -45,6 +45,15 @@ class TeamGit(unittest.TestCase):
         with self.assertRaises(g.ChangesError):
             g.summary(self.root, "--upload-pack=evil")
 
+    def test_team_summary_only_includes_safe_tracked_dot_paths(self):
+        self.write(".github/build.yml", b"tracked")
+        self.write(".env", b"protected")
+        self.write(".gitignore", b"*.tmp\n")
+        self.write(".github/private.tmp", b"ignored")
+        self.git("add", "-f", ".")
+        self.write(".github/local.yml", b"untracked")
+        self.assertEqual([f["path"] for f in g.summary(self.root)["files"]], [".github/build.yml", ".gitignore"])
+
     def test_summary(self):
         name = "dir/a space" + ("\nline" if os.name != "nt" else "")
         self.write(name, b"a\r\nb\r\nc\r\n")

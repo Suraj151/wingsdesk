@@ -42,6 +42,45 @@ class SessionModel(unittest.TestCase):
             self.assertEqual(send.call_args.kwargs["model"], "sonnet")
         self.assertFalse(self.api._model_pending)
 
+        self.assertEqual(json.loads((self.ui.data_dir / "overview-claude.json").read_text())["model"], "sonnet")
+
+    def test_terminal_choice_survives_restart_but_automatic_changes_do_not(self):
+        from wingsdesk.agents import claude_telemetry_hook as hook, launch_settings as settings
+        root = self.ui.data_dir
+        settings.save(root, "claude", "plan", "sonnet")
+        event = dict(session_id="abcd1234-5678-1234-5678-abcdef123456", hook_event_name="PostModelSwitch",
+                     to_model="claude-opus-5-6[1m]", requested_model="opus")
+        with patch.dict("os.environ", WINGSDESK_CLAUDE_MODEL_DIR=str(root), WINGSDESK_CLAUDE_TELEMETRY_DIR=str(root)):
+            for source, requested, choice in (
+                ("auto", "opus", "sonnet"), ("resume", "opus", "sonnet"),
+                ("command", "opus", "opus"), ("picker", "opus", "opus"),
+                ("picker", "claude-opus-5-5", "claude-opus-5-5"),
+                ("picker", "claude-opus-5-6", "opus"), ("picker", "opus[1m]", "opus"),
+                ("command", "claude-opus-5-6[1m]", "opus"),
+                ("command", None, "default"), ("picker", None, "default"),
+                ("command", "", "opus"), ("picker", "", "opus"),
+                ("picker", "unknown", "sonnet"), ("picker", [], "sonnet"),
+            ):
+                settings.save(root, "claude", "plan", "sonnet")
+                payload = dict(event, source=source, requested_model=requested)
+                with patch.object(hook, "_read_stdin", return_value=(b"", payload)):
+                    hook.main(["hook.py", "hook"])
+                self.assertEqual(settings.read(root, "claude")["nextModel"], choice)
+                self.assertEqual(settings.read(root, "claude")["preset"], "plan")
+                if choice != "default":
+                    self.assertIn(choice, settings.launch_args(root, "claude", ["--resume", "session"]))
+                self.assertFalse((root / "overview-codex.json").exists())
+
+            settings.save(root, "claude", "plan", "sonnet")
+            unnamed = dict(event, source="command")
+            del unnamed["requested_model"]
+            for payload in (dict(event, source="picker", to_model="unknown"),
+                            dict(event, source="command", agent_id="child"),
+                            unnamed):
+                with patch.object(hook, "_read_stdin", return_value=(b"", payload)):
+                    hook.main(["hook.py", "hook"])
+                self.assertEqual(settings.read(root, "claude")["nextModel"], "sonnet")
+
     def test_restart_cancels_pending(self):
         with patch("time.sleep", lambda _: self.ticket.write_text("c"*32)), patch.object(compact, "submit") as send:
             self.assertEqual(self.api.request_model("claude", "sonnet"), "cancelled")
@@ -54,8 +93,24 @@ class SessionModel(unittest.TestCase):
             self.assertEqual(self.api.request_model("claude", "sonnet"), "unconfirmed")
             send.assert_called_once()
 
+    def test_current_opus_release_after_alias_switch(self):
+        choices = ["opus", "claude-opus-5-5"]
+        self.assertTrue(matches("opus", "claude-opus-5-6", choices))
+        self.assertTrue(matches("opus", "claude-opus-5-6[1m]", choices))
+        self.assertFalse(matches("opus", "claude-opus-5-6[1m]x", choices))
+        self.assertFalse(matches("claude-opus-5-5", "claude-opus-5-6", choices))
+        self.assertFalse(matches("opus", "claude-opus-5-6-extra", choices))
+
     def test_no_ambiguous_alias(self):
         self.assertFalse(matches("opus", "claude-opus-1", ["opus", "claude-opus-1", "claude-opus-2"]))
+
+    def test_confirmed_model_limit_can_switch_at_an_empty_prompt(self):
+        self.ui.snapshot = parse_overview([dict(name="claude", state="limited", limit_model="fable")])
+        def tick(_):
+            self.ui.snapshot = parse_overview([dict(name="claude", state="idle", model="claude-sonnet-5-5")])
+        with patch("time.sleep", tick), patch.object(compact, "submit", return_value="sent") as send:
+            self.assertEqual(self.api.request_model("claude", "sonnet"), "active")
+            send.assert_called_once()
 
     def test_owner_and_choices(self):
         agent = dict(owner="owner", state="idle", models=["opus"], provider="claude")

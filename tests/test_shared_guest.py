@@ -586,12 +586,20 @@ class Server(Case):
                 patch.object(state.agents, "trigger", side_effect=AssertionError), \
                 patch("wingsdesk.server.dispatch._handle_new_message", side_effect=AssertionError):
             key = await self.join(room)
-            for text in ("@all @claude @codex do this", "/clear", "/continue", "/hatmaking"):
+            await self.shared.live.show(key, dict(typing=["Asha"], agents=[], presence={}))
+            messages = ("@all @claude @codex do this", "/clear", "/continue", "/hatmaking")
+            for text in messages:
                 self.host.say(room, "Asha", text)
                 await self.call("POST", f"/{key}/messages", json={"text": text, "client_id": text[1:4]})
             await self.until(lambda: len(self.shown()) == 8)
         self.assertEqual(state.store.get_recent(1000), [])
-        self.assertEqual({e["type"] for e in self.page}, {"shared_channels", "shared_messages"})
+        self.assertEqual({e["type"] for e in self.page}, {"shared_channels", "shared_messages", "channel_live"})
+        for event in self.page:
+            if event["type"] == "channel_live":
+                self.assertEqual(event["channel"], key)
+                self.assertEqual(set(event), {"type", "channel", "typing", "agents", "presence"})
+                for text in messages:
+                    self.assertNotIn(text, json.dumps(event))
         self.assertNotIn(key, state.room_settings["channels"])
         listed = await self.call("GET", "")
         self.assertEqual([c["key"] for c in listed.json()["channels"]], [key])

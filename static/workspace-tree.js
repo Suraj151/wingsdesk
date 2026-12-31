@@ -287,7 +287,7 @@ window.WorkspaceTree = (() => {
         }
         function takeChanged(list) {
             changed = (list || []).map(f => ({path:f.path, lower:f.path.toLowerCase(), name:f.path.split('/').pop(), status:f.status,
-                staged:f.staged || '', unstaged:f.unstaged || '', repo:f.repo || '', folder:!!f.folder, level:1}));
+                ignored:!!f.ignored, staged:f.staged || '', unstaged:f.unstaged || '', repo:f.repo || '', folder:!!f.folder, level:1}));
         }
         /** The innermost submodule or repository on the way to a path, as far as the folders were opened. */
         function holder(path) {
@@ -353,6 +353,7 @@ window.WorkspaceTree = (() => {
                         child = node(parent, parent.path ? parent.path + '/' + name : name, folder);
                         child.loaded = true;
                         if (!folder) child.status = status.get(child.path) || file.status;
+                        if (i === parts.length - 1) child.ignored = !!file.ignored;
                         parent.children.set(name, child);
                         paths.set(child.path, child);
                     }
@@ -397,6 +398,7 @@ window.WorkspaceTree = (() => {
                 }
                 child.status = r.folder ? null : r.status || null;
                 child.changed = !!r.changed;
+                child.ignored = !!r.ignored;
                 child.repo = r.repo || '';
                 kept.set(name, child);
                 paths.set(child.path, child);
@@ -456,7 +458,7 @@ window.WorkspaceTree = (() => {
                 const status = new Map(changed.map(f => [f.path, f.status]));
                 for (const f of found || []) if (!seen.has(f.path)) {
                     rows.push(paths.get(f.path) || {path:f.path, name:f.path.split('/').pop(), lower:f.path.toLowerCase(), folder:false,
-                        level:1, status:status.get(f.path) || null, found:true});
+                        level:1, ignored:!!f.ignored, status:status.get(f.path) || null, found:true});
                     seen.add(f.path);
                 }
                 rows.sort((a,b) => a.lower.indexOf(query)-b.lower.indexOf(query) || compare(a.path,b.path));
@@ -497,7 +499,7 @@ window.WorkspaceTree = (() => {
         function replace(part, rows) {
             const same_ = (a, b) => a.path === b?.path && a.group === b?.group, previous = part.rows[part.current];
             // The same rows as shown: nothing is drawn again, so a row under the mouse stays the same element.
-            const sig = (query ? '?' : '') + (part === changes ? repository + (waiting ? '…' : '') + '\n' : '') + rows.map(r => `${r.group || ''}${r.note ? r.name : ''}${r.path}\0${r.status || ''}${r.changed ? '*' : ''}${r.repo || ''}${r.folder && state.expanded.has(r.path) ? '>' : ''}`).join('\n');
+            const sig = (query ? '?' : '') + (part === changes ? repository + (waiting ? '…' : '') + '\n' : '') + rows.map(r => `${r.group || ''}${r.note ? r.name : ''}${r.path}\0${r.status || ''}${r.changed ? '*' : ''}${r.ignored ? '!' : ''}${r.repo || ''}${r.folder && state.expanded.has(r.path) ? '>' : ''}`).join('\n');
             const same = sig === part.sig;
             part.sig = sig;
             part.rows = rows;
@@ -546,6 +548,11 @@ window.WorkspaceTree = (() => {
             node.style.top = (i * height) + 'px';
             node.style.paddingLeft = (flat ? 6 : 4 + Math.min(6,n.level-1)*12) + 'px';
             const label = [n.path];
+            if (n.ignored) {
+                node.dataset.ignored = 'true';
+                label.push('Ignored by Git');
+                node.setAttribute('aria-description', 'Ignored by Git');
+            }
             if (!flat) node.append(el('span','wt-arrow',n.folder ? (state.expanded.has(n.path) ? '▾' : '▸') : ''));
             const symbol = n.folder ? icon(n.repo === 'submodule' || n.repo === 'repo' ? n.repo : 'folder') : fileIcon(n.name);
             if (n.repo) {
@@ -652,7 +659,7 @@ window.WorkspaceTree = (() => {
                 reveal_(tree);
             } else {
                 select(n.path);
-                onOpen(n.path, {keep, changed: part === changes});
+                onOpen(n.path, {keep, changed: part === changes, side: n.group || "all"});
             }
         }
         let typed='', last=0;
@@ -697,7 +704,7 @@ window.WorkspaceTree = (() => {
             part.current=Math.max(0,Math.min(part.rows.length-1,next));
             reveal_(part);
         }
-        function close() { menu?.remove(); menu=null; }
+        function close() { const old=menu; menu=null; old?.remove(); }
         function context(part,n,x,y) {
             close();
             const popup = el('div','wt-menu');
@@ -726,7 +733,7 @@ window.WorkspaceTree = (() => {
                 else return;
                 e.preventDefault(); e.stopPropagation();
             };
-            popup.onfocusout=e=>{ if (!popup.contains(e.relatedTarget)) close(); };
+            popup.addEventListener('focusout', e=>{ if (menu===popup && !popup.contains(e.relatedTarget)) close(); });
             popup.firstChild.focus();
         }
         input.oninput=()=>{

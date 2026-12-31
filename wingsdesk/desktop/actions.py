@@ -150,6 +150,22 @@ def install_access(page, server_url, guest=False):
     return access
 
 
+def allow_copying(page, server_url):
+    """Lets the chat put pictures on the clipboard ("Copy image"). Only while the window shows the chat page itself:
+    an uploaded file has the same address up to its path.
+
+    The window library refuses every clipboard request of a page. This Qt setting answers writing before it is asked;
+    reading the clipboard is a separate setting (JavascriptCanPaste), stays off, and is still refused."""
+    from qtpy.QtWebEngineCore import QWebEngineSettings
+    from wingsdesk.desktop.ui import origin
+
+    def apply(url):
+        page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard,
+                                     origin(url.toString()) == origin(server_url) and url.path() == "/")
+    page.urlChanged.connect(apply)
+    apply(page.url())
+
+
 def install(ui):
     """Called on the pywebview worker. All Qt objects are created on the GUI thread."""
     from qtpy import QtCore, QtGui, QtWidgets
@@ -192,6 +208,7 @@ def install(ui):
             logging.getLogger("wingsdesk.desktop").exception("Could not position the window")
         page = parent.webview.page()
         ui.native_access = install_access(page, ui.server_url, getattr(ui.room_server, "guest", False))
+        allow_copying(page, ui.server_url)
         page.setUrl(QtCore.QUrl(ui.server_url))
         from wingsdesk.desktop.agents import add_agents
         def choose_destination(name):

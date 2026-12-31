@@ -289,6 +289,12 @@ class ExpectationStore(Store):
         self._waiting = [r for r in self._waiting if (r["channel"], r["message_id"], r["by"]) != (channel, request, agent)]
         return len(self._waiting) != count
 
+    def _deadline_group(self, row):
+        # A request can have multiple points. Completing one must not repeat
+        # the same reminder on the next point, or swallow a different deadline.
+        return [r for r in self._rows if not _gone(r) and not r.get("stopped")
+                and all(r.get(k) == row.get(k) for k in ("by", "message_id", "channel", "deadline"))]
+
     def deadline_answer(self, task, at, status, revised=None):
         """Remember an authenticated reply even after it leaves the recent message window."""
         with self._lock:
@@ -298,9 +304,13 @@ class ExpectationStore(Store):
                     or row["message_id"] != task["request"] or status not in ("on_time", "will_slip")
                     or at <= row.get("answered_at", -1) or at < row["deadline_start"]):
                 return
-            row.update(answered_at=at, deadline_status=status)
-            if status == "will_slip" and revised and revised > at:
-                row.update(deadline_start=at, deadline=revised)
+            task.pop("deadline_pending", None)
+            for point in self._deadline_group(row):
+                point.pop("deadline_notice", None)
+                point.pop("deadline_pending", None)
+                point.update(answered_at=at, deadline_status=status)
+                if status == "will_slip" and revised and revised > at:
+                    point.update(deadline_start=at, deadline=revised)
             self._save()
             task.update(answered_at=at, deadline_status=status, deadline=row["deadline"], deadline_start=row["deadline_start"])
 
@@ -316,11 +326,34 @@ class ExpectationStore(Store):
                     or (row.get(kind, -1) >= since and
                         (retry_at is None or retry_at - row.get(kind, -1) < 3600))):
                 return False
+            if kind.startswith("deadline_"):
+                if (row.get("answered_at"), row.get("deadline")) != (task.get("answered_at"), task.get("deadline")):
+                    return False
+                task["deadline_notice"] = [kind, since, row["deadline"]]
+                for point in self._deadline_group(row):
+                    point["deadline_pending"] = True
+                    point["deadline_notice"] = task["deadline_notice"]
+                    point[kind] = since
+                    if kind == "deadline_ask":
+                        point["deadline_asked_at"] = since if asked_at is None else asked_at
             row[kind] = since if retry_at is None else retry_at
             if kind == "deadline_ask":
                 row["deadline_asked_at"] = since if asked_at is None else asked_at
             self._save()
             return True
+
+    def notice_queued(self, events):
+        """Acknowledge only the checkpoint actually handed to the agent queue."""
+        with self._lock:
+            changed = False
+            for row in self._rows:
+                event = events.get(str(row["id"]))
+                if event and row.get("deadline_notice") == event[2]:
+                    for point in self._deadline_group(row):
+                        if point.get("deadline_notice") == event[2] and point.pop("deadline_pending", False):
+                            changed = True
+            if changed:
+                self._save()
 
     def pending_tasks(self, channel=None, agent=None, *, include_reasons=False):
         """Unresolved work, separate from decisions and the unread cursor."""
@@ -337,7 +370,7 @@ class ExpectationStore(Store):
                 phase = "review" if report and report["state"] == "delivered" else "work"
                 rows.append(dict(id=row["id"], request=row["message_id"], channel=row["channel"],
                                  agent=row["by"], words=row["words"], updated=row["updated"], phase=phase,
-                                 **({k: row[k] for k in ("deadline", "deadline_start", "answered_at", "deadline_status", "deadline_slip", "deadline_ask", "deadline_asked_at") if k in row})))
+                                 **({k: row[k] for k in ("deadline", "deadline_start", "answered_at", "deadline_status", "deadline_slip", "deadline_notice", "deadline_pending", "deadline_ask", "deadline_asked_at") if k in row})))
             for r in self._waiting:
                 if r.get("stopped") or (r.get("reason") and not include_reasons):
                     continue

@@ -82,6 +82,35 @@ class ClaudeOverviewTests(unittest.TestCase):
     def test_slug_matches_claude_code_folder_names(self):
         self.assertEqual(co.project_slug(Path("/home/user/.local/state/wingsdesk/room")), "-home-user--local-state-wingsdesk-room")
 
+    def test_limit_notice_is_not_a_model_or_a_token_count(self):
+        self.fx.registry(status="idle")
+        notice = assistant("end_turn", model="<synthetic>")
+        self.fx.transcript([assistant("end_turn", model="claude-fable-5-2"), notice])
+        self.assertEqual(self.snap()["model"], "claude-fable-5-2")
+        resumed = self.snap(since=co._timestamp(notice) + 1)
+        self.assertNotIn("model", resumed)
+        self.assertNotIn("tokens", resumed)
+
+    def test_only_a_fresh_switch_clears_a_model_specific_limit(self):
+        self.fx.registry(status="idle")
+        notice = assistant("end_turn", model="<synthetic>")
+        at = co._timestamp(notice)
+        notice.update(isApiErrorMessage=True, apiErrorType="rate_limit_error",
+                      apiErrorParams=dict(limit_kind="model", limit_model="Fable"),
+                      quotaLimits=dict(resetsAt=at + 600))
+        self.fx.transcript([notice])
+        from wingsdesk.agents.claude_telemetry_hook import statusline_fields
+        fields = statusline_fields({"model": {"id": "claude-opus-5-6[1m]"}})
+        data = dict(updated=at + 10, failed_at=at, failure="limited",
+                    model_updated=at + 5, **fields)
+        self._telemetry(data)
+        out = self.snap(now=at + 10, since=at + 2)
+        self.assertEqual((out["state"], out["model"], out["limit_model"]), ("idle", "claude-opus-5-6[1m]", "fable"))
+        self.assertEqual(self.snap(now=at + 10, since=at + 6)["state"], "limited")
+        self._telemetry(dict(data, weekly_left=0, weekly_updated=at + 8))
+        self.assertNotIn("limit_model", self.snap(now=at + 10))
+        self.assertEqual(self.snap(now=at + 10)["state"], "limited")
+
     def test_failed_turn_overrides_idle(self):
         from unittest.mock import patch
         self.fx.registry(status="idle")

@@ -248,8 +248,6 @@
 .copy-path input { min-width: 0; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; }
 .terminal-request { overflow-wrap: anywhere; }
 .terminal-request p { margin: 10px 0; line-height: 1.45; }
-.terminal-request.sharing-terminal { width: min(880px, 96vw); max-height: 96vh; }
-.paired-shell { height: min(460px, 52vh); overflow: hidden; }
 .sync-list { max-height: 45vh; overflow: auto; }
 .sync-list label { display:flex; align-items:center; gap:8px; padding:5px 0; overflow-wrap:anywhere; }
 .sync-list input[type=checkbox] { width:auto; flex:none; }

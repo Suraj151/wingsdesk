@@ -419,7 +419,7 @@ class Gate:
         out = []
         with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
-            tree, exceptions, ticket = tx.tree, tuple(tx.tree.exceptions), tx.ticket
+            tree, exceptions, ticket = tx.tree.browse(member), tuple(tx.tree.exceptions), tx.ticket
             try:
                 top = git_state(tree.root)
                 rules = json.dumps(top)  # Git's own notes: what it ignores can change with them
@@ -442,7 +442,7 @@ class Gate:
                     # Asked alone when the answer was no: then the reason is said too.
                     check(folder in shared or tree.shared_folder(folder, plain=plain), "This folder is not shared.", 403)
                     scanned = tree.scan(folder)
-                    key = (*tx.scope, folder, exceptions)
+                    key = (*tx.scope, folder, exceptions, tree.owner_view)
                     known = self.lists.get(key)
                     mark = scanned[2], rules, tree.ignore_files(folder, repositories)
                     if not known or known[0] != mark:
@@ -547,7 +547,7 @@ class Gate:
         with self.reading(link, member) as tx:
             rights = tx.rights(member, limit)
             check(rights["read"], "Read access required", 403)
-            tree, ticket = tx.tree, tx.ticket
+            tree, ticket = tx.tree.browse(member), tx.ticket
         base, repo_kind = self.repository(tree, repo)
         try:
             fresh = git_state(tree.root / base)
@@ -587,8 +587,11 @@ class Gate:
             allowed = tree.allowed(files) if files else set()
             rows = [r for r in rows if (r["path"] in allowed if not r.get("folder") else usable(r["path"]) and not tree.hidden(r["path"], True))]
             folders = [r["path"] for r in rows if r.get("folder")]
-            denied = workspace_files.ignored(tree.root, folders) if folders else set()
-            rows = [r for r in rows if r["path"] not in denied]
+            if tree.owner_view:
+                self._mark_ignored(tree, rows)
+            else:
+                denied = workspace_files.ignored(tree.root, folders) if folders else set()
+                rows = [r for r in rows if r["path"] not in denied]
         # Git's own numbers, as `git status` gives them, for the owner only: what is hidden here (ignore rules, names that look
         # like keys, links) is counted but never named. Members get only what they may see.
         totals = None
@@ -667,7 +670,7 @@ class Gate:
                 if not tx.rights(member, limit)["read"]:
                     return set()
                 good = [p for p in dict.fromkeys(paths) if isinstance(p, str) and usable(p)]
-                allowed = tx.tree.allowed(good) if good else set()
+                allowed = tx.tree.browse(member).allowed(good) if good else set()
                 return {p for p in allowed if self.there(tx.tree, p)} if present else allowed
         return set()
 
@@ -700,7 +703,7 @@ class Gate:
         a run begun before it is not joined. Each caller checks its own rights again afterwards."""
         root = str(tree.root)
         with self.flight_lock:
-            key = (root, repr(tree.node), tuple(sorted(tree.exceptions or ())), self.generation.get(root, 0), *key)
+            key = (root, tree.owner_view, repr(tree.node), tuple(sorted(tree.exceptions or ())), self.generation.get(root, 0), *key)
             flight, first = self.flights.get(key), False
             if flight is None:
                 flight, first = self.flights.setdefault(key, [threading.Event(), None, None]), True
@@ -733,10 +736,18 @@ class Gate:
         find = words.strip().casefold()
         with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
-            tree, ticket = tx.tree, tx.ticket
+            tree, ticket = tx.tree.browse(member), tx.ticket
         result = self.once(tree, ("find", find), lambda: self._find(tree, find))
         self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
         return result
+
+    @staticmethod
+    def _mark_ignored(tree, rows):
+        if tree.owner_view and rows:
+            muted = workspace_files.ignored(tree.root, [r["path"] for r in rows])
+            for row in rows:
+                if row["path"] in muted:
+                    row["ignored"] = True
 
     def _find(self, tree, find):
         end, found, cut = time.monotonic() + self.FIND, [], False
@@ -753,7 +764,10 @@ class Gate:
         allowed = tree.allowed(found) if found else set()
         files = [p for p in found if p in allowed and self.there(tree, p)]
         files.sort(key=lambda p: (p.casefold().find(find), p.count("/"), p))
-        return dict(files=[self.hit(tree, p) for p in files[:self.FOUND]], cut=cut or len(files) > self.FOUND)
+        page = files[:self.FOUND]
+        muted = workspace_files.ignored(tree.root, page) if tree.owner_view else set()
+        return dict(files=[self.hit(tree, p, **({"ignored": True} if p in muted else {})) for p in page],
+                    cut=cut or len(files) > self.FOUND)
 
     @staticmethod
     def hit(tree, path, **more):
@@ -764,7 +778,7 @@ class Gate:
         """The names of all files for the # list: {files: [{path}], cut}. The first NAMES, read for not longer than FIND seconds."""
         with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
-            tree, ticket = tx.tree, tx.ticket
+            tree, ticket = tx.tree.browse(member), tx.ticket
         result = self.once(tree, ("names",), lambda: self._names(tree))
         self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
         return result
@@ -786,7 +800,9 @@ class Gate:
             batch = found[start:start + 2000]
             allowed = tree.allowed(batch)
             kept += [p for p in batch if p in allowed and self.there(tree, p)]
-        return dict(files=[dict(path=p) for p in kept], cut=cut)
+        rows = [dict(path=p) for p in kept]
+        self._mark_ignored(tree, rows)
+        return dict(files=rows, cut=cut)
 
     @staticmethod
     def there(tree, path):
@@ -806,7 +822,7 @@ class Gate:
         with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             parts(path)
-            check(tx.tree.allowed([path]), "This file is not shared.", 403)
+            check(tx.tree.browse(member).allowed([path]), "This file is not shared.", 403)
             try:
                 tx.tree.snapshot(path)  # a small regular text file without a key in it, or none any more
             except ChangesError as error:
@@ -861,7 +877,7 @@ class Gate:
         with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             parts(path)
-            check(tx.tree.allowed([path]), "File unavailable", 403)
+            check(tx.tree.browse(member).allowed([path]), "File unavailable", 403)
             text, _ = tx.tree.snapshot(path)
             check(text is not None, "File unavailable", 404)
             return dict(path=path, text=text, version=version(text))
@@ -881,7 +897,7 @@ class Gate:
         wanted, unwanted = globs(include), globs(exclude)
         with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
-            tree, ticket = tx.tree, tx.ticket
+            tree, ticket = tx.tree.browse(member), tx.ticket
         key = ("search", words, case is True, word is True, regex is True, include, exclude)
         result = self.once(tree, key, lambda: self._search(tree, locate, regex, wanted, unwanted))
         self.recheck(link, ticket)  # access taken back (or taken and given again) meanwhile: nothing leaves
@@ -936,6 +952,7 @@ class Gate:
         finally:
             names.close()
         cut |= time.monotonic() > end
+        self._mark_ignored(tree, found)
         return dict(files=found, cut=cut, regex=find.re2 is not None)
 
     # --- A file that several people edit together (server/workspace_live.py). `member` None: the owner of the folder. ---
@@ -952,7 +969,7 @@ class Gate:
         with self.untagged_none():
             with self.reading(link, member) as tx:
                 rights = tx.rights(member)
-                return rights, ({path} if path in tx.tree.exceptions else self.shared_file(tx.tree, path))
+                return rights, ({path} if path in tx.tree.exceptions else self.shared_file(tx.tree.browse(member), path))
         return dict(DEFAULT), set()
 
     SHARED_FOR = 5.0  # seconds one look at "does Git ignore this file" serves every window of it
@@ -964,7 +981,7 @@ class Gate:
         settings of the repositories on the way, the global settings and core.excludesFile), another folder, or a change
         written through the gate asks again at once. Runs in a thread (live_still), never on the event loop."""
         root = str(tree.root)
-        key = (root, tuple(tree.node), path, workspace_files.ignore_marks(root, path), self.generation.get(root, 0))
+        key = (root, tree.browsing, tree.owner_view, tuple(tree.node), path, workspace_files.ignore_marks(root, path), self.generation.get(root, 0))
         with self.flight_lock:
             seen = self.files_seen.get(key)
             if seen and time.monotonic() - seen[0] < self.SHARED_FOR:
@@ -996,7 +1013,7 @@ class Gate:
             rights = tx.rights(member)
             check(rights["read"], "Read access required", 403)
             parts(path)
-            check(tx.tree.allowed([path]), "This file is not shared.", 403)
+            check(tx.tree.browse(member).allowed([path]), "This file is not shared.", 403)
             text, _ = tx.tree.snapshot(path)
             check(text is not None, "This file is gone.", 404)
             return (text, rights, (link, tx.ticket)) if ticket else (text, rights)
@@ -1075,7 +1092,7 @@ class Gate:
         with self.reading(link, member) as tx:
             check(tx.rights(member, limit)["read"], "Read access required", 403)
             parts(path)
-            check(tx.tree.allowed([path]), "This file is not shared.", 403)
+            check(tx.tree.browse(member).allowed([path]), "This file is not shared.", 403)
             secrets, ticket = member is None or path in tx.tree.exceptions, tx.ticket
         got = (dict(path=path, kept=True, id=key, text=self.version_text(link, path, key, secrets)) if key
                else dict(path=path, kept=True, versions=self.versions(link, path)))

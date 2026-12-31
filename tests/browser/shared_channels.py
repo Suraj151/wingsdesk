@@ -388,6 +388,14 @@ with LiveRoom() as room:
     check("nothing was shown as sent", room.js(f"{ACTIVE}.length") == count)
     room.js("__fake.offline = false")
     put(room, "#input", "")
+    hint = "document.querySelector('#command-status')"
+    for text in ("/", "/sta", "/status @claude", "/usage @all", "/exit", "/stop", "/switch", "/compact"):
+        put(room, "#input", text)
+        check(f"visible private-channel hint for {text}", room.js(
+            f"{hint}.offsetHeight > 0 && {hint}.innerText.includes('private channel') && {hint}.innerText.includes('#general')"))
+    for text in ("", "ordinary message", "/home/user/file", "/clear the cache"):
+        put(room, "#input", text)
+        check(f"no hint for {text}", room.js(f"!{hint}.textContent"))
     for command in ("/status", "/clear", "/summary"):
         room.js("document.querySelector('#toasts')?.replaceChildren()")
         send(room, command)

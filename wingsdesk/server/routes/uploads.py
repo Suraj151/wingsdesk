@@ -87,5 +87,6 @@ async def serve_upload(filename: str):
         # Documents are downloads, never executable same-origin pages.
         return FileResponse(filepath, media_type="application/octet-stream",
                             filename=filepath.name,
-                            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+                            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+                                     "Content-Security-Policy": "sandbox; default-src 'none'"})
     return JSONResponse({"error": "not found"}, status_code=404)

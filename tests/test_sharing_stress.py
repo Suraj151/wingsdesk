@@ -76,6 +76,10 @@ class Person:
                     raise  # Nobody restarts this host
                 await asyncio.sleep(.1 + self.rng.random() / 5)
                 continue
+            # The host rejects requests before dispatch while its routes close.
+            if status == 503 and answer == {"detail": "Closing"} and getattr(self.crowd, "restarting", False):
+                await asyncio.sleep(.1)
+                continue
             if status == 403:
                 self.why = (request[:2], answer)
                 self.gone = True
@@ -97,6 +101,10 @@ class Person:
                 if isinstance(error, CutOff) and not hasattr(self.crowd, "stops"):
                     raise  # Nobody restarts this host
                 await asyncio.sleep(.1 + self.rng.random() / 5)
+                continue
+            # The host rejects requests before dispatch while its routes close.
+            if status == 503 and answer == {"detail": "Closing"} and getattr(self.crowd, "restarting", False):
+                await asyncio.sleep(.1)
                 continue
             if status == 403:
                 self.why = ("sync", answer)
@@ -186,8 +194,10 @@ class Crowd(unittest.TestCase):
                 if code == 409:  # An agent without a sign of life is taken off after a while. Start it again.
                     await register()
             if time.monotonic() > restart:
+                self.restarting = True
                 self.stops.append(await asyncio.to_thread(self.server.stop))
                 await asyncio.to_thread(self.server.start)
+                self.restarting = False
                 await register()
                 self.fresh = self.server.used()
                 restart += 30

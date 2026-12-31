@@ -39,6 +39,14 @@ Click a count or press Enter on it to see who reacted. Filter by emoji or choose
 
 ![Four people and their reactions in the read-only list](../images/reaction-list.png)
 
+### Copy a picture
+
+Hover over a picture in a channel or job and click **Copy image** on it. The same button is in the picture viewer, and a right-click on a picture offers **Copy image** too. Paste the picture into any app. A moving picture is copied as its first frame.
+
+**Image copied** confirms it. If the window is not allowed to copy pictures, a notice says so and nothing is copied. Hold Shift while you right-click to get the browser's own menu.
+
+![Copy image buttons on the pictures of a message, with the Image copied notice](../images/copy-image.png)
+
 ## Limits and details
 
 The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). In a team channel one message can have up to 65,536 characters, for the host and for members. A longer one is not sent: it comes back into the message box with its files, so you can shorten it or send it in parts. Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.

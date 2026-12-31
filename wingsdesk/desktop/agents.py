@@ -423,7 +423,7 @@ def add_stop_menu(menu, ui, start=None):
                 box.setWindowTitle("Change session model")
                 box.setText(f"Switch @{name} to {model} when idle?")
                 box.setInformativeText("This affects the whole local session across its channels. "
-                                       "The request expires after five minutes. Permissions and launch settings stay unchanged.")
+                                       "Once confirmed, this model also applies at next launch. Permissions stay unchanged. The request expires after five minutes.")
                 go = box.addButton("Change model", box.ButtonRole.AcceptRole)
                 cancel = box.addButton(box.StandardButton.Cancel)
                 box.setDefaultButton(cancel)

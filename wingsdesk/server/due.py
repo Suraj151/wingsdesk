@@ -3,7 +3,9 @@ from datetime import datetime, timedelta
 import re
 
 _NUMBER = dict(half=0.5, an=1, a=1, one=1, two=2, three=3, four=4, five=5, six=6, seven=7, eight=8, nine=9, ten=10)
-_REL = re.compile(r'\b(?:in|within|by|next)\s+(?:(?:the|next)\s+)?'
+_REL = re.compile(r"\b(?:(?:in|within|by|next)\s+(?:(?:the|next)\s+)?"
+                  r"|i(?:'ll| will| can)\s+(?:give you(?: another)?|wait (?:only for|for only))\s+"
+                  r"|take another\s+|(?P<remaining>you have)\s+)"
                   r'(?:(\d{1,4}(?:\.\d+)?|' + '|'.join(_NUMBER) + r')\s*(?:an?\s+)?)?(days?|hours?|hrs?|minutes?|mins?)\b', re.I)
 _CLOCK = re.compile(r'\b(?:(?:by|at|till|until|before|ETA)\s+|(?=tomorrow\s+morning))(?:(tomorrow)\s+)?'
                     r'(morning|noon|eod|midnight|\d{1,2})(?:[:.]([0-5]\d))?(?:\s*(am|pm))?\b'
@@ -20,8 +22,10 @@ def _times(text, start, promise=False):
             continue
         if promise and not _PROMISE.search(text[:m.start()]):
             continue
-        n, unit = m.groups()
-        if not n and not re.search(r'\b(next|the)\b', m[0], re.I):
+        remaining, n, unit = m.groups()
+        if remaining and not re.match(r"\s*(?:$|[.,!?;:]|(?:left|remaining|to|more)\b)", text[m.end():], re.I):
+            continue
+        if not n and not re.search(r'\b(next|the|another)\b', m[0], re.I):
             continue
         count = _NUMBER.get((n or 'one').lower()) or float(n)
         if count:

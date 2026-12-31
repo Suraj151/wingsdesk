@@ -267,7 +267,7 @@ class Large(unittest.TestCase):
         self.monorepo()
         self.grant()
         top = self.folder()
-        self.assertEqual([r["path"] for r in top["rows"]], ["apps", "config", "empty", "tools", "README.md"])
+        self.assertEqual([r["path"] for r in top["rows"]], ["apps", "config", "empty", "tools", ".gitignore", ".gitmodules", "README.md"])
         self.assertEqual((top["repo_path"], top["repo_kind"]), ("", "main"))
         for folder in ("node_modules", "node_modules/pkg", "config/secrets", ".git", "apps/firmware/private-build"):
             with self.subTest(folder), self.assertRaises(ChangesError) as caught:
@@ -302,7 +302,8 @@ class Large(unittest.TestCase):
         self.assertNotIn("repo", apps["apps/board"])
         self.assertEqual(self.folder("tools")["rows"], [dict(path="tools/cloned", folder=True, repo="repo", changed=True)])
         firmware = self.folder("apps/firmware")
-        self.assertEqual([r["path"] for r in firmware["rows"]], ["apps/firmware/src"], "its own .gitignore counts, its .git file is not shown")
+        self.assertEqual([r["path"] for r in firmware["rows"]], ["apps/firmware/src", "apps/firmware/.gitignore"],
+                         "the submodule tracks .gitignore, while its .git file stays hidden")
         self.assertEqual((firmware["repo_path"], firmware["repo_kind"]), ("apps/firmware", "submodule"))
         src = self.folder("apps/firmware/src")
         self.assertEqual((src["repo_path"], src["repo_kind"]), ("apps/firmware", "submodule"))

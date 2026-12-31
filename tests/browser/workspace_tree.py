@@ -27,7 +27,7 @@ with LiveRoom() as room:
             window.split=panel.querySelector('.wt-split');
         };
         window.data={
-            files:['src/main.cpp','src/sensors.h','src/utils/unit.js','README.md','asha/testfile.cpp','tests/temperature.py'].map(path=>({path})),
+            files:['src/main.cpp','src/sensors.h','src/utils/unit.js','README.md','asha/testfile.cpp','tests/temperature.py'].map(path=>({path,ignored:path==='src/sensors.h'})),
             changed:[{path:'src/main.cpp',status:'modified'},{path:'asha/testfile.cpp',status:'added'},{path:'old.cpp',status:'deleted'}]};
         window.press=(target,key)=>target.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key,cancelable:true}));
         mountTree();tree.update(data);
@@ -46,6 +46,20 @@ with LiveRoom() as room:
     assert js("""panel.querySelectorAll('[data-type="Markdown"]').length===1""")
     for theme in js("WingsDeskAppearance.options.theme.map(a=>a[0])"):
         js(f"document.documentElement.dataset.theme='{theme}'")
+        normal, ignored, background = js("""(() => {
+            const color = sel => getComputedStyle(panel.querySelector(sel)).color;
+            return [color('.wt-scroll[aria-label="Files"] [data-path="README.md"] .wt-name'),
+                    color('[data-ignored] .wt-name'), getComputedStyle(panel.querySelector('.wt-pane')).backgroundColor];
+        })()""")
+        def luminance(rgb):
+            values = [float(x) / 255 for x in rgb[4:-1].split(',')]
+            return sum(w * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4)
+                       for w, v in zip((.2126, .7152, .0722), values))
+        def contrast(rgb):
+            a, b = sorted((luminance(rgb), luminance(background)))
+            return (b + .05) / (a + .05)
+        assert 4.5 <= contrast(ignored) < contrast(normal), (theme, normal, ignored, background)
+        print(theme, 'ignored contrast', round(contrast(ignored), 2), 'normal', round(contrast(normal), 2))
         for width in (170,292):
             js(f"panel.style.width='{width}px'")
             assert js("[...panel.querySelectorAll('.wt-section,.wt-scroll,.wt-head')].every(n=>n.scrollWidth<=n.clientWidth+1)"), (theme,width)
@@ -84,6 +98,8 @@ with LiveRoom() as room:
         js(f"mountTree('mode',{mode});tree.update(data);press(list,'ContextMenu')")
         if "before" in mode:
             assert js("panel.querySelector('.wt-menu').innerText==='Suggest new file'")
+            js("list.focus()")
+            assert js("!panel.querySelector('.wt-menu')")
         else:
             assert js("!panel.querySelector('.wt-menu,.wt-head [title=\"New file\"]')")
         if "false" in mode:

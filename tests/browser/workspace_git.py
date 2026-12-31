@@ -1,6 +1,6 @@
-import os
 """Git in the workspace window, as in VS Code: + and − on a file and on a group, fold the groups, refresh, commit.
 Also: every dividing line lights up with the same thin line on hover."""
+import os
 import sys
 from live_harness import LiveRoom, ROOT
 from panel_tools import Desk
@@ -18,12 +18,24 @@ with LiveRoom(1440, 860) as room:
     git(folder, "config", "user.name", "test")
     git(folder, "config", "user.email", "test@example.org")
     (folder / 'hello.txt').write_text('hello')
+    partial = folder / 'partial.txt'
+    partial.write_text('index_only_version\n')
+    git(folder, 'add', 'partial.txt')
+    partial.write_text('worktree_only_version\n')
     made = js("""fetch('/api/workspaces?channel=general', {method:'POST',
         headers:{'Content-Type':'application/json','X-Session-Token':SESSION_TOKEN},
         body:JSON.stringify({name:'station'})}).then(r=>r.json())""")
     workspaces.link(room.tmp / "data", made["link_id"], folder)
     js("Tags.load('general')")
     wait("tagWorkspaces().some(w=>w.linked) && !!document.querySelector('#side-workspace .side-name')", "sidebar")
+    # Exercise a terminal status refresh after the Git controls have loaded.
+    js("""(() => {
+        const mount = TerminalPair.mount;
+        TerminalPair.mount = opts => {
+            window.refreshTerminalGuide = opts.onChange;
+            return mount(opts);
+        };
+    })()""")
     desk.click('#side-workspace .side-name')
     wait("!!document.querySelector('.wt-commit:not([hidden])')", "commit box for an own Git workspace")
     js("window.toasts = []; const t = window.showToast; window.showToast = (m, k) => { toasts.push(m); return t?.(m, k); }")
@@ -33,6 +45,33 @@ with LiveRoom(1440, 860) as room:
     button = lambda group, path: f"document.querySelector('.wt-row[data-group=\"{group}\"][data-path=\"{path}\"] .wt-git')"
 
     assert "Commit" in js("document.querySelector('.workspace-intro').innerText")
+    assert js("""(() => {
+        for (let i = 0; i < 50; ++i) refreshTerminalGuide();
+        return [...document.querySelectorAll('.workspace-intro li')]
+            .filter(li => li.textContent.includes('then Commit')).length === 1;
+    })()"""), 'terminal status updates must preserve exactly one Git tip'
+    # A partially staged file has two independent comparisons in the same tab.
+    for group, caption in [('unstaged', 'Staged file → Working file'), ('staged', 'Last commit → Staged file')]:
+        wait(has(group, 'partial.txt'), group)
+        js(button(group, 'partial.txt') + ".closest('.wt-row').click()")
+        wait(f"document.body.innerText.includes('{caption}')", caption)
+        wait("document.querySelector('.diff-frame')?.textContent.includes('index_only_version')", group)
+        assert js("document.querySelector('.diff-frame').textContent.includes('worktree_only_version')") == (group == 'unstaged')
+        if os.environ.get("WINGSDESK_DIFF_SHOTS"):
+            import base64
+            from pathlib import Path
+            target = Path(os.environ["WINGSDESK_DIFF_SHOTS"]) / f"workspace-{group}.png"
+            target.write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
+    # Refresh and reopening the same file must preserve the active discussion.
+    desk.click((".workspace-file:not([hidden]) .workspace-views button", "Discussion"))
+    discussion = """document.querySelector('.workspace-file:not([hidden]) .workspace-views button[aria-pressed="true"]')?.textContent.startsWith('Discussion')"""
+    wait(discussion, "discussion open")
+    js("WorkspaceWindow.current().refresh()")
+    assert js(discussion), "refresh changed view"
+    js("WorkspaceWindow.current().show('partial.txt', 0)")
+    assert js(discussion), "same-file navigation changed view"
+    js(button('staged', 'partial.txt') + ".click()")
+    wait("!" + has('staged', 'partial.txt'), "partial unstaged")
     # 1. Nothing staged: Commit is off and says why.
     wait(has('unstaged', 'same.txt') + " && " + has('unstaged', 'hello.txt'), "unstaged files")
     assert js("document.querySelector('.wt-commit-button').disabled") is True
@@ -112,7 +151,7 @@ with LiveRoom(1440, 860) as room:
     js(button('unstaged', 'outside.txt') + ".click()")
     wait(has('staged', 'outside.txt'), "list follows the real state")
 
-    # 6b. Counts are Git's own: a staged file hidden here (ignored by .gitignore, or a key-like name) is counted and named a
+    # 6b. Counts are Git's own: a staged file hidden here (a key-like name) is counted and named a
     # hidden one, never listed. The header counts each changed file once, as `git status` does.
     (folder / '.gitignore').write_text('notes/\n')
     (folder / 'notes').mkdir()
@@ -126,8 +165,9 @@ with LiveRoom(1440, 860) as room:
     heads = js("[...document.querySelectorAll('.wt-group-head')].map(h => h.textContent.trim())")
     assert any(f"Staged ({staged})" in h for h in heads), (heads, staged)
     notes = js("[...document.querySelectorAll('.wt-row')].map(r => r.textContent).filter(t => t.includes('not listed here'))")
-    assert notes and notes[0].startswith("3 not listed here") and "Still staged" in notes[0], notes
-    assert not any(js(has('staged', p)) for p in ('deploy.key', 'notes/plan.md', '.gitignore'))
+    assert notes and notes[0].startswith("1 not listed here") and "Still staged" in notes[0], notes
+    assert not js(has('staged', 'deploy.key'))
+    assert all(js(has('staged', p)) for p in ('notes/plan.md', '.gitignore'))
     total = js("+document.querySelector('.wt-count').textContent.replace(/[^0-9]/g, '')")
     assert total == len(lines), (total, lines)
     assert f"{staged} staged, {unstaged} unstaged" in js("document.querySelector('.wt-count').title")

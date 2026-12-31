@@ -64,7 +64,7 @@ def _names(root):
     from wingsdesk.server.workspace_files import Tree
     at, names = _files.get(root, (0, []))
     if not at or time.monotonic() - at > 15:
-        found = Tree(Path(root).resolve(), ()).everything(time.monotonic() + SECONDS)
+        found = Tree(Path(root).resolve(), ()).browse(None).everything(time.monotonic() + SECONDS)
         names = list(dict.fromkeys(islice((n for n in found if len(n) <= 300 and n.isprintable()), LONGEST)))
         found.close()
         _files[root] = time.monotonic(), names
@@ -106,7 +106,18 @@ def paths(channel, q, workspace, most=60, deeper=12):
     root = next((r for w, r in _linked(channel) if w == workspace), None)
     if root is None and any(str(r["id"]) == workspace for r in workspaces(channel, untagged=True)):
         raise HTTPException(403, no_access(channel))
-    return browse(_paths(root), q, workspace, most, deeper)
+    return _local_browse(root, q, workspace, most, deeper)
+
+
+def _local_browse(root, q, workspace, most=60, deeper=12):
+    from wingsdesk.server.workspace_files import ignored
+    rows, exact = browse(_paths(root), q, workspace, most, deeper)
+    if root and rows:
+        muted = ignored(Path(root), [r["name"] for r in rows])
+        for row in rows:
+            if row["name"] in muted:
+                row["ignored"] = True
+    return rows, exact
 
 
 def _paths(root):
@@ -130,7 +141,7 @@ async def shared_paths(channel, q, workspace, owner=""):
             raise HTTPException(403, no_access(channel))
         if not row or not row["linked"]:
             raise HTTPException(409, "This workspace has no folder on this computer.")
-        names = await asyncio.to_thread(lambda: _paths(str(workspaces.root(state.config, row["link_id"]))))
+        return (await asyncio.to_thread(lambda: _local_browse(str(workspaces.root(state.config, row["link_id"])), q, workspace)))[0]
     # Files are no tags here: the other members' apps know only the workspace, so the path stays text.
     return (await asyncio.to_thread(browse, names, q, workspace))[0]
 

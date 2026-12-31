@@ -2597,6 +2597,34 @@ body.channels-in-sidebar #channel-bar {
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 
+.msg-picture { position: relative; display: inline-block; max-width: 100%; }
+/* On the picture's corner; beside a very small one, which it would cover. */
+.picture-copy {
+    position: absolute;
+    z-index: 1;
+    top: 4px;
+    left: max(100% - 32px, min(100%, 64px));
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--bg-header);
+    color: var(--text-dim);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+}
+.msg-picture:hover .picture-copy, .picture-copy:focus-visible, .picture-copy.copied { opacity: 1; pointer-events: auto; }
+.picture-copy:hover, .picture-copy:focus-visible { color: var(--text); }
+.picture-copy.copied { color: var(--online); }
+@media (hover: none) {
+    .picture-copy { opacity: 1; pointer-events: auto; }
+}
+.picture-menu { z-index: 201; }  /* over the picture viewer */
+
 #composer-notices {
     max-height: 25dvh;
     overflow-y: auto;
@@ -2760,6 +2788,7 @@ pre:hover .code-copy-btn { opacity: 1; }
 }
 
 #image-modal.hidden { display: none; }
+#image-modal:focus { outline: none; }
 
 #image-modal img {
     max-width: 80vw;
@@ -2789,8 +2818,11 @@ pre:hover .code-copy-btn { opacity: 1; }
 }
 
 .modal-nav:hover { background: rgba(255, 255, 255, 0.2); }
-.modal-x { position: absolute; top: 12px; right: 16px; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius-md); background: var(--white-10); color: var(--text-on-accent); font-size: 24px; line-height: 1; cursor: pointer; }
-.modal-x:hover { background: rgba(255, 255, 255, 0.2); }
+:is(.modal-x, .modal-copy) { position: absolute; top: 12px; right: 16px; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius-md); background: var(--white-10); color: var(--text-on-accent); font-size: 24px; line-height: 1; cursor: pointer; }
+.modal-copy { right: 64px; display: grid; place-items: center; }
+.modal-copy svg { width: 20px; height: 20px; }
+.modal-copy.copied { color: var(--online); }
+:is(.modal-x, .modal-copy):hover { background: rgba(255, 255, 255, 0.2); }
 .modal-prev { left: 16px; }
 .modal-next { right: 16px; }
 

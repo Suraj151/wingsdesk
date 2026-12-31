@@ -258,6 +258,7 @@ def ignore_marks(root, path):
         marks.append(found)
         if git.is_dir() and not git.is_symlink():
             marks.append(_mark(git / "info" / "exclude"))
+            marks.append(_mark(git / "index"))
             configs.append(str(git / "config"))
         else:
             marks.append(_Unsure())
@@ -412,12 +413,77 @@ class Tree:
         self.published = None
         self.exceptions = exceptions
         self.node = identity(root.stat())[:2]
+        self._dot_index = {}  # one Tree per gate request
+        self._dot_roots = {(): self.root}
+
+    # Per-request read policy. Never set on a transfer or mutation transaction.
+    browsing = False
+    owner_view = False
+
+    def browse(self, member):
+        self.browsing = True
+        self.owner_view = member is None
+        return self
+
+    def protected(self, name):
+        if name.startswith("."):
+            # Project dotfiles are readable. Keep credentials and private user settings protected.
+            return bool(SECRET.search(name[1:]) or name.casefold().startswith(
+                (".pgpass", ".s3cfg", ".boto", ".terraformrc", ".htpasswd", ".env", ".ssh", ".aws", ".gnupg", ".netrc", ".npmrc", ".pypirc", ".docker",
+                 ".kube", ".gitconfig", ".bash", ".zsh", ".profile", ".config", ".local", ".history")))
+        return bool(SECRET.search(name))
+
+    def _tracked_dot(self, names, folder):
+        """Only the index can open a dot path. A dot folder needs a shareable tracked descendant."""
+        dot = next(i for i, n in enumerate(names) if n.startswith("."))
+        # A nested repo may own the path, but cannot make an untracked dot parent visible.
+        prefix = tuple(names[:dot])
+        if prefix not in self._dot_roots:
+            parent = self.root.joinpath(*prefix)
+            try:
+                if parent.resolve() != parent:
+                    return False
+            except (OSError, RuntimeError):
+                return False
+            while parent != self.root and not _repository(parent):
+                parent = parent.parent
+            self._dot_roots[prefix] = parent
+        base = self._dot_roots[prefix]
+        if base not in self._dot_index:
+            files, folders = set(), set()
+            self._dot_index[base] = files, folders
+            try:
+                for entry in names_in(base, ["ls-files", "-z", "--cached", "--stage", "--", ".*", "*/.*"],
+                                      time.monotonic() + 5):
+                    meta, _, path = entry.partition("\t")
+                    if not meta.startswith(("100644 ", "100755 ")):
+                        continue
+                    try:
+                        items = parts(path)
+                    except ChangesError:
+                        continue
+                    if any(self.protected(x) for x in items):
+                        continue
+                    files.add(path)
+                if files:
+                    files.difference_update(ignored(base, files))
+                for path in files:
+                    parent = path.rpartition("/")[0]
+                    while parent and parent not in folders:
+                        folders.add(parent)
+                        parent = parent.rpartition("/")[0]
+            except (ChangesError, OSError, subprocess.SubprocessError):
+                files.clear()
+                folders.clear()
+        files, folders = self._dot_index[base]
+        relative = "/".join(names[len(base.relative_to(self.root).parts):])
+        return relative in (folders if folder else files)
 
     def allowed(self, paths):
-        candidates = {p for p in paths if p not in self.exceptions}
-        denied = ignored(self.root, candidates)
-        return {p for p in paths if p in self.exceptions or
-                (p not in denied and not any(SECRET.search(x) for x in parts(p)))}
+        candidates = {p for p in paths if not self.hidden(p)}
+        if self.owner_view:
+            return candidates
+        return candidates - ignored(self.root, candidates.difference(self.exceptions))
 
     @contextmanager
     def parent(self, path, make=False):
@@ -511,7 +577,9 @@ class Tree:
             return True
         if path in self.exceptions or folder and any(x.startswith(path + "/") for x in self.exceptions):
             return False
-        return any(SECRET.search(x) for x in names)
+        if any(self.protected(x) for x in names):
+            return True
+        return not self.owner_view and any(x.startswith(".") for x in names) and not self._tracked_dot(names, folder)
 
     def scan(self, folder, *, transfer=False):
         """The direct entries of one folder: ({file: size}, [folder], a mark that changes with any of them). Links are not
@@ -571,6 +639,11 @@ class Tree:
         "submodule" (in .gitmodules, or with a .git file) or "repo" (a repository of its own, with a .git folder)."""
         files, folders, _ = scanned
         denied = ignored(self.root, self._candidates(scanned), plain=plain)
+        return self._visible(scanned, denied)
+
+    def _visible(self, scanned, denied):
+        if self.owner_view:
+            return [dict(r, ignored=True) if r["path"] in denied else r for r in self._shown(scanned, set())]
         return self._shown(scanned, denied)
 
     def _candidates(self, scanned):
@@ -600,7 +673,7 @@ class Tree:
                 except ChangesError:
                     out.append(None)
             return out
-        return [self._shown(s, denied) for s in scans]
+        return [self._visible(s, denied) for s in scans]
 
     def shared_folders(self, folders, *, plain=False):
         """Check the requested folders together before scanning any of them."""
@@ -609,7 +682,7 @@ class Tree:
         for folder in dict.fromkeys(folders):
             if folder and self.hidden(folder, True):
                 continue
-            if not folder or any(x.startswith(folder + "/") for x in self.exceptions):
+            if self.owner_view or not folder or any(x.startswith(folder + "/") for x in self.exceptions):
                 allowed.add(folder)
             else:
                 candidates.append(folder)
@@ -647,15 +720,22 @@ class Tree:
                         queue.append(path)
                 elif (not query or query in path.casefold()) and not self.hidden(path):
                     yield path
-        for base in repositories:
-            lead = base + "/" if base else ""
-            for path in names_in(self.root / base if base else self.root, ["ls-files", "-z", "--others", "--exclude-standard"], deadline):
-                path = lead + path
-                if path.endswith("/"):  # a repository of its own that Git does not manage here
-                    if not self.hidden(path[:-1], True):
-                        yield from self.inner(path[:-1], deadline, query)
-                elif (not query or query in path.casefold()) and not self.hidden(path):
-                    yield path
+        for args in self._untracked():
+            for base in repositories:
+                lead = base + "/" if base else ""
+                for path in names_in(self.root / base if base else self.root, args, deadline):
+                    path = lead + path
+                    if path.endswith("/"):  # a repository of its own that Git does not manage here
+                        if not self.hidden(path[:-1], True):
+                            yield from self.inner(path[:-1], deadline, query)
+                    elif (not query or query in path.casefold()) and not self.hidden(path):
+                        yield path
+
+    def _untracked(self):
+        # Spend the result budget on ordinary source files before ignored build trees.
+        yield ["ls-files", "-z", "--others", "--exclude-standard"]
+        if self.owner_view:
+            yield ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]
 
     def inner(self, base, deadline, query):
         """The files of a repository inside that its parent does not manage (one that was cloned into the workspace)."""
@@ -665,7 +745,7 @@ class Tree:
                 return
         except OSError:
             return
-        for args in (["ls-files", "-z", "--cached"], ["ls-files", "-z", "--others", "--exclude-standard"]):
+        for args in (["ls-files", "-z", "--cached"], *self._untracked()):
             for path in names_in(cwd, args, deadline):
                 path = base + "/" + path
                 if not path.endswith("/") and (not query or query in path.casefold()) and not self.hidden(path):

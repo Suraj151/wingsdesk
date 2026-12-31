@@ -64,6 +64,20 @@ class FileAttachmentTests(unittest.TestCase):
         self.assertEqual(download.headers['content-type'], 'image/png')
         self.assertNotIn('content-disposition', download.headers)
 
+    def test_nothing_uploaded_can_run_a_script_at_the_address_of_the_app(self):
+        # The page may write to the clipboard, so a file with a script must never be a page or a frame that works.
+        for name in ['drawing.svg', 'page.html', 'page.xhtml', 'page.xml', 'script.js']:
+            with self.subTest(name=name):
+                url = self.upload(name, b'<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>', 'text/html').json()['url']
+                shown = self.client.get(url, headers=self.headers).headers
+                policy = [part.strip() for part in shown['content-security-policy'].split(';')]
+                self.assertIn('sandbox', policy)  # without allow-scripts or allow-same-origin
+                self.assertIn("default-src 'none'", policy)
+                self.assertEqual(shown['x-content-type-options'], 'nosniff')
+                if name != 'drawing.svg':
+                    self.assertEqual(shown['content-type'], 'application/octet-stream')
+                    self.assertTrue(shown['content-disposition'].startswith('attachment;'))
+
     def test_rejections_leave_no_files_and_limits_apply_before_full_copy(self):
         self.config['attachments']['allowed_extensions'] = ['.pdf']
         self.assertEqual(self.upload('script.exe').status_code, 400)

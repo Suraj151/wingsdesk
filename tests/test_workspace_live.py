@@ -332,8 +332,9 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
     async def test_many_changes_over_a_bad_connection_end_in_one_text(self):
         self.lost = .25
         (self.gate.grant(self.link, "c", EDIT))
+        normal_wait = workspace_live.WAIT
         workspace_live.WAIT = .3
-        self.addCleanup(setattr, workspace_live, "WAIT", 10)
+        self.addCleanup(setattr, workspace_live, "WAIT", normal_wait)
         editors = [Editor(self.maya, "mayamaya"), Editor(self.ben, "benbenben"), Editor(self.ben, "bensecond"), Editor(self.carol, "carolcarol")]
         for e in editors:
             while True:
@@ -359,6 +360,7 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(self.random.random() * .02)
         await asyncio.gather(*map(write, editors))
         self.lost = 0
+        workspace_live.WAIT = normal_wait  # Recovery uses the real timeout once injected packet loss ends.
         for _ in range(30):
             for e in editors:
                 await e.pull()

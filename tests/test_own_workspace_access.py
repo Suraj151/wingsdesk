@@ -519,12 +519,12 @@ class SharedSearch(Folder):
 
     def setUp(self):
         super().setUp()
-        hidden = self.shop / ".hidden"
+        hidden = self.shop / ".ssh"
         hidden.mkdir()
         self.opened = []
         for i in range(10):  # 10 x 50 lines = 500 hits only ben may read: the cap is reached in them
             (hidden / f"h{i}.txt").write_text("".join(f"needle {i} {n}\n" for n in range(60)))
-            self.opened.append(f".hidden/h{i}.txt")
+            self.opened.append(f".ssh/h{i}.txt")
         for i in range(3):
             (self.shop / f"z{i}.txt").write_text(f"a needle here {i}\n")
         self.gate.grant(self.a, "ben", dict(RIGHTS, exceptions=self.opened))
@@ -562,7 +562,7 @@ class SharedSearch(Folder):
         [t.join() for t in threads]
         for who, result in got.values():
             self.assertEqual(result, alone[who], who)
-        self.assertEqual(self.runs, 2)  # one for ben, one for everybody who sees the same files as carol
+        self.assertEqual(self.runs, 3)  # owner includes ignored files, each member has distinct exceptions
         self.assertEqual(len({id(r["files"]) for _, r in got.values()}), 9)  # each has its own copy
         (self.shop / "z9.txt").write_text("needle from another program\n")  # nothing is kept after a run
         self.assertIn("z9.txt", [f["path"] for f in self.gate.search(self.a, "carol", "needle")["files"]])
@@ -600,8 +600,8 @@ class SharedSearch(Folder):
         self.assertEqual([f["path"] for f in self.gate.find(self.a, "carol", "z1")["files"]], ["z1.txt"])
         ben_names = {f["path"] for f in self.gate.names(self.a, "ben")["files"]}
         carol_names = {f["path"] for f in self.gate.names(self.a, "carol")["files"]}
-        self.assertIn(".hidden/h0.txt", ben_names)
-        self.assertNotIn(".hidden/h0.txt", carol_names)
+        self.assertIn(".ssh/h0.txt", ben_names)
+        self.assertNotIn(".ssh/h0.txt", carol_names)
 
     def test_an_error_reaches_everybody_who_waited_and_is_not_kept(self):
         def broken(*args):
