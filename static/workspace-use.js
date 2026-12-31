@@ -272,6 +272,11 @@
     function rows(id) {
         const w = channel === activeChannel && data.workspaces.find(w => w.id === id), out = [];
         if (!w) return out;
+        for (const grant of window.TerminalPair?.active(channel, w.id) || []) {
+            const row = line(grant.name, 'Terminal access');
+            row.append(TerminalPair.revoke(grant));
+            out.push(row);
+        }
         for (const g of w.grants) {
             const open = g.open > 0, row = line(g.name, nameOf(g));
             if (open) row.append(button('See what changed', () => later(w, g.member, g.name)));
@@ -281,7 +286,15 @@
         for (const c of w.copies) {
             const row = line(`${c.name}/${w.name}`, { removed: removedLabel(channel) + '. Ask for access.', waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} denied access.`, moved: `${c.name} changed the folder. Ask for access to the new folder.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
             if (c.state === 'allowed' && c.rights?.read) row.append(button('Open files', () => files(w, c), 'review-main'));
-            if (window.TerminalPair) row.append(TerminalPair.button(channel, w, c));
+            if (window.TerminalPair) {
+                const [grant] = TerminalPair.active(channel, w.id, c.member);
+                if (!grant) row.append(TerminalPair.button(channel, w, c));
+                else {
+                    if (!(c.state === 'allowed' && c.rights?.read))
+                        row.append(button('Open workspace', () => WorkspaceWindow.terminalOnly(w, c)));
+                    row.append(button('End terminal access', () => grant.end()));
+                }
+            }
             if (w.linked && c.state === 'allowed' && c.rights?.review === 'full' && c.rights.read) {
                 const origin = channel;
                 row.append(button('Copy file…', () => copyFile(origin, w, c)),
@@ -675,6 +688,10 @@
         // A row drawn before the copies were known names the workspace only: with no own folder, it was its one copy.
         if (member === 'me' && !w.linked && all.length === 1) member = all[0].member;
         const c = member !== 'me' && all.find(c => c.member === member);
+        if (c && !(c.state === 'allowed' && c.rights?.read) && window.TerminalPair?.active(activeChannel, w.id, member).length) {
+            WorkspaceWindow.terminalOnly(w, c);
+            return true;
+        }
         if (member === 'me' ? !w.linked || waiting(w.id) : c?.state !== 'allowed' || !c.rights?.read) return false;
         if (member === 'me') own(w); else files(w, c);
         return true;

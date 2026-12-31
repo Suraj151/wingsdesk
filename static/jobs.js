@@ -289,6 +289,12 @@ function refreshJobMessages() {
 // Job breadcrumb helpers
 // ---------------------------------------------------------------------------
 
+/** The job that a line in the chat opens: its number and its board. The same number exists on several boards. */
+function _jobOfLine(el) {
+    const link = el.querySelector('.job-breadcrumb-link');
+    return link && { id: Number(link.dataset.cardId), board: boardOf(el.closest('[data-channel]')?.dataset.channel, link.dataset.cardOwn === 'true') };
+}
+
 function _unhideResolvedBreadcrumbs() {
     // After board.jobs is populated (e.g. from WS 'jobs' event), unhide any
     // breadcrumbs that were hidden during history replay because board.jobs
@@ -296,11 +302,8 @@ function _unhideResolvedBreadcrumbs() {
     // Only targets elements with data-hidden-reason="no-job-data" to avoid
     // unhiding off-channel breadcrumbs hidden by the channel filter.
     everywhere('.job-breadcrumb[data-hidden-reason="no-job-data"]').forEach(el => {
-        const link = el.querySelector('.job-breadcrumb-link');
-        if (!link) return;
-        const onclick = link.getAttribute('onclick') || '';
-        const m = onclick.match(/openJobFromBreadcrumb\((\d+)(, true)?\)/);
-        if (m && boardOf(el.dataset.channel, m[2]).jobs.some(a => a.id === Number(m[1]))) delete el.dataset.hiddenReason;
+        const line = _jobOfLine(el);
+        if (line && line.board.jobs.some(a => a.id === line.id)) delete el.dataset.hiddenReason;
     });
     everywhere('.job-group').forEach(_countJobGroup);
     refreshJobMessages();
@@ -1266,7 +1269,7 @@ function appendJobMessage(msg) {
         if (msg.attachments && msg.attachments.length > 0) {
             attHtml = '<div class="job-msg-attachments">';
             for (const att of msg.attachments) {
-                attHtml += attachmentMarkup(att);
+                attHtml += attachmentWithCopy(att);
             }
             attHtml += '</div>';
         }
@@ -1822,14 +1825,11 @@ function handleJobEvent(action, data, b = localBoard) {
         delete b.unread[data.id];
         // Remove breadcrumb from timeline and fix stale group wrappers
         if (!b.channel) everywhere('.job-breadcrumb').forEach(el => {
-            const link = el.querySelector('.job-breadcrumb-link');
-            if (link) {
-                const onclick = link.getAttribute('onclick') || '';
-                if (onclick.includes(`openJobFromBreadcrumb(${data.id})`)) {
-                    const group = el.closest('.job-group');
-                    el.remove();
-                    if (group) _repairJobGroup(group);
-                }
+            const line = _jobOfLine(el);
+            if (line?.id === Number(data.id) && line.board === b) {
+                const group = el.closest('.job-group');
+                el.remove();
+                if (group) _repairJobGroup(group);
             }
         });
         if (here && b.openId === data.id) {

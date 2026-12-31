@@ -97,12 +97,13 @@ class Files(unittest.TestCase):
     def test_found_by_name(self):
         found = lambda q: [t["name"] for t in refs.paths("general", q, self.id)[0]]
         self.assertEqual(refs.paths("general", "src/cart.p", self.id)[0], [dict(type="file", id=f"{self.id}:src/cart.py", name="src/cart.py")])
-        self.assertEqual(found(""), ["src"])
+        self.assertEqual(found(""), ["src", ".gitignore", "big.log"])
+        self.assertEqual([t["name"] for t in refs.paths("general", "", self.id)[0] if t.get("ignored")], ["big.log"])
         self.assertEqual(found("src/"), ["src/cart view.py", "src/cart.py"])
         self.assertEqual(found("cart.py"), ["src/cart.py"], "also further down")
         self.assertEqual(found("SRC/CART.py"), ["src/cart.py"])
         self.assertEqual(found("nothing/"), [])
-        for hidden in ("env", "token", "big"):
+        for hidden in ("env", "token"):
             self.assertEqual(found(hidden), [], hidden)
         self.assertEqual(refs.search("general", "cart"), [], "a # alone never lists files")
         self.assertEqual(refs.paths("general", "cart", "0"), ([], None))
@@ -130,7 +131,8 @@ class Files(unittest.TestCase):
         def check(id):
             return refs.check([dict(type="file", id=id, label="cart-py", name="x")], "see #cart-py", "general", lambda: refs.workspaces("general"))
         self.assertEqual([t["name"] for t in check(f"{self.id}:src/cart.py")], ["src/cart.py"])
-        for bad in ("../shop/src/cart.py", ".env", "api-token.txt", "big.log", "src/none.py", ""):
+        self.assertEqual([t["name"] for t in check(f"{self.id}:big.log")], ["big.log"])
+        for bad in ("../shop/src/cart.py", ".env", "api-token.txt", "src/none.py", ""):
             self.assertEqual(check(f"{self.id}:{bad}"), [], bad)
         self.assertEqual(check("0:src/cart.py"), [])
 
@@ -151,7 +153,9 @@ class Files(unittest.TestCase):
             self.assertIn(("folder", "apps/firmware/vendor"), look("apps/firmware/"))
             self.assertIn(("folder", "apps/firmware/vendor/sensor"), look("apps/firmware/vendor/"), "a submodule in a submodule")
             self.assertIn(("file", "apps/firmware/vendor/sensor/same.txt"), look("apps/firmware/vendor/sensor/"))
-            self.assertNotIn(("file", "apps/firmware/ignored.txt"), look("apps/firmware/"))
+            rows = refs.paths("general", "apps/firmware/", str(made["id"]))[0]
+            self.assertEqual([(t["type"], t["name"]) for t in rows if t.get("ignored")],
+                             [("file", "apps/firmware/ignored.txt")])
             for kind, path in (("file", "apps/firmware/src/code.py"), ("folder", "apps/firmware")):
                 tag = dict(type=kind, id=f"{made['id']}:{path}", label="x", name="x")
                 self.assertEqual([t["name"] for t in refs.check([tag], "see #x", "general", lambda: refs.workspaces("general"))], [path])
@@ -161,9 +165,11 @@ class Files(unittest.TestCase):
         shutil.rmtree(self.root / ".git")
         names = lambda text: [t["name"] for t in refs.paths("general", text, self.id)[0]]
         self.assertEqual(names("src/"), ["src/cart view.py", "src/cart.py"])
-        self.assertEqual(names("big"), [], "its .gitignore counts without a repository too")
+        self.assertEqual(names("big"), ["big.log"])
+        self.assertTrue(refs.paths("general", "big", self.id)[0][0]["ignored"])
         (self.root / ".gitignore").unlink()
         refs._files.clear()
+        self.assertFalse(refs.paths("general", "big", self.id)[0][0].get("ignored"))
         self.assertEqual([t["name"] for t in refs.paths("general", "src/", self.id)[0]], ["src/cart view.py", "src/cart.py"])
 
     def test_agents_learn_how_to_use_it(self):

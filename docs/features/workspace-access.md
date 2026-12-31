@@ -161,13 +161,21 @@ Everyone in the channel sees short grey lines for requests, decisions and change
 
 Choose **Ask for terminal access** on the workspace owner’s copy. The owner sees your name, the channel and the workspace. No code is needed. Even **Full access** to files requires separate terminal approval.
 
-A terminal lets the person commit and push with the host’s Git identity and saved login where repository rules allow. The host app logs the member, channel, workspace and opening and closing times. The session log excludes commands and output.
-
 ![Terminal request with session length, Decline and Allow session](../images/terminal-request.png)
 
-Choose a session length from 1 to 1,440 whole minutes (default 15). **Allow session** lets only the named person use a separate shell on your computer. They can run programs as you and access files outside the workspace. Choose **Decline** if you don’t trust them with that access. Agents cannot use this session.
+The owner chooses a length from 1 to 1,440 whole minutes (default 15) and **Allow session**. Only the named person can then use shells on the owner’s computer. They can run programs as the owner and access files outside the workspace. Choose **Decline** if you don’t trust them with that access. Agents cannot use it.
 
-Either person can choose **End session** to disconnect. Changes remain and detached programs can keep running. A new session requires fresh approval.
+Until the time ends you use the same terminal as in your own workspace: open the teammate’s workspace and click **Terminal** in its corner, or press Ctrl+\`. Hide the panel, close the workspace and open it again as often as you like; nothing is asked again. **+** opens another tab, up to eight; **×** on a tab ends that shell. Without file access, **Open workspace** shows the terminal alone, with no files.
+
+![A teammate’s workspace with the Terminal panel open at the bottom](../images/terminal-access-guest.png)
+
+The owner sees who has access beside the workspace and in its window, and ends it there with **End access**. You can end it yourself with **End terminal access**. All shells of that person close when the access is ended, when the time is over, or when the owner removes their access to the workspace. Changes remain and detached programs can keep running.
+
+![The owner’s workspace window with the teammate’s name and End access in its corner](../images/terminal-access-owner.png)
+
+Reloading or quitting WingsDesk on either computer, or losing the connection between the two, also ends the access. Ask again to continue.
+
+A terminal lets the person commit and push with the owner’s Git identity and saved login where repository rules allow. The owner’s app logs the member, channel, workspace and opening and closing times, not commands or output.
 
 ## Sync files
 

@@ -128,6 +128,8 @@ def collect(cfg, instances, status):
                         row["model_choice"] = True
         if workers.reader(cli) is None:
             row["workers_unread"] = True  # WingsDesk has no reader for this program's workers
+        if cli == "claude" and info.get("busy") and row.get("limit_model"):
+            row["busy"] = True
         if not online:
             row["state"] = "offline"
         elif row.get("state", "unknown") == "unknown":

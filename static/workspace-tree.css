@@ -30,6 +30,8 @@
 .wt-row[aria-expanded] svg { color: var(--accent-text); fill: var(--accent-soft); }
 .wt-name, .wt-dir { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wt-name { min-width: 2ch; }
+.workspace-hit strong[data-ignored], .tag-item[data-ignored] .mention-name, .wt-row[data-ignored] .wt-name { color: var(--text-dim); }
+body.high-contrast :is(.workspace-hit strong[data-ignored], .tag-item[data-ignored] .mention-name, .wt-row[data-ignored] .wt-name) { font-style: italic; }
 .wt-dir { color: var(--text-muted); font-size: 11px; flex-shrink: 3; }
 .wt-space { flex: 1; }
 .wt-row .live-face { height: 18px; width: 18px; font-size: 10px; border-width: 1px; }

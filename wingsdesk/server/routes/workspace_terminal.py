@@ -44,6 +44,8 @@ class Opened:
 
 def access_removed(channel, token):
     """For workspaces.access_removed_hooks: the terminals of this link end, those of the same folder in other channels stay."""
+    if workspace_use._access is not None:
+        workspace_use._access.pairings.invalidate_link(token)
     for opened in list(_active.values()):
         if opened and opened.link == token:
             opened.end(removed_text(channel))
@@ -55,6 +57,8 @@ MOVED = "The folder of this workspace moved. Open a new terminal for the new fol
 def folder_moved(channel, token, old, new):
     """For workspaces.folder_moved_hooks (Choose folder… in one channel, or the whole group from its own page): a shell
     started in the old folder must not go on as if it were the workspace. Terminals of other links stay."""
+    if workspace_use._access is not None:
+        workspace_use._access.pairings.invalidate_link(token)
     for opened in list(_active.values()):
         if opened and opened.link == token:
             opened.end(MOVED)
@@ -279,13 +283,11 @@ async def workspace_terminal(ws: WebSocket):
         pairing = q.get("pair")
         if pairing:
             sessions = workspace_use.access().pairings
-            watch = sessions.bind(pairing, channel, key, opened)
+            sessions.bind(pairing, channel, key, opened)
             try:
                 await run(ws, folder, opened, peer=sessions.current(pairing))
             finally:
-                sessions.drop(pairing)
-                watch.cancel()
-                await asyncio.gather(watch, return_exceptions=True)
+                sessions.release(pairing, opened)
         else:
             await run(ws, folder, opened)
     except WebSocketDisconnect:

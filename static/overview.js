@@ -477,7 +477,7 @@
         }
         const item = switches.get(a.name);
         const current = item?.registered === a.registered_at ? item : null;
-        const note = el('small', current?.message || 'Switch when idle. Launch settings stay unchanged.');
+        const note = el('small', current?.message || 'Switch when idle and use this model at next launch.');
         note.setAttribute('role', 'status');
         if (current?.sent && a.model && (a.model === current.model || a.model === current.reported)) note.textContent = 'Active model: ' + a.model;
         select.disabled = !!current?.busy || modelPending.includes(a.name);

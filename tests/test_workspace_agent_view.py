@@ -153,7 +153,10 @@ class AgentView(unittest.TestCase):
         self.assertEqual([v["who"] for v in kept["versions"]][0], ["ben"])
         old = kept["versions"][-1]["id"]
         self.assertEqual(self.g.kept(*self.a, "config.txt", old)["text"], "plain\n")
-        for path in (".gitignore", "local.txt"):
+        # The fixture commits .gitignore. Version access follows the same rule as opening it.
+        self.assertEqual(self.g.kept(*self.a, ".gitignore")["path"], ".gitignore")
+        (self.root / ".cache").write_text("local only")
+        for path in (".cache", ".env", "local.txt"):
             with self.assertRaises(ChangesError):
                 self.g.kept(*self.a, path)
 

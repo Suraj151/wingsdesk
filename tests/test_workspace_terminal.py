@@ -97,7 +97,7 @@ class WorkspaceTerminal(unittest.TestCase):
                 chunks.append(msg["data"])
                 ws.send_json(dict(type="ack", size=len(msg["data"].encode("utf-16-le")) // 2))
 
-    def test_owner_approved_local_shell_is_single_use(self):
+    def test_owner_approved_shell_reopens_until_revoked(self):
         import asyncio
         from unittest.mock import AsyncMock
         access = workspace_use.access()
@@ -127,6 +127,16 @@ class WorkspaceTerminal(unittest.TestCase):
                 self.assertIn(field, logs.output[0])
             self.assertNotIn("pwd", logs.output[0])
             self.assertNotIn(str(self.folder), logs.output[0])
+            with self.connect(pair=key) as first, self.connect(pair=key) as second:
+                for tab in (first, second):
+                    self.assertEqual(tab.receive_json()["type"], "output")
+                ended = self.client.post(endpoint, json=dict(body, step="end"), headers=headers)
+                self.assertEqual(ended.status_code, 200)
+                for tab in (first, second):
+                    while (frame := tab.receive_json())["type"] == "output":
+                        pass
+                    self.assertEqual(frame["type"], "error")
+                    self.assertIn("sharing ended", frame["text"])
             with self.connect(pair=key) as ws:
                 self.assertEqual(ws.receive_json()["type"], "error")
 

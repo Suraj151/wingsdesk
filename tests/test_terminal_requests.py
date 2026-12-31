@@ -97,3 +97,82 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         self.s.items[self.key].expires = 0
         with self.assertRaises(HTTPException):
             await self.s.signal("team", "a", self.answer)
+
+    async def test_tabs_share_deadline_and_revoke_together(self):
+        from wingsdesk.server.terminal_requests import MAX_SHELLS
+        await self.s.signal("team", "a", self.answer)
+        item = self.s.current(self.key)
+        deadline = item.expires, item.deadline
+        tabs = [Opened("team", "link") for _ in range(MAX_SHELLS)]
+        watches = [self.s.bind(self.key, "team", "w", tab) for tab in tabs]
+        extra = Opened("team", "link")
+        with self.assertRaises(HTTPException) as full:
+            self.s.bind(self.key, "team", "w", extra)
+        self.assertEqual(full.exception.status_code, 409)
+        self.s.release(self.key, tabs.pop())
+        watches.append(self.s.bind(self.key, "team", "w", extra))
+        self.assertEqual((item.expires, item.deadline), deadline)
+        self.assertFalse(any(tab.why for tab in tabs))
+        await self.s.signal("team", "a", dict(self.offer, step="end"))
+        self.assertTrue(all(tab.why for tab in tabs + [extra]))
+        await asyncio.gather(*watches)
+
+    async def test_idle_pair_survives_close_but_not_folder_move(self):
+        from unittest.mock import patch
+        from wingsdesk.server.routes import workspace_terminal, workspace_use
+        await self.s.signal("team", "a", self.answer)
+        for _ in range(2):
+            tab = Opened("team", "link")
+            watch = self.s.bind(self.key, "team", "w", tab)
+            self.s.release(self.key, tab)
+            self.assertFalse(watch.done())
+            self.assertFalse(self.s.current(self.key).opened)
+        with patch.object(workspace_use, "_access", Mock(pairings=self.s)):
+            workspace_terminal.folder_moved("team", "link", "old", "new")
+        with self.assertRaises(HTTPException):
+            self.s.bind(self.key, "team", "w", Opened("team", "link"))
+
+    async def test_independent_workspace_approvals(self):
+        await self.s.signal("team", "a", self.answer)
+        other = dict(self.offer, workspace="other", id="b"*32)
+        await self.s.signal("team", "a", other, incoming=True)
+        await self.s.signal("team", "a", dict(self.answer, workspace="other", id=other["id"]))
+        with self.assertRaises(HTTPException):
+            self.s.bind(self.key, "team", "other", Opened("team", "link"))
+        self.s.drop(self.key)
+        self.assertTrue(self.s.current(other["id"]).answered)
+
+    async def test_remove_member_access_ends_only_their_shells(self):
+        from unittest.mock import MagicMock
+        from wingsdesk.server.workspace_access import Access
+        access = self.s.access
+        access.pairings = self.s
+        access.linked = AsyncMock(return_value="link")
+        access.db = MagicMock()
+        access.gate.revoke.return_value = {"dropped": []}
+        await self.s.signal("team", "a", self.answer)
+        other = "b" * 32
+        await self.s.signal("team", "b", dict(self.offer, id=other), incoming=True)
+        await self.s.signal("team", "b", dict(self.answer, id=other))
+        tabs = [Opened("team", "link") for _ in range(3)]
+        for key, tab in zip((self.key, self.key, other), tabs):
+            self.s.bind(key, "team", "w", tab)
+        access.announce.reset_mock()
+        await Access.answer(access, "team", "w", "a", None)
+        self.assertNotIn(self.key, self.s.items)
+        self.assertTrue(tabs[0].why and tabs[1].why)
+        self.assertFalse(tabs[2].why)
+        self.assertIn(tabs[2], self.s.current(other).opened)
+        event = access.announce.await_args_list[0].args[0]
+        self.assertEqual(event["type"], "terminal_pair")
+        self.assertEqual(event["request"]["id"], self.key)
+        self.assertEqual(event["request"]["step"], "end")
+
+    async def test_idle_approval_expires_without_an_open_shell(self):
+        await self.s.signal("team", "a", self.answer)
+        item = self.s.current(self.key)
+        item.deadline = 1
+        await asyncio.wait_for(item.watch, 2)
+        self.assertNotIn(self.key, self.s.items)
+        with self.assertRaises(HTTPException):
+            self.s.bind(self.key, "team", "w", Opened("team", "link"))

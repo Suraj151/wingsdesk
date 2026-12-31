@@ -36,7 +36,7 @@
         || document.activeElement?.matches('#workspace-list :is(input:not([type=checkbox], [type=radio]), textarea, select)');
     let draw = 0, later = 0, drawn = null, elsewhereOf = { channel: null, rows: [] };
     /** A draw somebody asked for (a choice, a result, its problem) that a newer one took over: the newer one draws it, never defers it. */
-    let asked = null;
+    let asked = null, actionProblem = '';
     /** After a change from elsewhere. It waits until the person is ready. */
     function refresh() {
         clearTimeout(later);
@@ -48,8 +48,8 @@
         const box = $('workspace-list'), mine = channel = activeChannel;
         let typing = busy();
         let workspaces = [], others = elsewhereOf.channel === mine ? elsewhereOf.rows : null;
-        if (drawn !== mine) { drawn = mine; asked = null; keep(box); }     // never the cards of the channel before
-        if (!quiet) asked = { typing, problem };
+        if (drawn !== mine) { drawn = mine; asked = null; actionProblem = ''; keep(box); }     // never the cards of the channel before
+        if (!quiet) { asked = { typing, problem }; actionProblem = problem; }
         else if (asked) { quiet = false; typing = asked.typing; problem ||= asked.problem; }
         // Opening the panel and selecting a workspace can both request a draw in the same turn.
         await Promise.resolve();
@@ -83,7 +83,7 @@
             let wrong = '';
             channel = mine;
             try { await act(); } catch (e) { wrong = e.message; }
-            await show(wrong);
+            if (mine === activeChannel) await show(wrong);
         };
         const native = window.pywebview?.api?.choose_workspace_folder;
         // One card for each workspace: what it is, what can be done now, the team's part, and its folder last.
@@ -181,7 +181,8 @@
         cards.forEach(restore);
         far.forEach(restore);
         place(labels);
-        const wrong = el('p', 'review-warn-text', problem);
+        // A background refresh can replace a network error, but the last action still needs its answer.
+        const wrong = el('p', 'review-warn-text', actionProblem || problem);
         wrong.setAttribute('role', 'status');
         const add = !cards.length && !far.length || making ? form(native, run) : button('New workspace…', create, 'review-plain workspace-add');
         const at = box.contains(document.activeElement) && document.activeElement, home = at && at.closest('section')?.getAttribute('aria-label');

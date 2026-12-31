@@ -44,7 +44,12 @@ def main():
                 desk.wait(f"!!document.querySelector('{selector}')", label, LONG)
                 desk.click(selector)
             wait_text(room, "opened correctly", role, LONG)
-            assert not desk.js("document.querySelector('.wt-pane').innerText.includes('build')")
+            # Git ignores build: dimmed for the owner, never shown to a teammate (docs/features/workspaces.md)
+            build = "document.querySelector('.wt-row[data-path$=\"/build\"]')"
+            if role == "owner":
+                desk.wait(f"{build}?.dataset.ignored === 'true'", "the ignored folder is dimmed", LONG)
+            else:
+                assert not desk.js(f"!!{build} || document.querySelector('.wt-pane').innerText.includes('build')")
             if role == "guest":
                 assert file_locked(room)
             if SHOTS:

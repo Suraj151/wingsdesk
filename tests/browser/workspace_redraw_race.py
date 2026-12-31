@@ -133,8 +133,28 @@ def main():
         d.key("Enter")
         raced("Rename refused: the refusal", "(" + warn + ").length > 0")
         check("the name is kept", d.js("!!(" + card("betax") + ")"))
+        d.js("Workspaces.refresh().then(() => true)")
+        check("background refresh keeps the refusal", d.js("(" + warn + ").length > 0"))
 
-        # 8. Start change tracking while a name is half typed in another card.
+        # 8. Check the channel switch immediately after a refusal.
+        d.go("launch")
+        d.wait("activeChannel === 'launch' && document.querySelector('#changes-panel').classList.contains('hidden')", "launch")
+        race()
+        d.click("#changes-toggle")
+        raced("another channel: its own list", f"!document.querySelector('{LIST} .workspace:not(.workspace-other)') && !!document.querySelector('{LIST} .workspace-other')")
+        check("refusal stays out of launch", d.js("(" + warn + ").length === 0"))
+        d.go("general")
+        d.wait("activeChannel === 'general'", "general")
+        if d.js("document.querySelector('#changes-panel').classList.contains('hidden')"):
+            race()
+            d.click("#changes-toggle")
+        else:
+            d.js(RACE + " && Workspaces.channel()")
+        raced("back: the cards of general", f"document.querySelectorAll('{LIST} .workspace:not(.workspace-other)').length === 3")
+
+        check("returning clears the old refusal", d.js("(" + warn + ").length === 0"))
+
+        # 9. Start change tracking while a name is half typed in another card.
         press("betax", "Rename…")
         d.type("-half")
         race()
@@ -144,7 +164,7 @@ def main():
             d.click((f"{LIST} .workspace-manage button", "Cancel"))
         d.wait("!document.querySelector('.workspace-manage input')", "rename put away")
 
-        # 9. View changes, then closing them.
+        # 10. View changes, then closing them.
         race()
         press("alpha", "View changes")
         raced("View changes: the chosen card", "!!document.querySelector('.workspace.active')")
@@ -152,28 +172,13 @@ def main():
         d.click(".changes-title button")
         raced("closing the changes: the whole list", "!document.querySelector('.workspace.active') && document.querySelectorAll('#workspace-list .workspace').length === 3")
 
-        # 10. A # tag in a message.
+        # 11. A # tag in a message.
         wid = d.js("String(window.tagWorkspaces().find(w => w.name === 'gamma').id)")
         race()
         d.js(f"Workspaces.open({json.dumps(wid)}); 1")
         raced("# tag: the chosen card", "document.querySelector('.workspace.active h3')?.textContent === 'gamma'")
         d.click(".changes-title button")
         d.wait("!document.querySelector('.workspace.active')", "closed")
-
-        # 11. Another channel (the page closes, as Slack goes back to the channel), its list, and back.
-        d.go("launch")
-        d.wait("activeChannel === 'launch' && document.querySelector('#changes-panel').classList.contains('hidden')", "launch")
-        race()
-        d.click("#changes-toggle")
-        raced("another channel: its own list", f"!document.querySelector('{LIST} .workspace:not(.workspace-other)') && !!document.querySelector('{LIST} .workspace-other')")
-        d.go("general")
-        d.wait("activeChannel === 'general'", "general")
-        if d.js("document.querySelector('#changes-panel').classList.contains('hidden')"):
-            race()
-            d.click("#changes-toggle")
-        else:
-            d.js(RACE + " && Workspaces.channel()")
-        raced("back: the cards of general", f"document.querySelectorAll('{LIST} .workspace:not(.workspace-other)').length === 3")
 
         # 12. × then Remove.
         d.click(f"{LIST} [aria-label='Workspace gamma'] .workspace-x")

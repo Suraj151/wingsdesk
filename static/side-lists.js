@@ -37,9 +37,10 @@
                 const row = { id, act: () => Workspaces.open(w.id) }, on = open('changes-panel') && Workspaces.current() === id, seen = member => window.WorkspaceWindow?.shows(id, member);
                 const go = member => otherwise => window.WorkspaceUse?.enter(id, member, otherwise);  // its files, or else its card
                 const hot = !!window.WorkspaceUse?.waiting(id);
-                const note = [hot && 'Needs you', terminals(window.WorkspaceTerminal?.shellCount(activeChannel, id) || 0)].filter(Boolean).join(' · ');
+                const guests = (window.TerminalPair?.active(activeChannel, id) || []).filter(s => s.count()).map(s => s.name);
+                const note = [hot && 'Needs you', guests.length && guests.join(', ') + ' using terminal', terminals(window.WorkspaceTerminal?.shellCount(activeChannel, id) || 0)].filter(Boolean).join(' · ');
                 return [...(mine ? [{ ...row, go: go('me'), name: w.name, on: on || seen('me'), shown: seen('me'), note, hot }] : []),
-                    ...copies.map((c, i) => ({ ...row, go: go(c.member), name: `${c.owner}/${w.name}`, tag: w.name, owner: c.owner, note: c.note, on: on && !mine && !i || seen(c.member), shown: seen(c.member) }))];
+                    ...copies.map((c, i) => ({ ...row, go: go(c.member), name: `${c.owner}/${w.name}`, tag: w.name, owner: c.owner, note: [c.note, terminals(window.WorkspaceTerminal?.shellCount(activeChannel, id, c.member) || 0)].filter(Boolean).join(" · "), on: on && !mine && !i || seen(c.member), shown: seen(c.member) }))];
             }).sort((a, b) => !!b.hot - !!a.hot),
             tag: () => true,
         },

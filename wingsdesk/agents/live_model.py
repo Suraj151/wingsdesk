@@ -2,6 +2,14 @@
 import re
 
 
+def claude_family(model):
+    """Recognize a reported Claude model ID, including the extended context suffix."""
+    if not isinstance(model, str) or len(model) > 80:
+        return None
+    match = re.fullmatch(r"claude-(opus|sonnet|haiku|fable)(?:-[0-9]+)*(?:\[1m\])?", model)
+    return match[1] if match else None
+
+
 def command(provider, model):
     if (provider == "claude" and isinstance(model, str) and model != "default"
             and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", model)):
@@ -22,7 +30,8 @@ def matches(requested, reported, models):
     if not requested or requested not in models or requested.startswith("claude-"):
         return False
     ids = [m for m in models if m.startswith("claude-" + requested + "-")]
-    return len(ids) == 1 and ids[0] == reported
+    # A family alias can resolve to a newer release than the bundled list.
+    return len(ids) == 1 and claude_family(reported) == requested
 
 
 def readiness(agent, model):
@@ -32,6 +41,8 @@ def readiness(agent, model):
     if matches(model, agent.get("model"), agent["models"]):
         return "refuse", "Already using that model."
     state = agent.get("state")
+    if state == "limited" and agent.get("model_limited") and not agent.get("prompt_open"):
+        state = "idle"
     if state not in ("idle", "working", "active", "thinking", "tool", "busy", "approval",
                      "waiting", "question", "signin", "model_choice", "account_choice"):
         return "refuse", "Session unavailable."

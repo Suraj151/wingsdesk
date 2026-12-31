@@ -31,7 +31,7 @@ Open **All workspaces** to see workspace cards across channels. The current chan
 
 Use **Find a file by name** to filter names and paths. To search inside files, select the magnifying glass beside the workspace name. Select **…** below the search box to include or exclude files. Choose **× Close search** or press **Escape** in the box to return to the file list.
 
-Close the last file tab to see **Workspace tools** in the center of the editor. The guide shows actions available to you, including live editing, Discussion and Ask an agent. The owner can open a local terminal. Teammates can request a separate terminal session.
+Close the last file tab to see **Workspace tools** in the center of the editor. The guide shows actions available to you, including live editing, Discussion and Ask an agent. The owner can open a local terminal. Teammates can ask for terminal access and then use the same terminal for the approved time.
 
 ![Workspace tools showing how to tag a workspace in any channel and search its files](../images/workspace-guide.png)
 
@@ -77,7 +77,7 @@ In a Git workspace, **Changed files** works like VS Code Source Control. With **
 - **⟳** beside the count reads the changes again, for example after work in another editor or terminal.
 - The message box starts with two lines so the keyboard shortcut stays visible. Drag the bottom corner to make it taller. **Commit** stays one line high and moves below the box in narrow panes.
 - Write a message in the box under **Changed files** and click **Commit**, or press Ctrl+Enter. Commit is off until something is staged and the message is not empty. What is not staged stays as it is.
-- The counts are Git's own: **Staged (N)** and **Unstaged (N)** count every file there, and the number beside **Changed files** counts each file once. Hidden files (ignored by `.gitignore`, or with a key-like name) are counted, never named, and only in your own workspace.
+- The counts are Git's own: **Staged (N)** and **Unstaged (N)** count every file there, and the number beside **Changed files** counts each file once. In your own workspace, totals include protected paths such as `.env`, even when their names are hidden.
 - Quick clicks are done one after the other, in the order you made them.
 - If the files changed meanwhile, for example in a terminal, nothing is done: the window says so and shows the list as it is now. Check it and click again.
 - Both apps need to support shared staging. Controls appear when the complete list is available. Only the owner can commit from the explorer. A teammate needs a separately approved [terminal session](workspace-access.md#terminal-sessions) to commit or push from that computer.
@@ -85,6 +85,22 @@ In a Git workspace, **Changed files** works like VS Code Source Control. With **
 ![Changed files with staged and unstaged groups and the two-line commit message box showing Ctrl+Enter](../images/workspace-git.png)
 
 **Changed files** counts each path once. If you edit a file after staging it, it appears in both **Staged** and **Unstaged**. Hover over the total to see how many files are in both groups.
+
+Click the file under **Staged** to compare the last commit with the staged version. Click the same file under **Unstaged** to compare the staged version with the working file. Switching groups updates the comparison in the same tab.
+
+| Staged | Unstaged |
+| --- | --- |
+| ![Last commit compared with the staged file](../images/workspace-staged.png) | ![Staged file compared with the working file](../images/workspace-unstaged.png) |
+
+In your own workspace, Explorer shows project files and folders that start with a dot, such as `.gitignore`. Git-ignored names appear dimmed in Explorer, file filters, search results and the `#` menu. High contrast uses italics to distinguish them. Teammates see dot files only when Git tracks them. For example, a tracked `.github/workflows/build.yml` appears in Explorer, while an untracked file beside it stays hidden. The same rule applies to team summaries and folder transfers. Both copies must track a dot file to sync it. Git-ignored files stay hidden from teammates. Protected names such as `.env` stay hidden from the owner’s list too.
+
+In this example, Git ignores `src/sensors.h`. You can still open it in your own workspace.
+
+| Default theme | Light theme |
+| --- | --- |
+| ![Explorer with sensors.h dimmed](../images/workspace-ignored-default.png) | ![Explorer with sensors.h dimmed in the light theme](../images/workspace-ignored-light.png) |
+
+Refreshing the workspace keeps the current view open, including **Discussion**. Select the file in Explorer to return to **File**.
 
 In your own Git workspace, a group can include files the workspace hides. Hover over the “not listed here” row for details. Review hidden staged files with `git status` in **Terminal** before committing. WingsDesk blocks a commit that would include files outside the list. Members see only the files they can access.
 
@@ -102,7 +118,7 @@ Open your workspace's window and click **Terminal** in its corner, or press Ctrl
 - Close a terminal tab to end that shell. Reloading or quitting WingsDesk or losing the terminal connection also ends the shell. You can keep up to 16 terminals open across workspaces.
 - It works on Linux and macOS; on Windows the panel says the terminal is not available yet.
 - The shell is your normal login shell with your normal user rights: it can do whatever you can do in a terminal of your own, no more and no less.
-- Your local terminal tabs stay private. A [terminal access request](workspace-access.md#terminal-sessions) opens a separate shell only after you approve the named person.
+- Your local terminal tabs stay private. A teammate gets shells in your workspace only after you approve a [terminal access request](workspace-access.md#terminal-sessions) for the named person, and only for the time you chose. They then use this same panel in their window of your workspace.
 - When a shell ends, its tab says so; press **+** for a new one.
 
 ![Two terminal tabs under the files and Terminal running in the left panel](../images/workspace-terminal.png)
@@ -118,6 +134,10 @@ A selected reference carries an ID. An exact workspace name also works. If sever
 **Git status and commit draft** shows counts, locally known tracking status and an editable draft based on staged file names. Copy it into your Git tool if useful. Viewing changes does not fetch, stage or commit. The folder can contain edits by several people and agents.
 
 **Change folder…**, **Unlink** and **Rename…** are under **More** on the card. **Unlink** removes the local association and leaves the files intact. **Rename…** changes the name. The **×** in the card’s top right corner takes the workspace out of the list; it asks first. Neither touches your files. In a private channel you can do this with every workspace. In a team channel the host can always do it, a member only while nobody else has linked a copy. A removed workspace can’t be opened any more, and a new one with the same name starts fresh. **WingsDesk → New window…** creates a separate project room with its own history and terminals.
+
+If a name is already taken, WingsDesk keeps the original name. The message stays visible when the list refreshes in the background and clears when you switch channels.
+
+![A duplicate workspace name leaves the original card intact](../images/workspace-rename-refused.png)
 
 ## Troubleshooting
 

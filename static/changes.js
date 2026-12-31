@@ -302,7 +302,9 @@
         const lines = el('div', 'changes-lines review-lines');
         scroll.append(lines);
         frame.append(scroll);
-        view.replaceChildren(el('p', 'review-dim', got.cut ? 'Changed since the last commit. Only the first part is shown.' : 'Changed since the last commit:'), frame);
+        const comparison = got.side === 'staged' ? 'Staged · Last commit → Staged file'
+            : got.side === 'unstaged' ? 'Unstaged · Staged file → Working file' : 'Changed since the last commit';
+        view.replaceChildren(el('p', 'review-dim', comparison + (got.cut ? '. Only the first part is shown.' : ':')), frame);
         const height = 21;
         lines.style.setProperty('--diff-height', height + 'px');
         const color = Code.painter(path, got.diff);

@@ -5,10 +5,10 @@
     const live = new Map();
     const hasShell = (channel, workspace) => live.has(workspaceKey(channel, workspace));
     // How many shells of this workspace are still connected, shown or hidden.
-    const shellCount = (channel, workspace) => live.get(workspaceKey(channel, workspace)) || 0;
-    const workspaceKey = (channel, workspace) => JSON.stringify([channel, String(workspace)]);
-    function forget(channel, workspace) {
-        const key = workspaceKey(channel, workspace);
+    const shellCount = (channel, workspace, owner) => live.get(workspaceKey(channel, workspace, owner)) || 0;
+    const workspaceKey = (channel, workspace, owner = "me") => JSON.stringify([channel, String(workspace), owner]);
+    function forget(channel, workspace, owner) {
+        const key = workspaceKey(channel, workspace, owner);
         parked.get(key)?.dispose();
         parked.delete(key);
     }
@@ -45,8 +45,8 @@
      * Adds the Terminal button to `corner` and the panel under `stage` in `main`.
      * `where`: { channel, workspace, owner } as the workspace window knows them. Returns { toggle, destroy }.
      */
-    function attach({ main, corner, where, name, link, folder }) {
-        const key = workspaceKey(where.channel, where.workspace);
+    function attach({ main, corner, where, name, link, folder, connect }) {
+        const key = workspaceKey(where.channel, where.workspace, where.owner);
         const identity = JSON.stringify([link, folder]);
         const previous = parked.get(key);
         if (previous) {
@@ -54,10 +54,10 @@
             if (previous.identity === identity) return previous.mount(main, corner);
             previous.dispose();
         }
-        return create(key, identity, where, name).mount(main, corner);
+        return create(key, identity, where, name, connect).mount(main, corner);
     }
 
-    function create(key, identity, where, name) {
+    function create(key, identity, where, name, connect) {
         let main = null;
         const panel = el('section', 'workspace-terminal');
         panel.hidden = true;
@@ -153,7 +153,7 @@
             url.searchParams.set('channel', where.channel);
             url.searchParams.set('workspace', where.workspace);
             if (where.owner) url.searchParams.set('owner', where.owner);
-            const ws = sessionSocket(url);
+            const ws = connect ? connect() : where.owner === 'me' || !where.owner ? sessionSocket(url) : null;
             if (!ws) { term.dispose(); box.remove(); return null; }
             const send = msg => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
             function connected(on) {

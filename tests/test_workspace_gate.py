@@ -307,6 +307,85 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ChangesError):
             self.g.decide(self.link,r["id"],["app.py"])
 
+    def test_owner_and_member_batch_visibility(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        (self.root / ".gitignore").write_text("*.tmp\n")
+        self.grant()
+        asked = [dict(folder=f) for f in (".github", "src")]
+        for request in asked:
+            folder = self.root / request["folder"]
+            folder.mkdir()
+            for name in ("a.tmp", ".editorconfig", ".pgpass", "deploy.key"):
+                (folder / name).write_text("example")
+        for member in (None, "ben", None):
+            for request, result in zip(asked, self.g.folders(self.link, member, asked), strict=True):
+                if member is not None and request["folder"] == ".github":
+                    self.assertIn("error", result)
+                    continue
+                rows = {Path(r["path"]).name: r.get("ignored", False) for r in result["rows"]}
+                self.assertEqual(rows, {".editorconfig": False, "a.tmp": True} if member is None else {})
+                path = request["folder"] + "/a.tmp"
+                if member is None:
+                    self.assertEqual(self.g.read(self.link, member, path)["text"], "example")
+                else:
+                    with self.assertRaises(ChangesError):
+                        self.g.read(self.link, member, path)
+
+    def test_full_name_list_marks_ignored_only_for_owner(self):
+        from tests.submodule_fixture import git
+        git(self.root, "init", "-q")
+        (self.root / ".gitignore").write_text("local.tmp\n")
+        (self.root / "local.tmp").write_text("local")
+        self.g.grant(*self.a, dict(read=True), True)
+        owner = {f["path"]: f for f in self.g.names(self.link, None)["files"]}
+        self.assertTrue(owner["local.tmp"].get("ignored"))
+        self.assertNotIn("local.tmp", {f["path"] for f in self.g.names(*self.a)["files"]})
+
+    def test_teammate_dot_names_follow_the_index_at_every_access_level(self):
+        from tests.submodule_fixture import git
+        git(self.root, "init", "-q")
+        visible = {".editorconfig", ".github/workflows/build.yml", "src/.settings"}
+        private = {".env", ".ssh/config", ".npmrc", ".netrc", ".github/password.txt", ".github/ignore.tmp"}
+        local = {".github/workflows/local.yml", ".cache/local", ".localfile", "src/.draft"}
+        (self.root / ".gitignore").write_text("*.tmp\n")
+        for path in visible | private | local:
+            file = self.root / path
+            file.parent.mkdir(exist_ok=True, parents=True)
+            file.write_text("dotfixture")
+        git(self.root, "add", "-f", *sorted(visible | private))
+        for rights in (dict(read=True), dict(read=True, modify=True), dict(review="full")):
+            self.g.grant(*self.a, rights, True)
+            names = lambda folder: {r["path"] for r in self.g.files(*self.a, folder)}
+            self.assertEqual(names(""), {"app.py", ".editorconfig", ".github", "src"})
+            self.assertEqual(names(".github/workflows"), {".github/workflows/build.yml"})
+            self.assertEqual(names("src"), {"src/.settings"})
+            for path in private | local:
+                with self.assertRaises(ChangesError, msg=path):
+                    self.g.read(*self.a, path)
+            for path in visible:
+                self.assertEqual(self.g.read(*self.a, path)["text"], "dotfixture")
+            self.assertEqual({r["path"] for r in self.g.search(*self.a, "dotfixture")["files"]}, visible)
+        self.assertIn(".cache", {r["path"] for r in self.g.files(self.link, None)})
+        git(self.root, "rm", "--cached", "-q", ".editorconfig")
+        self.assertNotIn(".editorconfig", names(""))
+        with self.assertRaises(ChangesError):
+            self.g.read(*self.a, ".editorconfig")
+
+    def test_tracked_dot_paths_through_a_linked_workspace_root(self):
+        from tests.submodule_fixture import git
+        alias = self.base / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        workspaces.link(self.data, self.link, alias)
+        self.grant(modify=False)
+        git(self.root, "init", "-q")
+        (self.root / "src").mkdir()
+        for path in (".editorconfig", "src/.settings", "src/.localfile"):
+            (self.root / path).write_text("example")
+        git(self.root, "add", ".editorconfig", "src/.settings")
+        self.assertIn(".editorconfig", {r["path"] for r in self.g.files(*self.a)})
+        self.assertEqual([r["path"] for r in self.g.files(*self.a, "src")], ["src/.settings"])
+        self.assertEqual(self.g.read(*self.a, "src/.settings")["text"], "example")
+
     def test_private(self):
         subprocess.run(["git","init","-q"],cwd=self.root,check=True)
         (self.root/".gitignore").write_text("local.txt\n")
@@ -314,7 +393,7 @@ class GateTests(unittest.TestCase):
             (self.root/name).write_text("private")
         self.g.grant(*self.a,dict(review="full"),True)
         self.assertEqual([f["path"] for f in self.g.files(*self.a)],["app.py"])
-        for path in (".git/config",".env","project.key","local.txt"):
+        for path in (".git/config",".gitignore",".env","project.key","local.txt"):
             with self.assertRaises(ChangesError):
                 self.g.read(*self.a,path)
         self.grant(exceptions=["local.txt"])

@@ -782,7 +782,12 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                             requested = entries[0].get("pending_ids") or [reminder]
                             active = set(rules_data.get("pending_actionable", [
                                 r["id"] for r in rows if r["phase"] != "review"]))
+                            events = entries[0].get("deadline_events", {})
+                            current = rules_data.get("deadline_notices", {})
+                            # An answered or superseded checkpoint can still have an open task.
                             live = [str(point) for point in requested if point in active]
+                            live = [key for key in live if key not in events or
+                                    (len(events[key]) == 3 and events[key][2] == current.get(key))]
                             if rules_data.get("room", "") != entries[0].get("pending_room", "") or not live:
                                 snapshot.skip(end)
                                 break
@@ -790,6 +795,13 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                             prompt = (f"Check message history in {where} for tasks [{', '.join(live)}]. "
                                       "Respect later corrections and stops. Report each result with proof, "
                                       "progress and next update time, or a blocker.")
+                            for point in live:
+                                if point in events:
+                                    request, notice, _ = events[point]
+                                    prompt += f" System notice for task {point}: {notice} Use reply_to={request}."
+                            if any(point in events for point in live):
+                                prompt += (" For an unanswered delivery check, start the reply with On time or Will slip."
+                                           " Check for newer answers first. Do not echo a recorded delay.")
                             original_request = prompt
                             custom_prompt = prompt
                         role = (rules_data or {}).get("role")
@@ -1214,6 +1226,8 @@ def main():
     _context_flag = context_events.flag_path(data_dir / f"context-{os.getpid()}")
     _context_flag.unlink(missing_ok=True)
     inject_env = {**(inject_env or {}), context_events.FLAG_ENV: str(_context_flag)}
+    if _provider_from_command(agent_cfg.get("command", agent)) == "claude":
+        inject_env["WINGSDESK_CLAUDE_MODEL_DIR"] = str(data_dir.resolve())
     _session_events = context_events.SessionEvents(_provider_from_command(agent_cfg.get("command", agent)),
                                                    flag=_context_flag, folder=str(data_dir))
 

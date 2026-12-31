@@ -50,7 +50,7 @@ class AgentTrigger:
         """The one place every start of an agent meets: chat, jobs, buttons, sessions, guests, reminders."""
         version = self.selection_version(agent_name, channel) if self.selection_version else None
         if version is False or self._private_for_shared(agent_name, channel, version, kwargs):
-            return
+            return False
         import time
         entry = {
             "sender": message.split(":")[0].strip() if ":" in message else "?",
@@ -63,6 +63,8 @@ class AgentTrigger:
             if kwargs.get("pending_ids"):
                 entry["pending_ids"] = kwargs["pending_ids"]
             entry["pending_room"] = kwargs.get("pending_room", "")
+            if kwargs.get("deadline_events"):
+                entry["deadline_events"] = kwargs["deadline_events"]
         if kwargs.get("member_ticket"):
             entry["member_ticket"] = kwargs["member_ticket"]
         if version:
@@ -80,10 +82,11 @@ class AgentTrigger:
                 if addressed(agent_name, message, prompt=entry.get("prompt", ""), job_id=job_id, named=kwargs.get("named")):
                     self.pause.hold(agent_name, entry)
                     log.info("Kept for @%s until its usage limit ends (ch=%s, job=%s)", agent_name, channel, job_id)
-                else:
-                    log.info("Skipped @%s: usage limit reached (ch=%s)", agent_name, channel)
-                return
+                    return True
+                log.info("Skipped @%s: usage limit reached (ch=%s)", agent_name, channel)
+                return False
         self._queue(agent_name, entry, guest=kwargs.get("guest"))
+        return True
 
     def _queue(self, agent_name, entry, guest=False):
         if self.on_normal_work and not guest:

@@ -734,6 +734,8 @@
     opacity: 0.85;
 }
 
+.job-msg-attachments .msg-picture img { display: block; }
+
 #job-mention-menu {
     position: absolute;
     bottom: 100%;

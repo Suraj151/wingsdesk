@@ -1753,6 +1753,7 @@ const messageState = msg => `${msg.type}|${JSON.stringify(msg.metadata ?? null)}
 // The tools of every message row answer through one listener per list (event delegation, as Slack does), not six
 // handlers per row: a long chat kept thousands of them. Capture on the list runs where each button's own handler ran,
 // before the row and the list hear the click, so stopping the click still stops it there. Parked rows have their own.
+const COPY_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const MESSAGE_ACTS = {
     job: (id, event) => { window.startJobFromMessage(id); event.stopPropagation(); },
     copy: (id, event) => window.copyMessage(id, event),
@@ -1779,7 +1780,7 @@ function bodyEnd(bubble, counts = true) {
 function addMessageTools(el, inJoined) {
     const id = el.dataset.id, statusLabel = todoStatusLabel(inJoined ? Shared.pinState(id) : todos[id]);
     const bubble = el.querySelector('.chat-bubble'), end = bodyEnd(bubble);
-    (end || bubble).insertAdjacentHTML(end ? 'afterend' : 'beforeend', `${`<button class="convert-job-pill" data-msg-act="job" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" data-msg-act="copy" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`);
+    (end || bubble).insertAdjacentHTML(end ? 'afterend' : 'beforeend', `${`<button class="convert-job-pill" data-msg-act="job" title="Convert to job">Convert to job</button>`}<button class="bubble-copy" data-msg-act="copy" title="Copy message">${COPY_ICON}</button>`);
     el.insertAdjacentHTML('beforeend', `<div class="msg-actions"><button class="reply-btn" title="Reply" data-msg-act="reply">reply</button><button class="save-decision" title="Save decision" aria-label="Save decision" aria-haspopup="dialog" data-msg-act="decision"></button>${inJoined ? '' : `<button class="todo-hint" title="${statusLabel}" data-msg-act="todo">${statusLabel}</button><button class="delete-btn" data-msg-act="delete" title="Delete" aria-label="Delete">del</button>`}</div>`);
     if (inJoined) {
         const actions = el.querySelector('.msg-actions');
@@ -1934,7 +1935,7 @@ function appendMessage(msg, options = {}) {
         if (msg.attachments && msg.attachments.length > 0) {
             attachmentsHtml = '<div class="msg-attachments">';
             for (const att of msg.attachments) {
-                attachmentsHtml += attachmentMarkup(att);
+                attachmentsHtml += attachmentWithCopy(att);
             }
             attachmentsHtml += '</div>';
         }
@@ -3300,7 +3301,7 @@ function toastStack() {
 }
 window.toastStack = toastStack;
 
-function showToast(message, type = 'info') {
+function showToast(message, type = 'info', signal) {
     const toast = document.createElement('div');
     toast.className = `toast toast--${type}`;
     toast.textContent = message;
@@ -3308,12 +3309,15 @@ function showToast(message, type = 'info') {
     while (stack.children.length > 3) stack.firstChild.remove();
     stack.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add('toast--visible'));
+    function remove() {
+        signal?.removeEventListener('abort', remove);
+        toast.remove();
+        if (!stack.children.length) stack.hidePopover?.();
+    }
+    signal?.addEventListener('abort', remove, {once:true});
     setTimeout(() => {
         toast.classList.remove('toast--visible');
-        setTimeout(() => {
-            toast.remove();
-            if (!stack.children.length) stack.hidePopover?.();
-        }, 300);
+        setTimeout(remove, 300);
     }, 4000);
 }
 
@@ -3464,7 +3468,20 @@ let mentionMenuIndex = 0;
 let mentionMenuVisible = false;
 let mentionMenuStart = -1;  // cursor position of the '@'
 
+function sharedCommand(text) {
+    return /^\/(status|usage|compact|stop|exit|switch)\b/i.test(text) || !!composerCommand(text);
+}
+
+function sharedCommandHint(text) {
+    const status = document.getElementById('command-status');
+    if (!status) return;
+    const hint = window.Shared?.is(activeChannel) && sharedCommand(text.trim())
+        ? 'Use slash commands in a private channel such as #general. They won’t run here.' : '';
+    if (status.textContent !== hint) status.textContent = hint;
+}
+
 function updateSlashMenu(text) {
+    sharedCommandHint(text);
     const menu = document.getElementById('slash-menu');
     if (!text.startsWith('/') || text.includes(' ') && !text.startsWith('/poetry') || window.Shared?.is(activeChannel)) {
         menu.classList.add('hidden');
@@ -4289,14 +4306,11 @@ async function copyChatContent(text, html = '') {
             document.removeEventListener('copy', populate, true);
         }
     }
-    // A blocked request can stay unanswered, so do not wait for it forever.
-    const answered = request => Promise.race([request,
-        new Promise((_, reject) => setTimeout(reject, 1500, Error('Clipboard did not answer')))]);
     const desktop = document.documentElement.classList.contains('desktop');
     if (desktop && copyDuringClick()) return;
     try {
         if (html && navigator.clipboard?.write && window.ClipboardItem) {
-            await answered(navigator.clipboard.write([new ClipboardItem({
+            await clipboardAnswer(navigator.clipboard.write([new ClipboardItem({
                 'text/html': new Blob([html], {type: 'text/html'}),
                 'text/plain': new Blob([text], {type: 'text/plain'}),
             })]));
@@ -4304,10 +4318,16 @@ async function copyChatContent(text, html = '') {
         }
     } catch { /* Some browsers allow only plain text. */ }
     try {
-        await answered(navigator.clipboard.writeText(text));
+        await clipboardAnswer(navigator.clipboard.writeText(text));
     } catch (error) {
         if (desktop || !copyDuringClick()) throw error;
     }
+}
+
+// A blocked request can stay unanswered, so do not wait for it forever.
+function clipboardAnswer(request, longest = 1500) {
+    return Promise.race([request,
+        new Promise((_, reject) => setTimeout(reject, longest, Error('Clipboard did not answer')))]);
 }
 
 async function copyMessage(msgId, event) {
@@ -4867,6 +4887,90 @@ function stopVoice() {
     focusComposerInput();
 }
 
+// --- Copy image (Slack: a button on the picture, one in the viewer, and the right-click menu) ---
+
+/** The picture as PNG, the only picture format every browser takes on the clipboard. Of a moving picture, its first frame. */
+async function pictureAsPng(img) {
+    if (!img.src && img.dataset.file) await showSharedPicture(img);  // of a shared channel, not fetched yet
+    if (!img.src) throw Error('No picture');
+    const response = await fetch(img.src, { signal: AbortSignal.timeout(15000) });
+    const data = response.ok && await response.blob();
+    if (!data) throw Error('No picture');
+    const url = URL.createObjectURL(data);
+    try {
+        const picture = new Image();
+        picture.src = url;
+        await picture.decode();
+        if (data.type === 'image/png') return data;
+        const canvas = document.createElement('canvas');
+        canvas.width = picture.naturalWidth || img.width;  // a drawing (SVG) may have no size of its own
+        canvas.height = picture.naturalHeight || img.height;
+        canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
+        return await new Promise((resolve, reject) => canvas.toBlob(png => png ? resolve(png) : reject(Error('No picture')), 'image/png'));
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+/** An attachment of a message in the chat or in a job. A picture gets its button. */
+function attachmentWithCopy(att) {
+    const markup = attachmentMarkup(att);
+    // The empty data-name keeps this title out of the file names that the search in shared.js reads.
+    return markup.startsWith('<img') ? `<span class="msg-picture">${markup}<button type="button" class="picture-copy" data-card-action="copyPicture" data-card-id="0" data-name="" title="Copy image" aria-label="Copy image">${COPY_ICON}</button></span>` : markup;
+}
+
+/** Every "Copy image" comes here. The clipboard is asked during the click and gets the picture when it is ready. */
+async function copyPicture(img, button) {
+    let png, request;
+    try {
+        png = pictureAsPng(img);
+        request = navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    } catch (error) {  // no such clipboard here: an old browser, or a page without https
+        request = Promise.reject(error);
+    }
+    request.catch(() => {});  // it may be refused while the picture is still being loaded
+    try {
+        await png;
+    } catch {
+        return showToast('Copy failed. The picture could not be loaded.', 'error');
+    }
+    try {
+        await clipboardAnswer(request, 5000);
+    } catch {
+        return showToast('Copy failed. This window is not allowed to copy pictures.', 'error');
+    }
+    showToast('Image copied');
+    if (button) {
+        button.classList.add('copied');
+        setTimeout(() => button.classList.remove('copied'), 1500);
+    }
+}
+
+document.addEventListener('contextmenu', event => {
+    const img = event.target.closest?.('.msg-attachments img, .job-msg-attachments img, #image-modal img');
+    if (!img || event.shiftKey) return;  // with Shift the browser's own menu opens
+    event.preventDefault();
+    const before = document.activeElement, menu = document.createElement('div'), item = document.createElement('button');
+    menu.className = 'channel-ctx-menu picture-menu';
+    menu.setAttribute('role', 'menu');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.textContent = 'Copy image';
+    menu.append(item);
+    document.body.append(menu);
+    menu.style.left = Math.max(0, Math.min(event.clientX, innerWidth - menu.offsetWidth)) + 'px';
+    menu.style.top = Math.max(0, Math.min(event.clientY, innerHeight - menu.offsetHeight)) + 'px';
+    const gone = () => menu.remove();
+    const close = () => { menu.removeEventListener('focusout', gone); gone(); before?.focus({ preventScroll: true }); };
+    item.onclick = () => { close(); copyPicture(img); };
+    menu.addEventListener('focusout', gone);  // a click or Tab elsewhere
+    menu.onkeydown = e => {
+        e.stopPropagation();  // Escape closes the menu, not the viewer under it
+        if (e.key === 'Escape') close();
+    };
+    item.focus();
+});
+
 // --- Image modal ---
 
 let modalImages = [];  // all image URLs in chat
@@ -4895,13 +4999,16 @@ function openImageModal(url) {
         modal = document.createElement('div');
         modal.id = 'image-modal';
         modal.className = 'hidden';
-        modal.innerHTML = `<button class="modal-nav modal-prev" aria-label="Previous picture" onclick="modalPrev(event)">&lsaquo;</button><img onclick="event.stopPropagation()"><button class="modal-nav modal-next" aria-label="Next picture" onclick="modalNext(event)">&rsaquo;</button><span class="modal-counter"></span><button type="button" class="modal-x" aria-label="Close">×</button>`;
+        modal.innerHTML = `<button class="modal-nav modal-prev" aria-label="Previous picture" onclick="modalPrev(event)">&lsaquo;</button><img onclick="event.stopPropagation()"><button class="modal-nav modal-next" aria-label="Next picture" onclick="modalNext(event)">&rsaquo;</button><span class="modal-counter"></span><button type="button" class="modal-copy" title="Copy image" aria-label="Copy image">${COPY_ICON}</button><button type="button" class="modal-x" aria-label="Close">×</button>`;
+        modal.tabIndex = -1;
+        modal.querySelector('.modal-copy').onclick = e => { e.stopPropagation(); copyPicture(modal.querySelector('img'), e.currentTarget); };
         modal.querySelector('.modal-x').onclick = e => { e.stopPropagation(); closeImageModal(); };
         window.closeOnClickBeside(modal, closeImageModal);
         document.body.appendChild(modal);
     }
     updateModalImage(modal);
     modal.classList.remove('hidden');
+    modal.focus({ preventScroll: true });  // so Tab goes to the viewer's buttons
 }
 
 function updateModalImage(modal) {
@@ -6084,5 +6191,6 @@ document.addEventListener('click', event => {
         case 'resolveRuleProposalDraft': return resolveRuleProposal(id, 'draft', button);
         case 'dismissRuleProposal': return dismissRuleProposal(id, button);
         case 'scrollToMessage': return scrollToMessage(String(id));
+        case 'copyPicture': event.stopPropagation(); return copyPicture(button.parentElement.querySelector('img'), button);
     }
 }, true);

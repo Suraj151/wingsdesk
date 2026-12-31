@@ -43,6 +43,11 @@ class LaunchTests(unittest.TestCase):
                 self.assertEqual(self.submit(),"invalid")
             panel.assert_not_called()
 
+    def test_saved_opus_replaces_old_flag_on_resume(self):
+        ls.save(self.folder, "claude", "default", "opus")
+        args = ls.launch_args(self.folder, "claude", ["--model", "claude-fable-5-2", "--resume", "session"])
+        self.assertEqual(args, ["--resume", "session", "--model", "opus"])
+
     def test_claude_mcp_preserved(self):
         flags = ["--no-restart","--strict-mcp-config","--allowedTools","a","b"]
         ls.save(self.folder,"claude","plan","sonnet")

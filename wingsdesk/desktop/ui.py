@@ -99,6 +99,7 @@ class Agent:
     asks: str = ""  # what its terminal asks, in our own words: "asks whether it may trust this folder."
 
     prompt_open: bool = False
+    model_limited: bool = False
 
     def line(self) -> str:
         model = f" ({self.model})" if self.model else ""
@@ -154,7 +155,8 @@ def parse_overview(payload) -> Snapshot:
         model = model if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]{1,80}", model) else ""
         asks = row.get("asks") if state in ("question", "signin") and isinstance(row.get("asks"), str) else ""
         agents.append(Agent(name, label, state, model, row.get("model_choice") is True,
-                            row.get("account_choice") is True, permission_mode(row), asks[:160], bool(row.get("approval") or row.get("asks"))))
+                            row.get("account_choice") is True, permission_mode(row), asks[:160], bool(row.get("approval") or row.get("asks")),
+                            bool(row.get("limit_model")) and not row.get("busy")))
     ready = payload.get("ready_jobs") if isinstance(payload, dict) else None
     jobs = frozenset(tuple(r) for r in ready if isinstance(r, list) and len(r) == 2
                      and all(type(v) in (int, float) for v in r)) if isinstance(ready, list) else frozenset()
@@ -489,6 +491,9 @@ class DesktopApi:
                 if not snap.ok or not agent:
                     return "unavailable"
                 if matches(model, agent.model, MODELS):
+                    if sent:
+                        from wingsdesk.agents.launch_settings import remember_claude
+                        remember_claude(ui.data_dir, model)
                     return "active"
                 if sent:
                     time.sleep(.5)

@@ -2,11 +2,12 @@
 import asyncio
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fastapi import HTTPException
 
 PENDING = 180
 MAX_MINUTES = 1440
+MAX_SHELLS = 8
 
 
 @dataclass
@@ -25,7 +26,10 @@ class Request:
     minutes: int = 0
     deadline: float = 0
     answered: bool = False
-    opened: object = None
+    opened: set = field(default_factory=set)
+    revoked: bool = False
+    stopped: asyncio.Event = field(default_factory=asyncio.Event)
+    watch: asyncio.Task | None = None
 
 
 class Pairings:
@@ -35,12 +39,33 @@ class Pairings:
 
     def drop(self, key):
         item = self.items.pop(key, None)
-        if item and item.opened:
-            item.opened.end("Terminal sharing ended.")
+        if item:
+            item.stopped.set()
+            for opened in list(item.opened):
+                opened.end("Terminal sharing ended.")
+
+    async def revoke_member(self, channel, workspace, member):
+        for key, item in list(self.items.items()):
+            if item.incoming and (item.channel, item.workspace, item.peer) == (channel, workspace, member):
+                self.drop(key)
+                await self.access.announce(dict(type="terminal_pair", request=dict(
+                    id=key, workspace=workspace, step="end", channel=channel,
+                    member=member, name=item.name, project=item.project, sdp="")))
+
+    def invalidate_link(self, token):
+        # Folder hooks can run on worker threads. The event loop owns removal.
+        for item in list(self.items.values()):
+            if item.incoming and item.link == token:
+                item.revoked = True
+
+    def release(self, key, opened):
+        item = self.items.get(key)
+        if item:
+            item.opened.discard(opened)
 
     def current(self, key):
         item = self.items.get(key)
-        if item and item.expires > time.monotonic() and (not item.deadline or item.deadline > time.time()):
+        if item and not item.revoked and item.expires > time.monotonic() and (not item.deadline or item.deadline > time.time()):
             try:
                 room, me, people = self.access.who(item.channel)
                 if (room, me, people.get(item.peer)) == (item.room, item.me, item.name):
@@ -68,7 +93,7 @@ class Pairings:
         now = time.monotonic()
         if step == "offer":
             for previous, item in list(self.items.items()):
-                if item.expires <= now:
+                if item.revoked or item.expires <= now or (item.deadline and item.deadline <= time.time()):
                     self.drop(previous)
             row = await self.access.row(channel, workspace)
             if incoming and not row.get("linked"):
@@ -76,7 +101,8 @@ class Pairings:
             if not incoming and peer not in row.get("copies", []):
                 raise HTTPException(403, "Workspace unavailable.")
             if key in self.items or len(self.items) >= 16 or any(
-                    (r.room, r.peer, r.incoming) == (room, peer, incoming) for r in self.items.values()):
+                    (r.room, r.peer, r.incoming, r.workspace) == (room, peer, incoming, workspace)
+                    for r in self.items.values()):
                 raise HTTPException(409, "End the existing terminal request first.")
             item = self.items[key] = Request(channel, room, me, peer, people[peer], workspace,
                                              row["name"], incoming, now + PENDING, sdp, row.get("link_id"))
@@ -96,6 +122,8 @@ class Pairings:
                 item.answered = True
                 item.deadline = time.time() + minutes * 60
                 item.expires = now + minutes * 60
+                if item.incoming:
+                    item.watch = asyncio.create_task(self.guard(key, item))
             else:
                 self.drop(key)
         packet = dict(id=key, workspace=workspace, step=step, sdp=sdp)
@@ -113,19 +141,29 @@ class Pairings:
                 raise
         return dict(name=item.name, project=item.project)
 
-    async def guard(self, key, opened):
+    async def guard(self, key, item):
+        # Check membership even between tabs, once per grant.
         try:
-            while (item := self.current(key)).opened is opened:
-                await asyncio.sleep(min(1, max(0, item.expires - time.monotonic())))
+            while self.items.get(key) is item:
+                self.current(key)
+                delay = min(1, max(0, item.expires - time.monotonic()))
+                try:
+                    await asyncio.wait_for(item.stopped.wait(), delay)
+                except asyncio.TimeoutError:
+                    continue
+                break
         except HTTPException:
             pass
         finally:
-            opened.end("Terminal sharing ended.")
+            if self.items.get(key) is item:
+                self.drop(key)
 
     def bind(self, key, channel, workspace, opened):
         item = self.current(key)
-        if (not item.incoming or not item.answered or item.opened is not None
+        if (not item.incoming or not item.answered or opened in item.opened
                 or item.link != opened.link or (channel, workspace) != (item.channel, item.workspace)):
             raise HTTPException(403, "This request cannot open a terminal.")
-        item.opened = opened
-        return asyncio.create_task(self.guard(key, opened))
+        if len(item.opened) >= MAX_SHELLS:
+            raise HTTPException(409, "Close a shared terminal tab first.")
+        item.opened.add(opened)
+        return item.watch

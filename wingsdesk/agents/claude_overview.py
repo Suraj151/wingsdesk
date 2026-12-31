@@ -42,6 +42,8 @@ import re
 import time
 from pathlib import Path
 
+from wingsdesk.agents.live_model import claude_family
+
 from wingsdesk.agents import workers
 
 TAIL_BYTES = 256 * 1024
@@ -188,7 +190,9 @@ def _usage(records: list[dict], since=None) -> dict:
         if "model" not in out and rec.get("type") == "assistant" and isinstance(msg, dict):
             usage = msg.get("usage")
             model = msg.get("model")
-            if isinstance(model, str) and isinstance(usage, dict):
+            # Claude writes error notices as synthetic assistant responses.
+            if (isinstance(model, str) and model != "<synthetic>" and isinstance(usage, dict)
+                    and (since is None or (_timestamp(rec) or 0) >= since)):
                 out["model"] = _clean(model)
                 total = 0
                 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
@@ -289,9 +293,7 @@ def _cached_child(log: Path, stamp: tuple) -> dict:
     said, reported = _latest_message(records)
     if said:
         out.update(said=workers.line(said, 160), reported=reported)
-    # An error notice is written as an answer of the model "<synthetic>".
-    usage = _usage([r for r in records if isinstance(r.get("message"), dict)
-                    and r["message"].get("model") != "<synthetic>"])
+    usage = _usage(records)
     out.update({k: usage[k] for k in ("model", "tokens") if usage.get(k)})
     return {k: v for k, v in out.items() if v}
 
@@ -384,7 +386,7 @@ def _children(session_dir: Path) -> list[dict]:
             child["title"] = title
         # Before its first answer only the model it was started with is known.
         model = child.get("model") or meta.get("model")
-        if isinstance(model, str) and _clean(model):
+        if isinstance(model, str) and model != "<synthetic>" and _clean(model):
             child["model"] = _clean(model)
         if updated is not None:
             child["updated"] = int(updated)
@@ -442,7 +444,24 @@ def telemetry_dir() -> Path:
     return Path(env) if env else Path.home() / ".local/state/wingsdesk/claude-telemetry"
 
 
-def _telemetry(session_id: str, state: str, now: float, login_at=0) -> dict:
+def _model_limit(records, login_at, now):
+    """Only structured model limits can be released by switching models."""
+    for rec in reversed(records):
+        if rec.get("isApiErrorMessage") is not True:
+            continue
+        params, quota = rec.get("apiErrorParams"), rec.get("quotaLimits")
+        if (rec.get("apiErrorType") != "rate_limit_error" or not isinstance(params, dict)
+                or params.get("limit_kind") != "model" or not isinstance(quota, dict)):
+            return None
+        name, reset = params.get("limit_model"), quota.get("resetsAt")
+        at = _timestamp(rec) or 0
+        if (isinstance(name, str) and name.lower() in ("opus", "sonnet", "haiku", "fable")
+                and isinstance(reset, (float, int)) and reset > now and at >= login_at):
+            return name.lower(), reset, at
+        return None
+
+
+def _telemetry(session_id: str, state: str, now: float, login_at=0, *, since=None, records=()) -> dict:
     data = _read_json(telemetry_dir() / f"{session_id}.json", 16 * 1024)
     if not data:
         return {}
@@ -470,6 +489,10 @@ def _telemetry(session_id: str, state: str, now: float, login_at=0) -> dict:
             if reset in out and now >= out[reset]:
                 out.pop(left, None)
                 out.pop(reset, None)
+    model = data.get("active_model")
+    if (fresh("model_updated") and data["model_updated"] >= int(since or 0)
+            and claude_family(model)):
+        out["model"] = model
     failure = data.get("failure")
     if fresh("failed_at") and failure in ("limited", "signin", "billing", "failed"):
         expired = any(data.get(left) == 0 and isinstance(data.get(reset), (int, float))
@@ -477,6 +500,13 @@ def _telemetry(session_id: str, state: str, now: float, login_at=0) -> dict:
                       for left, reset in (("weekly_left", "reset"), ("session_left", "session_reset")))
         if failure != "limited" or not expired:
             out["state"] = failure
+    if out.get("state") == "limited" and out.get("weekly_left") != 0 and out.get("session_left") != 0:
+        limit = _model_limit(records, login_at, now)
+        if limit and abs(limit[2] - data["failed_at"]) <= 10:
+            family, reset, at = limit
+            out.update(limit_model=family, limit_reset=reset)
+            if "model" in out and data["model_updated"] > at and claude_family(model) != family:
+                out.pop("state")
     # A permission wait only counts while the session is still busy.
     since = data.get("waiting_since")
     if data.get("waiting") in ("permission", "question") and state in ("working", "tool") and isinstance(since, (int, float)):
@@ -529,7 +559,7 @@ def snapshot(cwd: Path, *, home: Path | None = None, since=None, now: float | No
     if updated is not None:
         out["updated"] = int(updated)
     out.update(_usage(records, since))
-    out.update(_telemetry(session_id, state, now, login_at))
+    out.update(_telemetry(session_id, state, now, login_at, since=since, records=records))
     children = _children(project / session_id)
     if children:
         out["children"] = children

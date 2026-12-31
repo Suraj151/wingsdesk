@@ -59,6 +59,14 @@ def save(directory, cli, mode, model="default"):
     os.replace(tmp.name, path)
 
 
+def remember_claude(directory, model):
+    """A confirmed local choice changes the model only."""
+    with _locks["claude"]:
+        previous = read(directory, "claude")
+        if previous["nextModel"] != model:
+            save(directory, "claude", previous["preset"], model)
+
+
 def propose(cfg, instances, body):
     try:
         base = instances[body["name"]]["base"]

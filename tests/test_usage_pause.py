@@ -34,6 +34,26 @@ class PauseTest(unittest.TestCase):
         self.queued = []
         self.agents.on_queued = lambda name, channel: self.queued.append((name, channel))
 
+    def test_model_switch_drains_once_and_remembers_until_reset(self):
+        row = dict(name="claude", provider="claude", state="limited",
+                   limit_model="fable", limit_reset=self.clock.now + 600)
+        self.agents.pause.observe([row])
+        self.send("@claude held", to=("claude",))
+        self.agents = self.make()
+        opus = dict(name="claude", provider="claude", state="idle", model="claude-opus-5-6[1m]")
+        for blocked in (dict(opus, busy=True), dict(opus, weekly_left=0), dict(opus, state="working"), dict(opus, approval=True)):
+            self.agents.pause.observe([blocked])
+            self.assertEqual(self.agents.release_due(), [])
+        self.agents.pause.observe([opus])
+        self.assertEqual(self.agents.release_due(), ["claude"])
+        self.assertEqual(self.agents.release_due(), [])
+        self.assertEqual(len(self.queue("claude")), 1)
+        self.agents = self.make()
+        self.agents.pause.observe([dict(opus, model="claude-fable-5-2")])
+        self.assertEqual(self.agents.pause.paused("claude")["until"], row["limit_reset"])
+        self.clock.now += 601
+        self.assertEqual(self.agents.release_due(), ["claude"])
+
     def test_private_generation(self):
         from wingsdesk.agents.account_change import latest, remember
         identity = ("in", "test@example.invalid")

@@ -770,6 +770,8 @@ class Access:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO changed VALUES(?,?,?,?)", (room, workspace, member, self.latest(channel)))
             self.db.execute("DELETE FROM asks WHERE room=? AND workspace=? AND member=?", (room, workspace, member))
+        if rights is None:
+            await self.pairings.revoke_member(channel, workspace, member)
         await self.announce({"type": "workspace_access", "channel": channel, TOLD_REMOVED if rights is None else TOLD_RIGHTS: True})
         if member in people:
             await self.write(channel, member, "answer", workspace=workspace, rights=rights)
