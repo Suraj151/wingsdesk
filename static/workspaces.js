@@ -18,7 +18,7 @@
             method, cache: 'no-store', body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } });
         const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw Object.assign(new Error(data.error || (typeof data.detail === 'string' && data.detail) || 'Workspaces are not available now. Try again.'), { status: r.status });
+        if (!r.ok) throw Again.failed(r, data.error || (typeof data.detail === 'string' && data.detail) || 'Workspaces are not available now. Try again.');
         return data;
     }
 
@@ -26,10 +26,11 @@
     const attached = w => (w.channels || []).filter(place => !place.off);
     const tag = c => '#' + (window.Shared?.label(c) ?? c);
     /** The workspaces of all the other channels. The list of the open channel works without them. */
-    async function elsewhere(mine) {
+    const elsewhere = mine => LastRead('elsewhere', mine, async () => {
         const r = await fetch('/api/workspaces/elsewhere?channel=' + encodeURIComponent(mine) + '&include_linked=true', { cache: 'no-store', headers: { 'X-Session-Token': SESSION_TOKEN } });
-        return r.ok ? (await r.json()).workspaces : [];
-    }
+        if (!r.ok) throw Again.failed(r, 'No answer');
+        return (await r.json()).workspaces;
+    }, 'workspace-list', () => { if (mine === activeChannel) far(); });
 
     /** Somebody answers a question or types a name in the list: drawing it again would throw that away. */
     const busy = () => !!$('workspace-list').querySelector('.workspace-picker, .workspace-removal, .workspace-manage input')
@@ -43,7 +44,10 @@
         return show('', true);
     }
     /** Draws the list when the panel opens, and again after a change. Nothing runs while the panel is closed. */
-    async function show(problem = '', quiet = false) {
+    let newest = null;
+    /** Ends when the page shows it. A draw that a newer one took over ends with the newer one, or a button would be free too soon. */
+    const show = (problem = '', quiet = false) => newest = drawing(problem, quiet);
+    async function drawing(problem, quiet) {
         const turn = ++draw;
         const box = $('workspace-list'), mine = channel = activeChannel;
         let typing = busy();
@@ -53,21 +57,26 @@
         else if (asked) { quiet = false; typing = asked.typing; problem ||= asked.problem; }
         // Opening the panel and selecting a workspace can both request a draw in the same turn.
         await Promise.resolve();
-        if (mine !== activeChannel || turn !== draw) return;
+        if (mine !== activeChannel) return;
+        if (turn !== draw) return newest;
         const coming = elsewhere(mine).catch(() => []).then(rows => {
             if (turn === draw) elsewhereOf = { channel: mine, rows };
             return rows;
         });
         try {
             // Shared access already reads the list. Private channels and older servers use the list endpoint.
-            const [access] = await Promise.all([window.WorkspaceUse?.load(true), window.TeamWork?.load()]);
-            if (mine !== activeChannel || turn !== draw) return;
+            const [access] = await Promise.all([window.WorkspaceUse?.load(true, quiet), window.TeamWork?.load()]);
+            if (mine !== activeChannel) return;
+        if (turn !== draw) return newest;
             workspaces = access?.listing ?? (await ask('GET')).workspaces;
         } catch (e) { problem ||= e.message; }
-        if (mine !== activeChannel || turn !== draw) return;
+        if (mine !== activeChannel) return;
+        if (turn !== draw) return newest;
         // A slow host must not hold up what is here. Only a channel without its own waits: what it shows depends on the others.
         if (!workspaces.length) others = await coming;
-        if (mine !== activeChannel || turn !== draw) return;
+        if (mine !== activeChannel) return;
+        if (turn !== draw) return newest;
+        if (Press.wait(box, refresh)) return;  // `asked` stays: what somebody asked for is drawn then
         asked = null;
         if (!problem) Tags.known(mine, workspaces);
         if (busy() && (quiet || !typing && !problem)) {  // also what was begun while this answer was on its way
@@ -187,6 +196,7 @@
         const add = !cards.length && !far.length || making ? form(native, run) : button('New workspace…', create, 'review-plain workspace-add');
         const at = box.contains(document.activeElement) && document.activeElement, home = at && at.closest('section')?.getAttribute('aria-label');
         keep(box, ...cards, ...(far.length && !cards.length ? [el('p', 'workspace-about', `No workspace in ${tag(mine)} yet. These belong to other channels:`)] : []), ...far, ...(cards.length || far.length ? [] : [el('p', 'workspace-about', 'A workspace is a project. Give it a name and a folder, then ask in the chat: “@claude show the changes in #helloworldapp”.')]), add, wrong);
+        Busy.redrawn(box);
         finder(mine, workspaces, distinct(others || []));
         if (workspaces.length) coming.then(rows => {
             if (!add.isConnected || JSON.stringify(rows) === JSON.stringify(others || [])) return;

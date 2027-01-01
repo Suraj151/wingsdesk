@@ -163,8 +163,16 @@ def main():
         at = js("document.querySelector('.review-file-view').scrollTop")
         js("document.querySelector('.waits-above').click()")
         room.wait("document.querySelector('#approvals-dialog').open", "the approvals open")
-        check("above the review", js("document.querySelector('.review-dialog').open && document.querySelector('#approvals-dialog').contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))"))
-        js("document.querySelector('#approvals-dialog').close()")
+        for width, height in ((1521, 867), (1024, 600), (760, 900), (375, 740), (1280, 800)):
+            room.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
+            time.sleep(.2)
+            check(f"at {width}: the page in the middle, never a popup, and the review below it", js("""(() => {
+                const d = document.querySelector('#approvals-dialog'), r = d.getBoundingClientRect(), m = document.querySelector('#app-main').getBoundingClientRect(), b = d.querySelector('.tool-body');
+                return document.querySelector('.review-dialog').open && !document.querySelector('dialog:modal') && Math.abs(r.left - m.left) < 2 && Math.abs(r.right - m.right) < 2
+                    && b.scrollWidth <= b.clientWidth + 1 && d.contains(document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2)); })()"""))
+        check("its way back leads to the review", js("document.querySelector('#approvals-dialog .page-back').textContent") == "← Back")
+        js("document.querySelector('#approvals-close').click()")
+        check("closing it leaves the review open and in use", js("document.querySelector('.review-dialog').open && !document.querySelector('.review-dialog').inert && !document.querySelector('#approvals-dialog').open"))
         check("back at the same line with the words", js("document.querySelector('.review-file-view').scrollTop") == at and js(f"{field}.some(f => f.value === 'An unsent thought')"))
         js("window.__agents[0] = {...window.__agents[0], state: 'idle', approval: undefined}")
         room.wait("!document.querySelector('.waits-above')", "gone when nothing waits")

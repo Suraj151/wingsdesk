@@ -6,14 +6,16 @@ import re
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
-from wingsdesk.server import once, state, workspaces
+from wingsdesk.server import gate as windows, once, state, workspaces
 from wingsdesk.server.broadcast import Coalesce, _broadcast
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.routes import channel_work, shared, sharing
 from wingsdesk.server.store import reserved_channel
+from wingsdesk.server.workspace_access import passing
 from wingsdesk.sharing.guest import SharedError
+from wingsdesk.sharing.reads import seconds
 from wingsdesk.sharing.relay import targeted
 from wingsdesk.whole_text import whole
 
@@ -69,7 +71,17 @@ def access():
         async def announce(event):
             await _broadcast(json.dumps(event))
         _access = Access(folder, Gate(folder), workspaces.entries, channel_work.execute, who, Coalesce(announce), latest, whose, asked)
+
+        async def on_rights():
+            from wingsdesk.server.routes import workspace_live
+            await workspace_live.live().recheck()
+        _access.on_rights = on_rights
     return _access
+
+
+def waiting():
+    """Terminal requests that came while no page was open: they are told once, when they come."""
+    return _access.pairings.waiting() if _access else []
 
 
 def scope(channel):
@@ -95,17 +107,66 @@ def shared_channels():
 
 
 def letters(channel):
-    """Letters are waiting for this app."""
-    async def collect():
-        for wait in (5, 15, 45, 0):
+    """Letters are waiting for this app. They are asked for until they are handled: the host says only once that there is one."""
+    if channel in _looking:
+        return _looking[channel][0].set()
+    wake = asyncio.Event()
+    _looking[channel] = wake, asyncio.create_task(look(channel, wake))
+
+
+async def look(channel, wake):
+    wait = 1
+    try:
+        while True:
+            wake.clear()
+            after = None
             try:
-                return await access().collect(channel)
-            except Exception as error:  # offline, or an older host without letters
+                done = await collect(channel) is not False
+            except Exception as error:
                 log.debug("No letters: %s", type(error).__name__)
-                if getattr(error, "status_code", None) != 429 or not wait:
-                    return
-                await asyncio.sleep(wait)  # too many requests this minute: the letter still waits
-    asyncio.create_task(collect())
+                done = not passing(error)  # an older host without letters, or the channel was left
+                after = seconds((getattr(error, "headers", None) or {}).get("Retry-After"))
+            if not done:  # too many requests, the host is away, or something here was busy
+                try:
+                    await asyncio.wait_for(wake.wait(), after or wait)
+                except asyncio.TimeoutError:
+                    pass
+                wait = min(wait * 2, 30)
+            elif wake.is_set():
+                wait = 1
+            else:
+                return
+    finally:
+        _looking.pop(channel, None)
+
+
+_looking = {}  # channel -> (what wakes it, the task that fetches its letters)
+_fetched = {}  # channel -> the newest letter the host had told of when all were fetched
+
+
+def told(channel):
+    """The newest letter that waits, as the host of a joined channel said with its last sync. None: not known now."""
+    member = shared.guest.current(channel) if reserved_channel(channel) else None
+    return (member.channel_id, member.letters) if member and member.status == "live" else None
+
+
+async def collect(channel):
+    number = told(channel)  # before asking: what comes meanwhile is news
+    done = await access().collect(channel)
+    if done is not False:
+        _fetched[channel] = number
+    return done
+
+
+def listed(channels):
+    """The members of these channels can have changed: a letter that came before its sender was listed is handled now."""
+    try:
+        me = access()
+        for channel in channels:
+            if me.ready(channel):
+                letters(channel)
+    except Exception as error:  # the event goes on to the pages all the same; the next look finds the letter
+        log.warning("Kept letters were not looked at: %s", type(error).__name__)
 
 
 async def run(work):
@@ -113,6 +174,16 @@ async def run(work):
         return await work
     except ChangesError as error:
         raise HTTPException(error.status, str(error)) from None
+
+
+def ordered(channel, number, agent, member):
+    """Is this message an order to this agent under Full system access that still counts? Any thread."""
+    from contextlib import closing
+    from wingsdesk.server import system_access
+    if type(number) is not int or not agent or not member or state.config is None:
+        return False
+    with closing(workspaces.database(workspaces.directory(state.config))) as db:
+        return system_access.ordered(db, channel, number, agent, member)
 
 
 def registration(inst):
@@ -189,7 +260,7 @@ def recent(msg):
 
 def unquoted(text):
     """Quoted words and code are somebody else's."""
-    return re.sub(r"(?ms)^\s*>.*?$|```.*?(```|\Z)|`[^`\n]*`", " ", text or "")
+    return re.sub(r"(?ms)^[^\S\n]*>.*?$|```.*?(```|\Z)|`[^`\n]*`", " ", text or "")
 
 
 def request(channel, number, owner, agent, keep_own=False):
@@ -288,14 +359,18 @@ Sent = Annotated[dict, Depends(named)]
 
 
 @routes.get("")
-async def view(channel: str, listing: bool = False):
+async def view(channel: str, listing: bool = False, news: bool = False):
+    """`news`: the page asks because this app told it of a change. Anything else can be a person's click, and that always sees
+    the newest permission: the host's word that a letter waits comes with its next sync, so it can be late."""
     me = access()
     try:
         who(channel)
     except HTTPException:  # just left, or not open yet: nothing to show, and no error for the page
         return {"workspaces": []}
     try:
-        await me.collect(channel)
+        number = told(channel) if news else None
+        if not number or number[1] and _fetched.get(channel) != number:  # else the host would only say that there is nothing
+            await collect(channel)
     except HTTPException as error:
         if error.status_code != 404:  # an older host has no letters; the own workspaces still show
             raise
@@ -338,9 +413,17 @@ async def summary_some(body: dict = Body(default={})):
     return await _summary(whole(body))
 
 
+def desktop(request):
+    """The window of the desktop app itself, as a terminal needs it: a program that knows only the page's token can't."""
+    if not windows.has_cookie(request.cookies, state.desktop_key):
+        raise HTTPException(403, "Local desktop required")
+
+
 @routes.post("/ask")
-async def ask(body: Sent):
-    return await run(access().ask(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("note", "")))
+async def ask(request: Request, body: Sent):
+    if body.get("want"):
+        desktop(request)
+    return await run(access().ask(body.get("channel"), body.get("workspace"), body.get("owner"), body.get("note", ""), body.get("want") or ""))
 
 
 @routes.post("/files")
@@ -384,11 +467,26 @@ own = [Depends(sharing.owner_window)]
 
 
 @routes.post("/answer", dependencies=own)
-async def answer(body: Sent):
+async def answer(request: Request, body: Sent):
+    if "system" in body or "ack_system" in body:
+        desktop(request)
+        if body.get("ack_system") is not True or body.get("ack_full") is not True:
+            raise HTTPException(403, "Confirm the Full system access warning first")
+        return await run(access().system_give(body.get("channel"), body.get("workspace"), body.get("member"), body.get("system")))
     done = await run(access().answer(body.get("channel"), body.get("workspace"), body.get("member"), body.get("rights"), body.get("ack_full") is True))
     from wingsdesk.server.routes import workspace_live
     await workspace_live.live().recheck()  # whoever has a file open learns it now
     return done
+
+
+@routes.post("/system-end", dependencies=own)
+async def system_end(body: Sent):
+    return await run(access().system_end(body.get("channel"), body.get("member"), body.get("side") or ""))
+
+
+@routes.post("/system-stop", dependencies=own)
+async def system_stop(body: Sent):
+    return await run(access().system_stop_anyway(body.get("channel"), body.get("grant"), body.get("number"), body.get("agent")))
 
 
 @routes.post("/decide", dependencies=own)

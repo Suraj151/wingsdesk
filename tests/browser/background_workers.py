@@ -40,6 +40,10 @@ def claude_workers():
         dict(id="aed7c4baaaaaaaaaa", name="general-purpose aed7c4b", kind="general-purpose", title=ODD, state="working", activity="thinking",
              model="claude-opus-5-6", updated=now - 21, started=now - 8100, tools=7, tokens=52000),
         dict(name="agent", state="unknown", updated=now - 4000),
+        dict(id="a511e27aaaaaaaaaa", name="Explore a511e27", kind="Explore", title="Weigh the flour", state="unknown", updated=now - 4000, started=now - 7600),
+        dict(id="ac0ff1eaaaaaaaaaa", name="general-purpose ac0ff1e", kind="general-purpose", title="Compare two ovens",
+             model="claude-opus-5-6", state="stopped", said="The first oven is done.", reported=False, updated=now - 90000,
+             started=now - 93600, tools=5, tokens=9000),
         dict(id="a448477aaaaaaaaaa", name="general-purpose a448477", kind="general-purpose", title="Write the cooking time in minutes",
              model="claude-opus-5-6", state="idle", said="All 6 tests pass.", reported=True, updated=now - 600, started=now - 1500, tools=88, tokens=120000)]
     return kids + [dict(id=f"b{i:06}aaaaaaaaaa", name=f"general-purpose b{i:06}", kind="general-purpose", title=f"Check recipe {i}",
@@ -156,8 +160,8 @@ def exercise(ws, url, pictures):
         call("Page.navigate", url=f"{url}/?desktop=1&width={width}")
         wait("!!document.querySelector('#overview-toggle') && !!window.AgentsPanel && document.readyState === 'complete'")
         show("claude")
-        wait("document.querySelectorAll('.ov-worker').length === 30")
-        assert js(f"{tree}.querySelector('summary').textContent") == "Background agents · 27 active / 30 seen"
+        wait("document.querySelectorAll('.ov-worker').length === 32")
+        assert js(f"{tree}.querySelector('summary').textContent") == "Background agents · 27 active / 32 seen"
         assert not Fixture.asked, "no task text is read before a row is opened"
 
         # What the rows say.
@@ -168,15 +172,19 @@ def exercise(ws, url, pictures):
         assert words("a0b47e3aaaaaaaaaa")[2:] == ["Thinking…", "Sonnet 5 · running for 45m · 1 tool use · 900 tokens in context · a0b47e3"]
         assert words("a1ae5e0aaaaaaaaaa")[2:] == ["Last message: The link check is running over 412 pages.",
                                                   "Haiku · running for 2h 5m · 44 tool uses · 61k tokens in context · a1ae5e0"]
+        # One that was cut off yesterday stands with the finished ones and its hours no longer grow.
+        assert words("ac0ff1eaaaaaaaaaa")[1:] == ["Stopped before it finished · 25h ago", "Last message: The first oven is done.",
+                                                  "Opus 5.6 · ran for 1h 0m · 5 tool uses · 9k tokens in context · ac0ff1e"], words("ac0ff1eaaaaaaaaaa")
         assert words("a448477aaaaaaaaaa")[2:] == ["Reported: All 6 tests pass.", "Opus 5.6 · ran for 15m · 88 tool uses · 120k tokens in context · a448477"]
         assert words("agent") == ["agent", "No recent signal · 1h ago", "", "model not reported"], words("agent")
+        assert "ran for 1h 0m" in words("a511e27aaaaaaaaaa")[-1], words("a511e27aaaaaaaaaa")  # no signal: its hours stand still
         assert words("aed7c4baaaaaaaaaa")[0] == ODD and js("window.bad === undefined && !document.querySelector('.ov-worker img')")
         # The same words as the note in the channel, from the same function.
         assert js("Activity.label('tool:command') === 'Running a command' && Activity.label('thinking') === 'Thinking…'")
         # Unfinished first, then the newest start; the finished one is last.
         order = "[...document.querySelectorAll('.ov-worker')].map(r => r.dataset.worker)"
         first = js(order)
-        assert first[0] == "a49fe55aaaaaaaaaa" and first[-1] == "a448477aaaaaaaaaa", first
+        assert first[0] == "a49fe55aaaaaaaaaa" and first[-2:] == ["a448477aaaaaaaaaa", "ac0ff1eaaaaaaaaaa"], first
         fits = ("[...document.querySelectorAll('.ov-worker, .ov-worker-details, .ov-worker-details .ov-field')].filter(e => { const r = e.getBoundingClientRect(); "
                 "return r.left < 0 || r.right > innerWidth + 1 || e.scrollWidth > e.clientWidth + 1; }).map(e => e.className)")
         assert js(fits) == [] and js("document.documentElement.scrollWidth <= innerWidth"), js(fits)
@@ -255,7 +263,7 @@ def exercise(ws, url, pictures):
         assert len(Fixture.asked) > asked, "the report is read again"
         Fixture.claude = staticmethod(lambda: [k for k in claude_workers() if k.get("id") != "a0b47e3aaaaaaaaaa"])
         poll()
-        wait("document.querySelectorAll('.ov-worker').length === 29")
+        wait("document.querySelectorAll('.ov-worker').length === 31")
         assert not js(f"!!{details}")
 
         # A slow and a refused read say so; opening again tries again.

@@ -54,6 +54,34 @@ class ChannelActivity(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.a.rows)
             self.assertFalse(self.a.last_signal)
 
+    async def test_an_agent_that_left_stays_away(self):
+        for channel in ("team", "other"):
+            self.a.queued("c", channel)
+        self.a.queued("d", "team")
+        self.a.answered["e"] = ("team", self.now)
+        inside = {("team", "d"), ("other", "c")}
+        self.a.settle(lambda channel, name: (channel, name) in inside)
+        self.a.heartbeat("c", True, "tool:read")
+        self.assertEqual(self.a.rows["c"]["channel"], "other")
+        self.assertNotIn("also", self.a.rows["c"])
+        self.assertEqual(self.a.rows["d"]["channel"], "team")
+        self.assertFalse(self.a.answered)
+        self.a.settle(lambda *_: False)
+        self.a.heartbeat("c", True)
+        self.assertFalse(self.a.rows)
+        self.assertEqual({r["activity"] for r in self.a.changed.values()}, {"idle"})
+
+    async def test_a_channel_that_is_gone_shows_nobody(self):
+        from types import SimpleNamespace
+        from wingsdesk.sharing.live import Live
+        send = AsyncMock()
+        live = Live.__new__(Live)
+        live.guest, live.host = SimpleNamespace(all={}, send=send), lambda: None
+        live.typing, live.sent, live.shown = {}, {}, {"team": dict(typing=[], agents=[dict(name="c")], presence={})}
+        await live.tick()
+        await live.tick()
+        send.assert_awaited_once_with(dict(type="channel_live", channel="team", typing=[], agents=[], presence={}))
+
     async def test_burst(self):
         for i in range(60):
             name = "a"+str(i)

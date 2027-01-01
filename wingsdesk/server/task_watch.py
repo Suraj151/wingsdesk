@@ -103,7 +103,7 @@ def check(state, bridge, now=None):
             for (agent, channel), ids in reminders.items():
                 events = deadlines.get((agent, channel), {})
                 queued = state.agents.trigger_sync(agent, channel=channel, pending_id=ids[0], pending_ids=ids,
-                                          pending_room=room, job_id=job or None, named=bool(events),
+                                          pending_room=room, job_id=job or None, named=bool(events), others=True,
                                           deadline_events=events)
                 if events and queued is not False:
                     store.notice_queued(events)

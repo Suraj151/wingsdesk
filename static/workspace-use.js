@@ -14,6 +14,8 @@
         suggest: ['Suggest edits', 'You see each change first. Nothing is written until you accept it.', { read: true, create: true, modify: true, review: 'before' }],
         later: ['Edit', 'Writes together with you in the same files. Deleting files is off.', { read: true, create: true, modify: true, review: 'end' }],
         full: ['Full access', 'Like “Edit”, and files can be deleted too.', { read: true, create: true, modify: true, delete: true, review: 'full' }],
+        // The same rights for files. The level itself is `system`, beside them (older apps read it as Full access).
+        system: ['Full system access', 'Like your own account on this computer: every file, a terminal at any time, and your agents.', { read: true, create: true, modify: true, delete: true, review: 'full' }],
     };
     const TICKS = { read: 'Read files', create: 'Create files', modify: 'Change files', delete: 'Delete files' };
     let data = { workspaces: [] }, channel = '', asked = '';  // asked: the channel, and whether it was known as shared then
@@ -60,19 +62,27 @@
         const r = await (window.Held?.fetch || fetch)('/api/workspace-use' + path, { method: body ? 'POST' : 'GET', cache: 'no-store', body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } }).catch(() => { throw new Error('WingsDesk can’t be reached. Check that it is running, then try again.'); });
         const got = await r.json().catch(() => ({}));
-        if (!r.ok) throw Object.assign(new Error((typeof got.detail === 'string' && got.detail) || 'Not possible now. Try again.'), { status: r.status });
+        if (!r.ok) throw Again.failed(r, (typeof got.detail === 'string' && got.detail) || 'Not possible now. Try again.');
         return got;
     }
     const shared = () => window.Shared?.status(activeChannel) !== 'removed'
         && (window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel));
 
-    let soon = 0, again = 0, turns = 0, retry = 3000;
-    const grants = () => channel + JSON.stringify(data.workspaces.map(w => [w.id, w.copies.map(c => [c.member, c.state, c.rights])]));
+    let soon = 0, turns = 0, open = '';
+    const grants = () => channel + JSON.stringify(data.workspaces.map(w => [w.id, w.copies.map(c => [c.member, c.state, c.rights, c.system, c.system_ask]), w.grants.map(g => [g.member, g.system]), w.system_stops]));
     /** What waits for this person, and everyone's copies. Asked for when something changed, never on a timer. */
     let newest = null;  // the load that counts now: one that a newer load took over ends with that newer one
+    let listed = null;  // the last listing: it stays on the page while the app can't answer, or every card would go
     const syncPanels = new Map();
-    function load(listing = false) {
+    /** `news`: the app itself told of a change and has already fetched what waits. Every other look is a person's (a click, an opened
+     *  page, after an act of theirs): the app then asks the host for the newest permission, however late the host's news is. */
+    let must = true;  // a person's look that has no answer yet: a later one, also one because of news, must not take it over unasked
+    function load(listing = false, news = false) {
+        must ||= !news;
         for (const [origin, panel] of syncPanels) panel.hidden = origin !== activeChannel;
+        // News of the channel that was open until now can still have been on its way: from here on its line stands with the others.
+        if (open && open !== activeChannel) farSoon(open);
+        open = activeChannel;
         return newest = loadNow(listing);
     }
     async function loadNow(listing) {
@@ -80,18 +90,24 @@
         asked = `${mine}|${!!shared()}`;
         if (!shared()) { data = { workspaces: [] }; channel = mine; loadedAs = `${mine}|false`; return bar(); }
         try {
-            const got = await ask('?channel=' + encodeURIComponent(mine) + (listing ? '&listing=true' : ''));
+            const got = await ask('?channel=' + encodeURIComponent(mine) + (listing ? '&listing=true' : '') + (must ? '' : '&news=true'));
             if (mine !== activeChannel) return;
             if (turn !== turns) return newest;  // who waits for this load waits for the newer one: then the data is there
-            const before = grants();
+            const before = grants(), held = channel === mine ? data.workspaces.flatMap(w => w.copies.filter(c => c.system).map(c => [w, c])) : [];
             data = { me: got.me, workspaces: got.workspaces };
-            retry = 3000;
+            Again.done('workspaces');
+            must = false;
             channel = mine;
+            if (got.listing) listed = { channel: mine, rows: got.listing };
+            LastRead.say('workspaces', 'workspace-list', false);
             loadedAs = `${mine}|true`;
             batch?.delete(mine); etags.delete(mine);  // an older question about it no longer counts
             const waiting = waitsIn(got);
             if (waiting.length) far.set(mine, waiting); else far.delete(mine);  // shown once another channel is open
+            const ended = new Set(held.filter(([w, c]) => !systemOf(mine, w.id, c.member)).map(([, c]) => c.name));
+            for (const who of ended) showToast(`${SYSTEM} on ${who}’s computer has ended. You can ask for it again beside ${who}’s workspace.`, 'info');
             if (grants() !== before) {
+                window.TerminalPair?.refresh();
                 window.Tags?.forget();
                 window.SideLists?.accessChanged?.();
             }
@@ -102,13 +118,14 @@
         } catch (e) {
             if (mine !== activeChannel) return;
             if (turn !== turns) return newest;
-            if (channel !== mine) data = { workspaces: [] };
+            if (channel !== mine || !LastRead.passing(e)) { data = { workspaces: [] }; listed = null; }  // also when access was just lost
+            LastRead.say('workspaces', 'workspace-list', LastRead.passing(e));
             // Too many requests this minute, or the host of a shared channel is starting (5xx, as Tags.load): look again,
             // more and more rarely, or an old or empty answer would stay on the screen. A new answer resets the wait.
-            if (e.status === 429 || e.status >= 500) {
-                clearTimeout(again);
-                again = setTimeout(() => changed(mine), retry);
-                retry = Math.min(retry * 2, 30000);
+            if (LastRead.passing(e)) {
+                Again.later('workspaces', e, () => { if (mine === activeChannel) changed(mine); else Again.done('workspaces'); });
+                bar();
+                return listing && channel === mine && listed?.channel === mine ? { ...data, listing: listed.rows } : undefined;
             }
         }
         bar();
@@ -118,12 +135,13 @@
     function came(which, wait = 250) {
         if (which !== activeChannel) { if (!closed()) window.Workspaces?.far(); farSoon(which); return; }     // its card may be in the list
         clearTimeout(soon);
-        soon = setTimeout(() => { if (which === activeChannel) { if (closed()) Tags.load(which); changed(which); } }, wait);
+        soon = setTimeout(() => { if (which === activeChannel) { if (closed()) Tags.load(which); changed(which, true); } }, wait);
     }
-    async function changed(which) {
+    async function changed(which, news = false) {
         if (which !== activeChannel) return;
+        must ||= !news;
         if (!closed()) await Workspaces.refresh();  // loads as well
-        else await load();
+        else await load(false, news);
     }
 
     // --- The other channels: who waits for this person there. Shown in every channel until answered ---
@@ -131,8 +149,9 @@
     const far = new Map(), etags = new Map(), pending = new Set();
     const isShared = name => !!name && window.Shared?.status(name) !== 'removed' && !!(window.Shared?.is(name) || window.Shared?.host(name));
     const sharedNames = () => [...(window.channelList || []), ...(window.Shared?.keys() || [])].filter(isShared);
+    const askTitle = (a, w) => a.want === 'system' ? `${a.name} asks for full system access to this computer (${w.name})` : `${a.name} wants to use your workspace ${w.name}`;
     const waitsIn = got => got.workspaces.flatMap(w => [
-        ...w.asks.map(a => ({ key: `ask ${w.id} ${a.member} ${a.at}`, title: `${a.name} wants to use your workspace ${w.name}`, words: a.note || 'You choose what is allowed.' })),
+        ...w.asks.map(a => ({ key: `ask ${w.id} ${a.member} ${a.at}`, title: askTitle(a, w), words: a.note || 'You choose what is allowed.' })),
         ...w.requests.map(r => ({ key: `change ${w.id} ${r.id}`, title: `${r.name} suggests a change to ${w.name}`, words: r.note || count(r.files) }))]);
     // One background request in flight. Events arriving during it form the next batch.
     let timer = 0, batch = null;
@@ -156,12 +175,11 @@
             if (batch.size === 4096) break;
         }
         if (!batch.size) { batch = null; return; }
-        let delay = 250;
         try {
             const channels = [...batch];
             const known = Object.fromEntries(channels.filter(c => etags.has(c)).map(c => [c, etags.get(c)]));
             const got = await ask('/summary', {channels, known});
-            if (got.v !== 1) return;
+            if (got.v !== 1) return void (batch = null);
             const missing = new Set(got.missing);
             let changed = false;
             for (const name of batch) {
@@ -176,16 +194,18 @@
                 if (row.workspaces.length) etags.set(name, row.etag); else etags.delete(name);
                 changed = keepFar(name, waitsIn(row), false) || changed;
             }
+            Again.done('far');
             if (changed) { bar(); window.updateNeeds?.(); }
         } catch (e) {
-            if (e.status === 429) {
-                delay = 3000;
+            if (LastRead.passing(e)) {  // a request that waits there must not be forgotten because of one bad moment
                 for (const name of batch) pending.add(name);
+                batch = null;
+                timer = -1;  // until then the next news joins these
+                return Again.later('far', e, flush);
             }
-        } finally {
-            batch = null;
-            if (pending.size) timer = setTimeout(flush, delay);
         }
+        batch = null;
+        if (pending.size) timer = setTimeout(flush, 250);
     }
     function keepFar(name, list, redraw = true) {
         if (!list.length && !far.has(name)) return false;
@@ -215,6 +235,23 @@
         const same = r => Object.keys(TICKS).every(k => !!rights[k] === !!r[k]) && rights.review === r.review;
         return Object.values(CHOICES).find(c => same(c[2]))?.[0] || 'Custom access';
     };
+    const SYSTEM = CHOICES.system[0];
+    /** Until when, in words. 0: until its owner ends it. */
+    function untilText(until) {
+        if (!until) return 'until ended';
+        const at = new Date(until * 1000), today = at.toDateString() === new Date().toDateString();
+        return 'until ' + at.toLocaleString([], { ...(today ? {} : { weekday: 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit' });
+    }
+    const levelOf = (rights, system) => system ? `${SYSTEM} · ${untilText(system.until)}` : nameOf(rights);
+    /** The running full system access of this person to a member's copy, or null. */
+    const systemOf = (origin, id, member) => origin === channel && data.workspaces.find(w => String(w.id) === String(id))?.copies.find(c => c.member === member)?.system || null;
+    /** Who has it on this computer in the open channel: [{name, member, workspace, until, end}]. */
+    const systemGrants = (origin, id, member) => origin !== channel ? [] : data.workspaces.flatMap(w => w.grants
+        .filter(g => g.system && (id == null || String(w.id) === String(id)) && (member == null || g.member === member))
+        .map(g => ({ name: g.name, member: g.member, workspace: w.name, until: g.system.until, end: e => endSystem(e, origin, w, g.member, g.name) })));
+    const endSystem = (e, origin, w, member, who) => act(e, () => ask('/system-end', { channel: origin, workspace: w.id, member, side: who === 'you' ? 'held' : 'given' }),
+        () => who !== 'you' && showToast(`${SYSTEM} ended for ${who}. The access from before is back. Programs already started can go on.`, 'success'));
+
     function sentence(who, what, r) {
         const can = [r.read && 'read', r.create && 'create', r.modify && 'change', r.delete && 'delete'].filter(Boolean);
         if (!can.length) return `${who} can’t do anything in ${what}. Select at least one.`;
@@ -232,12 +269,15 @@
         // The same questions stay as they are: a click on a button that is just being replaced would be lost.
         const now = JSON.stringify([channel, data.workspaces.filter(w => w.asks.length || w.requests.length || w.answers.length), [...far].filter(([name]) => name !== activeChannel)]);
         if (now === shown) return window.SideLists?.draw();
+        if (Press.wait(box, bar)) return;
         shown = now;
         for (const w of data.workspaces) {
             for (const a of w.asks) {
                 const words = el('div', 'agent-request-words');
-                words.append(el('strong', '', `${a.name} wants to use your workspace ${w.name}`), note(a.note || 'You choose what is allowed.'));
-                lines.push([words, button('Choose access…', () => allow(w, a.member, a.name), 'review-main'), button('Decline', e => act(e, () => ask('/answer', { channel, workspace: w.id, member: a.member, rights: null })))]);
+                words.append(el('strong', '', askTitle(a, w)), note(a.note || 'You choose what is allowed.'));
+                lines.push([words, button('Choose access…', () => allow(w, a.member, a.name, w.grants.find(g => g.member === a.member), a.want), 'review-main'), button('Decline', e => act(e, () => a.want === 'system'
+                    ? ask('/system-end', { channel, workspace: w.id, member: a.member, side: 'given' })  // what this person already has stays
+                    : ask('/answer', { channel, workspace: w.id, member: a.member, rights: null })))]);
             }
             for (const r of w.requests) {
                 const words = el('div', 'agent-request-words');
@@ -256,6 +296,7 @@
         const others = farLines();
         lines.push(...others);
         box.replaceChildren(...lines.map(parts => { const line = el('div', 'agent-request'); line.append(...parts); return line; }));
+        Busy.redrawn(box);
         box.dataset.answers = others.length || data.workspaces.some(w => w.asks.length || w.requests.length) ? '' : 'only';
         box.hidden = !lines.length;
         window.SideLists?.draw();
@@ -263,7 +304,10 @@
     const note = text => { const e = el('span', '', text); e.title = text; return e; };
     const count = files => files.length === 1 ? '1 file' : `${files.length} files`;
     async function act(e, work, done) {
-        try { await Busy.run(e?.currentTarget, 'Working…', async () => { await work(); done?.(); await changed(activeChannel); }); } catch (error) { showToast(error.message, 'error'); }
+        try { await Busy.run(e?.currentTarget, 'Working…', async () => { await work(); done?.(); }, () => changed(activeChannel)); } catch (error) {
+            showToast(error.message, 'error');
+            changed(activeChannel);  // it may have been done all the same: no answer, or the person stopped waiting
+        }
     }
 
     // --- In the Workspaces panel ---
@@ -273,20 +317,37 @@
         const w = channel === activeChannel && data.workspaces.find(w => w.id === id), out = [];
         if (!w) return out;
         for (const grant of window.TerminalPair?.active(channel, w.id) || []) {
+            if (grant.standing) continue;  // part of the full system access below
             const row = line(grant.name, 'Terminal access');
             row.append(TerminalPair.revoke(grant));
             out.push(row);
         }
         for (const g of w.grants) {
-            const open = g.open > 0, row = line(g.name, nameOf(g));
+            const open = g.open > 0, row = line(g.name, levelOf(g, g.system));
+            if (g.system) row.querySelector('.review-words').append(el('span', 'review-dim', `End access also stops agent work that ${g.name} ordered.`));
+            if (g.system) row.append(button('End access', e => endSystem(e, channel, w, g.member, g.name)));
             if (open) row.append(button('See what changed', () => later(w, g.member, g.name)));
-            row.append(button('Change…', () => allow(w, g.member, g.name, g)), button('Remove access', e => act(e, () => ask('/answer', { channel, workspace: w.id, member: g.member, rights: null }), () => showToast(`${g.name} can’t use ${w.name} any more.`, 'success'))));
+            row.append(button('Change…', () => allow(w, g.member, g.name, g)));
+            if (!g.system) row.append(button('Remove access', e => act(e, () => ask('/answer', { channel, workspace: w.id, member: g.member, rights: null }), () => showToast(`${g.name} can’t use ${w.name} any more.`, 'success'))));
+            out.push(row);
+        }
+        for (const s of w.system_stops || []) {
+            const said = {
+                done: '',  // it ended by itself
+                stopped: `@${s.agent} stopped working on ${s.name}’s message.`,
+                stopping: `Stopping @${s.agent}…`,
+                mixed: `Warning: @${s.agent} still works on ${s.name}’s message, together with a request of yours. Stopping it breaks off your request too.`,
+            }[s.result] ?? `Warning: @${s.agent} may still work on ${s.name}’s message. Stop it in its window.`;
+            if (!said) continue;
+            const row = line(s.name, said);
+            if (s.result === 'mixed') row.append(button('Stop it anyway', e => act(e, () => ask('/system-stop', { channel, grant: s.grant, number: s.number, agent: s.agent }))));
             out.push(row);
         }
         for (const c of w.copies) {
-            const row = line(`${c.name}/${w.name}`, { removed: removedLabel(channel) + '. Ask for access.', waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} denied access.`, moved: `${c.name} changed the folder. Ask for access to the new folder.`, allowed: c.rights && `Permission given: ${nameOf(c.rights)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
+            const row = line(`${c.name}/${w.name}`, { removed: removedLabel(channel) + '. Ask for access.', waiting: `Waiting for ${c.name} to give permission.`, declined: `${c.name} denied access.`, moved: `${c.name} changed the folder. Ask for access to the new folder.`, allowed: c.rights && `Permission given: ${levelOf(c.rights, c.system)}${c.waiting ? ` · ${c.waiting} ${c.waiting === 1 ? 'change waits' : 'changes wait'} for ${c.name}` : ''}` }[c.state] || '');
             if (c.state === 'allowed' && c.rights?.read) row.append(button('Open files', () => files(w, c), 'review-main'));
-            if (window.TerminalPair) {
+            if (c.system) row.append(button('End access', e => endSystem(e, channel, w, c.member, 'you')));
+            else if (window.TerminalPair) {
                 const [grant] = TerminalPair.active(channel, w.id, c.member);
                 if (!grant) row.append(TerminalPair.button(channel, w, c));
                 else {
@@ -300,6 +361,10 @@
                 row.append(button('Copy file…', () => copyFile(origin, w, c)),
                     button('Sync files…', () => syncFiles(origin, w, c)));
             }
+            if (c.system_ask && !c.system) row.querySelector('.review-words').append(el('span', 'review-dim', c.system_ask === 'waiting'
+                ? `Waiting for ${c.name} to give full system access.` : `You asked for full system access. ${c.name}’s app has not confirmed it yet; it may be closed or need an update.`));
+            else if (c.state === 'allowed' && !c.system && c.terminal_host !== false)  // the first request is one button: the owner picks the level
+                row.append(button('Ask for full system access', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member, want: 'system' }), () => showToast(`${c.name} gets your request.`, 'success'))));
             if (canAsk(c.state)) row.append(button('Ask for access', e => act(e, () => ask('/ask', { channel, workspace: w.id, owner: c.member }), () => showToast(`${c.name} gets your request.`, 'success')), window.tagWorkspaces().some(t => String(t.id) === String(id) && t.linked) ? 'review-plain' : 'review-main'));
             out.push(row);
         }
@@ -504,12 +569,19 @@
 
     // --- The owner chooses what is allowed ---
 
-    function allow(w, member, name, now) {
+    /** Its terminal is a direct connection, which needs one of the two as the host of the channel. */
+    const systemPossible = member => member === 'owner' || !window.Shared?.is(channel);
+
+    function allow(w, member, name, now, want = '') {
         const d = dialog(`What may ${name} do in ${w.name}?`), list = el('div', 'review-share-files'), say = el('p', 'workspace-say'), wrong = el('p', 'review-warn-text');
         const radios = {}, ticks = {};
         wrong.setAttribute('role', 'status');
         say.setAttribute('aria-live', 'polite');
         for (const [key, [title, words]] of Object.entries(CHOICES)) {
+            if (key === 'system' && !systemPossible(member)) {
+                list.append(el('p', 'review-dim', `${SYSTEM}: only available with the person who hosts this channel.`));
+                continue;
+            }
             const row = el('label', 'review-share-file'), box = radios[key] = el('input'), texts = el('span');
             box.type = 'radio';
             box.name = 'workspace-access';
@@ -530,6 +602,17 @@
         sure.type = 'checkbox';
         sure.onchange = () => update();
         warn.append(sure, el('span', '', `I trust ${name}. ${name} and ${name}’s agents can change and delete any file in ${w.name} without asking me.`));
+        // Full system access: how long, and what it means. Nothing of it is chosen for the owner.
+        const times = el('div', 'workspace-system'), length = el('label', 'workspace-extra', 'Length in minutes'), forever = el('label', 'review-share-file'), always = el('input');
+        const field = Object.assign(el('input'), { type: 'number', min: '1', max: '1440', step: '1', required: true, value: '15' });
+        length.append(field);
+        always.type = 'checkbox';
+        always.onchange = field.oninput = () => update();
+        forever.append(always, el('span', '', 'Until I end it'));
+        times.append(length, forever);
+        const system = () => !!radios.system?.checked;
+        const minutes = () => always.checked ? 0 : field.valueAsNumber;
+        const trust = warn.querySelector('span'), plain = trust.textContent;
         const rights = () => {
             const r = { review: before.checked ? 'before' : 'end', exceptions: extra.value.split(',').map(p => p.trim()).filter(Boolean) };
             for (const k in ticks) r[k] = ticks[k].checked;
@@ -538,33 +621,55 @@
         };
         function pick() {
             const name = nameOf(rights());
-            for (const k in radios) radios[k].checked = CHOICES[k][0] === name;
+            for (const k in radios) radios[k].checked = CHOICES[k][0] === name;  // never the last one: it is only chosen by hand
         }
         function update() {
-            const r = rights();
-            say.textContent = sentence(name, w.name, r) + (r.read ? ` What ${name}’s agents read can go to their AI service.` : '');
+            field.disabled = always.checked;  // first: a disabled field counts as valid
+            const r = rights(), all = system(), good = always.checked || field.checkValidity();
+            if (all !== update.all) { sure.checked = false; update.all = all; }  // a tick for one level never counts for the other
+            times.hidden = !all;
+            more.hidden = all;
+            d.querySelector('h2').textContent = all ? `What may ${name} do on this computer?` : `What may ${name} do in ${w.name}?`;
+            say.replaceChildren(...(all ? [
+                el('span', '', `${name} can use this computer like you, ${always.checked ? 'until you end it' : good ? untilText(Date.now() / 1000 + minutes() * 60) : 'for the time you choose'}. Only ${name} and only from this channel, but in every workspace you share here. Not ${name}’s agents.`),
+                ...[`Read, change and delete everything your account can reach, also your personal files and saved passwords and keys (Git, SSH, browser).`,
+                    `Open a terminal at any time and run any program as you.`,
+                    `Give orders to your WingsDesk agents. An agent with full access does not ask you first.`,
+                    `End access stops this at once, also agent work that ${name} ordered. It does not undo changes or stop programs already started, and ${name} could change this computer so that they keep access.`].map(t => el('span', 'workspace-system-point', t)),
+            ] : [sentence(name, w.name, r) + (r.read ? ` What ${name}’s agents read can go to their AI service.` : '')]));
+            trust.textContent = all ? `I trust ${name} with everything on this computer.` : plain;
             warn.hidden = r.review !== 'full';
-            ok.disabled = !Object.keys(TICKS).some(k => r[k]) || !warn.hidden && !sure.checked;
+            ok.disabled = !Object.keys(TICKS).some(k => r[k]) || !warn.hidden && !sure.checked || all && !good;
         }
-        const ok = button(now ? 'Save' : 'Allow', async () => {
+        const ok = button(now && !want ? 'Save' : 'Allow', async () => {
+            if (system() && !always.checked && !field.reportValidity()) return update();
             ok.disabled = true;
             try {
-                await Busy.wait('Saving permissions…', ask('/answer', { channel, workspace: w.id, member, rights: rights(), ack_full: sure.checked }));
+                await Busy.wait('Saving permissions…', ask('/answer', { channel, workspace: w.id, member, rights: rights(), ack_full: sure.checked,
+                    ...(system() && { system: { minutes: minutes() }, ack_system: sure.checked }) }));
                 d.close();
-                showToast(`${name} can use ${w.name}: ${nameOf(rights())}.`, 'success');
+                showToast(`${name} can use ${w.name}: ${system() ? SYSTEM : nameOf(rights())}.`, 'success');
                 changed(activeChannel);
             } catch (e) { wrong.textContent = e.message; update(); }
         }, 'review-main');
         const foot = el('div', 'review-share-row');
         foot.append(el('span', 'review-words'), button('Cancel', () => d.close()), ok);
-        d.append(list, more, say, warn, wrong, foot);
-        const start = now || CHOICES.suggest[2];
+        d.append(list, more, times, say, warn, wrong, foot);
+        d.classList.add('workspace-allow');
+        const start = now && Object.keys(TICKS).some(k => now[k]) ? now : CHOICES.suggest[2];
         for (const k in ticks) ticks[k].checked = !!start[k];
         before.checked = start.review === 'before';
         extra.value = (start.exceptions || []).join(', ');
         pick();
+        if ((now?.system || want === 'system') && radios.system) {
+            for (const k in radios) radios[k].checked = k === 'system';
+            for (const k in ticks) ticks[k].checked = true;
+            before.checked = false;
+            if (now?.system) { always.checked = !now.system.until; if (now.system.until) field.value = Math.min(1440, Math.max(1, Math.round((now.system.until - Date.now() / 1000) / 60))); }
+        }
         update();
         d.showModal();
+        if (system()) foot.querySelector('button').focus();  // Cancel: Enter gives nothing away
     }
 
     // --- One window for a suggestion, and for everything that was changed since the last look ---
@@ -679,7 +784,12 @@
             load().then(() => { if (where === activeChannel && !enterNow(id, member)) otherwise(); });
             return true;
         }
-        return enterNow(id, member);
+        if (enterNow(id, member)) return true;
+        if (!otherwise || !shared() || member === 'me' && window.tagWorkspaces().find(w => String(w.id) === id)?.linked) return false;
+        // No permission is known. It can have been given a moment ago: asked once, but a slow host must not hold up the card.
+        const where = activeChannel;
+        Promise.race([load(), new Promise(done => setTimeout(done, 1000))]).then(() => { if (where === activeChannel && !enterNow(id, member)) otherwise(); });
+        return true;
     }
     function enterNow(id, member) {
         const w = window.tagWorkspaces().find(w => String(w.id) === id);  // as it is now: the row may be older than its folder
@@ -726,7 +836,7 @@
     /** The other members' copies, for the left panel: whose it is, and in small letters how far this person is with it. */
     const holders = id => channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || [];
     const copies = id => (channel === activeChannel && data.workspaces.find(w => String(w.id) === String(id))?.copies || []).map(c => ({
-        owner: c.name, member: c.member, note: { removed: removedLabel(channel), waiting: `Waiting for ${c.name}`, declined: `${c.name} denied access`, moved: 'Folder changed. Ask for access', allowed: c.rights ? nameOf(c.rights) : '' }[c.state] ?? 'Ask for access' }));
+        owner: c.name, member: c.member, note: { removed: removedLabel(channel), waiting: `Waiting for ${c.name}`, declined: `${c.name} denied access`, moved: 'Folder changed. Ask for access', allowed: c.rights ? levelOf(c.rights, c.system) : '' }[c.state] ?? 'Ask for access' }));
     /** After a start the page learns a little later which channels are shared. */
     function follow() {
         followFar();
@@ -743,16 +853,17 @@
     function refresh() {
         if (first) { first = false; return; }
         asked = '';
+        must = true;  // the connection was away: what was told meanwhile is not known
         came(activeChannel, 0);
         for (const name of sharedNames()) if (name !== activeChannel) farSoon(name);
     }
-    window.WorkspaceUse = { own, enter, fileOf, fromLine, load, rows, changed, waiting, waits, holders, copies, follow, refresh };
+    window.WorkspaceUse = { systemOf, systemGrants, own, enter, fileOf, fromLine, load, rows, changed, waiting, waits, holders, copies, follow, refresh };
     Hub.on('workspace_access', e => {
         const channels = e.channels || [e.channel];
         if (channels.includes(activeChannel)) {
             clearTimeout(soon);
             if (closed()) Tags.load(activeChannel);
-            changed(activeChannel);
+            changed(activeChannel, true);
         }
         let elsewhere = false;
         for (const name of channels) {

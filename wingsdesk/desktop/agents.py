@@ -536,12 +536,13 @@ def add_agents(menu, ui):
         box = MessageBox(parent)
         box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         box.setWindowTitle("Chat access")
-        box.setText("Let agents read and post in this chat without asking each time?")
+        box.setText("Let agents read and post in this chat, and read workspaces they already have access to, "
+                    "without asking each time?")
         box.setInformativeText(
             "Without this, every chat reply from an agent is an approval request. It covers only "
-            "WingsDesk's own six chat tools in the dedicated room. Other permissions follow your agent settings. "
+            "WingsDesk's own tools in the dedicated room. Changing or copying files in a workspace is not included. Other permissions follow your agent settings. "
             "Change it later with desktop_setup.py --chat-access on|off.")
-        allow = box.addButton("Allow chat tools", MessageBox.ButtonRole.AcceptRole)
+        allow = box.addButton("Allow chat access", MessageBox.ButtonRole.AcceptRole)
         box.addButton("Keep asking", MessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(allow)
         box.exec()

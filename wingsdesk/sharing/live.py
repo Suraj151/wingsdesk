@@ -149,6 +149,10 @@ class Live:
                     self.sent[room] = (now, full)
                     host.notify(room)
                 await self.show(channel, dict(snapshot(people, signals, "owner"), presence=full["presence"]))
+        # A deleted, renamed or left channel says once that nobody is there. Its name can be given again.
+        for key in self.shown.keys() - (host.rooms.keys() if host else set()) - self.guest.all.keys():
+            await self.show(key, dict(typing=[], agents=[], presence={}))
+            self.shown.pop(key, None)
         for key, m in list(self.guest.all.items()):
             if m.status != "live" or not m.live_supported:
                 self.sent.pop(key, None)

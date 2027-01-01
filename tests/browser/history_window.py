@@ -40,7 +40,20 @@ def exercise(ws, url):
             constructor() { window.testWS = this; }
             send() {}
         };
-        window.deliver = e => testWS.onmessage({data:JSON.stringify(e)});
+        window.deliver = e => { for (const m of e.type === 'history' ? e.messages : e.type === 'message' ? [e.data] : []) saved.set(m.id, m);
+            testWS.onmessage({data:JSON.stringify(e)}); };
+        // The server's answer for a page of messages the chat had let go (GET /api/messages/window).
+        window.saved = new Map(); window.asked = [];
+        const real = window.fetch;
+        window.fetch = (url, init) => {
+            if (url === '/api/messages/pinned') return Promise.resolve(new Response(JSON.stringify({messages: Object.keys(todos).map(id => saved.get(+id)).filter(Boolean)})));
+            if (!String(url).startsWith('/api/messages/window')) return real(url, init);
+            const q = new URL(url, location.href).searchParams, all = [...saved.values()].filter(m => (m.channel || 'general') === q.get('channel')).sort((a, b) => a.id - b.id);
+            asked.push(url);
+            const from = q.has('after') ? all.findIndex(m => m.id > +q.get('after')) : q.has('around') ? Math.max(0, all.findIndex(m => m.id === +q.get('around')) - 50) : Math.max(0, all.length - 100);
+            const messages = from < 0 ? [] : all.slice(from, from + 100);
+            return Promise.resolve(new Response(JSON.stringify({messages, more: from >= 0 && from + 100 < all.length, cursor: from > 0 && !q.has('after') ? [messages[0].id, null] : null, quotes: []})));
+        };
     """)
     call('Page.navigate', url=url + '/?desktop=1')
     wait("!!window.testWS?.onmessage")
@@ -104,8 +117,20 @@ def exercise(ws, url):
     assert js("messageRow(151).querySelector('.todo-hint').title") == "Mark done"
     assert js("['.bubble-copy', '.convert-job-pill', '.reply-btn', '.delete-btn'].every(s=>messageRow(151).querySelectorAll(s).length===1)")
     assert js("messageRow(152).querySelector('.reply-quote').textContent.includes('row 151')")
-    assert js(total) == 1000
-    print('PASS jump to a message that was not drawn', flush=True)
+    # What is far below the message is let go; what stays is in one piece.
+    wait("newerPages.has('general')")
+    kept = js("everywhere('.message[data-channel=general]').map(e => +e.dataset.id)")
+    general = [i for i in range(1, 1001) if not (i <= 300 and i % 10 == 0)]
+    assert kept == general[general.index(kept[0]):general.index(kept[-1]) + 1] and kept[-1] < 500, (kept[0], kept[-1], len(kept))
+    # An edit of a message that was let go draws nothing, and the message shows it when it comes back.
+    js("window.count0 = messageRows().length; saved.set(990, {...saved.get(990), text: 'changed while away'}); testWS.onmessage({data: JSON.stringify({type:'edit', message: saved.get(990)})})")
+    assert js("!hasMessage(990) && messageRows().length === count0")
+    # The arrow brings the newest page at once, and what is above it comes back on scrolling (asked for over the connection).
+    js("document.getElementById('scroll-anchor').click()")
+    wait("!newerPages.has('general') && autoScroll && !!document.querySelector('#messages > #message-1000')")
+    assert js("asked.length") == 1 and js("olderPages.get('general')[0]") == 901, js("[asked, olderPages.get('general')]")
+    assert js("messageRow(990).dataset.rawText") == 'changed while away'
+    print('PASS jump to a message that was not drawn, and back to the newest', flush=True)
 
     # Fresh page: channel switch to a channel whose rows are all parked.
     call('Page.reload', ignoreCache=True)
@@ -138,6 +163,7 @@ def exercise(ws, url):
         js(f"todos = {{{target}: 'todo'}}; " + "togglePinsPanel()")
         if target == 151:
             time.sleep(.45)
+        wait("!!document.querySelector('#pins-list .todo-item .msg-text')")  # 811 was let go by the jump to 151
         js("document.querySelector('#pins-list .todo-item .msg-text').click()")
         time.sleep(.8)
         seen = js(f"""(() => {{

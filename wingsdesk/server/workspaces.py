@@ -14,6 +14,7 @@ import weakref
 
 from fastapi import HTTPException
 from wingsdesk.sharing.safe_db import make_tables, sound
+from wingsdesk.server import system_access
 
 
 def directory(config):
@@ -69,6 +70,7 @@ def database(folder):
     if not (version and _own_made.get(path) == version):
         try:
             make_tables(db, BASE_TABLES + ";" + OWN_TABLES)
+            system_access.tables(db)
         except sqlite3.OperationalError as error:  # read-only: every link stays a group of its own until it can be written
             logging.getLogger(__name__).warning("Workspace groups unavailable: %s", error)
             make_tables(db, BASE_TABLES)
@@ -109,6 +111,7 @@ def _reuse(path, node):
         version = db.execute("PRAGMA schema_version").fetchone()[0]
         if not (version and _own_made.get(path) == version):
             make_tables(db, BASE_TABLES + ";" + OWN_TABLES)
+            system_access.tables(db)
             _own_made[path] = db.execute("PRAGMA schema_version").fetchone()[0]
         return db
     except sqlite3.Error:
@@ -529,6 +532,7 @@ def _write_off(db, token, off):
         db.execute("DELETE FROM link_off WHERE token=?", (token,))
     db.execute("UPDATE own_links SET off=? WHERE token=?", (int(off), token))
     db.execute("INSERT INTO link_epochs VALUES(?,1) ON CONFLICT(token) DO UPDATE SET n=n+1", (token,))
+    system_access.links_changed(db)
     if off:
         end_grants(db, token)
 
@@ -1087,6 +1091,7 @@ def link(folder, token, selected, own=None, group=False):
             if path and others and os.path.realpath(path) not in others:
                 db.execute("UPDATE own_links SET own=? WHERE token=?", (uuid.uuid4().hex, token))  # off stays
                 drop_orphans(db, [mine])  # the group it left has no active channel: no invisible links stay behind
+        system_access.links_changed(db)
         if has_own(db):
             adopt(db)
         moved = [(t, scope, old, f) for t, (scope, old) in before.items()  # a link drop_orphans deleted: moved to None

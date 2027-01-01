@@ -54,10 +54,16 @@ def main():
                         faults.add(before, f"{selector} {words or ''} does not open {goal}: " + str(js("JSON.stringify([__open(), __layers()])")))
                         continue
                     left = js("JSON.stringify([__open(), __layers()])")
-                    want = {"members": "members-dialog", "search": "local-search", "new session": "session-launcher-modal"}.get(goal, "")
-                    # Approvals, Settings and the search may open above the window of a workspace that is in use.
-                    rest = json.loads(left)[0]["dialogs"].replace("review-dialog workspace-window center-reader", "").strip(",")
-                    if rest not in ("", want) and goal not in ("approvals", "settings", "search"):
+                    want = {"search": "local-search", "new session": "session-launcher-modal"}.get(goal, "")
+                    # A file can stay mounted under a tool page. Only search is a popup.
+                    if goal in ("approvals", "agents", "settings", "members") and not js(
+                        f"!!document.querySelector('#{goal}-page:not(.hidden):not([inert]) dialog[open]:not(:modal)')"
+                    ):
+                        faults.add(before, f"{selector} did not open a middle page")
+                    rest = js("""[...document.querySelectorAll('dialog[open]')]
+                        .filter(d => !d.closest('aside') && !d.matches('.center-reader[inert]'))
+                        .map(d => d.id || d.className).join()""")
+                    if rest not in ("", want) and goal != "search":
                         faults.add(before, f"{selector} opened {goal}, but {left} is still open")
             for error in house.errors():
                 faults.add(before, "error in the page: " + error)

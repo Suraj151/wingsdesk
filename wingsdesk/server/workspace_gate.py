@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import functools
+import contextvars
 import copy
 import asyncio
 import bisect
@@ -18,7 +19,7 @@ import threading
 import time
 import uuid
 
-from . import changes, find, search_rg, workspace_files, workspace_status, workspaces
+from . import changes, find, search_rg, system_access, workspace_files, workspace_status, workspaces
 from .changes import ChangesError
 from .workspace_files import MAX, PRIVATE, Tree, check, git_state, identity, parts, version
 from wingsdesk.sharing.safe_db import make_tables
@@ -691,7 +692,7 @@ class Gate:
 
     async def offload(self, fn, *args):
         """Like asyncio.to_thread, for search, find and names: in the read threads (self.reads), not the loop's own."""
-        return await asyncio.get_running_loop().run_in_executor(self.reads, functools.partial(fn, *args))
+        return await asyncio.get_running_loop().run_in_executor(self.reads, contextvars.copy_context().run, functools.partial(fn, *args))
 
     def once(self, tree, key, work):
         """One run of the same search, find or name list of the same folder, shared by everybody who asks for it while it
@@ -1440,13 +1441,21 @@ class Transaction:
         self.db.execute("INSERT INTO gate_records VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,kind=excluded.kind",
                         (*self.scope, kind, data["member"], key, json.dumps(data, ensure_ascii=False)))
 
+    def given(self, member):
+        """The level that counts for this member now: the stored one, or all of it while Full system access lasts. That one
+        lies over the stored level and has a revision of its own, so work that began under it does not go on after it."""
+        grant = next(self.rows("grant", member), DEFAULT)
+        if system := system_access.for_link(self.db, self.scope[0], member):
+            grant = dict(grant, **system_access.FULL, member=member, revision="system:" + system["id"])
+        return grant
+
     def rights(self, member, limit=((), ())):
         """`limit`: (people whose rights count as well, people who read along), when this member's agent works for somebody.
         Gate.session has refused an untagged link already, for every caller."""
         if member is None:  # the folder's own person, in a channel the workspace is tagged in
             return dict.fromkeys(FLAGS, True) | dict(review="full", exceptions=[], revision=0)
         check(member and isinstance(member, str))
-        get = lambda who: next(self.rows("grant", who), DEFAULT)
+        get = self.given
         grant, also, along = get(member), [get(m) for m in limit[0]], [get(m) for m in limit[1]]
         if self.ticket and self.tree is not None:
             self.ticket = (*self.ticket[:2], (member, limit, [g["revision"] for g in (grant, *also, *along)], self.tree.node))
@@ -1461,7 +1470,7 @@ class Transaction:
 
     def generations(self, member, limit):
         """The revisions of the grants that count for `member` with `limit` (see rights). A new grant gets a new one."""
-        get = lambda who: next(self.rows("grant", who), DEFAULT)["revision"]
+        get = lambda who: self.given(who)["revision"]
         return [get(m) for m in (member, *limit[0], *limit[1])]
 
     def apply(self, record):

@@ -76,6 +76,12 @@ FAKE = r"""
     if (path.startsWith(`/api/shared/${KEY}/agents/`)) { F.access[0].state = 'waiting'; F.list(); return reply({state: 'waiting'}); }
     if (path === `/api/shared/${KEY}/messages` && method === 'GET') {
       const before = +(u.searchParams.get('before') || 1e9), limit = +u.searchParams.get('limit');
+      const around = +u.searchParams.get('around'), after = u.searchParams.get('after');
+      if (around) {
+        const at = F.messages.findIndex(m => m.id === around), from = Math.max(0, at - (limit >> 1));
+        return reply(at < 0 ? {messages: [], more: false, older: false} : {messages: F.messages.slice(from, from + limit), more: from + limit < F.messages.length, older: from > 0});
+      }
+      if (after !== null) { const next = F.messages.filter(m => m.id > +after); return reply({messages: next.slice(0, limit), more: next.length > limit}); }
       const found = F.messages.filter(m => m.id < before);
       return reply({messages: found.slice(-limit), more: found.length > limit});
     }
@@ -665,6 +671,17 @@ with LiveRoom() as room:
     room.wait("document.querySelectorAll('#members-dialog .add-agent').length === 2", "my agent is out")
     room.js("document.querySelector('#members-dialog').close()")
     check("and not asked any more", both("hi")[1] == "", both("hi"))
+    # Membership changes from another window while the composer still has focus.
+    room.js("__fake.mine[0].added = true; __fake.list()")
+    put(room, "#input", "@")
+    offered = "[...document.querySelectorAll('#mention-menu:not(.hidden) .mention-item')].map(i => i.dataset.name)"
+    check("my agent appears in the open menu", "ben/claude" in room.js(offered), room.js(offered))
+    for added in (False, True, False):
+        room.js(f"__fake.mine[0].added = {json.dumps(added)}; __fake.list()")
+        names = room.js(offered)
+        check(f"open @ menu follows membership without another keypress ({added})",
+              "asha" in names and names.count("ben/claude") == int(added), names)
+    put(room, "#input", "")
     room.js("__fake.mine = __fake.users = __fake.asks = undefined; __fake.access = undefined; delete agentConfig.codex; __fake.list()")
 
     # --- Files ---
@@ -753,7 +770,7 @@ with LiveRoom() as room:
     room.js("document.querySelector('#ask-once .review-main').click()")
     room.wait("document.querySelector('#ask-once .review-main')?.textContent === 'Leave anyway'", "leave while the host is away")
     room.js("document.querySelector('#ask-once .review-main').click()")
-    room.wait("activeChannel === 'general' && !document.querySelector('#members-dialog')", "left")
+    room.wait("activeChannel === 'general' && !document.querySelector('#members-dialog').open", "left")
     room.js("__fake.offline = false")
 
     # --- Hosting ---

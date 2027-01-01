@@ -18,7 +18,10 @@
 
     /** `w`: {id, name}. `c`: whose copy: {member, name, rights, own}. `kit`: what workspace-use.js shares. */
     async function open(w, c, kit, { path = '', line = 0, draft = null, view = '' } = {}) {
-        if (current && current.is(activeChannel, w.id, c.member)) return path ? current.show(path, line, view) : current.start();
+        if (current && current.is(activeChannel, w.id, c.member)) {
+            window.showReader();
+            return path ? current.show(path, line, view) : current.start();
+        }
         const origin = activeChannel, key = `${origin}|${w.id}|${c.member}`, kept = remembered('wingsdesk-workspace-window')[key] || {};
         // What this window keeps for the next time it opens, as VS Code does: open files and the search.
         const store = patch => {
@@ -249,7 +252,7 @@
         }
         function access() {
             guide();
-            may.textContent = c.own ? 'Yours' : kit.nameOf(rights);
+            may.textContent = c.own ? 'Yours' : window.WorkspaceUse?.systemOf(origin, w.id, c.member) ? 'Full system access' : kit.nameOf(rights);
             may.title = kit.sentence('You', whole, rights, c);
         }
         /** Only for now: a workspace always opens at full width. */

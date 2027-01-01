@@ -1,0 +1,188 @@
+"""Full system access: ben asks, maya gives it with its own warning, the Terminal button opens and closes at any time, maya ends it.
+
+Two real installations. Run: python full_system_access.py [--shots FOLDER] [--docs]
+"""
+import json
+
+from layout_matrix import AUDIT
+from live_harness import WINDOW, LiveRoom
+from system_rooms import DIALOG, LIST, SCREEN, begin, card, click, ok, panel, pick, picture, ready, says, shot, workspace
+
+with LiveRoom() as maya, LiveRoom() as ben:
+    begin(maya, {"ben": ben})
+    workspace(maya, "shop")
+    # A second workspace of the same owner: the access is for the computer, so it counts there as well.
+    depot = workspace(maya, "depot")
+    (depot / "stock.txt").write_text("Depot\n")
+    panel(ben)
+    says(ben, "maya/shop", "ben sees the copy")
+
+    # Read only first: then the higher level is asked for on the same card.
+    SHOP, DEPOT = card("shop"), card("depot")
+    click(ben, "Ask for access", SHOP)
+    click(maya, "Choose access…", "document.querySelector('#workspace-asks')")
+    maya.wait(f"!!{DIALOG}", "the access window")
+    order = maya.js(f"[...{DIALOG}.querySelectorAll('.review-share-files .review-item-title')].map(e => e.textContent)")
+    ok("one list, the new level is last", order == ["Read only", "Suggest edits", "Edit", "Full access", "Full system access"], order)
+    pick(maya, "Read only")
+    click(maya, "Allow", DIALOG)
+    says(ben, "Permission given: Read only", "read only is given")
+    click(ben, "Ask for full system access", SHOP)
+    says(ben, "full system access", "ben sees that it is asked for")
+    says(maya, "ben asks for full system access to this computer (shop)", "the request says what is asked", "document.querySelector('#workspace-asks')")
+    shot(maya, "asked")
+    click(maya, "Decline", "document.querySelector('#workspace-asks')")
+    ben.wait(f"[...({SHOP}).querySelectorAll('button')].some(b => b.textContent === 'Ask for full system access')", "declined: ben can ask again", 600)
+    says(ben, "Permission given: Read only", "declining leaves what ben already had", SHOP)
+    ok("maya still lists it", maya.js("fetch('/api/workspace-use?channel=launch', {headers:{'X-Session-Token':SESSION_TOKEN}}).then(r => r.json()).then(j => j.workspaces.some(w => w.grants.some(g => g.read && !g.modify)))"))
+    click(ben, "Ask for full system access", SHOP)
+    says(maya, "ben asks for full system access", "asked again", "document.querySelector('#workspace-asks')")
+    click(maya, "Choose access…", "document.querySelector('#workspace-asks')")
+    maya.wait(f"!!{DIALOG}", "the access window")
+    words = maya.js(f"{DIALOG}.innerText")
+    for part in ("ben can use this computer like you, until", "everything your account can reach", "passwords", "terminal at any time",
+                 "orders to your WingsDesk agents", "does not undo changes", "Until I end it"):
+        ok("the window says: " + part, part in words, words)
+    ok("Cancel has the keyboard", maya.js("document.activeElement.textContent") == "Cancel")
+    allow = f"[...{DIALOG}.querySelectorAll('button')].at(-1)"
+    ok("nothing is given before the tick", maya.js(f"{allow}.disabled"))
+    maya.js("document.querySelector('.workspace-danger input').click()")
+    ok("then it can be", not maya.js(f"{allow}.disabled"))
+    maya.js(f"{DIALOG}.querySelector('input[type=number]').value = ''; {DIALOG}.querySelector('input[type=number]').dispatchEvent(new Event('input'))")
+    ok("not without a time", maya.js(f"{allow}.disabled"))
+    forever = f"[...{DIALOG}.querySelectorAll('.workspace-system input[type=checkbox]')][0]"
+    for bad in ("", "0", "1441", "1.5"):
+        maya.js(f"(i => {{ i.value = {json.dumps(bad)}; i.dispatchEvent(new Event('input')); }})({DIALOG}.querySelector('input[type=number]'))")
+        maya.js(f"{forever}.click()")
+        ok(f"until I end it needs no minutes ({bad!r})", not maya.js(f"{allow}.disabled"))
+        maya.js(f"{forever}.click()")
+        ok(f"without it {bad!r} is refused again", maya.js(f"{allow}.disabled"))
+    maya.js(f"{DIALOG}.querySelector('input[type=number]').value = '30'; {DIALOG}.querySelector('input[type=number]').dispatchEvent(new Event('input'))")
+    pick(maya, "Full access")
+    ok("the tick does not count for another level", maya.js(f"{allow}.disabled"))
+    pick(maya, "Full system access")
+    ok("and not back again", maya.js(f"{allow}.disabled"))
+    maya.js(AUDIT)
+    before = maya.js("document.documentElement.dataset.theme || ''")
+    for size in ((800, 600), (1280, 800)):
+        maya.resize(*size)
+        for name in ("default", "light"):
+            maya.js(f"document.documentElement.dataset.theme = {json.dumps(name)}; new Promise(r => setTimeout(r, 300))")
+            box = maya.js(f"(r => [r.left >= 0, r.top >= 0, r.right <= innerWidth, r.bottom <= innerHeight])({DIALOG}.getBoundingClientRect())")
+            ok(f"the window fits {size} {name}", all(box), box)
+            found = maya.js("window.__audit('dialog.review-share[open]')")
+            ok(f"readable {size} {name}", not found, found)
+            shot(maya, f"allow-{size[0]}-{name}")
+    maya.js(f"document.documentElement.dataset.theme = {json.dumps(before)}")
+    picture(maya, "full-system-access")
+    maya.js("document.querySelector('.workspace-danger input').click()")
+    click(maya, "Allow", DIALOG)
+    panel(maya)
+    says(maya, "Full system access · until", "maya's card shows who has it and until when")
+    says(ben, "Permission given: Full system access · until", "ben's card too", SHOP)
+    shot(maya, "owner-card")
+    shot(ben, "holder-card")
+    says(ben, "Full system access · until", "the other workspace has it too", DEPOT)
+
+    def nothing_to_ask(where):
+        asks = ben.js("[...document.querySelectorAll('button')].filter(b => b.checkVisibility({visibilityProperty: true}) && /^(Ask for|Ask to use|Request)|Suggest a change/.test(b.textContent.trim())).map(b => b.textContent)")
+        ok("no Ask button: " + where, not asks, asks)
+    nothing_to_ask("cards")
+
+    def terminal(what):
+        click(ben, "Terminal", WINDOW)
+        ben.wait(f"/[%$#>] *$/m.test({SCREEN}.trimEnd())", what, 900)
+        ok("maya was not asked: " + what, not maya.js("!!document.querySelector('.terminal-request[open]')"))
+
+    def run(command, answer):
+        ben.js("document.querySelector('.workspace-terminal-screen:not([hidden]) .xterm-helper-textarea').focus()")
+        ben.call("Input.insertText", text=command)
+        ben.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
+        ben.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+        ben.wait(f"{SCREEN}.includes({json.dumps(answer)})", command, 400)
+
+    click(ben, "Open files", SHOP)
+    terminal("one click opens the terminal")
+    run("echo sys-$((40+2))", "sys-42")
+    run("echo out > ../outside.txt; echo wrote-$((1+1))", "wrote-2")
+    ok("outside the folder too", (maya.tmp / "outside.txt").read_text() == "out\n")
+    nothing_to_ask("open workspace")
+    shot(ben, "terminal")
+    picture(ben, "full-system-terminal")
+    ben.js(f"{WINDOW}.querySelector('.workspace-corner .review-x').click()")
+    panel(ben)
+    click(ben, "Open files", SHOP)
+    ben.wait(f"{SCREEN}.includes('sys-42')", "closing and opening the workspace keeps the shell and its panel", 400)
+    click(ben, "Terminal", WINDOW)
+    ben.wait("document.querySelector('.workspace-terminal').hidden", "the same button hides it")
+    click(ben, "Terminal · 1", WINDOW)
+    ben.wait(f"{SCREEN}.includes('sys-42')", "and shows it again", 400)
+    ok("the shell was kept, nobody was asked", not maya.js("!!document.querySelector('.terminal-request[open]')"))
+    ben.js(f"{WINDOW}.querySelector('.workspace-corner .review-x').click()")
+    panel(ben)
+    click(ben, "Open files", DEPOT)
+    terminal("the terminal of the other workspace, without a second request")
+    run("cat stock.txt; pwd", str(depot))
+    ben.js(f"{WINDOW}.querySelector('.workspace-corner .review-x').click()")
+    ben.js("document.querySelector('#members-btn').click()")
+    ben.wait("!!document.querySelector('#members-dialog').innerText.includes('maya')", "Members")
+    nothing_to_ask("Members")
+    # After a reload of either page the same click connects again, and nobody is asked.
+    for page, name in ((ben, "Shared.keys()[0]"), (maya, "'launch'")):
+        page.reload()
+        ready(page)
+        page.wait("Shared.canHost() && (Shared.keys().length || Shared.host('launch'))", "channels", 400)
+        page.js(f"switchChannel({name})")
+        panel(page)
+    says(ben, "Full system access · until", "still there after a reload")
+    says(maya, "Full system access · until", "for maya too")
+    if not ben.js(f"!!{WINDOW}"):
+        click(ben, "Open files", SHOP)
+    terminal("after both reloads")
+
+    # Members says it too, and End access closes the terminal.
+    maya.js("document.querySelector('#members-btn').click()")
+    says(maya, "Full system access", "Members shows it", "document.querySelector('#members-dialog')")
+    shot(maya, "members")
+    click(maya, "End access", "document.querySelector('#members-dialog')")
+    says(ben, "has ended", "ben is told", "document.body")
+    ben.wait(f"[...{WINDOW}?.querySelectorAll('button') || []].every(b => !b.textContent.startsWith('Terminal'))", "no Terminal button is left", 600)
+    ben.js(f"{WINDOW}?.querySelector('.workspace-corner .review-x').click()")
+    panel(ben)
+    says(ben, "Permission given: Read only", "the level from before is back", SHOP)
+    says(ben, "Ask for access", "and none where none was", DEPOT)
+    click(ben, "Ask for full system access", SHOP)
+    maya.js("closePages()")
+    says(maya, "ben asks for full system access", "it can be asked for again", "document.querySelector('#workspace-asks')")
+    # Second time: until maya ends it, the terminal by keyboard, and ben gives it back.
+    click(maya, "Choose access…", "document.querySelector('#workspace-asks')")
+    maya.wait(f"!!{DIALOG}", "the access window")
+    maya.js(f"{forever}.click()")
+    says(maya, "until you end it", "the warning follows the choice", DIALOG)
+    maya.js("document.querySelector('.workspace-danger input').click()")
+    click(maya, "Allow", DIALOG)
+    panel(maya)
+    says(maya, "Full system access · until ended", "maya's card: no end time")
+    says(ben, "Full system access", "ben has it again", SHOP)
+    click(ben, "Open files", SHOP)
+    ben.wait(f"!!{WINDOW}?.querySelector('.workspace-terminal-button')", "Terminal button")
+    for kind in ("rawKeyDown", "keyUp"):
+        ben.call("Input.dispatchKeyEvent", type=kind, key="`", code="Backquote", windowsVirtualKeyCode=192, modifiers=2)
+    ben.wait(f"/[%$#>] *$/m.test({SCREEN}.trimEnd())", "Ctrl+` opens it", 900)
+    print("ok: Ctrl+` opens the terminal", flush=True)
+    click(maya, "Open files", f"[...{LIST}.querySelectorAll('.workspace')].find(c => c.innerText.includes('shop'))")
+    says(maya, "ben · Full system access · End access", "maya's own window shows it", WINDOW)
+    shot(maya, "owner-window")
+    ben.js(f"{WINDOW}.querySelector('.workspace-corner .review-x').click()")
+    panel(ben)
+    for name in ("default", "light"):
+        ben.resize(800, 600)
+        ben.js(AUDIT + f"; document.documentElement.dataset.theme = {json.dumps(name)}; new Promise(r => setTimeout(r, 300))")
+        found = ben.js("window.__audit('#workspace-list')")
+        ok(f"ben's cards are readable at 800x600 {name}", not found, found)
+        shot(ben, "holder-800-" + name)
+    ben.resize(1280, 800)
+    click(ben, "End access", SHOP)
+    says(ben, "Permission given: Read only", "ben ended it", SHOP)
+    maya.wait(f"!({WINDOW}?.innerText || '').includes('Full system access')", "maya's window no longer shows it", 600)
+    print("Full system access passed")

@@ -310,6 +310,58 @@ class MessageStore(Store):
                     break
         return [m for rows in found.values() for m in reversed(rows)], more
 
+    def history_window(self, channel, limit, after=None, around=None, most=None):
+        """One page of a channel: the messages just after number `after`, those on both sides of message `around`, or the
+        newest ones. `more`: newer ones follow. `cursor`: where history_page goes on with older ones. `most` is the history
+        limit of the settings: messages further back are not shown. Empty when `around` is not a message that can be shown."""
+        def shown(msg):
+            return msg.get("channel", "general") == channel and msg.get("type") not in _HIDDEN_TYPES
+
+        with self._lock:
+            log = self._messages
+            middle, page = after if around is None else around, []
+            if middle is None:
+                start = len(log)
+            elif self._ordered_ids:
+                start = bisect_right(log, middle, key=itemgetter("id"))
+            else:
+                log = sorted(log, key=itemgetter("id"))
+                start = bisect_right(log, middle, key=itemgetter("id"))
+            if around is not None or middle is None:
+                room = limit if middle is None else limit // 2 + 1
+                for i in range(start - 1, -1, -1):
+                    if shown(log[i]):
+                        page.append(log[i])
+                        if len(page) == room:
+                            break
+                page.reverse()
+                if around is not None and (not page or page[-1]["id"] != around):
+                    return [], False, None
+            more = False
+            for i in range(start, len(log)):
+                if shown(log[i]):
+                    if len(page) == limit:
+                        more = True
+                        break
+                    page.append(log[i])
+            if not page or after is not None and around is None:
+                return page, more, None
+            first = page[0]["id"]
+            at = bisect_left(log, first, key=itemgetter("id")) if log is not self._messages or self._ordered_ids else log.index(page[0])
+            left = None
+            if most is not None:
+                left = most - sum(shown(log[i]) for i in range(at, len(log)))
+                if around is not None and sum(shown(m) for m in log[start:]) >= most:
+                    return [], False, None
+                if left < 0:
+                    page, left = page[-left:], 0
+            older = left != 0 and any(shown(log[i]) for i in range(at - 1, -1, -1))
+            return page, more, [page[0]["id"], left] if older else None
+
+    def by_ids(self, ids) -> list[dict]:
+        with self._lock:
+            return [m for m in self._messages if m["id"] in ids] if ids else []
+
     def get_since(self, since_id: int = 0, channel: str | None = None) -> list[dict]:
         with self._lock:
             start = (bisect_right(self._messages, since_id, key=itemgetter("id"))

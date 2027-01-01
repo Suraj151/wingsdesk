@@ -2059,7 +2059,7 @@ async function requestChangesProposal(msgId) {
 async function openJobFromBreadcrumb(jobId, own = false) {
     if (own) switchChannel(localBoard.jobs.find(a => a.id === jobId)?.channel || activeChannel);
     const job = board.jobs.find(a => a.id === jobId);
-    if (!job) return;
+    if (!job || !closeReader()) return;
     const panel = document.getElementById('jobs-panel');
     if (panel.classList.contains('hidden')) {
         // Force browser to compute the hidden state BEFORE removing class

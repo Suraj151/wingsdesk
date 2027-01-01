@@ -73,12 +73,27 @@ def _keep(more):
         settings._save_settings()
     except OSError:
         log.exception("The agents of the team channels could not be saved")
+    settle()
+
+
+def settle():
+    """Every way an agent leaves a channel ends here (own or team channel, one of another person, by its owner or by the
+    host, or because the membership ended): what is shown live about it there ends at once. On the server's loop."""
+    from wingsdesk.server import mcp_bridge
+    from wingsdesk.server.broadcast import _progress, _schedule_status
+    _progress.settle(allowed)
+    if mcp_bridge.mentions.settle(allowed):
+        _schedule_status()
+    if state.session_engine:
+        state.session_engine.settle()
 
 
 def allowed(channel, name):
     from wingsdesk.server import channels
     if reserved_channel(channel):
-        return True     # another person's channel: sharing/member_agents.py decides
+        from wingsdesk.server.routes import shared
+        local = shared.guest and shared.guest.local
+        return not local or local.includes(channel, name)  # another person's channel: sharing/member_agents.py decides
     if channel in channels.leaving():
         return False    # deleted, with its list; what is left of it is for nobody
     if team := room(channel):

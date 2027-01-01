@@ -100,8 +100,8 @@ def _room(channel):
     from wingsdesk.server.routes import shared
     room = state.sharing.rooms.get(channel) if state.sharing else None
     if shared.guest and channel in shared.guest.all:
-        member = shared.guest.current(channel)
-        if member.status != "live":
+        member = shared.guest.get(channel)
+        if member.status != "live" or member.doubt is not None:  # access ended, or not confirmed: nothing to show, no error
             return None
         room = member.channel_id
     return room or ""

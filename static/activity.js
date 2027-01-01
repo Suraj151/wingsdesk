@@ -63,9 +63,12 @@
     // Agents relevant here: active in this channel, plus anyone waiting on the user (wherever it started).
     function visibleEntries() {
         const ch = currentChannel();
+        const team = window.Shared && Shared.host(ch) !== null;
         const out = [];
         for (const [name, a] of state) {
-            if (a.channel === ch || a.also.includes(ch) || !a.channel || isWaiting(a)) out.push([name, a]);
+            const here = a.channel === ch || a.also.includes(ch);
+            if ((team || here) && window.Shared && !Shared.isIn(name, ch)) continue;  // it was taken out of this channel
+            if (here || !a.channel || isWaiting(a)) out.push([name, a]);
         }
         out.push(...(live.get(ch)?.agents || []));
         // At its usage limit: one chip in every channel until the reset, also while nothing is queued for it.

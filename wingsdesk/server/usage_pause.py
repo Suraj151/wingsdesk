@@ -225,8 +225,9 @@ def handover(entries, dropped=0):
     groups = {}
     deferred = []
     for e in entries:
-        if e.get("deadline_events"):
-            # Must pass the wrapper's live task and room checks after the pause.
+        if e.get("deadline_events") or e.get("system_grant"):
+            # Must pass the wrapper's live task and room checks after the pause. An order under Full system access keeps
+            # its own grant, author and message: it is never one line among those of others.
             deferred.append(e)
             continue
         key = (e.get("selection_version"), e.get("member_ticket"),
@@ -249,6 +250,8 @@ def handover(entries, dropped=0):
         entry = {"sender": "system", "text": "Usage limit ended: kept requests",
                  "time": time.strftime("%H:%M:%S"), "channel": first.get("channel", "general"), "prompt": prompt,
                  "handover": len(group)}
+        if all(e.get("others") for e in group):
+            entry["others"] = True
         if version:
             entry["selection_version"] = version
         if ticket:

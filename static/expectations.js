@@ -19,7 +19,8 @@
     const here = () => window.activeChannel || 'general';
     let counts = {}, countsOf = null, ticket = 0, timer = 0, frame = 0, asked = null;
     const open = new Map();  // request -> which list is open: 'points' or 'changes'
-    let earlierOpen = false;  // "Earlier decisions" in the Decisions window
+    let earlierOpen = false;  // "Earlier decisions" on the Decisions page
+    let showDecisions, showPending, decisionsAsked = 0;
 
     async function ask(path, method = 'GET', body = null, signal) {
         const r = await fetch('/api/expectations' + path, {
@@ -236,7 +237,7 @@
     };
     const day = seconds => new Date(seconds * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
-    /** An earlier point and what became of it. `request`: the message that did it; null: in the Decisions window. */
+    /** An earlier point and what became of it. `request`: the message that did it; null: on the Decisions page. */
     function change(p, channel, request) {
         const box = el('div', 'expect-point'), result = el('div', 'expect-result'), tools = el('div', 'expect-tools'), by = p.newer && `“${p.newer.words}”`;
         box.dataset.point = p.id;
@@ -325,29 +326,27 @@
 
     /** `at`: the number of the decision to show, one that holds or an earlier one. */
     async function decisions(at) {
-        const channel = here();
-        let page = document.getElementById('expect-decisions');
-        if (!page) {
-            page = el('dialog');
-            page.id = 'expect-decisions';
-            page.setAttribute('aria-labelledby', 'expect-title');
-            window.closeOnClickBeside(page, () => page.close());
-            page.onclose = () => page.remove();
-            document.body.append(page);
+        const channel = here(), page = document.getElementById('expect-decisions'), body = page.querySelector('.tool-body'), list = el('div', 'expect-list');
+        const mine = ++decisionsAsked;
+        showDecisions ||= window.toolPage(page, 'rules-panel');
+        // The page first, then what stands on it: a slow answer never opens a page over where the person went meanwhile.
+        if (!page.open || page.closest('[inert]')) {
+            page.querySelector('#expect-title').textContent = `Decisions in #${channel}`;
+            const wait = el('p', 'expect-hint', 'Loading…');
+            wait.setAttribute('role', 'status');
+            body.replaceChildren(wait);
+            showDecisions();
         }
-        const title = el('h2', '', `Decisions in #${channel}`), close = el('button', 'expect-link', 'Close'), list = el('div', 'expect-list');
-        title.id = 'expect-title';
-        close.type = 'button';
-        close.onclick = () => page.close();
-        const top = el('div', 'expect-top');
-        top.append(title, close);
-        let got = {}, before = [];
+        let got = {}, before = [], failed = '';
         try {
             [got, { points: before }] = await Promise.all(['?', '/earlier?'].map(path => ask(path + 'channel=' + encodeURIComponent(channel))));
-            if (!page.isConnected) return;
+        } catch (e) { failed = e.message; }
+        if (mine !== decisionsAsked || channel !== here() || !page.open) return;
+        if (failed) list.append(el('div', 'expect-error', failed));
+        else {
             list.append(...got.points.map(p => point(p, channel, null)));
             if (!got.points.length) list.append(el('p', '', got.team ? 'Team channels don’t keep decisions yet.' : 'Nothing yet. When you decide something for later work, agents note it here in your words.'));
-        } catch (e) { list.append(el('div', 'expect-error', e.message)); }
+        }
         const hint = el('p', 'expect-hint', 'Your words, taken down by the agents. They get these when they start work here.');
         const earlier = el('details', 'expect-earlier');
         const rows = () => { if (earlier.open && earlier.children.length === 1) earlier.append(...before.map(p => change(p, channel, null))); };
@@ -355,8 +354,7 @@
         earlier.open = earlierOpen || before.some(p => p.id === at);
         rows();
         earlier.ontoggle = () => { earlierOpen = earlier.open; rows(); };
-        page.replaceChildren(top, hint, ...room(got), list, ...(before.length ? [earlier] : []));
-        if (!page.open) page.showModal();
+        body.replaceChildren(hint, ...room(got), list, ...(before.length ? [earlier] : []));
         const found = at != null && page.querySelector(`.expect-point[data-point="${at}"]`);
         if (found) {
             found.tabIndex = -1;
@@ -385,7 +383,8 @@
         try {
             const result = await ask('/pending?channel=' + encodeURIComponent(channel), 'GET', null, controller.signal);
             if (controller !== pendingFetch || channel !== here()) return;
-            const key = JSON.stringify(result);
+            const gone = row => window.Recipients?.notHere(row.agent, channel) || '';  // taken out of the channel: its work stays listed, nobody waits for it
+            const key = JSON.stringify([result, result.requests.map(gone)]);
             if (key === pendingData) return;
             pendingData = key;
             const groups = new Map();
@@ -401,28 +400,21 @@
             for (const [id, group] of groups) {
                 const first = group[0];
                 const dismissed = group.every(r => r.phase === 'no_work');
-                const phase = dismissed ? 'No work' : group.some(r => r.phase !== 'review') ? 'Open' : 'Review';
+                const phase = dismissed ? 'No work' : group.every(gone) ? gone(first) : group.some(r => r.phase !== 'review') ? 'Open' : 'Review';
                 const name = [...new Set(group.map(r => r.agent))].join(', ');
                 const label = (first.job ? 'Job ' + first.job + ' · ' : '') + 'Message ' + first.request;
                 const button = el('button', 'side-name', (dismissed ? 'No work · ' : '') + name + ' · ' + first.words);
                 button.type = 'button';
                 button.title = phase + ' · ' + label + ' · ' + first.words;
-                button.setAttribute('aria-haspopup', 'dialog');
-                button.onclick = () => {
+                const show = again => {
                     if (channel !== here()) return;
-                    const page = detail = el('dialog');
-                    page.id = 'pending-detail';
+                    const page = detail = document.getElementById('pending-detail'), body = page.querySelector('.tool-body');
+                    showPending ||= window.toolPage(page);
                     page.dataset.order = id;
-                    page.setAttribute('aria-labelledby', 'pending-title');
-                    const top = el('div', 'expect-top'), title = el('h2', '', '#' + channel + ' · ' + label);
-                    title.id = 'pending-title';
-                    const close = el('button', 'expect-link', '×');
-                    close.setAttribute('aria-label', 'Close');
-                    close.onclick = () => page.close();
-                    top.append(title, close);
-                    page.append(top, el('p', 'expect-hint', 'Pending on this computer'));
+                    page.querySelector('#pending-title').textContent = '#' + channel + ' · ' + label;
+                    body.replaceChildren(el('p', 'expect-hint', 'Pending on this computer'));
                     for (const row of group) {
-                        const status = row.phase === 'no_work' ? 'Classified as no work' : row.phase === 'review' ? 'Awaiting independent review' : row.phase === 'reply' ? 'Awaiting a reply' : STATE[row.state];
+                        const status = row.phase === 'no_work' ? 'Classified as no work' : gone(row) ? gone(row) : row.phase === 'review' ? 'Awaiting independent review' : row.phase === 'reply' ? 'Awaiting a reply' : STATE[row.state];
                         const block = el('section', 'expect-point');
                         block.append(el('strong', '', row.words), el('p', '', row.agent + ' · ' + status + ' · ' + Math.max(0, Math.floor((Date.now() / 1000 - row.updated) / 60)) + ' min since update'));
                         if (row.reason) block.append(el('p', '', 'Reason — ' + row.reason));
@@ -432,7 +424,7 @@
                         if (row.reminded) marks.push('Reminder requested');
                         if (row.alerted) marks.push('Owner notified');
                         block.append(el('small', 'expect-hint', marks.join(' · ')));
-                        page.append(block);
+                        body.append(block);
                     }
                     const stop = el('button', 'expect-toggle', dismissed ? 'Dismiss' : 'Stop reminders');
                     stop.title = 'Close tracking for this request on this computer. Running processes continue.';
@@ -449,16 +441,12 @@
                             window.showToast?.(e.message);
                         }
                     };
-                    page.append(stop);
-                    page.onclose = () => { page.remove(); if (detail === page) detail = null; };
-                    document.body.append(page);
-                    page.showModal();
+                    body.append(stop);
+                    if (!again) showPending();
                 };
+                button.onclick = () => show();
                 list.append(button);
-                if (detail?.open && detail.dataset.order === id) {
-                    detail.close();
-                    button.click();
-                }
+                if (detail?.open && detail.dataset.order === id) show(true);  // the same page with what is new
             }
             if (detail?.open && !groups.has(detail.dataset.order)) detail.close();
             area.hidden = !groups.size;
@@ -479,6 +467,7 @@
 
     window.Expect = {
         changed, decisions, schedule,
+        membersChanged() { refreshPending(); },
         /** From appendMessage: which request a message answers. */
         row(row, msg, self) {
             if (!self && msg.reply_to != null) row.dataset.answers = msg.reply_to;

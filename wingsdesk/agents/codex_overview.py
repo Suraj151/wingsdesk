@@ -389,6 +389,8 @@ def snapshot(cwd: Path, *, since=None, session=None) -> dict:
             # A worker whose open call only waits for its own background work or workers.
             if state == "tool" and data.get("tool") in WAIT_TOOLS:
                 state = "waiting"
+            if state in ("working", "tool") and time.time() - data["updated"] > 1800:
+                state = "unknown"  # cut off, or silent for half an hour
             row = {"name": _label(label) or "Worker", "state": state, "updated": data["updated"]}
             if workers.valid_id(child_id):
                 row["id"] = child_id

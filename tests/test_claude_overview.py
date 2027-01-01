@@ -232,6 +232,45 @@ class ClaudeOverviewTests(unittest.TestCase):
         self.fx.child("e555555555555", [{"type": "queue-operation"}], {"agentType": "Explore"})
         self.assertEqual(self.snap()["children"][0]["state"], "working")
 
+    def kid(self, records, silent=0, began=None):
+        """The one worker of a session: how long it has written nothing, and how long ago its program was started."""
+        self.fx.registry(status="busy")
+        entry = self.fx.home / "sessions" / "r.json"
+        if began is not None:
+            entry.write_text(json.dumps({**json.loads(entry.read_text()), "startedAt": int((time.time() - began) * 1000)}))
+        self.fx.child("a111111111111", records, {"agentType": "Explore"})
+        log = self.fx.project / SID / "subagents" / "agent-a111111111111.jsonl"
+        os.utime(log, (time.time() - silent,) * 2)
+        return self.snap()["children"][0]
+
+    def test_a_worker_that_was_ended_does_not_work(self):
+        said = user()
+        for content in ("[Request interrupted by user]", [{"type": "text", "text": "[Request interrupted by user for tool use]"}]):
+            said["message"]["content"] = content
+            self.assertEqual(self.kid([assistant("tool_use"), said])["state"], "stopped")
+        self.assertEqual(self.kid([user(), assistant("stop_sequence")])["state"], "stopped")  # its usage limit
+        said["message"]["content"] = "Why does it say [Request interrupted by user]?"
+        self.assertEqual(self.kid([said])["state"], "working")
+
+    def test_a_worker_from_before_the_program_was_started_does_not_work(self):
+        for records in ([user()], [assistant("tool_use")], [{"type": "queue-operation"}]):
+            kid = self.kid(records, silent=120, began=60)
+            self.assertEqual(kid["state"], "stopped")
+            self.assertNotIn("tool", kid)
+            self.assertNotEqual(self.kid(records, silent=60, began=120)["state"], "stopped")
+        self.assertEqual(self.kid([assistant("end_turn")], silent=120, began=60)["state"], "idle")
+
+    def test_a_silent_worker_is_not_called_working(self):
+        self.assertEqual(self.kid([user()], silent=co.STALE_SECONDS + 60)["state"], "unknown")
+        self.assertEqual(self.kid([user()], silent=co.STALE_SECONDS - 60)["state"], "working")
+        self.assertEqual(self.kid([assistant("tool_use")], silent=co.STALE_SECONDS + 60)["state"], "tool")  # a long command
+
+    def test_a_hand_back_before_a_long_note_counts(self):
+        done = assistant("tool_use")
+        done["message"]["content"] = [{"type": "tool_use", "name": "SubagentHandback", "input": {"message": "Done."}}]
+        note = {"type": "attachment", "attachment": {"type": "prompt_snapshot", "text": "x" * (co.TAIL_BYTES // 4)}}
+        self.assertEqual(self.kid([done, user(), note])["state"], "idle")
+
     def test_finished_children_are_capped(self):
         self.fx.registry(status="busy")
         for i in range(co.MAX_CHILDREN + 5):

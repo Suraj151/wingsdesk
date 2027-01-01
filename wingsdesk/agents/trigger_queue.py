@@ -6,10 +6,12 @@ never silently replays an attempted paste, even after a partial write.
 """
 from contextlib import contextmanager
 from itertools import groupby
+import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import uuid
 
 
@@ -51,6 +53,28 @@ def append(path, entry):
             os.fsync(out.fileno())
 
 
+def _left(path):
+    try:
+        found = json.loads(Path(str(path) + ".left").read_bytes())
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def mark_left(path, channel):
+    """The agent of this queue left the channel now: what was queued for it there before is not delivered."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _lock(Path(str(path) + ".lock")):
+        _publish(Path(str(path) + ".left"), json.dumps({**_left(path), channel: time.time()}).encode())
+
+
+def still_in(path, entry):
+    """An entry without a time is from before the update that added it, so older than every mark."""
+    at = _left(path).get(entry.get("channel", "general")) if isinstance(entry, dict) else None
+    return not isinstance(at, (int, float)) or entry.get("queued_at", 0) > at
+
+
 def _publish(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         tmp = Path(out.name)
@@ -65,6 +89,15 @@ def _publish(path, data):
             tmp.unlink(missing_ok=True)
 
 
+def _readable(item):
+    """Whether the watcher can work with this line. A damaged one that is still JSON would stop the queue for good."""
+    return (not isinstance(item, dict) or isinstance(item.get("channel", ""), str)
+            and type(item.get("job_id")) in (int, type(None))
+            and isinstance(ids := item.get("pending_ids") or [], list) and all(isinstance(n, (int, str)) for n in ids)
+            and isinstance(item.get("pending_id") or 0, (int, str))
+            and isinstance(events := item.get("deadline_events", {}), dict) and all(isinstance(e, list) for e in events.values()))
+
+
 class Snapshot:
     def __init__(self, path, pending):
         self.path = path
@@ -76,7 +109,10 @@ class Snapshot:
             try:
                 state = json.loads(self.cursor.read_bytes())
                 self.done = state["done"]
-            except (ValueError, KeyError, TypeError):
+                if not all(type(state[k]) is int and 0 <= state[k] <= len(self.lines)
+                           for k in (("done", "start") if "attempt" in state else ("done",))):
+                    raise ValueError("cursor")
+            except (ValueError, KeyError, TypeError, RecursionError):
                 # Nobody knows what was delivered. Keep all of it aside, or the agent would never be called again.
                 state = dict(done=len(self.lines), start=0, attempt=uuid.uuid4().hex)
             if "attempt" in state:
@@ -97,6 +133,21 @@ class Snapshot:
     def skip(self, end):
         self._save(end)
 
+    def waits(self, end, wanted):
+        """Is there an entry behind this one, here or in the queue file, that `wanted` says yes to?"""
+        try:
+            behind = self.lines[end:] + (self.path.read_bytes().splitlines() if self.path.exists() else [])
+        except OSError:
+            return True
+        for line in behind:
+            try:
+                item = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(item, dict) and wanted(item):
+                return True
+        return False
+
     def deliver(self, end, send):
         state = self._save(end, start=self.done, attempt=uuid.uuid4().hex)
         try:
@@ -115,10 +166,16 @@ class Snapshot:
         for i in range(self.done, len(self.lines)):
             try:
                 item = json.loads(self.lines[i])
-            except (ValueError, UnicodeError):
-                print(f"Skipping malformed trigger in {self.path.name} at line {i + 1}", flush=True)
+                if not _readable(item):
+                    raise ValueError("fields")
+                wanted = isinstance(item, dict) and selected(self.path, item)
+            except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):  # not OSError: that passes, and the line stays
+                aside = Path(f"{self.path}.damaged-{hashlib.sha256(self.lines[i]).hexdigest()[:16]}.jsonl")
+                if not aside.exists():  # looked at again until all behind it is delivered
+                    _publish(aside, self.lines[i])
+                    print(f"Skipping malformed trigger in {self.path.name} at line {i + 1}. Kept in {aside.name}", flush=True)
                 continue
-            if isinstance(item, dict) and selected(self.path, item):
+            if wanted:
                 rows.append((i + 1, item))
         for _, group in groupby(rows, key=lambda row: destination(row[1])):
             batch = list(group)

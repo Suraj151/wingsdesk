@@ -59,7 +59,8 @@ async def execute(channel, method="GET", path="", data=None, inst=None, expected
         if exc.status == 507:
             raise HTTPException(507, "Could not save. Ask the host to check storage and reload the board.") from None
         if exc.status == 429:
-            raise HTTPException(429, "Too many requests at once. Wait a minute, then try again.") from None
+            raise HTTPException(429, "Too many requests at once. Wait a minute, then try again.",
+                                {"Retry-After": str(exc.retry_after)} if exc.retry_after else None) from None
         raise HTTPException(exc.status, "The host did not allow this action.") from None
     except Offline:
         raise HTTPException(503, "The channel host is unavailable.") from None

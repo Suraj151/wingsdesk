@@ -507,7 +507,7 @@
         if (!dialog) return false;
         search.value = '';
         current = cat && panels[cat] && !panels[cat].unavailable ? cat : CATEGORIES[0][0];
-        if (!dialog.open) show();
+        show();
         select(current);
         var t = byId('settings-toggle');
         if (t) { t.classList.add('active'); t.setAttribute('aria-expanded', 'true'); }
@@ -520,7 +520,7 @@
             if (dialog.contains(document.activeElement)) document.activeElement.blur();
             dialog.close();
             var t = byId('settings-toggle');
-            if (t) t.focus();
+            if (t && !document.querySelector('#app-main > .center-reader[open]')) t.focus();
         }
     }
     function toggle() {

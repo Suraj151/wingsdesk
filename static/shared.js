@@ -64,7 +64,6 @@
         privateLists = new Map(Object.entries(lists));
         render();
         $('members-dialog')?.redraw?.();
-        if (!$('mention-menu').classList.contains('hidden')) updateMentionMenu();
     }
     async function setPrivateAgent(channel, agent, added) {
         const data = await ask('POST', '/api/channel-agents', {channel, agent, added});
@@ -146,7 +145,7 @@
         const data = await response.json().catch(() => ({}));
         if (response.ok) return data;
         const text = [data.error, data.detail].find(t => typeof t === 'string');
-        throw Object.assign(new Error(text || 'That did not work. Try again in a moment.'), { status: response.status, data });
+        throw Object.assign(Again.failed(response, text || 'That did not work. Try again in a moment.'), { data });
     }
     const missing = error => [403, 404, 405].includes(error.status);
 
@@ -323,12 +322,10 @@
                         if (activeChannel === key) scrollToMessage(id, true);
                         return;
                     }
-                    const first = rows(key).find(row => row.dataset.id);
                     if (!v.loaded || v.loading || joined.get(key).unsure) throw Error('Try again when the channel finishes loading.');
-                    if (!first || !v.more || number(first.dataset.id) <= number(id)) {
+                    if (!await fetchBack(key, id) || !hasMessage(id)) {
                         throw Error(dialog ? 'This message is no longer available.' : 'This pinned message is no longer available.');
                     }
-                    await previousPage(key, v, first);
                 }
             });
         } catch (error) { showToast(error.message, 'error'); }
@@ -370,6 +367,7 @@
         appendMessage(local(key, m), options);
         window.Reviews?.message(local(key, m));
         const row = messageRow(`${key}-${m.id}`);
+        if (!row) return;  // far below what is read: let go again at once
         // My own message can arrive before an earlier one from somebody else.
         let before = null;
         for (let e = row.previousElementSibling; e; e = e.previousElementSibling) {
@@ -409,10 +407,10 @@
 
     function clearRows(key) {
         for (const row of rows(key)) {
-            if (row.dataset.id) rowsById.delete(row.dataset.id);
-            row.remove();
+            dropRow(row);
         }
         delete lastMessageDates[key];
+        forgetPages(key);
         forgetPictures(base(key) + '/files/');
     }
     function forget(key) {
@@ -433,16 +431,18 @@
             if (views.get(key) !== v) return;
             let have = rows(key).filter(e => e.dataset.id).map(e => number(e.dataset.id));
             // After a long break the newest page may not reach the messages already here: start again.
-            if (have.length && page.more && page.messages[0]?.id > Math.max(...have)) { clearRows(key); have = []; }
-            if (have.length) for (const m of page.messages) add(key, m, { history: true });
+            if (have.length && !newerThere(key) && page.more && page.messages[0]?.id > Math.max(...have)) { clearRows(key); have = []; }
+            if (newerThere(key)) { /* the newest ones come when somebody scrolls down to them */ }
+            else if (have.length) for (const m of page.messages) add(key, m, { history: true });
             else prepend(key, page.messages);
             if (!v.loaded || !have.length) v.more = page.more;
+            const reading = v.loaded && have.length && !autoScroll;  // read again after a lost connection: the reader stays where he is
             v.loaded = true;
             v.error = '';
             ReadMarks.came(key, newsIds(channel, page.messages), page.messages.map(m => m.id), true);
             if (v.welcome) welcome(key);
             if (key === activeChannel) {
-                fillVisibleHistory();
+                if (!reading) fillVisibleHistory();
                 // Live notifications can span several pages before the first open.
                 const target = unreadTarget;
                 if (target?.channel === key) {
@@ -482,10 +482,18 @@
         v.loading = true;
         try {
             const page = await ask('GET', `/api/shared/${key}/messages?limit=${PAGE}&before=${number(first.dataset.id)}`);
-            if (views.get(key) !== v) return;
+            if (views.get(key) !== v || rows(key).find(e => e.dataset.id) !== first) return;  // let go meanwhile: scrolling asks again
             prepend(key, page.messages);
             v.more = page.more && page.messages.length > 0;
         } finally { v.loading = false; }
+    }
+
+    /** The number of the first message here when the host has older ones, else null. With `more`: whether it has. */
+    function olderThere(key, more) {
+        const v = view(key);
+        if (more !== undefined) v.more = more;
+        const first = v.more && rows(key).find(e => e.dataset.id);
+        return first ? number(first.dataset.id) : null;
     }
 
     function welcome(key) {
@@ -513,9 +521,10 @@
         const channel = joined.get(key);
         if (!channel || !Array.isArray(messages)) return;
         const v = view(key), others = messages.filter(m => isNews(channel, m));
+        meanwhile(key, turn => turn.came.push(...messages.map(m => local(key, m))));
         if (others.length && soundEnabled && !document.hasFocus()) playNotificationSound('');
         if (v.loaded || v.loading) {
-            for (const m of messages) add(key, m);
+            for (const m of messages) if (newerThere(key)) passBy(local(key, m)); else add(key, m);
         } else if (key !== activeChannel && others.length) {
             ReadMarks.came(key, others.map(m => m.id), messages.map(m => m.id));  // read from the host when opened
         }
@@ -547,13 +556,17 @@
             if (!next.has(key)) { forget(key); counted.delete(key); ReadMarks.forget(key); }
             else if (next.get(key).status === 'removed' && old.status !== 'removed') { forget(key); ReadMarks.forget(key); }
         }
+        const was = new Map([...joined].map(([key, c]) => [key, c.status]));
+        let back = false;  // the host of a channel answers again
         joined.clear();
         for (const [key, c] of next) {
+            if (c.status === 'live' && was.get(key) && was.get(key) !== 'live') back = true;
             joined.set(key, c);
             if (c.status !== 'removed') loadPins(key);
             tellAccess(key, old.get(key), c.status === 'live' && !!c.agent_access);
         }
         known = true;
+        if (back) Again.now();
         for (const [key, c] of joined) updatePictures(key, c.members);
         renameOwners();
         window.WorkspaceLines?.refresh();  // the owner's buttons on grey lines drawn before this was known
@@ -585,6 +598,7 @@
             const { channels, problem } = await ask('GET', '/api/sharing');
             if (turn !== hostedTurns) return;  // an older answer must not replace a newer one
             canHost = true;
+            Again.done('hosted');
             menuNews?.();
             // Asked again every few seconds: when nothing changed, nothing is drawn again. A redrawn list loses the button
             // that is being pressed, and the keyboard that is on it.
@@ -597,8 +611,8 @@
             for (const name of hosted.keys()) tellAccess(name, old.get(name));
         } catch (error) {
             if (turn !== hostedTurns) return;
-            if (missing(error)) { canHost = false; menuNews?.(); }
-            else if (!canHost) setTimeout(refreshHosted, 3000);  // or "New team channel" stays away until the page is loaded again
+            if (missing(error)) { canHost = false; menuNews?.(); Again.done('hosted'); }
+            else Again.later('hosted', error, refreshHosted);  // or "New team channel" stays away until the page is loaded again
             return;
         }
         for (const [name, c] of hosted) updatePictures(name, c.members.filter(m => m.role !== 'owner'));
@@ -621,13 +635,18 @@
     const AWAY_LONG = 60000, awaySince = new Map();
 
     /** At every connection: what was missed while disconnected is read again. */
-    async function refresh() {
+    /** `retry`: only this read is made once more, nothing else is hurried by it. */
+    async function refresh(retry) {
         nearby?.refresh();
         counted.clear();
+        Again.begun('joined');
+        Again.begun('hosted');
+        if (retry !== true) Again.now();
         refreshHosted();
         try {
             const seen = news, { channels } = await ask('GET', '/api/shared');
             canJoin = true;
+            Again.done('joined');
             menuNews?.();
             const before = [...views].filter(([, v]) => v.loaded).map(([key]) => key);
             if (seen === news) setJoined(channels);
@@ -635,8 +654,8 @@
             window.ChannelWork?.reload();
             window.WorkspaceUse?.refresh();
         } catch (error) {
-            if (missing(error)) { canJoin = false; menuNews?.(); setJoined([]); }
-            else if (!canJoin) setTimeout(() => { if (!canJoin) refresh(); }, 3000);  // a lost first answer: or "Join a team channel" stays away
+            if (missing(error)) { canJoin = false; menuNews?.(); Again.done('joined'); setJoined([]); }
+            else Again.later('joined', error, () => refresh(true));  // or what came while the connection was away is never read
         }
     }
 
@@ -651,6 +670,7 @@
             if (older && !messages.length) continue;  // nothing of this channel is drawn yet: it comes when it is opened
             const at = messages.find(e => Number(e.dataset.id) >= info.shared_from);
             // Without an earlier message on the page the start may lie further back: no line then.
+            if (!at && newerThere(name)) { lines.get(name)?.remove(); continue; }  // it is among the newer ones that were let go
             if (at && at === messages[0] && !lines.has(name) && !(older?.id < info.shared_from)) continue;
             const line = lines.get(name) || el('div', 'shared-from');
             if (!line.firstChild) line.append(html(ICON), el('span', '', 'Shared from here'));
@@ -725,8 +745,13 @@
         document.body.classList.toggle('in-joined-channel', inJoined);
         document.body.classList.toggle('membership-unsure', !!c?.unsure && !removed);
         document.body.classList.toggle('can-ask-agents', inJoined && !removed && !!(c?.agent_access?.length || agentsIn().length));
-        const s = shared(activeChannel), access = JSON.stringify([activeChannel, s?.agent_access, s?.agents, s?.members?.map(m => [m.member_id, m.name]), privateLists.get(activeChannel)]);
-        if (render.access !== access) { render.access = access; window.Recipients?.agentsChanged(); }
+        const s = shared(activeChannel), access = JSON.stringify([activeChannel, s?.agent_access, s?.agents, s?.members?.map(m => [m.member_id, m.name, m.status, m.agents]), privateLists.get(activeChannel)]);
+        if (render.access !== access) {
+            render.access = access;
+            window.Recipients?.agentsChanged();
+            window.Expect?.membersChanged();
+            if (!$('mention-menu').classList.contains('hidden')) updateMentionMenu();  // open while someone left or was taken out
+        }
         requests();
         const note = $('shared-note'), away = c?.status === 'offline', stranger = away && c.problem === 'identity';
         // A short break heals by itself; only a longer one may need a new code.
@@ -777,7 +802,7 @@
     function requests() {
         const bar = $('agent-requests'), open = [...hosted, ...joined].flatMap(([channel, h]) => (h.requests || []).map(r => ({ ...r, channel })));
         const key = JSON.stringify(open);
-        if (requests.key === key) return;
+        if (requests.key === key || Press.wait(bar, requests)) return;
         const fresh = open.some(r => !requests.ids?.has(r.id));
         requests.key = key;
         requests.ids = new Set(open.map(r => r.id));
@@ -1099,6 +1124,12 @@
         p.setAttribute('role', 'alert');
         return p;
     }
+    /** Under a field: what it is for, or in the same place what is wrong with it. */
+    function nameNote(error, text = '') {
+        const box = el('div', 'name-note');
+        box.append(error, el('p', 'help-muted', text));
+        return box;
+    }
     function actions(...buttons) {
         const box = el('div', 'help-actions');
         box.append(...buttons);
@@ -1125,7 +1156,7 @@
         let saved = '';
         try { saved = localStorage.getItem(NAME_KEY) || ''; } catch (_) { /* storage blocked */ }
         const invite = el('input'), name = nameField(saved || username);
-        const card = el('div', 'shared-card'), inviteError = problem(), nameError = problem(), later = el('div'), what = el('ul', 'help-muted join-what');
+        const card = el('div', 'shared-card'), inviteError = problem(), nameError = problem(), later = el('div', 'join-later'), what = el('ul', 'help-muted join-what');
         invite.placeholder = 'Paste the code here';
         later.hidden = true;
         let shown = '', turn = 0, checking = 0, timer, nameTimer;
@@ -1142,7 +1173,7 @@
             inviteError.className = 'help-muted';
             inviteError.textContent = 'Checking the code…';
             try {
-                const found = await ask('POST', '/api/shared/preview', { invite: text });
+                const [found] = await Promise.all([ask('POST', '/api/shared/preview', { invite: text }), agents]);  // both are drawn at once
                 if (mine !== turn || !d.isConnected) return;
                 inviteError.textContent = '';
                 card.replaceChildren(el('strong', '', '# ' + found.channel), el('span', '', 'Hosted by ' + found.owner));
@@ -1225,20 +1256,28 @@
         onEnter(name, () => go.click());
         const last = actions(go);
         let pick = null;  // an older server does not know members' own agents
-        ask('GET', '/api/shared/agents').then(({ agents }) => {
+        const agents = ask('GET', '/api/shared/agents').then(({ agents }) => {
             pick = chooseAgents(agents.map(a => a.name), name);
             pick.box.append(el('p', 'help-muted trust-host', TRUST));
             last.before(pick.box);
         }, () => {});
-        later.append(card, what, field('Username', name), nameError, el('p', 'help-muted', 'This is how people tag you in this channel, with an @ in front.'), last);
-        body.append(field('Invite code', invite), inviteError, later);
+        later.append(card, what, field('Username', name), nameNote(nameError, 'This is how people tag you in this channel, with an @ in front.'), last);
+        body.append(field('Invite code', invite), nameNote(inviteError), later);
         nearby?.offerVisibility(d, body, saveProfileName);
         invite.focus();
     }
 
+    let showMembers;
+    /** A page in the middle, as the list of all channels is. */
     function openMembers() {
         const name = activeChannel, c = joined.get(name);
-        const { d, body } = dialog('members-dialog', `Members of #${label(name)}`);
+        const d = $('members-dialog'), body = d.querySelector('.tool-body');
+        if (!showMembers) {
+            showMembers = window.toolPage(d);
+            d.addEventListener('close', () => { if (!d.open) d.redraw = null; });
+        }
+        $('members-dialog-title').textContent = `Members of #${label(name)}`;
+        body.replaceChildren();
         const find = el('input', 'members-find'), list = el('div', 'members-list'), error = problem(), foot = actions();
         find.type = 'search';
         find.placeholder = 'Find a member';
@@ -1329,6 +1368,11 @@
         function person(m) {
             const uses = m.you ? [] : access().filter(a => a.member_id === m.id).map(a => a.agent_name || a.agent);
             const row = line(m, [m.you && 'You', m.host && 'Host', uses.length && `Can use ${uses.join(', ')}`].filter(Boolean).join(' · '));
+            // Who can use this whole computer stands beside the name, with the way to end it.
+            const [g] = name === activeChannel && !m.you && window.WorkspaceUse?.systemGrants(name, null, m.id) || [];
+            if (g) {
+                row.append(el('span', 'access-badge', 'Full system access'), button('End access', e => g.end(e)));
+            }
             if (c || !m.external) return [row];
             row.append(asking('Remove', `Remove ${m.name}`, `Remove ${m.name} from #${name}?`, `${m.name} can no longer read or write here. Open invites stop working too.`, post('/revoke', { member_id: m.id })));
             return [row];
@@ -1373,6 +1417,7 @@
         }
 
         function draw() {
+            if (Press.wait(list, draw)) return;
             if (joined.get(name)?.status === 'removed') {
                 find.hidden = true;
                 const c = joined.get(name);
@@ -1409,6 +1454,7 @@
             }
             if (!list.firstChild) list.append(el('p', 'help-muted', 'Nobody by that name.'));
             list.scrollTop = scroll;
+            Busy.redrawn(list);
         }
         draw();
         if (c) foot.append(button('Leave channel', () => leave(name)));
@@ -1417,6 +1463,7 @@
         } else if (canInvite(name)) foot.append(button('Invite people', () => { d.close(); invitePeople(); }, 'primary'));
         body.append(find, list, error, foot);
         d.redraw = draw;
+        showMembers();
     }
 
     const TRUST = 'The host passes on all messages here, including who wrote them. Add an agent only if you trust the host.';
@@ -1629,8 +1676,13 @@
         help.append(el('summary', '', 'Someone can’t connect?'), steps);
         help.hidden = true;
         if (nearby) body.append(nearby.find(d, name, prepare, () => { if (pick) pick.box.hidden = true; }));
-        body.append(made, el('p', 'help-muted', 'Or send an invite code privately. Stay on the same network and keep WingsDesk open.'),
-            actions(copy, another), limits, options, error, open, help);
+        // Who is near and the open invites come a moment later: they scroll above. What opens in the lower part grows upwards.
+        const foot = el('div', 'help-foot');
+        foot.append(options, made, error, el('p', 'help-muted', 'Or send an invite code privately. Stay on the same network and keep WingsDesk open.'),
+            limits, actions(copy, another));
+        body.append(open, help);
+        d.classList.add('steady');
+        d.append(foot);
 
         let listVersion = 0;
         const cancelling = new Map();
@@ -1669,7 +1721,7 @@
     // --- Start ---
 
     const nearby = window.createNearby?.({ask, el, button, dialog, field, actions, problem, during,
-        chooseAgents, nameField, refreshHosted, trust: TRUST,
+        chooseAgents, nameField, nameNote, refreshHosted, trust: TRUST,
         joined({channel, saved}) {
             if (saved === false) showToast(NOT_SAVED, 'error');
             view(channel.key).welcome = true;
@@ -1707,20 +1759,24 @@
         Hub.on('sharing_changed', async () => { await refreshHosted(); $('members-dialog')?.redraw?.(); });
         Hub.on('shared_messages', receive);
         Hub.on('shared_reactions', ({ key, reactions }) => {
-            for (const [id, r] of Object.entries(reactions || {})) window.MessageReactions?.update(`${key}-${Number(id)}`, r || {});
+            for (const [id, r] of Object.entries(reactions || {})) {
+                changedAway(`${key}-${Number(id)}`, { reactions: r || {} });
+                window.MessageReactions?.update(`${key}-${Number(id)}`, r || {});
+            }
         });
         Hub.on('shared_removed', ({ key, ids }) => {
             for (const id of ids || []) {
                 const full = key + '-' + Number(id);
                 ReadMarks.gone([id], key);
+                meanwhile(key, turn => turn.gone.add(full));
                 const row = messageRow(full);
                 if (row) {
                     for (const img of row.querySelectorAll('img[data-file]')) forgetPictures(img.dataset.file);
-                    row.remove();
-                    rowsById.delete(full);
+                    dropRow(row);
                 }
                 if (pins.get(key)?.has(String(id))) pin(full, 'remove');
             }
+            allGone(key);
             redrawPins();
         });
         Hub.on('channel_renamed', e => { renamed(e.old_name, e.new_name); refreshHosted(); });
@@ -1751,5 +1807,5 @@
 
     const pinState = id => pins.get(id.slice(0, id.lastIndexOf('-')))?.get(String(number(id)));
     document.addEventListener('usage-pause', () => $('members-dialog')?.redraw?.());
-    window.Shared = { absent, leave, offTheList, ended, shareLines, memberCount, otherParticipant, notAsked, openSearchHit, openPin, pin, pinState, pinned, removeOwn, nearby, addHint, canInvite, canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, say, post, refresh, search, addMenu, react, init };
+    window.Shared = { olderThere, local, absent, leave, offTheList, ended, shareLines, memberCount, otherParticipant, notAsked, openSearchHit, openPin, pin, pinState, pinned, removeOwn, nearby, addHint, canInvite, canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, say, post, refresh, search, addMenu, react, init };
 })();

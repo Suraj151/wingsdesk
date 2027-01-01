@@ -223,10 +223,21 @@ class JoinedChannel(SharedChannel):
             raise HTTPException(409, "The answer to your first try was lost, so it may have arrived. Look before you send it again.")
         if key:
             self.member.unanswered.append(key)
-        try:
-            reply = await self.member.link.call(
+        async def ask():
+            return await self.member.link.call(
                 "POST", "/work", dict(method=method, path=path, data=data, agent=actor.agent), most=BOARD_BYTES, total=30
             )
+        m = self.member
+        try:
+            if method == "GET":
+                known = m.status, m.channel_id, m.work_version, m.team, m.revision, actor.agent
+                reply = await m.reads.get(path, data, known, ask)
+            else:
+                try:
+                    reply = await ask()
+                finally:  # also without an answer: it may have been done
+                    if path != "letters":  # a letter changes no list
+                        m.reads.writes += 1
         except Refused:
             if key in self.member.unanswered:
                 self.member.unanswered.remove(key)
@@ -441,6 +452,11 @@ class HostedChannel(SharedChannel):
         other, what, kind = person[0] if person else h.owner, row[0], letter["kind"]
         if kind == "ask":
             return f"{actor.name} asked to use {other}/{what}."
+        if kind == "system":
+            what = {"ask": f"{actor.name} asked for full system access to {other}’s computer.",
+                    "given": f"{actor.name} gave {other} full system access to {actor.name}’s computer.",
+                    "end": f"{other} has no full system access to {actor.name}’s computer now."}
+            return what.get(body.get("step")) if isinstance(body.get("step"), str) else None
         if kind == "answer":
             rights = body.get("rights")
             if not isinstance(rights, dict) and body.get("moved") is True:

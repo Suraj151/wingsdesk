@@ -197,10 +197,13 @@
             : 'Type @name to ask an agent, or ask one after sending.' };
     }
 
+    /** Says that an agent of this computer was taken out of a channel, or nothing. */
+    const notHere = (name, channel) => name.includes('/') || !window.Shared || Shared.isIn(name, channel) ? '' : `${label(name)} is not in this channel.`;
+
     /** Why an agent can't be asked now. */
     function why(name, sentence) {
         const a = offers().find(o => o.tag === name);
-        if (!name.includes('/') && window.Shared && !Shared.isIn(name)) return sentence ? `${label(name)} is not in this channel.` : 'not here';
+        if (notHere(name)) return sentence ? notHere(name) : 'not here';
         if (!name.includes('/')) return sentence ? `${label(name)} is not running.` : 'not running';
         if (a?.state === 'allowed') return sentence ? `${name} is offline, so it can’t be asked now.` : 'offline';
         return sentence ? `You are not allowed to use ${name} yet. Ask in the members list.` : 'not allowed';
@@ -363,7 +366,7 @@
 
     document.addEventListener('usage-pause', () => renderInput());
     window.Recipients = { running,
-        init, render, renderInput, agentsChanged, current, describe, address, sent, rename, renameChannel, addLine,
+        init, render, renderInput, agentsChanged, notHere, current, describe, address, sent, rename, renameChannel, addLine,
         replyTo(name, person) { reply = person ? { note: true, people: [person] } : name ? { names: [name] } : null; render(); },
     };
 })();

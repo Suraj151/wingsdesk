@@ -79,7 +79,7 @@
     const alerts = {limited: 'Usage limit reached', signin: 'Sign-in needed', billing: 'Billing problem',
         failed: 'Stopped with an error', context_full: 'Context full', question: 'Answer in terminal'};
     const states = { ...alerts, approval: 'Approval in terminal',  working: 'Working', tool: 'Using a tool', idle: 'Ready', unknown: 'No recent signal',
-        offline: 'Offline', active: 'Working', waiting: 'Waiting for its background work' };
+        offline: 'Offline', active: 'Working', waiting: 'Waiting for its background work', stopped: 'Stopped before it finished' };
     const labels = { 'auto-review':'Automatic review', 'workspace-write':'Workspace edits', default: 'Launcher defaults', 'read-only': 'Read only', plan: 'Plan mode', acceptEdits:'Accept edits', auto:'Auto', locked:'Read only · No escalation' };
     const headers = { 'X-Session-Token': window.__SESSION_TOKEN__ || '' };
     const busy = state => ['working', 'tool', 'active'].includes(state);
@@ -695,12 +695,13 @@
         box.append(label, row, done, el('strong', 'Colour'), colours);
         return box;
     }
+    const cardLine = a => ['@' + a.name, a.model, age(a.updated)].filter(Boolean).join(' · ');
     function card(a, expanded) {
         const box = el('section', null, 'ov-agent');
         box.dataset.agent = a.name;
         const head = el('div', null, 'ov-line');
         head.append(el('h3', a.label || a.name), el('b', stateText(a), a.approval ? 'ov-terminal' : busy(a.state) ? 'ov-live' : ''));
-        box.append(head, el('small', ['@' + a.name, a.model, age(a.updated)].filter(Boolean).join(' · ')), look(a));
+        box.append(head, el('small', cardLine(a), 'ov-card-line'), look(a));
         if (alerts[a.state]) {
             const warning = el('div', stateText(a), 'ov-alert');
             const what = needs(a);
@@ -828,7 +829,7 @@
     const workerKey = child => child.id || child.name;
     const shortId = id => !id ? '' : id.includes('-') ? id.slice(-7) : id.slice(0, 7);  // Codex IDs start with the time
     function lasted(child) {
-        const live = child.state !== 'idle';
+        const live = busy(child.state) || child.state === 'waiting';
         const s = Math.floor((live ? Date.now() / 1000 : child.updated) - child.started);
         if (!child.started || !(s >= 0)) return '';
         return (live ? 'running for ' : 'ran for ') + (s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm'
@@ -876,7 +877,7 @@
     function drawWorkers(a, tree) {
         const ul = tree.querySelector('.ov-worker-list');
         // A steady order: unfinished first, then the newest start. The time of the last sign of life would shuffle the rows under the mouse.
-        const done = k => k.state === 'idle';
+        const done = k => ['idle', 'stopped'].includes(k.state);
         const kids = [...(a.children || [])].sort((x, y) => done(x) - done(y) || (y.started || 0) - (x.started || 0) ||
             (workerKey(x) < workerKey(y) ? -1 : 1));
         const rows = new Map([...ul.querySelectorAll('.ov-worker')].map(row => [row.dataset.worker, row.parentElement]));
@@ -1079,14 +1080,14 @@
     // A large window covers the Approvals button: the same button then stands inside that window.
     const waits = el('button', '', 'waits-above');
     waits.type = 'button';
-    waits.onclick = () => openApprovals(true);
+    waits.onclick = () => openApprovals();
     function waitsAbove() {
-        const count = terminalCount + browserCount, open = [...document.querySelectorAll(approvalsToggle.checkVisibility({ visibilityProperty: true }) ? 'dialog:modal, .review-dialog[open]' : 'dialog[open]')].at(-1);
+        const count = terminalCount + browserCount, open = [...document.querySelectorAll(approvalsToggle.checkVisibility({ visibilityProperty: true }) ? 'dialog:modal, .review-dialog[open]' : 'dialog[open]')].filter(d => !d.closest('[inert]')).at(-1);
         if (!count || !open || open === approvals) return waits.remove();
         const who = [...activity.values()].filter(a => a.approval).map(a => a.label || a.name);
         const text = !browserCount && who.length === 1 ? who[0] + ' waits for your approval' : count === 1 ? '1 approval waiting' : count + ' approvals waiting';
         if (waits.textContent !== text) waits.textContent = text;
-        waits.title = 'Opens above this window. Nothing here is lost.';
+        waits.title = 'Opens Approvals. This window comes back as it is when you close it.';
         const head = open.querySelector('.review-head'), x = head?.querySelector('.review-x');
         waits.classList.toggle('floating', !x);
         if (x) { if (x.previousSibling !== waits) x.before(waits); } else if (waits.parentElement !== open) open.append(waits);
@@ -1103,17 +1104,43 @@
     let latest = null;
     let received;
     let rendered = '';
+    // A redraw between the press and the release of the mouse would take the button away under it.
+    let pressing = false;
+    dialog.addEventListener('pointerdown', () => { pressing = true; }, true);
+    for (const type of ['pointerup', 'pointercancel', 'blur']) addEventListener(type, e => {
+        if (!pressing || type === 'blur' && e.target !== window) return;
+        pressing = false;
+        setTimeout(() => { if (dialog.open) renderCards(); });
+    }, true);
+    /** Times move on with every reading. They are written into their place; only what else is shown draws a card anew. */
+    const withoutTimes = a => ({ ...a, updated: 0, profile: a.profile && { ...a.profile, last_seen: 0, active_share: a.profile.active_share && { ...a.profile.active_share, seconds: 0 } }, children: a.children?.map(c => ({ ...c, updated: 0 })) });
     let stripKey = '';
     const foot = document.getElementById('ov-foot'), footText = foot.textContent;
+    /** Until the first fresh reading, what acts on an agent is locked: a previous reading can paint the page, but cannot
+        authorize actions. Locked is all that is not named here; what only shows, a colour and a name are free at once. */
+    let previous = false;
+    const FREE = '.ov-line:not(:has(button, select, input)), .ov-card-line, .ov-look, .ov-metrics, .ov-workers, .ov-profile';
+    function lock() {
+        for (const part of list.querySelectorAll(':scope > .ov-agent > *')) part.inert = previous && !part.matches(FREE);
+    }
     function renderCards() {
         if (!latest) return;
         const agents = latest;
         const shown = chooseFrom(agents);
-        const key = JSON.stringify([!!window.pywebview?.api?.open_terminal, agents, agents.map(a => [age(a.updated),
-            (a.children || []).map(c => age(c.updated))]), [...drafts], [...savedNotice], selected, query]);
+        const key = JSON.stringify([!!window.pywebview?.api?.open_terminal, agents.map(withoutTimes), [...drafts], [...savedNotice], selected, query]);
         note.textContent = agents.length ? (window.overviewPreview ? 'Live chat · Updated ' : 'Local sessions · Updated ') + received.toLocaleTimeString() : 'No agent is running';
         foot.textContent = agents.length ? footText : 'No agent is running yet. To start Claude, Codex or Gemini, open the menu at the top: WingsDesk → Start agent. Add agent shows which others work here and how to start them.';
-        if (rendered === key) return;
+        if (pressing) return;
+        if (rendered === key) {
+            const a = agents.find(x => x.name === selected), old = a && [...list.children].find(node => node.dataset.agent === selected);
+            if (!old) return;
+            lock();
+            setText(old.querySelector('.ov-card-line'), cardLine(a));
+            if (old.querySelector('.ov-workers')) workersSection(a, new Set());
+            const fields = '.ov-profile > dl', watched = profileSection(a, new Set())?.querySelector('dl');
+            if (watched && old.querySelector(fields)?.textContent !== watched.textContent) old.querySelector(fields)?.replaceWith(watched);
+            return;
+        }
         // Typing a new name or using the colour picker: wait, so nothing typed is lost.
         if (document.activeElement?.matches?.('.ov-look input') && list.contains(document.activeElement)) return;
         const lookFocus = list.contains(document.activeElement) ? document.activeElement.closest('[data-look]')?.dataset.look : '';
@@ -1131,11 +1158,12 @@
             return old;
         }));
         rendered = editing ? '' : key;
+        lock();
         if (lookFocus) list.querySelector(`.ov-agent[data-agent="${CSS.escape(selected || '')}"] [data-look="${CSS.escape(lookFocus)}"]`)?.focus({preventScroll: true});
     }
     function reveal() {
-        // A previous reading can paint the page, but cannot authorize actions.
-        list.inert = true;
+        previous = true;
+        lock();
         if (latest && !window.sessionEnded) {
             renderCards();
             note.textContent = 'Refreshing · Last updated ' + received.toLocaleTimeString();
@@ -1187,10 +1215,10 @@
         preparedAt = 0;
         finishCheck();
     });
-    function openApprovals(above = false) {
+    function openApprovals() {
         if (!preparedAt || performance.now() - preparedAt > 600) prepareApprovals();
         preparedAt = 0;
-        showApprovals(above === true);  // a page in the middle, or above a window that is in use
+        showApprovals();
         if (panelRoom && (!frame.src || frame.hidden || Date.now() - lastSeen > 5000)) connectOwner();
     }
     function renderTerminalWaits(agents) {
@@ -1326,7 +1354,7 @@
         connectOwner();
         if (panelRoom) setInterval(connectOwner, 5000);
     } else showPair('offline');
-    let loading = null;
+    let loading = null, failed = 0;
     async function refresh(force = false) {
         if (loading && !force) return;
         loading?.abort();
@@ -1353,7 +1381,7 @@
             }
             // Refused: this page's key is no longer valid (the app was started again). Only a reload helps, so stop asking.
             if (res.status === 403 && !window.overviewPreview) window.sessionEnded = true;
-            if (!res.ok) throw Error();
+            if (!res.ok) throw Object.assign(Error(), {status: res.status});
             const { agents } = await res.json();
             if (request !== loading) return;
             for (const [name, pending] of pendingPermissions) {
@@ -1372,7 +1400,8 @@
                     updateReviews(name);
                 }
             }
-            list.inert = false;
+            failed = 0;
+            previous = false;  // the next drawing unlocks, with controls made from this reading
             for (const [name, entry] of switches) {
                 if (!agents.some(a => a.name === name && a.registered_at === entry.registered && a.state !== 'offline'))
                     switches.delete(name);
@@ -1396,8 +1425,18 @@
             if (!dialog.open) return;
             refreshPendingModels();
             renderCards();
-        } catch {
+        } catch (error) {
             if (request !== loading) return;
+            if (latest && !window.sessionEnded && LastRead.passing(error)) {  // says nothing about the agents: they stay, locked
+                previous = true;
+                lock();
+                note.textContent = 'Could not refresh. Trying again… Last updated ' + received.toLocaleTimeString();
+                if (++failed > 3) {  // the line under the chat must not go on saying that somebody works
+                    stripKey = '';
+                    strip.replaceChildren(el('span', 'Reconnecting to agent activity…'));
+                }
+                return;
+            }
             latest = null;
             picklist.replaceChildren();
             stripKey = rendered = '';
@@ -1426,8 +1465,8 @@
     setInterval(() => { if (!document.hidden && !window.sessionEnded) refresh(); }, 3000);  // a rejected page waits for its reload
     refresh();
     approvalsToggle.onclick = () => {
-        if (approvals.open) return approvals.close();
-        openApprovals(!!document.querySelector('.center-reader[open]'));
+        if (approvals.open && !approvals.closest('[inert]')) return approvals.close();  // inert: open, but below a file or a review
+        openApprovals();
         // Give the dialog its first paint before updating unrelated agent cards.
         requestAnimationFrame(() => setTimeout(() => { if (approvals.open) refresh(); }, 0));
     };

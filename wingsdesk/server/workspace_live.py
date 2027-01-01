@@ -26,7 +26,7 @@ from fastapi import HTTPException
 from .changes import ChangesError
 from .live_text import ID, WIDE, LiveText, apply, check, moved, shaped, units
 from .workspace_files import MAX
-from . import workspaces
+from . import system_access, workspaces
 from wingsdesk.sharing import tags
 
 log = logging.getLogger(__name__)
@@ -308,6 +308,7 @@ class Live:
 
     async def call(self, channel, owner, op, body):
         ref, future = secrets.token_hex(12), asyncio.get_running_loop().create_future()
+        body = dict(body, by_agent=bool(system_access.AGENT.get()))
         self.waiting[ref] = future, channel, owner
         try:
             await self.send(channel, owner, {"live": op, "ref": ref, "data": body})
@@ -340,6 +341,7 @@ class Live:
                                      "own_id": None, "message": removed_text(channel)})
         elif kind in OPS and isinstance(data, dict):
             reply = {"live": "reply", "ref": body.get("ref")}
+            of_agent = system_access.AGENT.set(bool(kind.startswith("asked") or data.get("by_agent") is not False))
             try:
                 reply["data"] = await self.do(channel, sender, kind, data)
             except Exception as error:  # the gate's sentences are meant for people; anything else stays here
@@ -351,6 +353,8 @@ class Live:
                             reply.update(none=True, error=said)
                     except Exception as error:  # then the first sentence stays
                         log.debug("Access was not looked up: %s", type(error).__name__)
+            finally:
+                system_access.AGENT.reset(of_agent)
             await self.send(channel, sender, reply)
 
     # --- The owner's side ---

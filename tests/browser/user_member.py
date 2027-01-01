@@ -319,6 +319,7 @@ def removed(maya, ben, key):
     said = ben.js(told)
     check("the open Members window does not pretend that a search found nobody", "Nobody by that name" not in said, said)
     ben.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    ben.js("pageButton('jobs-panel', true)")  # Members took its place
     said = ben.js(told)
     check("the open Jobs page says that ben was removed", any(w in said for w in ("Access ended by", "no longer have access", "removed")), said)
     check("the job he was writing is not lost without a word", "removed" in said or "no longer" in said or ben.js("document.querySelector('.job-create-title')?.value") == "My half job", said)

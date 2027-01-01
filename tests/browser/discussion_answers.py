@@ -331,9 +331,16 @@ with LiveRoom() as maya, LiveRoom() as ben:
     # everyone. (A file that was talked about lately gets its next line only minutes later: routes/workspace_live.py APART.)
     discuss(ben, "b.txt")
     write(ben, "Is b.txt still needed?")
-    LINE = "[...document.querySelectorAll('#messages [data-workspace-file]')].some(r => /discussed a file/.test(r.textContent))"
+    # Both still read the old answer, far up: the newest rows are not on the page then, and the arrow counts what comes. One
+    # press on it shows the line, with the file's name as soon as the page knows it.
+    LINE = "[...document.querySelectorAll('#messages [data-workspace-file]')].some(r => /discussed (a file|b[.]txt) /.test(r.textContent))"
+    ARROW = "document.querySelector('#scroll-anchor')"
     for page in (ben, maya):
-        page.wait(LINE, "the grey line about the talk", 1200)
+        page.wait(f"{LINE} || newerThere(activeChannel) && !{ARROW}.classList.contains('hidden') && Number({ARROW}.querySelector('.unread-badge').textContent) > 0",
+                  "the grey line about the talk, or the arrow that counts it", 1200)
+        if not page.js(LINE):
+            page.js(f"{ARROW}.click()")
+        page.wait(LINE, "the grey line about the talk", 1200)  # the talk pauses for 20 s first; the arrow may have counted another line
     check("the member's talk is one grey line for both", True)
     for page, who in ((ben, "ben, member"), (maya, "maya, owner")):
         with Held(page, LOAD) as held:

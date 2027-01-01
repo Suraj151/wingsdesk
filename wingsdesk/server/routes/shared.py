@@ -14,7 +14,7 @@ from wingsdesk.sharing import safe_db
 from wingsdesk.sharing.member_agents import MemberAgents
 from wingsdesk.sharing.guest import Offline, Refused
 from wingsdesk.server.routes.sharing import owner_window
-from wingsdesk.server import state
+from wingsdesk.server import channel_agents, state
 from wingsdesk.server.broadcast import _broadcast
 from wingsdesk.server.security import _overview_local
 from wingsdesk.sharing.guest import Guest, SharedError, is_picture
@@ -32,10 +32,16 @@ async def _send(event):
         return workspace_teams.channel_gone(event["channel"])
     if event.get("type") == "connected":  # for this app: the host of a joined channel answers again
         from wingsdesk.server import workspace_teams
+        from wingsdesk.server.routes import workspace_use
+        workspace_use.letters(event["channel"])  # a letter that could not be fetched while the host was away
         return workspace_teams.connected(event["channel"])
     if event.get("type") == "team_work":
         from wingsdesk.server.routes import team_work
         return team_work.changed(event["channel"])
+    if event.get("type") == "shared_channels":  # also after each change of who is in them
+        channel_agents.settle()
+        from wingsdesk.server.routes import workspace_use
+        workspace_use.listed([c["key"] for c in event["channels"]])
     await _broadcast(json.dumps(event))
 
 
@@ -64,6 +70,9 @@ async def _guest():
                                  lambda *a,**kw: state.agents.trigger(*a,**kw))
         from wingsdesk.server.routes import workspace_use
         new.local.served = workspace_use.served
+        new.local.system = lambda key, writer: workspace_use.access().system_now(key, writer)
+        new.local.order = lambda key, writer, number, name, grant: workspace_use.access().system_order(key, writer, number, name, grant)
+        new.local.ordered = workspace_use.ordered
         guest = new
     opened = guest
     await opened.open()
@@ -202,7 +211,12 @@ async def shared_find(request: Request, key: str):
 
 @routes.get("/api/shared/{key}/messages")
 async def shared_history(request: Request, key: str, before: int | None = Query(None, ge=0, le=2**53 - 1),
-                         limit: int = Query(100, ge=1, le=200)):
+                         limit: int = Query(100, ge=1, le=200), after: int | None = Query(None, ge=0, le=2**53 - 1),
+                         around: int | None = Query(None, ge=1, le=2**53 - 1)):
+    if around is not None:
+        return await _answer(request, lambda g: g.get(key).around(around, limit))
+    if after is not None:
+        return await _answer(request, lambda g: g.get(key).following(after, limit))
     return await _answer(request, lambda g: g.history(key, before, limit))
 
 

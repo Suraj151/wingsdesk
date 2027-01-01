@@ -9,7 +9,8 @@
 .nearby-settings label { display: block; margin-bottom: 8px; }
 .nearby-settings button { margin: 4px; }
 .nearby-settings input[type=text] { max-width: 100%; }
-.nearby-results { max-height: min(26vh, 220px); overflow: auto; }
+/* Who is near is asked for again and again: the list has its place from the start and scrolls in it. */
+.nearby-found { height: min(30vh, 220px); overflow: auto; scrollbar-gutter: stable; }
 .nearby-card + .nearby-card, .nearby-search { border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .nearby-card { margin: 12px 0; }
 .nearby-search .help-muted:empty { display: none; }

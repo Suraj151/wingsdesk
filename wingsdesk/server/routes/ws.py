@@ -212,6 +212,9 @@ async def _serve_page(websocket: WebSocket):
     await websocket.send_text(json.dumps({"type": "history_complete", "older": older}))
 
     await websocket.send_text(_progress.snapshot())
+    from wingsdesk.server.routes import workspace_use
+    for event in workspace_use.waiting():
+        await websocket.send_text(json.dumps(event))
     # Send status
     await broadcast_status()
 

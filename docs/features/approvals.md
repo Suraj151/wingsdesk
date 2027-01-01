@@ -12,10 +12,12 @@ Review a specific operation requested by a local agent. A teammate’s chat repl
 
 ## Limits and details
 
-**Chat access.** Setup asks whether agents may read and post in this chat
-without an approval each time (this setting covers the dedicated chat tools in the room and does not grant shell or editing access). Installs from
+**Chat access.** Setup asks whether agents may read and post in this chat, and
+read workspaces they already have access to, without an approval each time.
+Changing or copying files in a workspace is not included, and neither is shell access. Installs from
 before this question are asked once, the next time you start an agent. Change it
-later with `desktop_setup.py --chat-access on` or `off`, then restart the agents.
+later with `desktop_setup.py --chat-access on` or `off`, then restart the agents. For reading workspaces the
+change counts at once.
 
 **Agents → Current permissions → Change permissions…** opens a native chooser for the selected running agent on macOS or Linux. Wait until the agent is idle, leave its terminal input empty and choose a mode. The app targets only that agent and keeps its conversation open. No change is saved to the next-launch preset.
 

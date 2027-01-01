@@ -28,7 +28,7 @@ _TALK = """HOW TO DISCUSS:
 - Don't write the result yet. Use short points, at most 250 words.
 - Last line: "Still open: none" if every objection is settled for you, otherwise "Still open:" and the points."""
 
-_OPEN = re.compile(r"^[\W_]*still open[\W_]*?:(.*)$", re.I | re.M)
+_OPEN = re.compile(r"^(?:[^\w\n]|_)*still open[\W_]*?:(.*)$", re.I | re.M)
 
 
 def settled(text: str) -> bool:
@@ -181,6 +181,25 @@ class SessionEngine:
             elif agent := self._get_expected_agent(session):
                 self._store.set_waiting(session_id, agent)  # its request went out before the pause
             return self._store.get(session_id)
+
+    def _pause_without(self, session: dict, agent: str) -> bool:
+        """Nobody waits for an agent that was taken out of the channel: the session pauses and the chat says why."""
+        from wingsdesk.server import channel_agents
+        channel = session.get("channel", "general")
+        if not self._is_agent(agent) or channel_agents.allowed(channel, agent):
+            return False
+        if self._store.pause(session["id"]):
+            self._messages.add("system", f"The session is paused: it is {agent}'s turn, but {agent} is not in #{channel} any more. "
+                               f"Skip this turn, or add {agent} in Members, click Continue and ask again.",
+                               msg_type="system", channel=channel)
+        return True
+
+    def settle(self):
+        """Somebody left a channel."""
+        with self._lock:
+            for session in self._store.list_all():
+                if session.get("state") in ("active", "waiting") and (agent := self._get_expected_agent(session)):
+                    self._pause_without(session, agent)
 
     def rename_channel(self, old_name: str, new_name: str):
         for channel, agent in [key for key in self._owed if key[0] == old_name]:
@@ -460,6 +479,8 @@ class SessionEngine:
         # Mark waiting
         if not self._store.set_waiting(session["id"], agent):
             return  # ended just now: nobody is asked any more
+        if self._pause_without(session, agent):
+            return
 
         # Assemble the prompt
         prompt = self._assemble_prompt(session, tmpl, phase, role)

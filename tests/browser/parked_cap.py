@@ -43,12 +43,19 @@ def send(room, agent, channel, count, start=0):
 
 
 def scroll_to_top(room, channel, want):
+    """Every message that was on the page on the way up, in the order it stood there. The newest ones are let go meanwhile."""
+    whole = []
     for _ in range(600):
         room.js("document.getElementById('timeline').scrollTop = 0; document.getElementById('timeline').dispatchEvent(new Event('scroll'))")
         time.sleep(.05)
-        if len(room.js(IDS % channel)) >= want:
-            return
-    raise AssertionError(f"scrolling up in #{channel} stopped at {len(room.js(IDS % channel))} of {want}")
+        here = room.js(IDS % channel)
+        new = next((i for i, n in enumerate(here) if whole and n == whole[0]), None if whole else len(here))
+        assert new is not None, f"a piece of #{channel} is missing between {here[-1:]} and {whole[:1]}"
+        whole = here[:new] + whole
+        assert here == whole[:len(here)], f"#{channel} has another order than before"
+        if len(whole) >= want:
+            return whole
+    raise AssertionError(f"scrolling up in #{channel} stopped at {len(whole)} of {want}")
 
 
 def main():
@@ -77,8 +84,8 @@ def main():
         check("parked rows are bounded", room.js("parkedMessages.querySelectorAll(':scope > .message:not([data-channel=garden])').length") <= 600,
               room.js("parkedMessages.children.length"))
         check("detached nodes stay bounded", seen[-1] < start + 25000 and seen[-1] - seen[1] < 8000, seen)
-        scroll_to_top(room, "general", 2000)
-        got = room.js(IDS % "general")
+        got = scroll_to_top(room, "general", 2000)
+        check("not all of them stay on the page", room.js("messageRows().length") < 1600, room.js("messageRows().length"))
         check("every message once, oldest first", got == order, f"{len(got)} rows, first {got[:5]}, wrong at "
               f"{next((i for i, (a, b) in enumerate(zip(got, order)) if a != b), None)}")
         # Live again, then a jump to the oldest one: it comes back from the server.
@@ -91,8 +98,7 @@ def main():
         room.wait(f"!!messageRow({oldest})", "the oldest message after a jump", 400)
         room.js("switchChannel('garden')")
         room.wait("activeChannel === 'garden' && !historyLoading", "#garden")
-        scroll_to_top(room, "garden", 300)
-        check("#garden keeps all 300", sorted(room.js(IDS % "garden")) == list(range(300)))
+        check("#garden keeps all 300", sorted(scroll_to_top(room, "garden", 300)) == list(range(300)))
         check("no page errors", not room.js("window.__errors?.length || 0"))
 
 

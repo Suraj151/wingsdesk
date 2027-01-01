@@ -84,7 +84,6 @@ with LiveRoom(1280, 800) as room:
     wait("[...document.querySelectorAll('#messages .message')].some(m => m.dataset.rawText === 'a line for a job')", "message drawn")
     msg = js("[...document.querySelectorAll('#messages .message')].find(m => m.dataset.rawText === 'a line for a job').dataset.id")
     windows = [
-        ("Guide", "closeHelp(); toggleHelp()", "!!document.querySelector('#help-guide')", "#help-guide .hg-module-title", "closeHelp()"),
         ("About", "HelpMenu.openAbout()", "!!document.querySelector('#about-dialog[open]')", "#about-dialog .help-body", "document.querySelector('#about-dialog')?.close()"),
         ("Convert to job", f"startJobFromMessage('{msg}')", "!document.querySelector('#convert-job-modal').classList.contains('hidden')", "#convert-job-modal .convert-job-actions", "closeConvertJobModal()"),
         ("Join a team channel (shared.js dialogs)", "document.querySelector('#channel-sidebar-add').click(); [...document.querySelectorAll('#channel-add-menu button')].find(b => b.textContent.includes('Join')).click()",

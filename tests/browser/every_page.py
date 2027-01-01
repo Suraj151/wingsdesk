@@ -26,7 +26,7 @@ SENT = r"""
     if (method !== 'GET' && !QUIET.test(path)) __sent.push(method + ' ' + path + ' ' + (typeof options.body === 'string' ? options.body.replace(/,?"client_id":"[^"]*"/, '') : options.body ? 'data' : ''));
     return ask(url, options);
   };
-  const QUIET = /\/(preview|live|seen|presence|read|heartbeat|delivered)(\?|\/|$)/;
+  const QUIET = /\/(preview|live|seen|presence|read|heartbeat|delivered|workspace-use\/summary)(\?|\/|$)/;
   window.open = () => null;
   window.print = () => {};
 })();

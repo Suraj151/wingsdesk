@@ -30,7 +30,7 @@ with LiveRoom() as room:
 
     def release(name):
         room.js("window.holdReading = false; releaseReading()")
-        room.wait(f"{chosen} === '{name}' && !document.querySelector('#overview-list').inert", "fresh selection")
+        room.wait(f"{chosen} === '{name}' && !document.querySelector('#overview-list .ov-agent > [inert]')", "fresh selection")
 
     hold()
     desk.click(f"#ov-picklist button[data-agent='{first}']")

@@ -760,6 +760,33 @@
    "status_code": null
   },
   {
+   "path": "/api/messages/pinned",
+   "kind": "APIRoute",
+   "name": "pinned_messages",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/messages/window",
+   "kind": "APIRoute",
+   "name": "message_window",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)",
+    "after": "query int | None Query(None)",
+    "around": "query int | None Query(None)",
+    "limit": "query <class 'int'> Query(100)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/messages/{msg_id}/ask",
    "kind": "APIRoute",
    "name": "ask",
@@ -1229,6 +1256,17 @@
    "status_code": null
   },
   {
+   "path": "/api/rules/again",
+   "kind": "APIRoute",
+   "name": "again",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/rules/agent_sync/{agent_name}",
    "kind": "APIRoute",
    "name": "report_rule_sync",
@@ -1348,6 +1386,28 @@
    "path": "/api/rules/remind",
    "kind": "APIRoute",
    "name": "remind_agents",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/system-order",
+   "kind": "APIRoute",
+   "name": "system_order",
+   "methods": [
+    "GET"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/rules/system-stopped",
+   "kind": "APIRoute",
+   "name": "system_stopped",
    "methods": [
     "POST"
    ],
@@ -1796,7 +1856,9 @@
    "params": {
     "key": "path <class 'str'> Path(PydanticUndefined)",
     "before": "query int | None Query(None)",
-    "limit": "query <class 'int'> Query(100)"
+    "limit": "query <class 'int'> Query(100)",
+    "after": "query int | None Query(None)",
+    "around": "query int | None Query(None)"
    },
    "status_code": null
   },
@@ -2620,7 +2682,8 @@
    ],
    "params": {
     "channel": "query <class 'str'> Query(PydanticUndefined)",
-    "listing": "query <class 'bool'> Query(False)"
+    "listing": "query <class 'bool'> Query(False)",
+    "news": "query <class 'bool'> Query(False)"
    },
    "status_code": null
   },
@@ -2838,6 +2901,36 @@
    "params": {
     "body": "body <class 'dict'> Body({})"
    },
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/system-end",
+   "kind": "APIRoute",
+   "name": "system_end",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/system-stop",
+   "kind": "APIRoute",
+   "name": "system_stop",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "guard",
+    "owner_window",
+    "named"
+   ],
+   "params": {},
    "status_code": null
   },
   {

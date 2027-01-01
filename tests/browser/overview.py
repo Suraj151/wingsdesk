@@ -222,6 +222,19 @@ def exercise(ws, url):
         wait_for(frameDoc + ".querySelector('#result').innerText.includes('1 waiting')")
         assert evaluate("(() => {const a = document.querySelector('#pair-about'); return a.offsetHeight > 0 && a.innerText.includes('It is optional') && a.scrollWidth <= a.clientWidth && !document.querySelector('#paired-help').offsetHeight})()")
         assert evaluate("!" + frameDoc + ".querySelector('main button')")
+        # Exercise the actual frame and owner page. A scripted click alone also works off screen.
+        for w, h in [(1521, 867), (1024, 600), (760, 900), (375, 740), (width, height)]:
+            call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=w < 500)
+            wait_for("""(() => {
+                const frame = document.querySelector('#ov-panel'), doc = frame.contentDocument;
+                const pair = doc.querySelector('form button');
+                pair.scrollIntoView({block:'center', behavior:'instant'});
+                const f = frame.getBoundingClientRect(), r = pair.getBoundingClientRect();
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                return f.left + r.left >= -1 && f.left + r.right <= innerWidth + 1 &&
+                    pair.contains(doc.elementFromPoint(x, y)) &&
+                    document.elementFromPoint(f.left + x, f.top + y) === frame;
+            })()""")
         evaluate(frameDoc + ".querySelector('form button').click()")
         wait_for(frameDoc + ".querySelector('main').innerText.includes('Review privately')")
         wait_for("document.querySelector('#pair-about').hidden && !document.querySelector('#paired-help').hidden && !document.querySelector('#approvals-toggle.ov-unpaired')")

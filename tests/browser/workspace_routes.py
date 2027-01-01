@@ -87,7 +87,7 @@ def main():
         b.fill('#input','#ear')
         b.wait("document.querySelector('#tag-menu .tag-item')?.innerText.includes('maya/early')", 'mobile')
         b.click('#tag-menu .tag-item')
-        assert b.js("document.querySelector('#input').value") == '#early '
+        assert b.js("document.querySelector('#input').value") == '#maya/early '
         print('PASS narrow click')
         agent.on = False
 

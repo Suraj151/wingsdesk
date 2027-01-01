@@ -49,29 +49,29 @@
         document.addEventListener('DOMContentLoaded', () => { for (const kind of kinds) removeEventListener(kind, hold, true); }, { once: true });
     })();
     </script>
-    <link rel="stylesheet" href="/static/style.css?v=328">
+    <link rel="stylesheet" href="/static/style.css?v=331">
     <link rel="stylesheet" href="/static/sessions.css?v=245">
     <link rel="stylesheet" href="/static/jobs.css?v=249">
     <link rel="icon" type="image/png" sizes="48x48" href="/static/wingsdesk-48.png?v=1">
     <link rel="stylesheet" href="/static/agent-commands.css?v=2">
-    <link rel="stylesheet" href="/static/overview.css?v=35">
+    <link rel="stylesheet" href="/static/overview.css?v=36">
     <link rel="stylesheet" href="/static/agent-tools.css?v=1">
     <link rel="stylesheet" href="/static/desktop.css?v=17">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=4">
     <link rel="stylesheet" href="/static/activity.css?v=5">
-    <link rel="stylesheet" href="/static/expectations.css?v=4">
-    <link rel="stylesheet" href="/static/help.css?v=4">
+    <link rel="stylesheet" href="/static/expectations.css?v=5">
+    <link rel="stylesheet" href="/static/help.css?v=5">
     <link rel="stylesheet" href="/static/recipients.css?v=7">
     <script src="/static/desktop.js?v=10"></script>
     <link rel="stylesheet" href="/static/changes.css?v=11">
-    <link rel="stylesheet" href="/static/reviews.css?v=22">
+    <link rel="stylesheet" href="/static/reviews.css?v=25">
     <link rel="stylesheet" href="/static/live.css?v=6">
     <link rel="stylesheet" href="/static/workspace-tree.css?v=9">
     <link rel="stylesheet" href="/static/workspace-window.css?v=20">
     <link rel="stylesheet" href="/static/save-decision.css?v=1">
-    <link rel="stylesheet" href="/static/nearby.css?v=2">
-    <link rel="stylesheet" href="/static/shared.css?v=17">
-    <link rel="stylesheet" href="/static/find.css?v=3">
+    <link rel="stylesheet" href="/static/nearby.css?v=3">
+    <link rel="stylesheet" href="/static/shared.css?v=19">
+    <link rel="stylesheet" href="/static/find.css?v=4">
     <link rel="stylesheet" href="/static/search.css?v=8">
     <link rel="stylesheet" href="/static/composer.css?v=11">
     <link rel="stylesheet" href="/static/left-rail.css?v=9">
@@ -489,7 +489,7 @@
             <div id="paused-note" class="paused-note" role="status" hidden></div>
         </footer>
         <!-- Details open here, in the middle: the chat stays as it is underneath. -->
-        <!-- Agents, Approvals and Settings: pages in the middle too. Each keeps its <dialog>, so it can also open above a window that is in use. -->
+        <!-- Agents, Approvals, Members, Decisions, a pending request, the Guide and Settings: pages in the middle too. Each is a <dialog> that never opens as a popup (toolPage in chat.js). -->
         <aside id="agents-page" class="tool-page hidden">
     <dialog id="agent-overview" aria-labelledby="overview-title">
         <div class="pins-header tool-head" data-close="overview-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="overview-title">Agents</h2><div id="agent-tabs" class="ov-tabs" role="tablist" aria-label="Agents and tools" hidden><button type="button" role="tab" id="agent-tab-list" aria-controls="agent-list-view" aria-selected="true">Agents</button><button type="button" role="tab" id="agent-tab-tools" aria-controls="agent-tools" aria-selected="false" tabindex="-1">Tools</button></div><small id="overview-note" role="status"></small><button type="button" id="ov-add" class="review-main">Add agent</button></div>
@@ -526,6 +526,30 @@
         <div id="ov-terminal-list"></div>
         <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
         </div>
+    </dialog>
+        </aside>
+        <aside id="decisions-page" class="tool-page hidden">
+    <dialog id="expect-decisions" aria-labelledby="expect-title">
+        <div class="pins-header tool-head" data-close="decisions-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="expect-title">Decisions</h2></div>
+        <div class="tool-body"></div>
+    </dialog>
+        </aside>
+        <aside id="members-page" class="tool-page hidden">
+    <dialog id="members-dialog" class="shared-dialog" aria-labelledby="members-dialog-title">
+        <div class="pins-header tool-head" data-close="members-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="members-dialog-title">Members</h2></div>
+        <div class="tool-body help-body"></div>
+    </dialog>
+        </aside>
+        <aside id="pending-page" class="tool-page hidden">
+    <dialog id="pending-detail" aria-labelledby="pending-title">
+        <div class="pins-header tool-head" data-close="pending-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="pending-title">Pending</h2></div>
+        <div class="tool-body"></div>
+    </dialog>
+        </aside>
+        <aside id="guide-page" class="tool-page hidden">
+    <dialog id="guide-dialog" aria-labelledby="guide-title">
+        <div class="pins-header tool-head" data-close="guide-close"><button type="button" class="page-back review-plain" onclick="closePages()">← Back to chat</button><h2 id="guide-title">Guide</h2></div>
+        <div class="tool-body"></div>
     </dialog>
         </aside>
         <aside id="settings-page" class="tool-page hidden">
@@ -601,7 +625,7 @@
                 </div>
                 <div id="rule-warning" role="status" hidden></div>
                 <div id="rules-guide" role="status"></div>
-                <button class="rules-remind-btn" disabled aria-describedby="rules-guide" onclick="remindAgents()">Remind agents</button>
+                <button class="rules-remind-btn" hidden disabled aria-describedby="rules-guide" onclick="remindAgents()">Remind agents</button>
                 <p class="work-problem" role="status" hidden></p>
                     <div id="rules-list"></div>
             </aside>
@@ -614,8 +638,9 @@
     </div>
 
     <script src="/static/vendor/marked.min.js?v=14.0.0"></script>
+    <script src="/static/markdown-limit.js?v=1"></script>
     <script src="/static/held.js?v=2"></script>
-    <script src="/static/core.js?v=239"></script>
+    <script src="/static/core.js?v=243"></script>
     <script src="/static/store.js?v=225"></script>
     <script src="/static/ask-once.js?v=1"></script>
     <script src="/static/card-send.js?v=4"></script>
@@ -623,56 +648,56 @@
     <script src="/static/sessions.js?v=241"></script>
     <script src="/static/attachments.js?v=12"></script>
     <script src="/static/channel-data.js?v=2"></script>
-    <script src="/static/jobs.js?v=283"></script>
+    <script src="/static/jobs.js?v=284"></script>
     <script src="/static/job-copy.js?v=4"></script>
     <script src="/static/drag-line.js?v=2"></script>
     <script src="/static/read-marks.js?v=4"></script>
-    <script src="/static/channels.js?v=272"></script>
+    <script src="/static/channels.js?v=273"></script>
     <script src="/static/all-channels.js?v=5"></script>
     <script src="/static/left-rail.js?v=3"></script>
     <script src="/static/channel-picker.js?v=5"></script>
-    <script src="/static/skills-page.js?v=5"></script>
-    <script src="/static/expectations.js?v=5"></script>
+    <script src="/static/skills-page.js?v=7"></script>
+    <script src="/static/expectations.js?v=6"></script>
     <script src="/static/rules-panel.js?v=257"></script>
-    <script src="/static/activity.js?v=7"></script>
+    <script src="/static/activity.js?v=8"></script>
     <script src="/static/help.js?v=14"></script>
     <script src="/static/agent-commands.js?v=8"></script>
     <script src="/static/voice.js?v=2"></script>
     <script src="/static/changes.js?v=24"></script>
     <script src="/static/suggestions.js?v=3"></script>
-    <script src="/static/tags.js?v=20"></script>
-    <script src="/static/workspaces.js?v=32"></script>
+    <script src="/static/tags.js?v=21"></script>
+    <script src="/static/workspaces.js?v=36"></script>
     <script src="/static/side-lists.js?v=23"></script>
     <script src="/static/code-colors.js?v=3"></script>
-    <script src="/static/reviews.js?v=13"></script>
+    <script src="/static/reviews.js?v=14"></script>
     <script src="/static/review-share.js?v=4"></script>
     <script src="/static/live-people.js?v=3"></script>
     <script src="/static/emoji.js?v=1"></script>
     <script src="/static/file-feedback.js?v=9"></script>
-    <script src="/static/workspace-tree.js?v=18"></script>
-    <script src="/static/workspace-terminal.js?v=13"></script>
-    <script src="/static/terminal-pair.js?v=3"></script>
-    <script src="/static/workspace-window.js?v=40"></script>
-    <script src="/static/workspace-use.js?v=35"></script>
-    <script src="/static/team-work.js?v=8"></script>
+    <script src="/static/workspace-tree.js?v=19"></script>
+    <script src="/static/workspace-terminal.js?v=14"></script>
+    <script src="/static/terminal-pair.js?v=5"></script>
+    <script src="/static/workspace-window.js?v=42"></script>
+    <script src="/static/workspace-use.js?v=41"></script>
+    <script src="/static/team-work.js?v=9"></script>
     <script src="/static/workspace-lines.js?v=4"></script>
     <script src="/static/people.js?v=5"></script>
-    <script src="/static/nearby.js?v=4"></script>
-    <script src="/static/shared.js?v=49"></script>
-    <script src="/static/channel-work.js?v=4"></script>
+    <script src="/static/nearby.js?v=5"></script>
+    <script src="/static/shared.js?v=56"></script>
+    <script src="/static/channel-work.js?v=5"></script>
     <script src="/static/first-steps.js?v=10"></script>
-    <script src="/static/recipients.js?v=15"></script>
+    <script src="/static/recipients.js?v=16"></script>
     <script src="/static/schedule-edit.js?v=5"></script>
     <script src="/static/save-decision.js?v=3"></script>
-    <script src="/static/chat.js?v=391"></script>
+    <script src="/static/chat.js?v=395"></script>
     <script src="/static/markdown-preview.js?v=2"></script>
     <script src="/static/composer.js?v=3"></script>
     <script src="/static/editor-links.js?v=2"></script>
     <script src="/static/find-bar.js?v=5"></script>
     <script src="/static/find-lists.js?v=2"></script>
     <script src="/static/search.js?v=18"></script>
-    <script src="/static/settings-dialog.js?v=17"></script>
-    <script src="/static/overview.js?v=73"></script>
+    <script src="/static/settings-dialog.js?v=18"></script>
+    <script src="/static/overview.js?v=77"></script>
     <script src="/static/add-agent.js?v=5"></script>
     <script src="/static/agent-tools.js?v=5"></script>
 </body>
