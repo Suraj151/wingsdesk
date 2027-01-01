@@ -1,11 +1,10 @@
 /* Native-feeling tweaks, active only in the desktop app (html.desktop). */
 html.desktop, html.desktop body { overscroll-behavior: none; }
 html.desktop body { -webkit-font-smoothing: antialiased; }
-/* App chrome is not selectable text, messages and inputs still are. */
-html.desktop header, html.desktop #channel-bar, html.desktop .channel-tab,
-html.desktop button, html.desktop .ov-row { -webkit-user-select: none; user-select: none; }
-html.desktop .msg-text, html.desktop textarea, html.desktop input,
-html.desktop pre, html.desktop code { -webkit-user-select: text; user-select: text; }
+/* As in VS Code: what one reads can be marked and copied, the chrome around it can't. The window library forbids it on <body>. */
+html.desktop body { -webkit-user-select: text; user-select: text; cursor: auto; }
+html.desktop :is(header, #channel-bar, #channel-sidebar, .channel-tab, .ov-row, .tool-head, .jobs-group-header, .rules-group-header, button, summary, [role=tab], [role=menu], [role=listbox]) { -webkit-user-select: none; user-select: none; }
+html.desktop :is(textarea, input) { -webkit-user-select: text; user-select: text; }
 /* Thin native-style scrollbars. */
 html.desktop ::-webkit-scrollbar { width: 10px; height: 10px; }
 html.desktop ::-webkit-scrollbar-track { background: transparent; }

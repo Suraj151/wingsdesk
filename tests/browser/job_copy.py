@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+from diff_marks import marks
 from jobs_panel import back, card, make, open_job
 from layout_matrix import AUDIT, THEMES
 from live_harness import ROOT, LiveRoom
@@ -108,6 +109,7 @@ def main():
         desk.wait("document.querySelectorAll('#changes-panel .changes-file').length === 2", "both files in the review page")
         desk.click(("#changes-panel .changes-path", "cart.py"))
         desk.wait("document.querySelector('.changes-lines')?.textContent.includes('sum(prices) * 2')", "the changed line")
+        marks(room, "def total(prices):", "    return sum(prices) * 2", "def total(prices):\n    return sum(prices)\n    return sum(prices) * 2")
         shot(desk, "3-review")
         desk.click(("#changes-panel button", "Back to the job"))
         desk.wait(f"document.querySelector('{BOX}').checkVisibility({{visibilityProperty: true}}) && board.openId === {job}", "the job again")

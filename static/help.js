@@ -209,7 +209,7 @@
         x.setAttribute('aria-label', 'Close');
         x.onclick = () => card.remove();
         card.append(text, x);
-        document.body.append(card);
+        document.getElementById('app').append(card);
     }
     async function openUpdate(refresh) {
         closeMenu();
@@ -228,7 +228,7 @@
         return from + ' → ' + (d.latest || 'newer version') + (d.revision && d.current ? ' (version ' + d.current + ')' : '');
     }
 
-    // --- Bottom-right notice ---
+    // --- The strip at the bottom ---
     function showNotice(d) {
         const available = d && (d.state === 'update_available' || d.available) && d.latest;
         if (!available || localStorage.getItem(DISMISS_KEY) === String(d.latest)) { notice.hidden = true; return; }
@@ -309,7 +309,7 @@
         notice.id = 'update-notice';
         notice.setAttribute('role', 'status');
         notice.hidden = true;
-        document.body.append(notice);
+        document.getElementById('app').append(notice);
         if (window.pywebview?.api) showResult();
         else window.addEventListener('pywebviewready', showResult, { once: true });
         // A suspended window may miss the timer. Use one deadline for all wake events.

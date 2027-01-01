@@ -80,7 +80,7 @@ class ChannelActivity(unittest.IsolatedAsyncioTestCase):
         live.typing, live.sent, live.shown = {}, {}, {"team": dict(typing=[], agents=[dict(name="c")], presence={})}
         await live.tick()
         await live.tick()
-        send.assert_awaited_once_with(dict(type="channel_live", channel="team", typing=[], agents=[], presence={}))
+        send.assert_awaited_once_with(dict(type="channel_live", channel="team", typing=[], agents=[], presence={}, states={}))
 
     async def test_burst(self):
         for i in range(60):

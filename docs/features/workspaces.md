@@ -75,12 +75,13 @@ In a Git workspace, **Changed files** works like VS Code Source Control. With **
 - **+** on the **Unstaged** heading stages every file of the group; **−** on **Staged** unstages them all.
 - Click **Staged** or **Unstaged** to fold or unfold that group. The window remembers it.
 - **⟳** beside the count reads the changes again, for example after work in another editor or terminal.
+- To copy lines from any view of changes, drag over them and press **Ctrl+C** (**⌘C** on a Mac). Line numbers and the + and − signs are left out.
 - The message box starts with two lines so the keyboard shortcut stays visible. Drag the bottom corner to make it taller. **Commit** stays one line high and moves below the box in narrow panes.
 - Write a message in the box under **Changed files** and click **Commit**, or press Ctrl+Enter. Commit is off until something is staged and the message is not empty. What is not staged stays as it is.
 - The counts are Git's own: **Staged (N)** and **Unstaged (N)** count every file there, and the number beside **Changed files** counts each file once. In your own workspace, totals include protected paths such as `.env`, even when their names are hidden.
 - Quick clicks are done one after the other, in the order you made them.
 - If the files changed meanwhile, for example in a terminal, nothing is done: the window says so and shows the list as it is now. Check it and click again.
-- Both apps need to support shared staging. Controls appear when the complete list is available. Only the owner can commit from the explorer. A teammate needs a separately approved [terminal session](workspace-access.md#terminal-sessions) to commit or push from that computer.
+- Both apps need to support shared staging. Controls appear when the complete list is available. Only the owner and a teammate with [Full system access](workspace-access.md#full-system-access) can commit from the explorer; that commit has the owner’s Git identity. Another teammate needs a separately approved [terminal session](workspace-access.md#terminal-sessions) to commit or push from that computer.
 
 ![Changed files with staged and unstaged groups and the two-line commit message box showing Ctrl+Enter](../images/workspace-git.png)
 

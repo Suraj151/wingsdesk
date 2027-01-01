@@ -509,10 +509,10 @@ function showChannelCreateDialog() {
 }
 
 /** Ask the server to change the channels. Without a connection nothing would happen and nobody would say so. */
-function _askServer(request) {
+function _askServer(request, words = 'Reconnecting. Try again in a moment.') {
     const open = window.ws?.readyState === WebSocket.OPEN;
     if (open) window.ws.send(JSON.stringify(request));
-    else showToast('Reconnecting. Try again in a moment.', 'error');
+    else showToast(words, 'error');
     return open;
 }
 

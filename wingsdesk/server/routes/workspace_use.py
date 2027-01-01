@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
 from wingsdesk.server import gate as windows, once, state, workspaces
-from wingsdesk.server.broadcast import Coalesce, _broadcast
+from wingsdesk.server.broadcast import Coalesce, _broadcast, _co_owners
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.routes import channel_work, shared, sharing
 from wingsdesk.server.store import reserved_channel
@@ -70,6 +70,11 @@ def access():
 
         async def announce(event):
             await _broadcast(json.dumps(event))
+            if event.get("type") == "workspace_access":
+                _co_owners(event)  # a suggestion can have come or gone
+            if event.get("type") == "workspace_access" and (event.get("removed") or event.get("rights")) \
+                    and state.sharing and event.get("channel") in state.sharing.rooms:
+                sharing.changed(event["channel"])  # whose agents this person may use can have changed with it
         _access = Access(folder, Gate(folder), workspaces.entries, channel_work.execute, who, Coalesce(announce), latest, whose, asked)
 
         async def on_rights():
@@ -230,7 +235,7 @@ def asking_member(inst, channel, number, own_copy=False):
     by = request(channel, number, me, inst["name"], keep_own=True) if own_copy else request(channel, number, me, inst["name"])
     if access().asker(registration(inst)) not in ((channel, by), *([(channel, me)] if own_copy else [])):  # somebody else asked meanwhile
         raise ChangesError(403, "You are not working on that message now. The person has to ask again.")
-    if by != me and not may_ask(inst, channel, by):
+    if by != me and not may_ask(inst, channel, by) and not ordered(channel, number, inst["name"], by):
         raise ChangesError(403, "This person may not ask you here.")
     return by
 
@@ -484,6 +489,11 @@ async def system_end(body: Sent):
     return await run(access().system_end(body.get("channel"), body.get("member"), body.get("side") or ""))
 
 
+@routes.get("/system-log", dependencies=own)
+async def system_log(channel: str):
+    return {"entries": access().system_log(channel)}
+
+
 @routes.post("/system-stop", dependencies=own)
 async def system_stop(body: Sent):
     return await run(access().system_stop_anyway(body.get("channel"), body.get("grant"), body.get("number"), body.get("agent")))
@@ -491,11 +501,16 @@ async def system_stop(body: Sent):
 
 @routes.post("/decide", dependencies=own)
 async def decide(body: Sent):
-    channel, workspace, reason = body.get("channel"), body.get("workspace"), body.get("reason", "")
-    result = await run(access().decide(channel, workspace, body.get("request"), body.get("paths"), reason, body.get("always") is True))
+    return await decided(body.get("channel"), body.get("workspace"), body.get("request"), body.get("paths"), body.get("reason", ""), body.get("always") is True)
+
+
+async def decided(channel, workspace, request, paths, reason, always=False, by=None, who=None):
+    """`by`, `who`: the access of the co-owner who answers, and his member id."""
+    result = await run(access().decide(channel, workspace, request, paths, reason, always, by))
     if result["declined"] and reason.strip():
         from wingsdesk.server.routes import workspace_live
         _, me, people = whose(channel)
+        me = who or me
         link = await access().linked(channel, workspace)
         words = f"I did not take over the suggestion of {people.get(result['member'], 'a member')}: {reason.strip()}"
         for path in result["declined"]:

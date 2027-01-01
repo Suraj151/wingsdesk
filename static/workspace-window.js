@@ -246,13 +246,18 @@
         }
         function showGit(changed) {
             const available = (c.own ? changed?.git : changed?.index && rights.modify && rights.review !== 'before') && !changed.pending && !changed.cut;
-            tree?.setGit?.(available, !!c.own);
-            if (!available || !c.own) gitTip.remove();
+            const commits = c.own || holdsSystem();
+            tree?.setGit?.(available, commits);
+            if (!available || !commits) gitTip.remove();
             else if (!gitTip.parentNode) tips.append(gitTip);
         }
+        /** Full system access: in the folder this person may do what its owner may. */
+        function holdsSystem() { return !c.own && !!window.WorkspaceUse?.systemOf(origin, w.id, c.member); }
+        let wasSystem = false;  // Full access and Full system access give the same rights for the files
         function access() {
+            wasSystem = holdsSystem();
             guide();
-            may.textContent = c.own ? 'Yours' : window.WorkspaceUse?.systemOf(origin, w.id, c.member) ? 'Full system access' : kit.nameOf(rights);
+            may.textContent = c.own ? 'Yours' : holdsSystem() ? 'Full system access' : kit.nameOf(rights);
             may.title = kit.sentence('You', whole, rights, c);
         }
         /** Only for now: a workspace always opens at full width. */
@@ -284,7 +289,7 @@
             const page = folder => look([folder], changesTag).then(r => { take(r); return r.folders[0]; });
             tree = WorkspaceTree.mount(treeBox, { key, channel: origin, rights, onOpen: (path, how = {}) => show(path, 0, how.keep, how.changed, how.side, true), onAction: action,
                 onRepository: base => { repo = base; changesTag = ''; refresh(); },
-                // Only the local route accepts commits. A peer can request index operations.
+                // The owner commits. A teammate stages; only Full system access commits too. The owner’s app checks both.
                 ...(lazy ? { git: async (action, paths, message) => {
                     try {
                         if (action !== 'refresh') await live(c.own ? 'git' : 'index', { workspace: w.id, owner: c.member, repo, action, paths, message, state: changesTag });
@@ -341,7 +346,7 @@
             active?.answers?.();  // messages missed without a connection
             crowd = got.people || {};
             allowed = got.members || [];
-            const other = refused || JSON.stringify(rights) !== JSON.stringify(got.rights);
+            const other = refused || JSON.stringify(rights) !== JSON.stringify(got.rights) || holdsSystem() !== wasSystem;
             refused = false;
             lostReason = '';
             if (lazy) {
@@ -1024,7 +1029,7 @@
                 if (name === 'Discussion') {
                     feedback ||= FileFeedback.open(aside, { items, editor, path, channel: origin, mentions, onDraft: dot, replies: inChat, toChat,
                         // The owner's app decides it, this only shows it.
-                        mayClose: i => !!opened?.own || i.member === opened?.me && i.who === (window.Shared?.me(origin) || username),
+                        mayClose: i => !!opened?.own || holdsSystem() || i.member === opened?.me && i.who === (window.Shared?.me(origin) || username),
                         send: data => send('feedback', data).then(r => {
                         if (r.gone) throw new Error('The file was opened again. Please send it once more.');
                         if (data.text && !r.stale) call(data.text, data.id || r.id).catch(e => showToast(`Your message is there, but the people in it were not told: ${e.message}`, 'error'));

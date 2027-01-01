@@ -14,7 +14,9 @@
         document.body.append(d);
         return d;
     }
-    async function ask(id, method, body) {
+    async function ask(s, method, body) {
+        const id = s.id;
+        if (window.Shared?.is(s.channel)) return void await CoOwner.run(s.channel, method === 'DELETE' ? 'schedule-delete' : 'schedule-edit', { id, ...body });
         const r = await fetch('/api/schedules/' + encodeURIComponent(id), { method, body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } }).catch(() => null);
         if (r?.ok) return;
@@ -59,7 +61,7 @@
         kind.onchange = draw;
         draw();
         const before = read();
-        d.append(el('p', 'review-dim', `For ${(s.targets || []).map(t => '@' + t).join(', ')} in #${s.channel}` + (s.active === false ? '. It is paused and stays paused.' : '')), words, time);
+        d.append(el('p', 'review-dim', `For ${(s.targets || []).map(t => '@' + t).join(', ')} in #${window.Shared?.label(s.channel) || s.channel}` + (s.active === false ? '. It is paused and stays paused.' : '')), ...(window.Shared?.is(s.channel) ? [el('p', 'review-dim', 'When you save it, it becomes your message and is deleted when your Full system access ends.')] : []), words, time);
         FieldRoom.watch(words, 10000, (most, length) => `A scheduled message can have at most ${most} characters. This one has ${length}.`);
         const save = foot(d, 'Save', () => {
             if (FieldRoom.refuse(words)) throw new Error('');  // stays open; the reason stands under the field
@@ -69,7 +71,7 @@
                 if (kind.value === 'once') body.send_at = new Date(date.value).getTime() / 1000;
                 else body.spec = read();
             }
-            return ask(s.id, 'PATCH', body);
+            return ask(s, 'PATCH', body);
         }, again => giveBack && Tags.waits(words, again, 'click Save again to save it'));
         words.addEventListener('input', () => { save.disabled = !words.value.trim(); });
         d.showModal();
@@ -81,7 +83,7 @@
     function remove(s) {
         const d = dialog('Delete this scheduled message?');
         d.append(el('p', '', `“${s.prompt}”`), el('p', 'review-dim', s.one_shot ? 'It will not be sent.' : 'It will not be sent again. To stop it for a while only, use Pause.'));
-        foot(d, 'Delete', () => ask(s.id, 'DELETE'));
+        foot(d, 'Delete', () => ask(s, 'DELETE'));
         d.showModal();
     }
     window.ScheduleEdit = { open, remove, PEN };

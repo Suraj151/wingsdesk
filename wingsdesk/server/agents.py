@@ -43,8 +43,8 @@ class AgentTrigger:
 
     async def trigger(self, agent_name: str, message: str = "", channel: str = "general",
                       job_id: int | None = None, **kwargs):
-        """Write to the agent's queue file. The worker terminal picks it up."""
-        self.trigger_sync(agent_name, message, channel, job_id, **kwargs)
+        """Write to the agent's queue file. The worker terminal picks it up. False: the agent was not asked."""
+        return self.trigger_sync(agent_name, message, channel, job_id, **kwargs)
 
     def trigger_sync(self, agent_name: str, message: str = "", channel: str = "general",
                      job_id: int | None = None, **kwargs):
@@ -69,6 +69,8 @@ class AgentTrigger:
             entry["member_ticket"] = kwargs["member_ticket"]
         if version:
             entry["selection_version"] = version
+            if kwargs.get("asked_by"):  # a guest: whether they may still ask is looked at again when it is handed over
+                entry.update({k: kwargs[k] for k in ("asked_by", "asked_message") if kwargs.get(k) is not None})
         if kwargs.get("system_grant"):
             # An order of a person with Full system access on this computer: under which grant it came, from whom, in which message.
             entry.update({k: kwargs[k] for k in ("system_grant", "system_from", "system_message") if k in kwargs})

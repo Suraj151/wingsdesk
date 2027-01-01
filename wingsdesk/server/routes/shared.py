@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 import sqlite3
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import ClientDisconnect
@@ -59,6 +59,13 @@ def _own_picture():
     return picture if is_picture(picture) else None
 
 
+def _asked(member, name, number):
+    """This computer's own person asked their agent in a joined channel: it may answer there also after its next prompt."""
+    from wingsdesk.server import mcp_bridge
+    if inst := state.registry.get_instance(name) if state.registry else None:
+        mcp_bridge.handed(inst, member.key, 0, member.channel_id, [number])
+
+
 guest: Guest | None = None
 
 
@@ -73,6 +80,7 @@ async def _guest():
         new.local.system = lambda key, writer: workspace_use.access().system_now(key, writer)
         new.local.order = lambda key, writer, number, name, grant: workspace_use.access().system_order(key, writer, number, name, grant)
         new.local.ordered = workspace_use.ordered
+        new.local.asked = _asked
         guest = new
     opened = guest
     await opened.open()
@@ -229,6 +237,18 @@ async def send_shared_message(request: Request, key: str):
 @routes.post("/api/shared/{key}/messages/{number}/remove")
 async def remove_shared_message(request: Request, key: str, number: int):
     return await _answer(request, lambda g: g.remove_message(key, number))
+
+
+@routes.post("/api/shared/{key}/messages/{number}/decide", dependencies=[Depends(owner_window)])
+async def decide_shared_question(request: Request, key: str, number: int):
+    """Only the person's own window: an agent here never answers as a co-owner of the host's computer."""
+    return await _answer(request, lambda g, choice, other: g.decide(key, number, choice, other), "choice", "other")
+
+
+@routes.post("/api/shared/{key}/own", dependencies=[Depends(owner_window)])
+async def own_shared_channel(request: Request, key: str):
+    """Only the person's own window, as with the answers."""
+    return await _answer(request, lambda g, action, data: g.own(key, action, data), "action", "data")
 
 
 @routes.post("/api/shared/{key}/react")

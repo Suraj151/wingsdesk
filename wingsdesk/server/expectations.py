@@ -381,6 +381,13 @@ class ExpectationStore(Store):
                                      reminded=bool(r.get("reminder")), alerted=bool(r.get("alert"))))
             return sorted(rows, key=lambda r: r["updated"], reverse=True)
 
+    def phase(self, channel, request, agent):
+        """How far this agent is with this request: "reply", "work", "" when nothing is open any more, None when it was never listed."""
+        with self._lock:
+            known = any((r["channel"], r["message_id"], r["by"]) == (channel, request, agent) for r in self._waiting + self._rows)
+        live = {r["phase"] for r in self.pending_tasks(channel, agent) if r["request"] == request} - {"review"}
+        return ("work" if "work" in live else "reply") if live else "" if known else None
+
     def unreported(self, channel, by, since):
         """What this agent took down after `since` and hasn't reported."""
         with self._lock:

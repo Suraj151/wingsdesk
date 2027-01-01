@@ -214,7 +214,11 @@ class InTheQueue(_Delivery):
                 me.busy = True
                 return True
             busy = False
-            working = lambda me: me.busy
+            seen = 0  # looks of the guard that found it at work
+
+            def working(me):
+                me.seen += me.busy and threading.current_thread().name == "order-guard"
+                return me.busy
 
             def interrupt(me):
                 self.escapes.append(len(self.turns))
@@ -342,7 +346,7 @@ class InTheQueue(_Delivery):
         def during(agent):
             append(self.path, dict(channel="one", sender="Host", text="Host: @bot build", selection_version="v1"))
             self.until(lambda: self.turns)
-            time.sleep(.3)
+            self.until(lambda: agent.seen > 1)
             agent.busy = False
             self.until(lambda: not guards())
             append(self.path, self.PLAIN)
@@ -360,7 +364,7 @@ class InTheQueue(_Delivery):
             for n in (101, 102):
                 append(self.path, dict(self.order, system_message=n))
             self.until(lambda: self.turns)
-            time.sleep(.2)
+            self.until(lambda: agent.seen > 1)  # the first look is written down by then, however slow the computer is
             agent.busy = False
             self.until(lambda: len(self.turns) == 2)
             self.active_id = ""
@@ -800,10 +804,17 @@ class WhoseRequest(unittest.TestCase):
             self.assertEqual(waits(), ["a"])  # the other person is not allowed any more
             for n in range(600):
                 local.ticket(str(n), "t", "eve")
-            self.assertIn("a", local.given)  # nobody can push out another person's
-            with patch("time.time", return_value=time.time() + 25 * 3600):
+            given = lambda: {r[0] for r in local.db.execute("SELECT ticket FROM given")}
+            self.assertIn("a", given())  # nobody can push out another person's
+            now = time.time()
+            with patch("time.time", return_value=now + 25 * 3600):
                 local.ticket("later", "t", "eve")
-            self.assertEqual(list(local.given), ["later"])
+                local.db.execute("DELETE FROM delivery")
+                local.again("bot", ["a", "later"])
+                self.assertEqual(waits(), ["later"])  # a stopped turn is not handed over again a day later
+            with patch("time.time", return_value=now + 10 * 24 * 3600):
+                local.ticket("last", "t", "eve")
+            self.assertEqual(given(), {"last"})
             local.db.close()
         one, two = dict(text="a", others=True), dict(text="b")
         self.assertEqual([[e.get("others") for e in handover(x)] for x in ([one, one], [one, two])], [[True], [None]])

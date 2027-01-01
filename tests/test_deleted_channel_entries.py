@@ -118,7 +118,7 @@ class LateNotes(unittest.IsolatedAsyncioTestCase):
 
     async def ended(self, action):
         with mock.patch.object(state, "_event_loop", asyncio.new_event_loop()) as loop, mock.patch.object(events, "broadcast_session", mock.Mock()), \
-                mock.patch.object(events.asyncio, "run_coroutine_threadsafe", mock.Mock()):
+                mock.patch.object(events, "run", mock.Mock()):
             events._on_session_change(action, dict(id=1, channel="shop", template_name="Review"))
             loop.close()
 

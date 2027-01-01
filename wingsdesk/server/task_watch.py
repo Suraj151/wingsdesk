@@ -127,7 +127,7 @@ def check(state, bridge, now=None):
         from wingsdesk.server.store import reserved_channel
         for channel in getattr(state, "room_settings", {}).get("channels", []):
             if not reserved_channel(channel) and not bridge.shared_destination(channel):
-                state.store.add("system", "Some request checks failed twice. Check the WingsDesk log.",
+                state.store.add("system", "Some request checks failed twice. The reason is in server-errors.log in the data folder.",
                                 msg_type="system", channel=channel)
                 break
 
@@ -144,7 +144,9 @@ def _notice(agent, request, due, kind):
 def _check_row(state, bridge, store, now, row, sole):
     _, room, job = store._destination or ("", "", 0)
     agent, channel, request = row["agent"], row["channel"], row["request"]
-    if not row.get("deadline") and now - row["updated"] < 600:
+    # Its answer was refused while it worked elsewhere, and the person was told that it comes: no ten minutes more.
+    owed = row["phase"] != "review" and bridge.owes(agent, channel, request, room, job)
+    if not row.get("deadline") and now - row["updated"] < 600 and not owed:
         return
     if room:
         host = state.sharing
@@ -168,7 +170,7 @@ def _check_row(state, bridge, store, now, row, sole):
         return
     guest = room and original.get("origin") == "guest"
     if guest:
-        if (room, original.get("member_id"), host.policy.key_for(agent)) not in host.policy.permissions:
+        if not host.policy.may(channel, original.get("member_id"), agent):
             return
     elif not bridge._by_person(original):
         return
@@ -234,7 +236,7 @@ def _check_row(state, bridge, store, now, row, sole):
             progress = max(progress, _activity(agent, channel, linked["id"], bridge))
     last = max(progress, row["updated"])
     age = now - last
-    if age < 600:
+    if age < 600 and not owed:
         return
     paused = state.router.is_paused(channel)
     busy = bridge.is_active(agent)
@@ -245,6 +247,6 @@ def _check_row(state, bridge, store, now, row, sole):
     # An automatic hop pause blocks agent-to-agent routing. A single direct reminder
     # of an already recorded human task never forwards the message that hit the cap.
     if ((not paused or row["phase"] == "work") and not guest and row["phase"] != "review" and not busy
-            and not unavailable and bridge.last_job(agent) in (None, job)
+            and not unavailable and (owed or bridge.last_job(agent) in (None, job))
             and store.claim_notice(row, "reminder", last, retry_at=now)):
         return "reminder"

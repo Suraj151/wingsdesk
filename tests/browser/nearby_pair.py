@@ -13,6 +13,7 @@ class LocalRoom(LiveRoom):
             # Keep the module available through interpreter startup.
             Path(directory, 'sitecustomize.py').write_text("""import os, sys
 sys.path.insert(0, os.getcwd())
+from tests.loopback import sitecustomize  # no door to the network
 from wingsdesk.sharing import network
 network.private = lambda ip: ip == '127.0.0.1'
 network.interfaces = lambda: ['127.0.0.1']

@@ -4520,6 +4520,15 @@ body.chat-empty #clear-chat-btn { display: none; }  /* nothing to clear */
     #app .ov-strip { max-height: 74px; }
     footer { padding: 8px 12px; }
 }
+/* A very low window, or the page made twice as large: the message box and its buttons always stay inside it. What stands
+   round them gets one line and scrolls, and Schedule message takes the height of the window. */
+@media (max-height: 520px) {
+    #app #composer-notices { max-height: 46px; }
+    #app .ov-strip { max-height: 26px; }
+    #input-row #input { max-height: 62px; overflow-y: auto; }
+    footer:has(> .schedule-popover:not(.hidden)) { z-index: 40; }
+    .schedule-popover { position: fixed; top: 8px; bottom: auto; max-height: calc(100vh - 16px) !important; }
+}
 @media (max-width: 480px) {
     /* Text box on its own full-width line, buttons below it. */
     #input-row { flex-wrap: wrap; }

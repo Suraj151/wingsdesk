@@ -27,6 +27,7 @@ class Watch(TestCase):
         self.bridge = Mock()
         self.bridge.is_active.return_value = False
         self.bridge.last_job.return_value = None
+        self.bridge.owes.return_value = False
         self.bridge._expectations.side_effect = lambda *_: self.state.expectations
 
     def tick(self, seconds):
@@ -101,6 +102,18 @@ class Watch(TestCase):
         self.tick(801)
         self.state.agents.trigger_sync.assert_called_once()
         self.state.store.add.assert_not_called()
+
+    def test_a_refused_answer_is_asked_for_as_soon_as_the_agent_is_idle(self):
+        self.bridge.owes.return_value = True
+        self.bridge.last_job.return_value = 7  # it worked in a job elsewhere
+        self.bridge.is_active.return_value = True
+        self.tick(20)
+        self.state.agents.trigger_sync.assert_not_called()
+        self.bridge.is_active.return_value = False
+        self.tick(50)
+        self.tick(80)
+        self.assertEqual(self.state.agents.trigger_sync.call_count, 1)
+        self.assertEqual(self.state.agents.trigger_sync.call_args.kwargs["channel"], "room")
 
     def test_current_reply_and_deleted(self):
         self.state.store.get_recent.return_value = [dict(sender="a", reply_to=4, timestamp=self.now + 800)]

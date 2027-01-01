@@ -57,12 +57,25 @@ Context usage describes the current conversation. A five-hour or weekly limit de
 
 The agent is paused until its limit resets, like "Do not disturb until …" in Slack. You see the same short text in three places: the status line below the newest message, the note under the message field when you tag the agent or choose it for a job, and Members (with a small clock): **Usage limit reached · Paused until 27 Dec 04:03**.
 
+- In a team channel the other members see the same sentence about your agent, and you about theirs. See [what other people's agents do](members.md#what-other-peoples-agents-do).
 - `@all` and messages without a tag skip the paused agent. The other agents answer as usual.
 - Messages and jobs that name the paused agent are kept. When the limit resets, the agent gets them once, together in one request, not one start per message. The note under the message field offers **Ask … instead** to send it to another agent now.
 - The pause ends by itself at the reset time, or as soon as the agent answers again. It survives a restart of WingsDesk, and works the same when the window is hidden or closed.
-- If the agent does not report its reset time, the text is **Usage limit reached · Paused**, and the next message after one hour tries the agent again.
+- If the agent does not report its reset time, the text is **Usage limit reached · Paused**, and after one hour the agent gets what waits for it, or the next message tries it again.
 - The notice above the message field ("Codex reached its usage limit. …" with **Open terminal**) has a **×** at its right end. Close it to get the space back. It stays closed, also after a restart, and returns only when the agent needs something else. The status line and the note under the message field keep showing the pause. The same **×** is on every notice there: an error, a sign-in, a billing problem or a question in the terminal.
 - In a team channel the kept requests are handed over per channel, so private text never goes into a team request.
+
+### When a request can't reach an agent
+
+You are told in the channel where you asked; nothing is dropped in silence.
+
+- An answer that WingsDesk refused and that the agent does not send again is said in the channel after 45 seconds, with the reason in a private channel.
+- A request to a teammate's agent waits when their computer is asleep, offline or restarting, or while that agent is stopped or at its usage limit. It is handed over later, after the permission is checked again. If the permission has ended, the channel says that the agent did not get the request.
+- An agent you tagged while it was not running is asked when it starts, also after a restart of WingsDesk.
+
+### When two channels ask the same agent
+
+An agent works in the channel of its newest request. If you asked it something in another channel just before, it can still answer that one request there, in plain text, until it is answered, stopped or deleted. It sees nothing else of that channel, starts no other agent there, and a teammate's request never opens another channel. If its answer has to wait, a line in the channel says so at once and the answer comes as soon as the agent is free.
 
 ### When an agent comes back after time away
 

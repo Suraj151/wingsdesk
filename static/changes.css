@@ -120,8 +120,10 @@
     line-height: 1.45;
     overflow-x: auto;
 }
-.changes-line { display: grid; grid-template-columns: 3.2em 3.2em max-content; white-space: pre; }
+.changes-line { cursor: text; display: grid; grid-template-columns: 3.2em 3.2em max-content; white-space: pre; }
 .changes-line .ln { text-align: right; padding-right: 6px; color: var(--text-dim); user-select: none; }
+/* A drag may start on a number or a sign, too: it starts at the code beside it. */
+.changes-line :is(.ln, .review-sign) { pointer-events: none; }
 .changes-line .tx { padding-right: 12px; }
 .changes-line.add { background: rgba(63, 185, 80, .15); }
 .changes-line.del { background: rgba(229, 83, 75, .15); }

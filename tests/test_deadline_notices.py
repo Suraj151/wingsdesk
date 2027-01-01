@@ -18,6 +18,7 @@ class DeadlineNotices(TestCase):
         self.state.store.get_recent.return_value = []
         self.state.router.is_paused.return_value = False
         self.bridge = Mock()
+        self.bridge.owes.return_value = False
         self.bridge._expectations.side_effect = lambda *_: self.state.expectations
         self.bridge.is_active.return_value = True
 

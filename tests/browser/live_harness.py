@@ -55,6 +55,9 @@ def claim_port(port):
 # A closed group on the network for this test and every server it starts (see tests/__init__.py): no real WingsDesk
 # nearby is ever found or invited.
 os.environ.setdefault("WINGSDESK_NEARBY_GROUP", "test-" + secrets.token_hex(6))
+# And no door to the network: see tests/loopback/sitecustomize.py.
+LOOPBACK = str(ROOT / "tests" / "loopback")
+os.environ["PYTHONPATH"] = os.pathsep.join([LOOPBACK, *(p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and p != LOOPBACK)])
 
 
 def free_port():

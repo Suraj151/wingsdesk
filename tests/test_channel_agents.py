@@ -202,6 +202,13 @@ class ChannelAgents(unittest.TestCase):
         self.assertEqual(self.page.post("/api/trigger-agent", json=dict(agent="codex", message="x", channel="design")).status_code, 409)
         self.assertEqual(self.woken()["codex"], 0)
 
+    def test_a_button_does_not_say_asked_when_nobody_was(self):
+        ask = lambda: self.page.post("/api/trigger-agent", json=dict(agent="claude", message="x", channel="design"))
+        self.assertEqual((ask().status_code, self.woken()["claude"]), (200, 1))
+        with patch.object(state.agents, "trigger_sync", return_value=False):
+            answer = ask()
+        self.assertEqual((answer.status_code, "can't be asked" in answer.json()["error"]), (409, True))
+
     def test_sessions(self):
         self.set("codex", False)
         tmpl = dict(id="t", roles=["writer"], phases=[])

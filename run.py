@@ -34,6 +34,24 @@ def _parse_args():
     return parser.parse_args()
 
 
+def _keep_errors(folder):
+    """The window starts this server without a terminal, so what goes wrong is kept in a small file: server-errors.log."""
+    from logging.handlers import RotatingFileHandler
+
+    class Private(RotatingFileHandler):
+        def _open(self):  # also the next one, when this one is full
+            os.close(os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+            return super()._open()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        handler = Private(folder / "server-errors.log", maxBytes=500_000, backupCount=1, encoding="utf-8")
+    except OSError:
+        return
+    handler.setLevel(logging.ERROR)
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(name)s] %(levelname)s: %(message)s"))
+    logging.getLogger().addHandler(handler)
+
+
 def _wait_for_ports(*ports, limit=0.5):
     """Return as soon as the agents' ports answer, so the window opens sooner. Never wait longer than the limit."""
     import socket
@@ -95,6 +113,7 @@ def main():
     from wingsdesk.server.events import set_event_loop
     server_cfg = config.get("server", {})
     chat_data = ROOT / server_cfg.get("data_dir", "./data")
+    _keep_errors(chat_data)
     ownership = former_name.only_server(chat_data, wait=10)  # kept until this server ends
     alone = ownership.__enter__()
     if alone is False:
@@ -133,6 +152,7 @@ def main():
     data_dir = ROOT / config.get("server", {}).get("data_dir", "./data")
     mcp_bridge._CURSORS_FILE = data_dir / "mcp_cursors.json"
     mcp_bridge._load_cursors()
+    mcp_bridge.mentions.keep_in(data_dir / "unread_mentions.json")
     from wingsdesk.server import catchup
     catchup.marks = catchup.Marks(data_dir / "catchup_marks.json")
     mcp_bridge._ROLES_FILE = data_dir / "roles.json"

@@ -25,6 +25,7 @@ import wingsdesk.sharing.reads as reads
 import wingsdesk.sharing.safe_db as safe_db
 import wingsdesk.sharing.tags as tagging
 import wingsdesk.usernames as usernames
+from wingsdesk.card_answer import card_answer
 from wingsdesk.message_limits import MESSAGE_CHARS, TOO_LONG
 from wingsdesk.team.credentials import CredentialStore
 
@@ -193,6 +194,19 @@ def _reactions(raw):
             if isinstance(name, str) and _line(name) == name and reaction_emoji(emoji)}
 
 
+def _cards(raw):
+    """{number: question} of the host's agents that this person may answer as a co-owner. A host before that sends none."""
+    cards = {}
+    for c in raw[:100] if isinstance(raw, list) else ():
+        if (not isinstance(c, dict) or _number(c.get("id")) is None or not isinstance(c.get("choices"), list) or not 0 < len(c["choices"]) <= 50
+                or not all(isinstance(x, str) and len(x) <= TEXT for x in c["choices"])):
+            continue
+        cards[c["id"]] = {"id": c["id"], "choices": c["choices"]}
+        if c.get("resolved") is True and isinstance(c.get("chosen"), str):
+            cards[c["id"]].update(resolved=True, chosen=c["chosen"][:TEXT], custom=c.get("custom") is True, by=_line(c.get("by")) or "", by_id=_id(c.get("by_id")))
+    return cards
+
+
 def _members(raw):
     if not isinstance(raw, list) or len(raw) > MEMBERS:
         raise Offline
@@ -282,6 +296,8 @@ class Link:
     async def call(self, method, route, body=None, **options):
         try:
             result = json.loads(await self.read(method, route, json=body, **options))
+        except UnicodeEncodeError:  # half an emoji: it can't be sent
+            raise Refused(422) from None
         except (ValueError, RecursionError):
             raise Offline from None
         if not isinstance(result, dict):
@@ -333,11 +349,14 @@ class Membership:
         self.member_id, self.name = row["member_id"], row["name"]
         self.channel, self.owner, self.channel_id = row["channel"], row["owner"], row.get("channel_id")
         self.live_supported = False
+        self.states_supported, self.agent_states, self.clock, self.clock_ahead = False, {}, (None, 0), 0  # what the other members' agents do (live.py)
         self.agent_zip = self.agent_images = self.own_delete = False
         self.once = False                  # The host makes nothing twice when the same request comes again (server/once.py)
         self.unanswered = deque(maxlen=200)  # ids of requests to a host that would
         self.agent_tags = False            # The host knows agents as owner/agent
         self.members, self.allow_agents, self.status = [], False, "connecting"  # then live, offline or removed
+        self.own = ""                      # Not empty: a co-owner of the host's computer. Changes with what there is to see
+        self.cards = {}                    # Questions of the host's agents that this person may answer as a co-owner
         self.agent_access = None           # The host's agents and whether this person may use them
         self.last = self.revision = None   # Newest message seen; the host's version of the channel
         self.messages, self.chars = {}, 0  # ID -> message, oldest first
@@ -362,7 +381,7 @@ class Membership:
                 **({"problem":"identity"} if self.link.network and self.link.network.mismatch else {}),
                 **(self.guest.local.public(self) if self.guest.local else {}), "live":self.live_supported,"key": self.key, "channel": self.channel, "owner": self.owner,
                 "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
-                "allow_agents": self.allow_agents, "agent_tags": self.agent_tags, "agent_access": self.agent_access, "status": self.status, "unsure": self.doubt is not None}
+                "allow_agents": self.allow_agents, "agent_tags": self.agent_tags, "agent_access": self.agent_access, "cards": list(self.cards.values()), "own": bool(self.own), "own_version": self.own, "status": self.status, "unsure": self.doubt is not None}
 
     def row(self):
         return {"key": self.key, "member_id": self.member_id, "name": self.name, "channel": self.channel,
@@ -421,7 +440,7 @@ class Membership:
         changed = raw.get("reactions")
         reactions = {int(k): _reactions(v) for k, v in list(changed.items())[:1000]
                      if isinstance(k, str) and k.isdecimal() and len(k) < 17 and int(k) not in removed} if isinstance(changed, dict) else {}
-        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "work_version":_number(raw.get("work_version")),"handoffs":raw.get("handoffs"),"work_mentions":raw.get("work_mentions"),"letters":_number(raw.get("letters")),"team":_number(raw.get("team")),"quick":raw.get("quick") is True,"once":raw.get("once") is True,"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "barred": [n for n in raw["barred"][:MEMBERS*AGENTS] if _line(n)] if isinstance(raw.get("barred"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
+        return {"presence_version": _number(raw.get("presence_version")), "presence": raw.get("presence"), "agent_states": raw.get("agent_states"), "now": raw.get("now"), "work_version":_number(raw.get("work_version")),"handoffs":raw.get("handoffs"),"asked":raw.get("asked"),"work_mentions":raw.get("work_mentions"),"letters":_number(raw.get("letters")),"team":_number(raw.get("team")),"quick":raw.get("quick") is True,"once":raw.get("once") is True,"live_names":raw.get("live_names"), "live":raw.get("live") is True, "signals":raw.get("signals"), "inbox": raw["inbox"] if isinstance(raw.get("inbox"),list) else [], "cards": _cards(raw.get("cards")), "own": _line(raw.get("own")) or "", "barred": [n for n in raw["barred"][:MEMBERS*AGENTS] if _line(n)] if isinstance(raw.get("barred"),list) else [], "channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
                 "allow_agents": raw.get("allow_agents") is True, "agent_access": _access(raw.get("agent_access"),MEMBERS*AGENTS if raw.get("live") is True else AGENTS),
                 "agent_zip": raw.get("agent_zip") is True,
                 "agent_images": raw.get("agent_images") is True, "own_delete": raw.get("own_delete") is True,
@@ -555,6 +574,8 @@ class Membership:
         self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
         back = self.status != "live"
         self.allow_agents, self.agent_access, self.status = reply["allow_agents"], reply["agent_access"], "live"
+        self.cards = reply.get("cards") or {}
+        self.own = reply.get("own") or ""
         self.agent_zip = reply.get("agent_zip", False)
         self.agent_images = reply.get("agent_images", False)
         self.own_delete = reply.get("own_delete", False)
@@ -563,6 +584,9 @@ class Membership:
         self.presence_version = reply.get("presence_version")
         self.presence_supported = isinstance(reply.get("presence"), dict)
         self.presence = reply["presence"] if self.presence_supported else {}
+        self.states_supported = isinstance(reply.get("agent_states"), dict)
+        self.agent_states = reply["agent_states"] if self.states_supported else {}
+        self.clock = reply.get("now"), time.time()
         self.live_supported = reply.get("live",False)
         self.live_names = reply.get("live_names")
         signals = reply.get("signals")
@@ -589,7 +613,7 @@ class Membership:
         self.keep(rows)
         previous=self.work_version
         self.work_version=reply.get("work_version")
-        if self.work_version is not None and previous!=self.work_version:
+        if self.work_version is not None and (back or previous!=self.work_version):
             await self.guest.send(dict(type="channel_work",channel=self.key,version=self.work_version))
         waiting, self.letters = self.letters, reply.get("letters") or 0
         if self.letters and waiting != self.letters:
@@ -603,10 +627,10 @@ class Membership:
         if reply.get("quick") and (self.quick is None or self.quick.done()):
             self.quick = asyncio.create_task(self.take_quick())
         if self.guest.local:
-            if not continuous or previous is None:
+            if previous is None:
                 reply["work_mentions"]=[]
             try:
-                await self.guest.local.receive(self,reply,rows if continuous else [])
+                await self.guest.local.receive(self,reply,rows,continuous)
             except Exception as error:  # A full disk, for example. The messages below must reach the page all the same.
                 log.warning("Agents of a team channel were left out: %s", type(error).__name__)
         self.ready.set()
@@ -679,6 +703,8 @@ class Membership:
         await self.guest.send({"type": "shared_removed", "key": self.key, "ids": ids})
 
     async def follow(self):
+        if self.work_version is None and self.guest.local:  # mentions in jobs while this app was closed are asked for too
+            self.work_version = self.guest.local.work_seen(self.key)
         while True:
             try:
                 if not self.ended:
@@ -1253,6 +1279,53 @@ class Guest:
             raise Offline
         member.wake.set()
         return {"removed": number}
+
+    async def own(self, key, action, data):
+        """What a co-owner does on the host's computer besides orders and answers, see server/co_owner.py there."""
+        member = self.current(key)
+        if member.status != "live" or member.doubt is not None:
+            raise SharedError(409, "Reconnect to the host first.")
+        if not isinstance(action, str) or data is not None and not isinstance(data, dict):
+            raise SharedError(422, "Invalid request")
+        try:
+            reply = await member.link.call("POST", "/own", {"action": action, "data": data or {}}, total=30)
+        except Refused as error:
+            member.wake.set()
+            raise SharedError(*{403: (403, f"Only {member.owner} can do this: you have no full system access to that computer now."),
+                                404: (404, f"{member.owner} has another version of WingsDesk, which can’t do this. Update both."),
+                                429: (429, "Too many requests at once. Try again in a moment.")}.get(
+                                    error.status, (422, "The host did not accept this."))) from error
+        except Offline:
+            raise SharedError(502, self.UNREACHABLE) from None
+        if action != "look":
+            member.wake.set()
+        if "problem" in reply:
+            raise SharedError(409, _line(reply["problem"], 400) or "The host did not accept this.")
+        return {"result": reply.get("result")}
+
+    async def decide(self, key, number, choice, other):
+        """A co-owner's answer to a question of the host's agent. The host looks at the access again."""
+        member = self.current(key)
+        if member.status != "live" or member.doubt is not None:
+            raise SharedError(409, "Reconnect to the host before answering.")
+        if (answer := card_answer({k: v for k, v in (("choice", choice), ("other", other)) if v is not None})) is None:
+            raise SharedError(422, "Choose an answer, or type one with at most 2,000 characters.")
+        try:
+            result = await member.link.call("POST", f"/messages/{number}/decide", {"other" if answer[1] else "choice": answer[0]})
+        except Refused as error:
+            member.wake.set()
+            raise SharedError(*{403: (403, f"Only {member.owner} can answer this: you have no full system access to that computer now."),
+                                404: (404, "This question is no longer available."),
+                                429: (429, "Too many answers at once. Try again in a moment."),
+                                507: (507, f"{member.owner}’s computer could not save your answer. Try again.")}.get(
+                                    error.status, (422, "The channel did not accept this answer."))) from error
+        except Offline:
+            raise SharedError(502, self.UNREACHABLE) from None
+        member.wake.set()
+        if not isinstance(result.get("chosen"), str):
+            raise SharedError(502, self.UNREACHABLE)
+        return {"chosen": result["chosen"], "custom": result.get("custom") is True, "by": _line(result.get("by")) or "",
+                "by_id": _id(result.get("by_id")), "already": result.get("already") is True}
 
     async def react(self, key, number, emoji):
         """One reaction of this person on a message of the channel; the same emoji again takes it back."""

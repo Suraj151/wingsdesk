@@ -50,7 +50,7 @@ class Restart(unittest.TestCase):
                 self.assertTrue(result.startswith("Error:"), result)
                 self.assertEqual(owed_replies.listed(folder, ("i", 2), channel, "room", 0), [])
                 self.assertEqual([r["message_id"] for r in bridge.owed_for_prompt(inst, channel, 7)], [msg["id"]])
-                local.rows = lambda key: []
+                local.includes = lambda key, name: False
                 self.assertEqual(bridge.owed_for_prompt(inst, channel, 7), [])
 
 

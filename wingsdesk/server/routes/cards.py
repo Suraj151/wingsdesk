@@ -114,7 +114,10 @@ async def resolve_decision(msg_id: int, request: Request):
         if updated:
             result["chosen"] = updated["metadata"]["chosen"]
             result["custom"] = updated["metadata"].get("custom", False)
+            result["by"] = updated["metadata"].get("by", "")
         return JSONResponse(result, status_code=404 if error == "message not found" else 400)
+    if state.sharing:
+        state.sharing.decided(updated)
     await _broadcast(json.dumps({"type": "message_update", "message": updated}))
     return {"ok": True, "chosen": updated["metadata"]["chosen"]}
 

@@ -3,19 +3,16 @@
 The one place every start of an agent meets (AgentTrigger) asks this first:
 - a message for everyone (@all, @both, untagged) skips the paused agent; the others work normally;
 - a message, job or request that names it is kept, and all kept ones are handed over once, as one summary
-  prompt, when the pause ends: at the reset time, on the agent's first reply, or (reset unknown) with the
-  first message after RETRY seconds.
+  prompt, when the pause ends: at the reset time, on the agent's first reply, or (reset unknown) after RETRY seconds.
 Kept in one small file, so a restart keeps the pause and the kept messages.
 """
-import json
-import os
 import re
-import tempfile
 import threading
 import time
 from pathlib import Path
 
 from wingsdesk.agents.live_model import claude_family
+from wingsdesk.server.work_store import read_json, write_json
 
 RETRY = 3600   # reset time unknown: try the agent again with the next message after one hour
 GRACE = 120    # after a hand-over, an old "limited" reading must not pause the agent again at once
@@ -32,12 +29,9 @@ class UsagePause:
         self.on_change = None
         self.polled = 0.0  # time.monotonic() of the page's last /api/overview: then the server need not look itself
         try:
-            self.agents = json.loads(self.path.read_text("utf-8"))
-            if not isinstance(self.agents, dict):
-                raise ValueError
+            self.agents = read_json(self.path, "messages kept for agents at their usage limit", lambda rows: isinstance(rows, dict)
+                                    and all(isinstance(row, dict) for row in rows.values())) or {}
             for name, row in self.agents.items():
-                if not isinstance(row, dict):
-                    raise ValueError
                 self.login_seen[name] = row.pop("login_seen", 0)
                 for key, until in row.pop("previous_limits", {}).items():
                     if isinstance(until, (int, float)) and until > self.clock():
@@ -46,18 +40,14 @@ class UsagePause:
             self.agents = {}
 
     def _save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False, encoding="utf-8") as out:
-            saved = {name: dict(row) for name, row in self.agents.items()}
-            for name, at in self.login_seen.items():
-                if at and name in saved:
-                    saved[name]["login_seen"] = at
-            for (name, key), until in self.previous_limits.items():
-                if until > self.clock():
-                    saved.setdefault(name, {}).setdefault("previous_limits", {})[key] = until
-            json.dump(saved, out)
-        os.chmod(out.name, 0o600)
-        os.replace(out.name, self.path)
+        saved = {name: dict(row) for name, row in self.agents.items()}
+        for name, at in self.login_seen.items():
+            if at and name in saved:
+                saved[name]["login_seen"] = at
+        for (name, key), until in self.previous_limits.items():
+            if until > self.clock():
+                saved.setdefault(name, {}).setdefault("previous_limits", {})[key] = until
+        write_json(self.path, saved)
         if self.on_change:
             self.on_change()
 
@@ -120,9 +110,10 @@ class UsagePause:
             return held, dropped
 
     def due(self):
-        """Agents whose reset time has passed."""
+        """Agents whose reset time has passed. Reset unknown: after an hour, when something waits for the agent."""
         now = self.clock()
-        return [n for n, r in list(self.agents.items()) if r.get("since") and r.get("until") and r["until"] <= now]
+        return [n for n, r in list(self.agents.items()) if r.get("since") and (
+            r["until"] <= now if r.get("until") else r.get("held") and now - r["since"] >= RETRY)]
 
     def retry_now(self, name):
         """Reset unknown and an hour has passed: the next message tries the agent again."""
@@ -132,6 +123,13 @@ class UsagePause:
     def view(self):
         return {n: {"since": r["since"], "until": r.get("until"), "held": len(r.get("held", [])) + r.get("dropped", 0)}
                 for n, r in self.agents.items() if r.get("since")}
+
+    def mark(self, rows):
+        """Put the pause of each agent into its overview row."""
+        paused = self.view()
+        for row in rows:
+            if row["name"] in paused:
+                row["paused"] = paused[row["name"]]
 
     def _switch(self, name, login):
         # Keep held messages in the normal queue. release_due hands them over once.
@@ -230,11 +228,11 @@ def handover(entries, dropped=0):
             # its own grant, author and message: it is never one line among those of others.
             deferred.append(e)
             continue
-        key = (e.get("selection_version"), e.get("member_ticket"),
+        key = (e.get("selection_version"), e.get("member_ticket"), e.get("asked_by"),
                e.get("channel") if e.get("selection_version") or e.get("member_ticket") else None)
         groups.setdefault(key, []).append(e)
     out = []
-    for (version, ticket, _), group in groups.items():
+    for (version, ticket, guest, _), group in groups.items():
         lines = []
         for e in group:
             where = f"#{e.get('channel', 'general')}" + (f" job_id={e['job_id']}" if e.get("job_id") is not None else "")
@@ -256,5 +254,7 @@ def handover(entries, dropped=0):
             entry["selection_version"] = version
         if ticket:
             entry["member_ticket"] = ticket
+        if guest:
+            entry["asked_by"] = guest
         out.append(entry)
     return out + deferred

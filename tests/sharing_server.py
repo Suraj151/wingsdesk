@@ -3,6 +3,7 @@
 The host's speed is then its own: the hundred members of a test run in another process. Never touches the user's room.
 """
 import asyncio
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -12,8 +13,11 @@ import socket
 import subprocess
 import sys
 import time
+from unittest.mock import patch
 from urllib.request import Request, urlopen
 
+from tests.loopback import sitecustomize as loopback
+from wingsdesk.sharing import network
 from wingsdesk.sharing.network import Destination, pinned_context
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,11 +91,18 @@ class Server:
         return len(list((proc / "fd").iterdir())), int(rss) / 1024
 
 
+def invitation(code):
+    """-> (where an invite code leads, its secret). The servers of a test are on 127.0.0.1, which the app itself never accepts."""
+    real = network.private
+    with patch.object(network, "private", lambda ip: ip == loopback.LOCAL or real(ip)) if not loopback.LAN else nullcontext():
+        return Destination.decode(code)
+
+
 class Door:
     """Where an invite code leads: the host's encrypted listener on this computer's private network address."""
 
     def __init__(self, code):
-        to, self.invite = Destination.decode(code)
+        to, self.invite = invitation(code)
         self.ip, self.port, self.context = to.routes[0].ip, to.routes[0].port, pinned_context(to.routes[0], to.pin)
 
 

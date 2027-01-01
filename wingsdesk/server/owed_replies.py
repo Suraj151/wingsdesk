@@ -67,6 +67,7 @@ def note(folder, agent_key, channel, message_id, now, room="", job=0):
         rows = _read(path)
         if not any(r["message_id"] == message_id for r in rows):
             _save(path, rows + [dict(message_id=message_id, since=now)])
+            return True  # the first refusal
 
 
 def clear(folder, agent_key, channel, message_id, room="", job=0):

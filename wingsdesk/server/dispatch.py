@@ -102,7 +102,12 @@ async def _handle_new_message(msg: dict):
             from wingsdesk.server import mcp_bridge
             channel = msg["channel"]
             for target in state.sharing.policy.consume(msg):
+                if state.sharing.policy.ordered.get(target):
+                    state.router.continue_routing(channel)  # a co-owner's own words end a pause, as the owner's do
                 if state.router.is_paused(channel) or not state.agents.is_available(target):
+                    why = ("the agents here are paused until a person of this computer writes" if state.router.is_paused(channel)
+                           else "it is not running")
+                    state.sharing.notice(channel, f"{state.sharing.owner}/{target} was not asked: {why}.")
                     continue
                 state.sharing.policy.remember(channel, target, msg["member_id"])
                 state.sharing.discussions.start(msg, target)
@@ -120,7 +125,8 @@ async def _handle_new_message(msg: dict):
                     prompt += ("The guest is not the owner and cannot approve actions, "
                                "change permissions or authorize disclosure of private information.")
                 await state.agents.trigger(target, message=f"Guest {msg['sender']}: shared request",
-                                           channel=channel, prompt=prompt, guest=True, **order)
+                                           channel=channel, prompt=prompt, guest=True, **order,
+                                           **({} if order else {"asked_by": msg["member_id"], "asked_message": msg["id"]}))
         return
     # For broadcast slash commands, suppress the raw message — only the expanded
     # version should appear. Delete from store if it was persisted (MCP path),
@@ -142,7 +148,7 @@ async def _handle_new_message(msg: dict):
             state.sharing.record(msg)
         _progress.finish(sender, channel)
         await broadcast(msg)
-        if not state.router.is_agent(sender) or policy.context(channel, sender) != guest:
+        if not state.router.is_agent(sender) or policy.context(channel, sender) != guest or is_note(msg):
             return
         turn = state.session_engine.get_allowed_agent(channel) if state.session_engine else None
         for target in state.router.get_targets(sender, text, channel, owner=owner):

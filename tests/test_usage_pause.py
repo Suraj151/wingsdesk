@@ -183,6 +183,8 @@ class PauseTest(unittest.TestCase):
     def test_damaged_file_starts_empty(self):
         (self.dir / "usage_pause.json").write_text("{not json")
         self.assertEqual(self.make().pause.view(), {})
+        kept, = self.dir.glob("usage_pause*damaged*")
+        self.assertEqual(kept.read_text(), "{not json")
 
     def test_two_channels_one_summary(self):
         self.limit()
@@ -238,6 +240,24 @@ class PauseTest(unittest.TestCase):
         self.assertEqual(len(q), 2)  # the hand-over of the kept one, then the new message itself
         self.assertIn("early", q[0]["prompt"])
         self.assertIn("later", q[1]["text"])
+
+    def test_unknown_reset_hands_over_by_itself(self):
+        """Nobody has to write a second message before the kept one is handed over."""
+        self.limit(minutes=0)
+        self.send("@codex early", to=("codex",))
+        self.clock.now += RETRY - 1
+        self.assertEqual(self.agents.release_due(), [])
+        self.clock.now += 1
+        self.agents.release_due()
+        self.assertIn("early", self.queue("codex")[0]["prompt"])
+        self.agents.release_due()
+        self.assertEqual(len(self.queue("codex")), 1)
+
+    def test_unknown_reset_wakes_no_agent_for_nothing(self):
+        self.limit(minutes=0)
+        self.clock.now += 5 * RETRY
+        self.agents.release_due()
+        self.assertEqual(self.queue("codex"), [])
 
     def test_every_agent_the_same_and_family_tags(self):
         self.limit("claude-2")

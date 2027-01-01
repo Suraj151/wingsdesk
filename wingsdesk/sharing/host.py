@@ -18,11 +18,11 @@ import time
 from types import MappingProxyType
 from typing import Annotated
 
-from fastapi import FastAPI, UploadFile, Form, HTTPException, Query, Request
+from fastapi import FastAPI, UploadFile, Form, HTTPException, Path as PathNumber, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from typing import Annotated
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 import uvicorn
 
 from wingsdesk.server.calm_server import Calm
@@ -30,6 +30,7 @@ from wingsdesk.server.calm_server import Calm
 from wingsdesk.message_limits import MESSAGE_BYTES, MESSAGE_CHARS
 from wingsdesk.usernames import NAME, WORDS, agent_names, normalized, numbered_agent
 from wingsdesk.server import once, refs
+from wingsdesk.card_answer import card_answer
 from wingsdesk.team.service import Body, Join
 from wingsdesk.sharing.files import Files
 from wingsdesk.sharing.lan import TELL, Lan
@@ -40,13 +41,15 @@ from wingsdesk.sharing.channel_agents import ChannelAgents
 from wingsdesk.sharing.avatars import clean_png, picture, revision
 
 
-from wingsdesk.sharing.live import Signal, clean, member_states
-from wingsdesk.sharing.relay import Relay, Publish, Answer, targeted
+from wingsdesk.sharing.live import Signal, agent_states, clean, clock, member_states
+from wingsdesk.sharing.relay import Relay, Publish, Answer, Undelivered, targeted
 from wingsdesk.sharing.safe_db import make_tables, sound
 
 log = logging.getLogger(__name__)
 
 
+CARDS, CHOICES, CARD_BYTES = 40, 50, 256 * 1024  # the newest questions that a co-owner gets with their buttons, and as many answered
+# ones; more choices or text in all than that would be too large for the reply, and are read as text
 TOLD = ("chat", "decision", "system", "session_start", "session_end")  # the kinds of messages the members get; the last three as a grey line
 
 class Message(Body):
@@ -68,6 +71,7 @@ class InviteOptions(Body):
     uses: int = Field(default=1, ge=1, le=50, strict=True)
     expires_in: int = Field(default=900, ge=60, le=86400, strict=True)
     client_id: str | None = Field(default=None, min_length=32, max_length=once.LONGEST)
+    _by: str | None = PrivateAttr(default=None)  # the Full system access of the co-owner who makes it: it ends with that one
 
 
 class ChannelJoin(Join):
@@ -198,12 +202,14 @@ class Host:
         self._roster = {}  # room -> read-only {member ID: name} with the owner, see roster(); one per room
         self.quick=quick.Quick(self.roster,lambda room,sender,body:self.quick_came(next((c for c,r in self.rooms.items() if r==room),None),sender,body))
         self.team_changed=lambda channel:None
+        self.acted=lambda member,grant,what,kind="did":None  # a co-owner did something here: the list of the access says it
         self.db.execute("CREATE TABLE IF NOT EXISTS work_versions(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, version INTEGER)")
         self.lan = Lan(self, Path(directory) / "network")
         self.policy = AgentPolicy(self, instances, changed)
         self.files = Files(directory, self.db, config or {})
         self.rates = {}
         self.ids = {}
+        self.asked = {}  # room -> {number there: message uid} of the agents' questions with buttons, oldest first
         self.unlisted = {}  # (member, client ID) -> its line is in the chat, but the list of shared messages could not be saved
         self.left = {}  # deleted channel -> its room, of which something could not be removed yet
         self.rooms = {r["channel"]: r["id"] for r in self.db.execute("SELECT * FROM rooms")}
@@ -228,6 +234,8 @@ class Host:
                 elif existing[0] == room:
                     self.ids[room, msg["id"]] = existing[1]
                     self.messages[uid] = msg
+                    if msg["type"] == "decision":
+                        self.asked.setdefault(room, {})[existing[1]] = uid
                     del known[uid]
             # A message that is gone from a damaged chat was not deleted: its files stay for the owner.
             damaged = "part of the chat" in safe_db.damaged
@@ -284,6 +292,8 @@ class Host:
         if room := self.rooms.pop(channel, None) or self.left.get(channel):
             self.left[channel] = room  # until all of it is gone: what fails below is tried again (channels.remove)
             self.workspaces.pop(room,None)
+            self.asked.pop(room, None)
+            self.policy.held.pop(room, None)
             self.quick.forget(room)
             for filename in ("jobs.json","jobs-moved.json","rules.json"):
                 (self.work_root/room/filename).unlink(missing_ok=True)
@@ -327,13 +337,16 @@ class Host:
             self.workspaces[room]=HostedChannel(self,room)
         return self.workspaces[room]
 
-    async def work_trigger(self,channel,name,jid,writer):
+    async def work_trigger(self,channel,name,jid,writer,ordered=None):
+        """`ordered`: the number of the message in the job, when its writer names the agent in their own words."""
         from wingsdesk.server import state
         if state.sharing is self and state.agents and state.agents.is_available(name):
             self.policy.remember(channel,name,None if writer=="owner" else writer)
-            await state.agents.trigger(name,channel=channel,job_id=jid,guest=writer!="owner",
+            order=self.policy.job_order(channel,writer,jid,ordered,name) if writer!="owner" and ordered is not None else {}
+            await state.agents.trigger(name,channel=channel,job_id=jid,guest=writer!="owner",**order,
+                **({} if order or writer=="owner" or not self.policy.still(channel,writer,name) else {"asked_by":writer}),
                 prompt=f"Use MCP chat_read(channel='{channel}', job_id={jid}) and reply in this job only with chat_send(channel='{channel}', job_id={jid})."
-                       + ("" if writer=="owner" else " " + GUEST_JOB))
+                       + ("" if writer=="owner" or order else " " + GUEST_JOB))
 
     def owner_image(self):
         try:
@@ -397,6 +410,8 @@ class Host:
                 self.selection.initial(room, options.agents or [])
             self.db.execute("DELETE FROM invites WHERE expires<=?", (time.time(),))
             self.db.execute("INSERT INTO invites VALUES(?,?,?,?,?)", (digest(secret), public, room, until, options.uses))
+            if options._by:
+                self.db.execute("INSERT INTO lent_invites VALUES(?,?)", (public, options._by))
             if options.client_id:
                 self.db.execute("INSERT INTO invite_made VALUES(?)", (digest(secret),))
             if lan:
@@ -429,9 +444,9 @@ class Host:
                 return secret, row
 
     def preview(self, secret):
-        row = self.one("""SELECT channel,room FROM invites JOIN rooms ON room=id
+        row = self.one("""SELECT channel,room,public_id FROM invites JOIN rooms ON room=id
                           WHERE hash=? AND expires>? AND uses>0""", digest(secret), time.time())
-        if not row:
+        if not row or not self.invite_counts(row["public_id"]):
             raise HTTPException(410, "Invite unavailable")
         return dict(channel=row["channel"], channel_id=row["room"], owner=self.owner,
                     member_count=len(self.info(row["channel"])["members"]), retry_join=True)
@@ -530,7 +545,7 @@ class Host:
             raise HTTPException(403, "Membership unavailable")
         return row
 
-    def revoke(self, channel, member, *, cancel_invites=False):
+    def revoke(self, channel, member, *, cancel_invites=False, by=None):
         room = self.rooms.get(channel)
         person = self.one("SELECT name FROM members WHERE room=? AND id=?", room, member)
         with self.db:
@@ -552,7 +567,7 @@ class Host:
                 del self.rates[key]
         self.policy.refresh_permissions()
         self.team_changed(channel)
-        self.notice(channel, f"{self.owner} removed {person[0]} from #{channel}." if cancel_invites
+        self.notice(channel, f"{by or self.owner} removed {person[0]} from #{channel}." if cancel_invites
                     else f"{person[0]} left #{channel}.")
         self.policy.changed(channel)
         return {"ok": True}
@@ -569,6 +584,16 @@ class Host:
                         sharing=dict(more, origin="system", shared_channel_id=self.rooms[channel], member_id="system")))
         except (OSError, sqlite3.Error):
             log.exception("A line for a team channel could not be saved")
+
+    def undelivered(self, member, data):
+        """A member's computer kept a request for its agent, and the permission ended before it could be handed over."""
+        offer = self.one("SELECT name FROM offers WHERE id=? AND member=?", data.agent_id, member["id"])
+        writer = self.owner if data.writer == "owner" else (self.one(
+            "SELECT name FROM members WHERE id=? AND room=?", data.writer, member["room"]) or ("",))[0]
+        if not offer or not writer:
+            raise HTTPException(404, "Unknown agent or member")
+        self.notice(member["channel"], f"{member['name']}/{offer[0]} did not get a request of {writer}: the permission it was sent with no longer counts.")
+        return {"ok": True}
 
     def record(self, msg, recovering=False):
         room = self.rooms.get(msg.get("channel"))
@@ -600,6 +625,8 @@ class Host:
             return  # Saved twice in the chat, after an error. Everybody has the first one.
         self.ids[(room, msg["id"])] = row[0]
         self.messages[uid] = msg
+        if msg["type"] == "decision":
+            self.asked.setdefault(room, {})[row[0]] = uid
         if added.rowcount and not recovering and msg["type"] == "chat":
             if msg.get("origin") == "agent":
                 self.discussions.route(msg, *self.discussion_limits(msg["channel"]))
@@ -681,9 +708,11 @@ class Host:
                       timestamp=msg["timestamp"], member_id=row["member"], client_id=row["client"],
                       kind="system" if msg["type"] not in ("chat", "decision") else "agent" if agent else "person", owner_member_id=row["member"] if agent else None, owner=msg.get("owner",self.owner) if agent else None,
                       type="chat", text=msg["text"], attachments=[])
-        if msg["type"] == "decision":  # only the owner has the buttons
-            options = " / ".join((msg.get("metadata") or {}).get("choices", []))
-            result["text"] += f"\n\n{self.owner} is asked: {options}"
+        if msg["type"] == "decision":  # the owner has the buttons, and who holds Full system access: cards()
+            meta = msg.get("metadata") or {}
+            people = [self.owner] + ([] if meta.get("resolved") else self.policy.holders(row["room"]))
+            result["text"] += (f"\n\n{' and '.join(people)} {'is' if len(people) == 1 else 'are'} asked: "
+                               + " / ".join(meta.get("choices", [])))
         if msg.get("attachments"):
             result["attachments"] = [self.files.describe(f) for f in self.db.execute(
                 "SELECT * FROM files WHERE room=? AND uid=?", (row["room"], msg["uid"]))]
@@ -699,6 +728,79 @@ class Host:
         if msg.get("reactions") and msg["type"] in ("chat", "decision"):
             result["reactions"] = dict(msg["reactions"])
         return result
+
+    def decided(self, msg):
+        """A question was answered: the co-owners hear it with their next sync."""
+        room = self.rooms.get(msg.get("channel"))
+        if room and msg.get("uid") in self.messages:
+            self.messages[msg["uid"]] = msg
+            with self.db:
+                self.bump(room)
+
+    def cards(self, member):
+        """The questions of this computer's agents, for a member who holds Full system access here: a co-owner answers them
+        like the owner. Everybody else reads them as text. Looked up with every sync, so the buttons go when the access ends."""
+        asked = self.asked.get(member["room"])
+        if not asked or not self.policy.system(member["channel"], member["id"]):
+            return []
+        found, left = {True: [], False: []}, CARD_BYTES
+        for number, uid in reversed(list(asked.items())):
+            msg = self.messages.get(uid)
+            if msg is None:
+                del asked[number]
+                continue
+            meta = msg.get("metadata") or {}
+            group = found[bool(meta.get("resolved"))]
+            if len(group) >= CARDS:
+                if meta.get("resolved"):
+                    del asked[number]  # answered long ago: only its text is read now
+                continue
+            card = dict(id=number, choices=meta.get("choices", []), **(dict(
+                resolved=True, chosen=meta.get("chosen", ""), custom=bool(meta.get("custom")), by=meta.get("by") or self.owner,
+                by_id=meta.get("by_member") or "owner") if meta.get("resolved") else {}))
+            size = len(json.dumps(card))
+            if len(card["choices"]) <= CHOICES and size <= left:
+                left -= size
+                group.append(card)
+        return found[False] + found[True]
+
+    def decide(self, member, number, body):
+        """The answer of a co-owner. The grant is looked up now: what the member's page still shows gives nothing."""
+        self.rate(member, "decide", 60)
+        grant = self.policy.system(member["channel"], member["id"])
+        if not grant:
+            raise HTTPException(403, "Only the owner can answer this")
+        row = self.one("SELECT uid FROM feed WHERE room=? AND id=? AND removed IS NULL", member["room"], number)
+        msg = self.messages.get(row["uid"]) if row else None
+        if not msg or msg["type"] != "decision":
+            raise HTTPException(404, "Question unavailable")
+        answer = card_answer(body)
+        if not answer:
+            raise HTTPException(422, "Invalid answer")
+
+        def saved(reply):
+            try:
+                self.record(reply)
+                self.policy.capture(member, reply, asking=msg["sender"])
+            except (OSError, sqlite3.Error):  # the answer is saved, and the next start lists it for the members
+                log.exception("An answer could not be passed on")
+        try:
+            updated, error = self.store.resolve_decision(
+                msg["id"], member["name"], answer[0], custom=answer[1], saved=saved,
+                member=dict(member_id=member["id"], tag=f"{self.owner}/{msg['sender']}"))
+        except OSError:
+            raise HTTPException(507, "Could not save") from None
+        if error and error != "already resolved":
+            raise HTTPException(404 if error == "message not found" else 422, error)
+        meta = updated["metadata"]
+        if not error:
+            self.decided(updated)
+            self.acted(member, grant, f"answered message {msg['id']} of {msg['sender']}"
+                       + (" in their own words" if meta.get("custom") else f": {meta['chosen']}"))
+            if msg["sender"] not in (a["name"] for a in self.policy.running().values()):
+                self.notice(member["channel"], f"{self.owner}/{msg['sender']} is not running now. The answer is saved.")
+        return updated, dict(chosen=meta["chosen"], custom=bool(meta.get("custom")), by=meta.get("by") or self.owner,
+                             by_id=meta.get("by_member") or "owner", already=bool(error))
 
     def rate(self, member, action, limit, window=60):
         bucket = self.rates.setdefault((member["id"], action), deque())
@@ -785,7 +887,8 @@ class Host:
         signals=self.relay.signals.get(room,{})
         info["presence_version"] = self.presence_versions.get(room, 0)
         info["presence"] = member_states(self.relay, room)
-        info["signals"] = {mid:data for mid,(when,data) in signals.items()
+        info["agent_states"], info["now"] = agent_states(self.relay, room), time.time()
+        info["signals"] = {mid:{k:v for k,v in data.items() if k != "ahead"} for mid,(when,data) in signals.items()
                            if mid!=member["id"] and time.monotonic()-when<6}
         if request.url.scheme == "https" and self.lan.route:
             info["routes"] = [r.wire() for r in self.lan.routes]
@@ -796,7 +899,17 @@ class Host:
             dict(wake, number=row["id"]) for row in rows[:100]
             for wake in self.discussions.for_message(self.messages[row["uid"]], member["id"])
         ]
+        # Which of these messages were said to have reached an agent of this member: their computer may have been away.
+        offers = {(member["name"] + "/" + r["name"]).casefold(): r["id"] for r in
+                  self.db.execute("SELECT id,name FROM offers WHERE member=?", (member["id"],))} if rows else {}
+        info["asked"] = [dict(number=row["id"], offer=offers[tag.casefold()]) for row in rows[:100] if offers
+                         for tag in (self.messages[row["uid"]].get("metadata") or {}).get("asked") or ()
+                         if isinstance(tag, str) and tag.casefold() in offers]
         info["barred"] = self.relay.barred(member["id"])
+        info["cards"] = self.cards(member)
+        if self.policy.system(member["channel"], member["id"]):
+            from wingsdesk.server import co_owner
+            info["own"] = co_owner.version(self, member["channel"], room)
         info["letters"] = self.letters.newest(room, member["id"])
         info["team"] = self.team.version(room)
         info["quick"] = info["once"] = True  # once: the same request sent again makes nothing twice (server/once.py)
@@ -804,11 +917,16 @@ class Host:
         return dict(info, revision=member["revision"], removed=removed, reactions=reactions,
                     messages=[self.public(r, member["channel"]) for r in rows[:100]], more=len(rows)>100)
 
+    def invite_counts(self, public):
+        """False for the invite of a co-owner whose Full system access ended."""
+        by = self.one("SELECT grant_id FROM lent_invites WHERE invite=?", public)
+        return not by or self.policy.counts(by[0])
+
     def invites(self, channel):
         self.info(channel)
         rows = self.db.execute("""SELECT public_id AS id, uses AS uses_left, expires AS expires_at
                FROM invites WHERE room=? AND uses>0 AND expires>?""", (self.rooms.get(channel), time.time()))
-        return {"invites": [dict(r) for r in rows]}
+        return {"invites": [dict(r) for r in rows.fetchall() if self.invite_counts(r["id"])]}
 
     def cancel(self, channel, code):
         with self.db:
@@ -943,6 +1061,19 @@ def guest_app(host, route=None):
         await _broadcast(json.dumps({"type": "delete", "ids": deleted}))
         return {"removed": number}
 
+    @app.post("/messages/{number}/decide")
+    async def decide(request: Request, number: Annotated[int, PathNumber(ge=1, lt=2**53)], body: dict):
+        from wingsdesk.server.broadcast import _broadcast
+        updated, result = host.decide(host.auth(request), number, body)
+        if not result["already"]:
+            await _broadcast(json.dumps({"type": "message_update", "message": updated}))
+        return result
+
+    @app.post("/own")
+    async def own(request: Request, body: dict):
+        from wingsdesk.server import co_owner
+        return JSONResponse(await co_owner.run(host, host.auth(request), body))
+
     @app.post("/react")
     async def react(request: Request, data: Reaction):
         return host.react(host.auth(request), data)
@@ -1072,7 +1203,10 @@ def guest_app(host, route=None):
     async def live(request: Request,data: Signal):
         m=host.auth(request)
         host.rate(m,"live",120)
-        host.relay.signals.setdefault(m["room"],{})[m["id"]]=(time.monotonic(),dict(typing=data.typing, agents=clean(data.agents), presence=data.presence))
+        signals = host.relay.signals.setdefault(m["room"],{})
+        ahead = clock(data.now, time.time(), signals.get(m["id"], (0, {}))[1].get("ahead", 0)) if data.now is not None else 0
+        signals[m["id"]]=(time.monotonic(),dict(typing=data.typing, agents=clean(data.agents, ahead=ahead), presence=data.presence, ahead=ahead,
+            quiet=None if data.quiet is None else clean(data.quiet, True, ahead)))
         return {"ok":True}
 
     @app.post("/offers")
@@ -1080,6 +1214,12 @@ def guest_app(host, route=None):
         m = host.auth(request)
         host.rate(m,"publish",60)
         return host.relay.publish(m,data)
+
+    @app.post("/undelivered")
+    async def undelivered(request: Request, data: Undelivered):
+        m = host.auth(request)
+        host.rate(m, "undelivered", 30)
+        return host.undelivered(m, data)
 
     @app.post("/answers")
     async def answers(request: Request, data: Answer):

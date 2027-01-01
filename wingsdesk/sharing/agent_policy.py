@@ -21,7 +21,10 @@ class AgentPolicy:
         self.changed = changed
         self.served = lambda name, channel, member, own=False: None  # told for whom an agent is woken
         self.system = lambda channel, member: None  # the grant of Full system access this member holds here, see Access.system_now
+        self.counts = lambda key: False  # does what a co-owner gave under this grant still count? See Access.system_counts
+        self.order = lambda channel, member, number, name, grant: False  # notes an order under it, see Access.system_order
         self.ordered = {}  # of the name that consume() just gave: the grant it came under. Read before the next await
+        self.held = {}  # room -> (the names holders() found, when)
         self.orders = {}  # message uid -> the grant it came under
         self.pending = {}
         self.followed = None  # the agents that ran when follow() last looked
@@ -31,7 +34,9 @@ class AgentPolicy:
             PRIMARY KEY(member,agent));
             CREATE TABLE IF NOT EXISTS guest_context(
             room TEXT REFERENCES rooms(id) ON DELETE CASCADE, agent TEXT, member TEXT,
-            PRIMARY KEY(room,agent))""")
+            PRIMARY KEY(room,agent));
+            CREATE TABLE IF NOT EXISTS lent_access(request TEXT PRIMARY KEY, grant_id TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS lent_invites(invite TEXT PRIMARY KEY, grant_id TEXT NOT NULL)""")
         # Agents whose latest wake-up came from a guest, and that guest's room.
         # A plain dict, because chat tools read it on worker threads.
         self.working = {r["agent"]: r["room"] for r in host.db.execute("SELECT room,agent FROM guest_context")}
@@ -87,8 +92,37 @@ class AgentPolicy:
         return {k: a for k, a in self.running().items() if self.host.selection.includes(room, a["name"])}
 
     def rows(self, member):
-        return {r["agent"]: r for r in self.host.db.execute(
-            "SELECT * FROM agent_access WHERE member=?", (member,))}
+        return {r["agent"]: r for r in self.host.db.execute("""SELECT a.*,l.grant_id FROM agent_access a
+            LEFT JOIN lent_access l USING(request) WHERE member=?""", (member,)) if self.valid(r)}
+
+    def valid(self, row):
+        """False for a yes of a co-owner whose own access ended: what he gave ends with it."""
+        return row["state"] != "allowed" or not row["grant_id"] or self.counts(row["grant_id"])
+
+    def lent_keys(self):
+        return [r[0] for r in self.host.db.execute("SELECT grant_id FROM lent_access UNION SELECT grant_id FROM lent_invites")]
+
+    def lent_ended(self, keys):
+        """These Full system accesses are over for good. -> ([(member, agent)] whose use ended, the open invites that ended, the members who came with one)"""
+        ended, db = [], self.host.db
+        invites, came = 0, []
+        with db:
+            for grant in keys:
+                for r in db.execute("""DELETE FROM agent_access WHERE state='allowed' AND request IN (SELECT request FROM lent_access WHERE grant_id=?)
+                        RETURNING member,agent""", (grant,)).fetchall():
+                    who = self.host.one("SELECT name,room FROM members WHERE id=?", r["member"])
+                    agent = who and self.host.one("SELECT name FROM channel_registrations WHERE room=? AND agent=?", who["room"], r["agent"])
+                    if agent:
+                        ended.append((who["name"], agent["name"]))
+                        self.host.bump(who["room"])
+                db.execute("DELETE FROM lent_access WHERE grant_id=?", (grant,))
+                came += [r[0] for r in db.execute("""SELECT m.name FROM joined_with j JOIN lent_invites l ON l.invite=j.invite
+                    JOIN members m ON m.id=j.member WHERE l.grant_id=?""", (grant,))]
+                invites += db.execute("DELETE FROM invites WHERE public_id IN (SELECT invite FROM lent_invites WHERE grant_id=?) AND uses>0 AND expires>?",
+                                      (grant, time.time())).rowcount
+                db.execute("DELETE FROM lent_invites WHERE grant_id=?", (grant,))
+        self.refresh_permissions()
+        return ended, invites, came
 
     def guest(self, member):
         self.follow()
@@ -105,8 +139,10 @@ class AgentPolicy:
         # A permission outlives a stop of the agent, so its owner can take it back meanwhile.
         stopped = {r["agent"]: dict(label=r["name"], name=r["name"]) for r in self.host.db.execute(
             "SELECT agent,name FROM channel_registrations WHERE room=? AND home<>''", (room,)) if r["agent"] not in live}
-        for row in self.host.db.execute("""SELECT a.*,m.name FROM agent_access a
-                JOIN members m ON m.id=a.member WHERE m.room=?""", (room,)):
+        for row in self.host.db.execute("""SELECT a.*,m.name,l.grant_id FROM agent_access a
+                JOIN members m ON m.id=a.member LEFT JOIN lent_access l USING(request) WHERE m.room=?""", (room,)).fetchall():
+            if not self.valid(row):
+                continue
             agent = live.get(row["agent"]) or stopped.get(row["agent"])
             if not agent:
                 continue
@@ -139,7 +175,8 @@ class AgentPolicy:
         self.changed(member["channel"])
         return {"state": "waiting"}
 
-    def decide(self, channel, data):
+    def decide(self, channel, data, by=None):
+        """`by`: the Full system access of the co-owner who answers. The yes ends with it."""
         room = self.host.rooms.get(channel)
         with self.host.db:
             if hasattr(data, "allow"):
@@ -149,6 +186,8 @@ class AgentPolicy:
                     raise HTTPException(409, "Request no longer active")
                 self.host.db.execute("UPDATE agent_access SET state=?,updated=? WHERE request=?",
                                      ("allowed" if data.allow else "declined", time.time(), data.id))
+                if data.allow and by:
+                    self.host.db.execute("INSERT OR REPLACE INTO lent_access VALUES(?,?)", (data.id, by))
                 # A no stays between the two people.
                 note = f"{self.host.owner} allowed {row[1]} to use {self.host.owner}/{self.added(room)[row[0]]['name']}." if data.allow else None
             else:
@@ -167,7 +206,25 @@ class AgentPolicy:
         self.changed(channel)
         return {"ok": True}
 
-    def capture(self, member, msg):
+    def holders(self, room):
+        """The names of the members who hold Full system access here now: the co-owners of this computer in that channel."""
+        names, at = self.held.get(room, ((), 0))
+        if time.monotonic() - at > 1:  # only for a sentence; one sync says it for a hundred questions
+            channel = next((c for c, r in self.host.rooms.items() if r == room), "")
+            names = [name for member, name in self.host.roster(room).items() if member != "owner" and self.system(channel, member)]
+            self.held[room] = names, time.monotonic()
+        return names
+
+    def job_order(self, channel, member, job, number, name):
+        """What makes a message in a job an order, as dispatch.py does for one in the channel. {}: an ordinary request."""
+        from wingsdesk.agents.order_guard import JOB
+        grant, number = self.system(channel, member), job * JOB + number
+        if not grant or not self.order(channel, member, number, name, grant["id"]):
+            return {}
+        return dict(system_grant=grant["id"], system_from=member, system_message=number)
+
+    def capture(self, member, msg, asking=None):
+        """`asking`: the agent whose question this message answers. It hears the answer whatever its tag looks like."""
         # Never evaluate slash commands, agent-family aliases or owner defaults here.
         if "@" not in msg["text"]:
             return
@@ -179,14 +236,15 @@ class AgentPolicy:
             plain = re.sub(r"(?<![\w.-])@([\w-]+)(?![\w/-])", lambda m: " " if m[1].lower() in own else m[0], words)
             text = local_tags(plain, self.host.owner, {a["name"].lower() for a in running.values()})
             return {m.lower() for m in re.findall(r"(?<![\w.-])@([\w-]+)", text)}
-        tags = tagged(msg["text"])
+        asked = {asking.lower()} if asking else set()
+        tags = tagged(msg["text"]) | asked
         if not tags:
             return
         rows = self.rows(member["id"])
         holds = self.system(member["channel"], member["id"])
         # An order needs the agent's name in the person's own words: one that stands in a quote or in code is somebody else's.
         from wingsdesk.server.routes.workspace_use import unquoted
-        said = tagged(unquoted(msg["text"])) if holds else set()
+        said = tagged(unquoted(msg["text"])) | asked if holds else set()
         ordered = {key for key, agent in running.items() if "all" in said or agent["name"].lower() in said}
         tickets = {key: rows[key]["request"] if key in rows and rows[key]["state"] == "allowed" else None for key, agent in running.items()
                    if ("all" in tags or agent["name"].lower() in tags)
@@ -216,17 +274,45 @@ class AgentPolicy:
             if agent and holds and key in ordered:
                 self.ordered = {agent["name"]: order}
                 yield agent["name"]
-            elif agent and request and self.host.one("""SELECT 1 FROM agent_access WHERE member=? AND agent=?
-                    AND request=? AND state='allowed'""", member, key, request):
+            elif agent and request and (row := self.rows(member).get(key)) and (row["request"], row["state"]) == (request, "allowed"):
                 self.ordered = {}
                 yield agent["name"]
+
+    def still(self, channel, member, name):
+        """May this person ask this agent of the owner now? For a request that waited since they asked."""
+        self.follow()
+        room = self.host.rooms.get(channel)
+        key = next((k for k, a in self.added(room).items() if a["name"] == name), None) if room else None
+        return bool(key and self.host.one("""SELECT 1 FROM agent_access JOIN members ON members.id=member
+            WHERE room=? AND member=? AND agent=? AND state='allowed'""", room, member, key))
 
     def refresh_permissions(self):
         # MCP reads run on worker threads. Publish an immutable snapshot instead
         # of sharing the event loop's SQLite connection with those threads.
-        self.permissions = frozenset(tuple(row) for row in self.host.db.execute(
-            """SELECT room,member,agent FROM agent_access JOIN members ON member=id
-               WHERE state='allowed'"""))
+        rows = self.host.db.execute("""SELECT room,member,agent,grant_id FROM agent_access JOIN members ON member=id
+               LEFT JOIN lent_access USING(request) WHERE state='allowed'""").fetchall()
+        self.permissions = frozenset(tuple(r)[:3] for r in rows if not r["grant_id"])
+        self.lent = tuple((tuple(r)[:3], r["grant_id"]) for r in rows if r["grant_id"])
+
+    @property
+    def permissions(self):
+        """(room, member, agent) of everybody who may ask now. Any thread."""
+        lent = self.lent
+        if not lent:
+            return self.given
+        counts = {key: self.counts(key) for key in {key for _, key in lent}}
+        return self.given | {who for who, key in lent if counts[key]}
+
+    @permissions.setter
+    def permissions(self, given):
+        self.given, self.lent = given, ()
+
+    def may(self, channel, member, name):
+        """Whether this member may ask this agent in this channel now: its owner allowed it, or the member holds Full
+        system access here. The one question for every way to an agent but the channel's own messages, where capture()
+        and consume() also look at the exact words. Any thread."""
+        key = self.key_for(name)
+        return bool(key) and ((self.host.rooms.get(channel), member, key) in self.permissions or bool(self.system(channel, member)))
 
     def key_for(self, name):
         return next((k for k, a in self.running().items() if a["name"] == name), None)

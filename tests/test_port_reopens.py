@@ -7,7 +7,6 @@ import unittest
 from contextlib import closing
 
 from tests.sharing_server import Server, free_port
-from wingsdesk.sharing import network
 
 
 class PortReopens(unittest.TestCase):
@@ -17,7 +16,7 @@ class PortReopens(unittest.TestCase):
             try:
                 s.api("POST", "/api/sharing/one/invites", {"uses": 2})
                 s.stop()
-                ip, port = network.interfaces()[0], free_port()  # Its own port: other tests use the usual one.
+                ip, port = "127.0.0.1", free_port()  # Its own port: other tests use the usual one.
                 with closing(sqlite3.connect(s.data / "channel-sharing.sqlite3")) as db, db:
                     db.execute("UPDATE lan_listener SET port=?", (port,))
                 other = socket.socket()

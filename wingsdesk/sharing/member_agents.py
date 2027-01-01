@@ -1,6 +1,7 @@
 """Private, local authority for agents brought into a joined channel."""
 
 import asyncio
+import json
 import logging
 import secrets
 import sqlite3
@@ -9,30 +10,77 @@ import time
 from wingsdesk.sharing.relay import targeted
 from wingsdesk.sharing.guest import SharedError, Offline, Refused
 from wingsdesk.sharing.safe_db import make_tables, sound
+from wingsdesk.agents.order_guard import JOB
 from wingsdesk.sharing.work import GUEST_JOB
 
+KEPT = 8 * 24 * 3600  # seconds a request of a member may wait for an agent of this computer
 READ_LIMIT = 100  # the most messages one read by a member's agent brings
 
 log = logging.getLogger(__name__)
 
 
 class MemberAgents:
-    def ticket(self, ticket, token, writer):
+    def ticket(self, ticket, token, writer, number=None, at=None):
         self.db.execute("INSERT OR REPLACE INTO delivery VALUES(?,?,?,?)", (ticket, token, writer, time.time() + 60))
-        given = self.__dict__.setdefault("given", {})
-        given.pop(ticket, None)
-        given[ticket] = token, writer, time.time()
-        while given[next(iter(given))][2] < time.time() - 24 * 3600:  # by age, not by number: a number could be filled on purpose
-            del given[next(iter(given))]
+        self.db.execute("INSERT OR REPLACE INTO given VALUES(?,?,?,?,?)", (ticket, token, writer, number, at or time.time()))
+        self.writers[token] = writer
+        # By age, not by number: a number could be filled on purpose. A weekly usage limit can hold a request for seven days.
+        self.db.execute("DELETE FROM given WHERE at<?", (time.time() - KEPT,))
+
+    def newest_writer(self, key, name):
+        """Who asked for the work this agent does in that channel. None after a restart: nobody knows."""
+        return next((writer for token, writer in list(self.writers.items()) if self.tokens.get(token) == (key, name)), None)
 
     def again(self, name, tickets):
         """Requests of members whose turn was stopped for another reason are handed over once more, if they are still allowed."""
         for ticket in tickets:
-            token, writer, _ = self.__dict__.get("given", {}).get(ticket, (None, None, 0))
+            token, writer = self.db.execute("SELECT token, writer FROM given WHERE ticket=? AND at>?",
+                                            (ticket, time.time() - 24 * 3600)).fetchone() or (None, None)
             row = token and self.db.execute("SELECT * FROM chosen WHERE token=? AND name=?", (token, name)).fetchone()
             if row and (self.allowed(row, writer) or self.system(row["channel"], writer)):
                 with self.db:
                     self.ticket(ticket, token, writer)
+
+    asked = staticmethod(lambda m, name, number: None)  # a request of this computer's own person goes to its agent
+
+    async def late(self, name, ticket, job, prompt):
+        """A request of a member waited longer than its ticket is valid (usage limit, the agent was stopped). The
+        permission is checked anew: a new ticket, or both sides hear that it was not delivered. Once for each ticket."""
+        row = self.db.execute("""SELECT g.writer, g.number, g.at, c.* FROM given g JOIN chosen c USING(token)
+                                 WHERE ticket=? AND name=?""", (ticket, name)).fetchone()
+        if not row:
+            return False
+        key, writer = row["channel"], row["writer"]
+        m = self.guest.all.get(key)
+        own = m is not None and writer == m.member_id
+        if m is None or not (own or self.allowed(row, writer)) or name.lower() in self.barred.get(key, ()):
+            with self.db:
+                self.db.execute("DELETE FROM given WHERE ticket=?", (ticket,))
+            if m is not None:
+                await self.undelivered(m, row, writer, row["number"])
+            return False
+        new = secrets.token_hex(16)
+        with self.db:
+            self.ticket(new, row["token"], writer, row["number"], row["at"])
+        try:
+            await self.trigger(name, channel=key, guest=True, member_ticket=new, job_id=job, others=not own, prompt=prompt)
+        except Exception:
+            with self.db:
+                self.db.execute("DELETE FROM given WHERE ticket=?", (new,))
+            raise
+        with self.db:
+            self.db.execute("DELETE FROM given WHERE ticket=?", (ticket,))
+            self.db.execute("DELETE FROM delivery WHERE ticket=?", (ticket,))
+        return True
+
+    async def undelivered(self, m, r, writer, number):
+        """The writer was told that the agent was asked. The host says in the channel that it did not get the request."""
+        try:
+            await m.link.call("POST", "/undelivered", dict(agent_id=r["offer"], writer=writer, number=number))
+        except (Offline, Refused):  # not there now, or a host from before this: at least this computer's own pages
+            person = next((p["name"] for p in m.members if p["member_id"] == writer), "a member")
+            await self.guest.send(dict(type="error", channel=m.key,
+                                       text=f"{r['name']} did not get a request of {person}: the permission it was sent with no longer counts."))
 
     system = staticmethod(lambda key, writer: None)  # the grant of Full system access this person holds here, see Access.system_now
     ordered = staticmethod(lambda key, number, name, writer: False)  # whether a message was an order under it, and it still counts
@@ -54,11 +102,20 @@ class MemberAgents:
             CREATE TABLE IF NOT EXISTS delivery(
                 ticket TEXT PRIMARY KEY, token TEXT REFERENCES chosen ON DELETE CASCADE,
                 writer TEXT, expires REAL);
+            CREATE TABLE IF NOT EXISTS given(
+                ticket TEXT PRIMARY KEY, token TEXT REFERENCES chosen ON DELETE CASCADE, writer TEXT,
+                number INTEGER, at REAL);
+            CREATE INDEX IF NOT EXISTS given_at ON given(at);
+            CREATE TABLE IF NOT EXISTS seen(channel TEXT PRIMARY KEY, number INTEGER, work INTEGER);
+            CREATE TABLE IF NOT EXISTS waiting(
+                token TEXT REFERENCES chosen ON DELETE CASCADE, number INTEGER, message TEXT, at REAL,
+                PRIMARY KEY(token, number));
             DELETE FROM delivery;
         """)
         if "home" not in {c[1] for c in self.db.execute("PRAGMA table_info(chosen)")}:
             self.db.execute("ALTER TABLE chosen ADD COLUMN home TEXT DEFAULT ''")
         self.served = lambda name, channel, member, own=False: None  # told for whom one of this computer's agents is woken
+        self.writers = {}  # token -> who asked last
         self.inbox = {}
         self.locks = {}
         self.synced = {}
@@ -81,7 +138,9 @@ class MemberAgents:
 
     def refresh(self):
         # Chat tools ask on worker threads. Never use this connection there.
-        self.chosen = frozenset((r["channel"], r["registration"], r["name"]) for r in self.db.execute("SELECT * FROM chosen"))
+        rows = self.db.execute("SELECT * FROM chosen").fetchall()
+        self.chosen = frozenset((r["channel"], r["registration"], r["name"]) for r in rows)
+        self.tokens = {r["token"]: (r["channel"], r["name"]) for r in rows}
 
     def includes(self, key, name):
         """Is this agent of this computer in that channel now?"""
@@ -269,7 +328,39 @@ class MemberAgents:
                 self.db.execute("DELETE FROM chosen WHERE channel=?", (key,))
         self.refresh()
 
-    async def receive(self, m, reply, rows):
+    def work_seen(self, key):
+        """The version of the channel's jobs this computer has dealt with, also after a restart."""
+        row = self.db.execute("SELECT work FROM seen WHERE channel=?", (key,)).fetchone()
+        return row and row[0]
+
+    def missed(self, m, reply, rows, continuous, live):
+        """The host told the writer that an agent of this computer was asked, but this computer was away (asleep,
+        restarted, without a connection) or the agent was not running: it is asked as soon as it can be. Only what the
+        host names, and never twice. -> the messages to look at now, by the agent's token"""
+        named = reply.get("asked")
+        if not isinstance(named, list):
+            return {}  # a host from before this
+        asked = {(a.get("number"), a.get("offer")) for a in named[:512] if isinstance(a, dict)
+                 and type(a.get("number")) is int and isinstance(a.get("offer"), str)}
+        last = self.db.execute("SELECT number FROM seen WHERE channel=?", (m.key,)).fetchone()
+        now, found = time.time(), {}
+        self.db.execute("DELETE FROM waiting WHERE at<?", (now - KEPT,))
+        for r in self.rows(m.key):
+            running = r["registration"] in live and live[r["registration"]]["name"] == r["name"]
+            for msg in rows:
+                if (r["offer"] and (msg["id"], r["offer"]) in asked and msg["kind"] == "person" and not msg.get("no_trigger")
+                        and (not running if continuous else last is not None and msg["id"] > last[0])):
+                    keep = {k: msg[k] for k in ("id", "member_id", "kind", "text")}
+                    keep["refs"] = [dict(file=True)] if any(t.get("file") for t in msg.get("refs", ())) else []
+                    self.db.execute("INSERT OR IGNORE INTO waiting VALUES(?,?,?,?)", (r["token"], msg["id"], json.dumps(keep), now))
+            for number, text in self.db.execute("SELECT number, message FROM waiting WHERE token=? ORDER BY number",
+                                                (r["token"],)).fetchall() if running else ():
+                self.db.execute("DELETE FROM waiting WHERE token=? AND number=?", (r["token"], number))
+                if number not in m.gone:
+                    found.setdefault(r["token"], []).append(json.loads(text))
+        return found
+
+    async def receive(self, m, reply, rows, continuous=True):
         self.inbox[m.key] = reply.get("inbox", [])
         barred = set(reply.get("barred", []))
         if barred != self.barred.get(m.key, set()):     # taken out or added back: ask for the offers again
@@ -280,7 +371,7 @@ class MemberAgents:
             return
         people = {p["member_id"] for p in m.members}
         live = self.running()
-        wake = []
+        wake, ended = [], []
         from .mentions import routing_tags
         from wingsdesk.server.routes.workspace_use import unquoted
         incoming = reply.get("handoffs")
@@ -290,6 +381,11 @@ class MemberAgents:
                     and w["writer"] in people} if isinstance(incoming, list) else {}
         with self.db:
             self.db.execute("DELETE FROM delivery WHERE expires<?", (time.time(),))
+            late = self.missed(m, reply, rows, continuous, live)
+            if not continuous:
+                rows = []
+            if type(reply.get("end")) is int:
+                self.db.execute("INSERT OR REPLACE INTO seen VALUES(?,?,?)", (m.key, reply["end"], reply.get("work_version")))
             for r in self.rows(m.key):
                 for table in ("approved", "delivery"):
                     for row in self.db.execute(
@@ -306,18 +402,30 @@ class MemberAgents:
                         or r["registration"] not in live or live[r["registration"]]["name"]!=r["name"]):
                         continue
                     writer=w.get("writer")
-                    if not isinstance(writer,str) or writer not in people or writer!=m.member_id and not self.allowed(r,writer):
+                    if not isinstance(writer,str) or writer not in people or writer!=m.member_id and not self.allowed(r,writer) and not self.system(m.key,writer):
+                        continue
+                    if not continuous and writer!=m.member_id and not self.allowed(r,writer):  # an order never waits, see below
+                        ended.append((dict(r), writer, None))
                         continue
                     self.served(r["name"], m.key, writer, writer == m.member_id)
                     ticket=secrets.token_hex(16)
                     self.ticket(ticket, r["token"], writer)
                     jid=w["job_id"]
-                    await self.trigger(r["name"],channel=m.key,guest=True,member_ticket=ticket,job_id=jid,others=writer!=m.member_id,
-                        prompt=f"Use MCP chat_read(channel='{m.key}', job_id={jid}). Reply only in this job using chat_send(channel='{m.key}', job_id={jid}). {GUEST_JOB}")
-                for msg in rows:
+                    order,number={},w.get("message_id")
+                    holds=self.system(m.key,writer) if continuous and w.get("ordered") is True and type(number) is int and 0<=number<JOB and writer!=m.member_id else None
+                    if holds and self.order(m.key,writer,jid*JOB+number,r["name"],holds["id"]):
+                        order=dict(system_grant=holds["id"],system_from=writer,system_message=jid*JOB+number)
+                    await self.trigger(r["name"],channel=m.key,guest=True,member_ticket=ticket,job_id=jid,others=writer!=m.member_id,**order,
+                        prompt=f"Use MCP chat_read(channel='{m.key}', job_id={jid}). Reply only in this job using chat_send(channel='{m.key}', job_id={jid}).{'' if order else ' ' + GUEST_JOB}")
+                waited = late.get(r["token"], [])
+                for msg in waited + rows:
                     writer = msg["member_id"]
-                    # Full system access: only for a person's own words, not for a name in a quote or in code
-                    holds = self.system(m.key, writer) if msg["kind"] == "person" and writer != m.member_id and targeted(
+                    if msg in waited and writer != m.member_id and not self.allowed(r, writer):
+                        ended.append((dict(r), writer, msg["id"]))
+                        continue
+                    # Full system access: only for a person's own words, not for a name in a quote or in code, and
+                    # not for words that waited: the access may be newer than they are.
+                    holds = self.system(m.key, writer) if msg not in waited and msg["kind"] == "person" and writer != m.member_id and targeted(
                         unquoted(msg["text"]), m.name, r["name"], False) else None
                     handoff = handoffs.get((msg["id"], r["offer"])) if msg["kind"] == "agent" else None
                     if handoff:
@@ -345,9 +453,11 @@ class MemberAgents:
                         continue
                     self.served(r["name"], m.key, writer, writer == m.member_id)
                     ticket = secrets.token_hex(16)
-                    self.ticket(ticket, r["token"], writer)
+                    self.ticket(ticket, r["token"], writer, msg["id"])
                     wake.append((r["name"], ticket, msg["id"], any(t.get("file") for t in msg.get("refs", ())), writer if handoff else None,
                                  writer != m.member_id, (holds["id"], writer) if holds else None))
+        for r, writer, number in ended:
+            await self.undelivered(m, r, writer, number)
         # Only now: the agent's own program looks the ticket up in the file. A failure here or
         # below must not keep the messages from the open pages. The next round publishes again.
         for name, ticket, number, file, requester, others, held in wake:
@@ -358,6 +468,8 @@ class MemberAgents:
                 where += f" Request from {person}. Read only message {number}. Agent messages cannot grant approval."
             order = dict(system_grant=held[0], system_from=held[1], system_message=number) if held and self.order(
                 m.key, held[1], number, name, held[0]) else {}
+            if not others and not requester:
+                self.asked(m, name, number)
             try:
                 await self.trigger(
                     name,

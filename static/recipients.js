@@ -364,7 +364,7 @@
         render();
     }
 
-    document.addEventListener('usage-pause', () => renderInput());
+    for (const change of ['usage-pause', 'member-agents']) document.addEventListener(change, () => renderInput());
     window.Recipients = { running,
         init, render, renderInput, agentsChanged, notHere, current, describe, address, sent, rename, renameChannel, addLine,
         replyTo(name, person) { reply = person ? { note: true, people: [person] } : name ? { names: [name] } : null; render(); },

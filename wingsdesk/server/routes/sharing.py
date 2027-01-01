@@ -97,6 +97,10 @@ def current(*, create=False):
         from wingsdesk.server.routes import workspace_use
         host.policy.served = workspace_use.served
         host.policy.system = lambda channel, member: workspace_use.access().system_now(channel, member)
+        host.policy.counts = lambda key: workspace_use.access().system_counts(key)
+        host.policy.order = lambda channel, member, number, name, grant: workspace_use.access().system_order(channel, member, number, name, grant)
+        host.acted = lambda member, grant, what, kind="did": workspace_use.access().system_note(grant["id"], kind, f"{member['name']} {what}")
+        host.relay.holds = lambda room, member: workspace_use.access().system_held(room, member)
         host.letter_came = workspace_use.letters
         from wingsdesk.server.routes import workspace_live
         host.quick_came = workspace_live.came

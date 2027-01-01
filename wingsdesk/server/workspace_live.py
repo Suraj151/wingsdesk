@@ -676,7 +676,7 @@ class Live:
     async def feedback(self, file, window, rights, data):
         if data.get("do") == "add" and data.get("from") is not None and data.get("version") != file.text.version:
             return {"stale": True}  # the text changed meanwhile: the editor has it in a moment, and sends the right place
-        key = await self.said(file, window.link, window.name, window.member, data, window.mine)
+        key = await self.said(file, window.link, window.name, window.member, data, window.mine or system_access.whole(rights))
         if data["do"] != "react":
             self.talked(window.channel, window.room, window.workspace, mark(window.link, file.path), window.member, data["do"])
         return {"ok": True, "id": key}

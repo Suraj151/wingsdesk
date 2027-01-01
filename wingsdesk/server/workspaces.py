@@ -573,7 +573,7 @@ def end_grants(db, token):
         return
     db.execute("""INSERT OR IGNORE INTO gate_left SELECT id,link,kind,member FROM gate_records
         WHERE link=? AND kind IN ('grant','pending')""", (token,))
-    db.execute("DELETE FROM gate_records WHERE link=? AND kind IN ('grant','pending')", (token,))
+    db.execute("DELETE FROM gate_records WHERE link=? AND kind IN ('grant','under','pending')", (token,))
 
 
 def _own_dict(own, group, at=None):

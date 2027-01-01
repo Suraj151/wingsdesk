@@ -370,7 +370,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
         sees(page, "My temporary note")
     mine = ROWS + ".find(e => e.dataset.rawText?.endsWith('My temporary note'))"
     other = ROWS + ".find(e => e.dataset.rawText?.endsWith('from-maya'))"
-    check("guest can only delete own messages", ben.js(f"!!{mine}.querySelector('.delete-btn') && !{other}.querySelector('.delete-btn')"))
+    check("guest can only delete own messages", ben.js(f"!!{mine}.querySelector('.delete-btn') && [...{other}.querySelectorAll('.delete-btn')].every(b => getComputedStyle(b).display === 'none')"))
     ben.js(f"{mine}.querySelector('.todo-hint').click(); renderTodosPanel()")
     check("pin appears only for Ben", ben.js("document.querySelector('#pins-list').textContent.includes('My temporary note')") and not maya.js(f"{mine}.classList.contains('msg-todo')"))
     time.sleep(.6)  # a second click within half a second is a double click, and the app takes it as one

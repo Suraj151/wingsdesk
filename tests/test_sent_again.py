@@ -18,18 +18,18 @@ from urllib.request import Request, urlopen
 from fastapi import HTTPException
 
 from tests.own_channels import RIGHTS, TMP, App, wait
+from tests.sharing_server import invitation
 from wingsdesk.server import once
 from wingsdesk.server.jobs import JobStore
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.server.schedules import ScheduleStore
 from wingsdesk.sharing.guest import Offline
 from wingsdesk.sharing.host import Host, InviteOptions
-from wingsdesk.sharing.network import Destination
 from wingsdesk.sharing.work import Actor, JoinedChannel
 
 def inside(code):
     """The secret in an invite code. Its cover is encrypted with a new key each time, so the letters of the code differ."""
-    return Destination.decode(code)[1]
+    return invitation(code)[1]
 
 
 KEY = "0123456789abcdef0123456789abcde"  # and one more digit for each request

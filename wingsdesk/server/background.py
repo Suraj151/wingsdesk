@@ -1,6 +1,5 @@
 """Background threads: agent presence, unread mentions and due schedules."""
 
-import asyncio
 import json
 import logging
 import threading
@@ -8,7 +7,7 @@ import time as _time
 from pathlib import Path
 
 from wingsdesk.server import state
-from wingsdesk.server.broadcast import _broadcast, _progress, _schedule_status, broadcast_status
+from wingsdesk.server.broadcast import _broadcast, _progress, _schedule_status, broadcast_status, run
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +36,13 @@ def _dispatch_due(schedules, store):
         mention_str = " ".join(f"@{t}" for t in targets)
         full_text = f"{mention_str} {prompt}" if mention_str else prompt
         tags = _tags(s, full_text, channel)
+        if s.get("co_owner"):
+            from wingsdesk.server import co_owner
+            if co_owner.over(channel, s["co_owner"]["member"]):
+                continue  # not sent, and not used up: the end of the access puts the owner's version back
+            state._event_loop.call_soon_threadsafe(co_owner.send, s, tags)
+            schedules.sent(s)
+            continue
         # store.add triggers _handle_new_message via callback,
         # which routes @mentions to agents — no manual trigger needed.
         store.add(
@@ -49,6 +55,39 @@ def _dispatch_due(schedules, store):
         schedules.sent(s)
 
 
+_failed: dict = {}
+
+
+def _step(name, work, *args):
+    """One part of a round. An error in it must not keep the others from running; the same one is written down once."""
+    try:
+        work(*args)
+        _failed.pop(name, None)
+    except Exception as error:
+        if _failed.get(name) != repr(error):
+            _failed[name] = repr(error)
+            log.exception("%s failed", name)
+
+
+FLAGS = {"*_recovered": "{} lost the connection for a moment and is back. If it doesn't answer, send your message again.",
+         "*_stopped": "{} closed twice right after it started, so it isn't started again. Choose WingsDesk → Terminals to read "
+                      "what it said last and to start it again."}
+_shown_flags: set = set()
+
+
+def _show_flags(folder):
+    """What the program around an agent's terminal wants people to know. The note goes only after it was said, and one
+    that can't be removed is said once."""
+    for pattern, text in FLAGS.items():
+        for flag in folder.glob(pattern):
+            note = flag.name, flag.stat().st_mtime_ns
+            if note not in _shown_flags:
+                state.store.add("system", text.format(flag.read_text("utf-8").strip()))
+                _shown_flags.add(note)
+            flag.unlink()
+            _shown_flags.discard(note)
+
+
 _shown_unread: dict = {}
 
 
@@ -56,9 +95,8 @@ def _check_unread_mentions():
     """Show mentions an agent has not read, and prompt it again while it is idle."""
     from wingsdesk.server import mcp_bridge
     from wingsdesk.server.mention_watch import reminder
-    for name, channel in mcp_bridge.mentions.due(mcp_bridge.is_active):
-        if state.agents.is_available(name):
-            state.agents.trigger_sync(name, channel=channel, prompt=reminder(channel), guest=True, named=False)
+    for name, channel in mcp_bridge.mentions.due(mcp_bridge.is_active, state.agents.is_available):
+        state.agents.trigger_sync(name, channel=channel, prompt=reminder(channel), guest=True, named=False)
     current = {}
     for name in state.registry.get_all_names():
         rows = mcp_bridge.mentions.unread(name)
@@ -83,7 +121,10 @@ def _watch_limits():
         status = state.agents.get_status()
         if any(row.get("available") for row in status.values()):
             from wingsdesk.agents import overview
-            pause.observe(overview.collect(state.config, state.registry.get_all(), status)["agents"])
+            rows = overview.collect(state.config, state.registry.get_all(), status)["agents"]
+            pause.observe(rows)
+            pause.mark(rows)
+            _progress.look(rows)
     state.agents.release_due()  # usage limits whose reset time passed: one hand-over each
 
 
@@ -98,34 +139,14 @@ def start(data_dir):
     def _background_checks():
         next_check = 0
         import time as _time
-        from wingsdesk.server import mcp_bridge
+        from wingsdesk.server import mcp_bridge, unheard
+        uncertain = unheard.Uncertain(_data_dir)
 
         while True:
             _time.sleep(3)
-            try:
-                _watch_limits()
-            except Exception:
-                log.exception("Usage limit hand-over failed")
-            # Recovery flags
-            try:
-                for flag in _data_dir.glob("*_recovered"):
-                    agent_name = flag.read_text("utf-8").strip()
-                    flag.unlink()
-                    state.store.add(
-                        "system",
-                        f"{agent_name} lost the connection for a moment and is back. "
-                        "If it doesn't answer, send your message again."
-                    )
-                for flag in _data_dir.glob("*_stopped"):
-                    agent_name = flag.read_text("utf-8").strip()
-                    flag.unlink()
-                    state.store.add(
-                        "system",
-                        f"{agent_name} closed twice right after it started, so it isn't started again. Choose WingsDesk → "
-                        "Terminals to read what it said last and to start it again."
-                    )
-            except Exception:
-                pass
+            _step("Usage limit hand-over", _watch_limits)
+            _step("Telling of refused answers", unheard.tell_refused)
+            _step("Showing a note of an agent's terminal", _show_flags, _data_dir)
 
             # Pending instances (slot 2+) wait for human naming or agent claim.
             # No auto-confirm — identity must be explicitly resolved.
@@ -166,7 +187,7 @@ def start(data_dir):
                         # (A deliberate /api/deregister below stays non-reclaimable.)
                         result = state.registry.deregister(name, reclaimable=True)
                         if result:
-                            mcp_bridge.purge_identity(name)
+                            mcp_bridge.purge_identity(name, back=True)
                             state.registry.clean_renames_for(name)
                             renamed = result.get("_renamed_back")
                             if renamed:
@@ -178,10 +199,10 @@ def start(data_dir):
                                         "old_name": renamed["old"],
                                         "new_name": renamed["new"],
                                     })
-                                    asyncio.run_coroutine_threadsafe(_broadcast(rename_event), state._event_loop)
+                                    run(_broadcast(rename_event))
 
                 if _known_online != currently_online and state._event_loop:
-                    asyncio.run_coroutine_threadsafe(broadcast_status(), state._event_loop)
+                    run(broadcast_status())
 
                 # Clear stale activity for agents that went offline
                 with mcp_bridge._presence_lock:
@@ -197,18 +218,22 @@ def start(data_dir):
                     _known_active.clear()
                     _known_active.update(currently_active)
                     if state._event_loop:
-                        asyncio.run_coroutine_threadsafe(broadcast_status(), state._event_loop)
+                        run(broadcast_status())
                 _known_online.clear()
                 _known_online.update(currently_online)
-                _check_unread_mentions()
-                if _time.monotonic() >= next_check:
-                    next_check = _time.monotonic() + 30
-                    from wingsdesk.server import task_watch
-                    task_watch.schedule(state, mcp_bridge)
                 if state._event_loop:
                     state._event_loop.call_soon_threadsafe(_progress.expire, set(currently_online))
-            except Exception:
-                pass
+                _failed.pop("presence", None)
+            except Exception as error:
+                if _failed.get("presence") != repr(error):
+                    _failed["presence"] = repr(error)
+                    log.exception("The state of the agents could not be updated")
+            _step("Looking for unread mentions", _check_unread_mentions)
+            if _time.monotonic() >= next_check:
+                next_check = _time.monotonic() + 30
+                from wingsdesk.server import task_watch
+                _step("Looking after tasks", task_watch.schedule, state, mcp_bridge)
+                _step("Telling of uncertain requests", uncertain.check)
 
     threading.Thread(target=_background_checks, daemon=True).start()
 

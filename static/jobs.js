@@ -2518,7 +2518,7 @@ window.Jobs = { init: _jobsInit };
 function updateJobPausedNote() {
     const input = document.getElementById('jobs-conv-input-text');
     if (!input || !window.UsagePause) return;
-    const names = [...input.value.matchAll(/(?:^|[^\w.-])@(?:[\w-]+\/)?([\w-]+)/g)].map(m => m[1].toLowerCase());
+    const names = [...input.value.matchAll(/(?:^|[^\w.-])@((?:[\w-]+\/)?[\w-]+)/g)].map(m => m[1].toLowerCase());
     const target = document.getElementById('job-reply-target');
     if (target && !target.closest('.hidden') && target.value) names.push(target.value);
     UsagePause.note(document.getElementById('jobs-paused-note'), names, input);
@@ -2529,4 +2529,4 @@ document.addEventListener('input', e => {
     updateJobPausedNote();
 });
 document.addEventListener('change', e => { if (e.target.id === 'job-reply-target') updateJobPausedNote(); });
-document.addEventListener('usage-pause', updateJobPausedNote);
+for (const change of ['usage-pause', 'member-agents']) document.addEventListener(change, updateJobPausedNote);

@@ -11,6 +11,7 @@ import sys
 import time
 
 from change_review_live import show_changes
+from diff_marks import marks
 from layout_matrix import AUDIT, THEMES
 from live_harness import LiveRoom, ROOT
 from panel_tools import Desk, check
@@ -84,6 +85,9 @@ with LiveRoom() as room:
     check("the explained lines stand out", js("document.querySelectorAll('.review-lines .told').length") == 2)
     check("one column of line numbers", js("[...document.querySelectorAll('.review-lines .changes-line.ctx')][6].innerText.trim().startsWith('7')"), js("[...document.querySelectorAll('.review-lines .changes-line.ctx')][6].innerText"))
     shot(room, "explain-file")
+    lines = CODE.split("\n")
+    marks(room, lines[3], lines[6], "\n".join(lines[3:7]))
+    desk.wait("document.querySelector('.review-ask-lines')?.textContent === 'Ask about line 7'", "asking about what was marked with the mouse")
     note = lambda: desk.text(".review-note:not([hidden])")
     seen = [note()]
     for _ in STEPS[1:]:

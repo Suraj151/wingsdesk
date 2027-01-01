@@ -105,10 +105,9 @@ async def deregister_agent(name: str, request: Request):
     presented_token = _extract_agent_token(request)
     if presented_token and not auth_inst:
         return JSONResponse({"error": "stale_session"}, status_code=409)
-    if auth_inst:
-        name = auth_inst["name"]
-    elif registry and registry.is_agent_family(name):
+    if not auth_inst:
         return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
+    name = auth_inst["name"]
 
     result = registry.deregister(name)
     if result is None:
@@ -183,10 +182,10 @@ async def heartbeat(agent_name: str, request: Request):
     presented_token = _extract_agent_token(request)
     if presented_token and not auth_inst:
         return JSONResponse({"error": "stale_session"}, status_code=409)
-    if registry and registry.is_agent_family(agent_name) and not auth_inst:
+    if not auth_inst:  # whatever the name: every wrapper has a token, and a name from anybody would be kept for ever
         return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
 
-    current_name = auth_inst["name"] if auth_inst else agent_name
+    current_name = auth_inst["name"]
     with mcp_bridge._presence_lock:
         mcp_bridge._presence[current_name] = __import__("time").time()
     # Optional activity report from wrapper's terminal monitor
@@ -197,8 +196,7 @@ async def heartbeat(agent_name: str, request: Request):
             active_val = bool(body["active"])
             was_active = mcp_bridge._activity.get(current_name, False)
             mcp_bridge.set_active(current_name, active_val)
-            if auth_inst:
-                _progress.heartbeat(current_name, active_val, body.get("detail"))
+            _progress.heartbeat(current_name, active_val, body.get("detail"))
             _activity_changed = was_active != active_val
     except Exception:
         pass  # No body = plain heartbeat

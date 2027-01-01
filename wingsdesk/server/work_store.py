@@ -185,8 +185,8 @@ class Store:
             self._reload_failed = False
             raise SaveError("Could not save the board") from error
 
-    def _snapshot(self, path=None):
-        return replacing(path or self._path)
+    def _snapshot(self, path=None, mode="w"):
+        return replacing(path or self._path, mode)
 
     @asynccontextmanager
     async def finishing(self, item):

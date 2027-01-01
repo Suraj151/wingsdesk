@@ -31,6 +31,7 @@ class Activity:
         self.broadcast = broadcast
         self.clock = clock
         self.rows = {}
+        self.states = {}  # agent -> what it does now, whoever asked it: for the other members of its channels
         self.answered = {}  # agent -> (sole private channel, reply time)
         self.resumed = set()
         self.changed = {}
@@ -188,6 +189,30 @@ class Activity:
                 self.finish(name)
             elif agent.get("state") == "idle" and self.clock() - old["since"] > 4:
                 self.finish(name)
+
+    def look(self, agents):
+        """What each agent does, also where nothing is queued for it: other members see what its owner sees.
+        Only a fixed word, its time and the end of a pause. Never the tool, the question or the error."""
+        now, found = self.clock(), {}
+        for agent in agents:
+            pause, value = agent.get("paused") or {}, detail(agent)
+            if value == "waiting:model" or agent.get("account_choice"):  # its owner sees these before the pause
+                pause = {}
+            elif pause:
+                value = "waiting:limited"
+            elif not value:
+                value = {"unknown": "unknown", "waiting": "background"}.get(agent.get("state"))
+            elif not value.startswith("waiting:"):
+                value = "working"
+            if not value:
+                continue
+            old = self.states.get(agent["name"])
+            since = pause.get("since") or (old["since"] if old and old["activity"] == value else now)
+            found[agent["name"]] = row = dict(activity=value, since=since)
+            until = pause.get("until") or agent.get("limit_reset")
+            if value == "waiting:limited" and until:
+                row["until"] = until
+        self.states = found
 
     def expire(self, online):
         now = self.clock()

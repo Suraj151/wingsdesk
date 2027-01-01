@@ -62,7 +62,7 @@ These four views are available for every file. Markdown files also have **Previe
 | **Discussion** | Messages about the file. Select text first to write about those lines. **Reply to thread** answers, **Mark done** closes it. Type `@` for a person or an agent and `#` for a tag. |
 | **Versions** | Earlier texts, with the time and who wrote them. **Bring this version back…** puts one into the file for everyone. The text of now stays in the list. |
 
-Everyone who may read the file can write in its **Discussion**. Only the person who started a discussion and the owner of the workspace can use **Mark done** and **Reopen**. A closed discussion shows who closed it. Who is named with `@` gets a message in the channel. A notice says who gets none: somebody who may not open the file, or an agent you may not ask. A click on its tag opens the discussion. Up to 60 versions of a file are kept, from the first change made in WingsDesk.
+Everyone who may read the file can write in its **Discussion**. Only the person who started a discussion, the owner of the workspace and a person with Full system access can use **Mark done** and **Reopen**. A closed discussion shows who closed it. Who is named with `@` gets a message in the channel. A notice says who gets none: somebody who may not open the file, or an agent you may not ask. A click on its tag opens the discussion. Up to 60 versions of a file are kept, from the first change made in WingsDesk.
 
 Colours follow the file name. Click **Find** at the bottom to search in the open file. The arrow beside a line number hides or shows a block. Ctrl+Z takes back your own typing. Ctrl+[ and Ctrl+] change the indentation. On a Mac use Command in place of Ctrl. Tab moves to the next control.
 
@@ -186,7 +186,10 @@ This is the last entry in the access list. It lets one person use your computer 
 
 - **Ask:** choose **Ask for access**, or **Ask for full system access** once you have a lower level. The owner chooses **Choose access…** and **Full system access**.
 - **Give:** the owner sets a length from 1 to 1,440 minutes (default 15) or **Until I end it**, reads the warning and ticks the box. **Allow** stays off until then.
-- **Use:** the person opens every workspace that the owner shares in this channel, and clicks **Terminal** there at any time. Nothing is asked again, also after a reload. They can give orders to the owner’s agents by tagging them, for example `@maya/claude`.
+- **Use:** the person opens every workspace that the owner shares in this channel, and clicks **Terminal** there at any time. Nothing is asked again, also after a reload. They can also commit in the files window, like the owner. They can give orders to the owner’s agents by tagging them in the channel, for example `@maya/claude`. Tagged in a job, the agent works for them there too.
+- **Answer questions:** the person is a co-owner of your computer in this channel. When one of your agents asks a question with buttons, both of you see the buttons. The first answer counts, and the card says whose it was. In a job the answer is typed, and the agent takes either of you at your word. Only you can give or extend Full system access.
+- **Run the channel:** the person can also start and steer sessions, plan scheduled messages, add and remove your agents and other members, invite people, answer requests to use your agents or this channel’s workspaces, accept or decline the file changes that other members suggest, delete messages, and use **/clear** and **/continue**. They decide nothing about themselves, about you or about another person with Full system access. What they start or give to others ends with the access: sessions, scheduled messages, permissions and open invites. What you gave stays, and a scheduled message of yours that they changed is again as it was. Whoever they invited stays a member. One line in the channel says all of it, so that you can give something again. The person’s agents can do none of this.
+- **See what they did:** choose **Show list** under the workspace. It names the person, the time and the action, also after the access ended. Your computer knows the other person’s WingsDesk, not who sits in front of it.
 - **End:** either side chooses **End access** beside the workspace. The owner also finds it in the open workspace and under **Members**. The access from before is back, terminals close, agent work that the person ordered is stopped and new orders are no longer accepted as the owner’s. The owner’s card says if an agent could not be stopped. An agent that works on a request of the owner in the same turn is not stopped by itself: the owner can choose **Stop it anyway**, which breaks off their own request too.
 
 | Default theme | Light theme |
@@ -195,6 +198,8 @@ This is the last entry in the access list. It lets one person use your computer 
 | ![A teammate’s workspace with Full system access and its terminal](../images/full-system-terminal-default.png) | ![The same workspace in the light theme](../images/full-system-terminal-light.png) |
 
 It counts for one person in one channel. That person’s agents and other members get nothing. It is only available between the person who hosts the channel and a member.
+
+Your WingsDesk checks the access at every order and every answer. It knows which member’s app sent it, not who sat in front of that computer: that app accepts answers only from its own window and refuses agents, but a changed app could send one by itself. Give the access only to somebody whose computer you trust, too.
 
 Ending does not undo changes and does not stop programs already started. An agent that is working on the person’s order is stopped, together with anything you typed into that agent’s terminal meanwhile. Other people’s messages in the same work are given to the agent again. While it lasts, the person could change the computer so that they keep access.
 

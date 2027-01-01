@@ -12,6 +12,8 @@
     const button = (text, act, cls = 'review-plain') => { const b = el('button', cls, text); b.type = 'button'; if (act) b.onclick = act; return b; };
     const nice = role => role.charAt(0).toUpperCase() + role.slice(1).replace(/_/g, ' ');
     const me = () => window.username;
+    /** In a joined channel only the host's owner can have a turn, and he can be called like this person. */
+    const isMe = (s, who) => who === me() && !window.Shared?.is(s.channel);
 
     async function ask(path, body, method = 'POST') {  // path is below /api/sessions/
         const r = await fetch('/api/sessions/' + path, { method, body: body && JSON.stringify(body),
@@ -74,18 +76,21 @@
         if (s.state === 'review') return 'Result ready: your decision';
         if (s.choice_message_id != null) return 'Waiting for your choice';
         const who = s.current_agent || s.waiting_on;
-        return !who ? '' : who === me() ? 'Your turn' : `Waiting for ${who}`;
+        return !who ? '' : isMe(s, who) ? 'Your turn' : `Waiting for ${who}`;
     }
 
     /** The session goes on only when this person decides or writes. */
-    const needsYou = s => s.state === 'review' || s.state !== 'paused' && (s.choice_message_id != null || (s.current_agent || s.waiting_on) === me());
+    const needsYou = s => s.state === 'review' || s.state !== 'paused' && (s.choice_message_id != null || isMe(s, s.current_agent || s.waiting_on));
 
     /** What happens with your next message. Said in the bar, so nobody has to guess. */
     function help(s) {
+        const far = window.Shared?.is(s.channel);
+        if (s.state === 'review' && far) return 'Read the result below. Something missing? Click “Discuss more”.';
         if (s.state === 'review') return 'Read the result below. Something missing? Write it here: the agents discuss it and write a new result.';
         if (s.choice_message_id != null) return '';
         if (s.state === 'paused') return 'Nothing goes on until you click Continue.';
-        if (s.current_agent === me()) return s.own_words == null ? 'Write your answer below. You can send several messages.' : 'Add more, or click “My answer is complete”.';
+        if (isMe(s, s.current_agent)) return s.own_words == null ? 'Write your answer below. You can send several messages.' : 'Add more, or click “My answer is complete”.';
+        if (far) return s.co_owner ? `It ends when the Full system access of ${s.co_owner.name} ends.` : '';
         return 'Write at any time. Every agent answers you when its turn comes.';
     }
 
@@ -149,7 +154,7 @@
     let past = [], pastOf = '', turn = 0;
     async function loadPast(channel = activeChannel) {
         const mine = ++turn;
-        const found = window.Shared?.is(channel) ? [] : await ask('past?channel=' + encodeURIComponent(channel), null, 'GET').catch(() => []);
+        const found = window.Shared?.is(channel) ? (window.CoOwner?.now(channel)?.past || []).map(s => ({ ...s, channel })) : await ask('past?channel=' + encodeURIComponent(channel), null, 'GET').catch(() => []);
         if (mine !== turn) return;
         past = found;
         pastOf = channel;
@@ -157,7 +162,7 @@
     }
     function results() {
         if (!past.length || pastOf !== activeChannel) return [];
-        return [el('p', 'session-dock-title', `Results in #${pastOf}`), ...past.map(s => {
+        return [el('p', 'session-dock-title', `Results in #${window.Shared?.label(pastOf) || pastOf}`), ...past.map(s => {
             const b = button('', () => result(s), 'session-dock-row session-dock-past');
             b.dataset.initial = window.initialOf(s.title);
             b.title = s.title;
@@ -175,16 +180,17 @@
         x.setAttribute('aria-label', 'Close');
         head.append(title, x);
         text.innerHTML = renderMarkdown(s.text);  // makes everything that isn't Markdown plain text, as in the chat
-        const here = hasMessage(Number(s.message));
+        const far = window.Shared?.is(s.channel), shown = window.Shared?.label(s.channel) || s.channel;  // far: a co-owner reads the host's result
+        const here = !far && hasMessage(Number(s.message));
         if (here) foot.append(button('Make it a job', () => { close(); showConvertToJobModal(s.message); }));
         foot.append(button('Send to…', () => { close(); CardSend.open('Session result', s.title, s.text); }));
-        if (s.message == null) foot.append(el('span', 'session-hint', `#${s.channel} was deleted. The result stays here.`));
-        else foot.append(button(s.channel === activeChannel ? 'Show in chat' : `Go to #${s.channel}`, () => {
+        if (!far && s.message == null) foot.append(el('span', 'session-hint', `#${s.channel} was deleted. The result stays here.`));
+        else if (!far) foot.append(button(s.channel === activeChannel ? 'Show in chat' : `Go to #${s.channel}`, () => {
             close();
             if (s.channel !== activeChannel) switchChannel(s.channel);
             requestAnimationFrame(() => window.scrollToMessage(s.message));
         }, 'review-main'));
-        d.append(head, manage(s, title), el('p', 'session-hint', `${s.name} · by ${s.by} in #${s.channel} · ${new Date(s.at * 1000).toLocaleString()}`), text, foot);
+        d.append(head, ...(far ? [] : [manage(s, title)]), el('p', 'session-hint', `${s.name} · by ${s.by} in #${shown} · ${new Date(s.at * 1000).toLocaleString()}`), text, foot);
         d.addEventListener('close', () => { d.remove(); if (win === d) win = null; });
         openReader(d);
     }
@@ -243,7 +249,8 @@
 
     /** `draft`: {tmpl, id} of an agent's proposal. Its form opens at once. */
     function show(draft) {
-        if (window.Shared?.blocked('Sessions')) return;
+        const far = window.CoOwner?.now();
+        if (!far && window.Shared?.blocked('Sessions')) return;
         if (!closeReader()) return;
         const d = win = el('dialog');
         d.id = 'session-launcher-modal';
@@ -257,7 +264,8 @@
         const form = el('form');
         form.id = 'session-form';
         if (!draft) {
-            d.append(el('p', 'session-hint', `Agents work on one goal in #${activeChannel}, step by step, and end with one answer. You can write in between at any time.`));
+            d.append(el('p', 'session-hint', `Agents work on one goal in #${window.Shared?.label(activeChannel) || activeChannel}, step by step, and end with one answer.` + (far ? '' : ' You can write in between at any time.')));
+            if (far) d.append(el('p', 'session-hint', 'What you start here ends when your Full system access ends.'));
             const grid = el('div', 'session-grid');
             const pick = (b, draw) => {
                 for (const o of grid.children) o.setAttribute('aria-pressed', String(o === b));
@@ -265,7 +273,7 @@
                 title.textContent = 'New session · ' + b.querySelector('.session-tmpl-name').textContent;
                 form.scrollIntoView({ block: 'start' });
             };
-            for (const t of sessionTypes()) {
+            for (const t of far ? far.templates || [] : sessionTypes()) {
                 const b = card(t.name, t.gives ? 'You get: ' + t.gives.charAt(0).toLowerCase() + t.gives.slice(1) : t.description, t.is_custom && 'Yours');
                 b.dataset.id = t.id;
                 b.onclick = () => pick(b, () => fill(form, t));
@@ -274,7 +282,7 @@
             const own = card('Design your own', 'Say what you need. An agent proposes the steps, and you decide.');
             own.classList.add('session-design-card');
             own.onclick = () => pick(own, () => design(form));
-            grid.append(own);
+            if (!far) grid.append(own);
             d.append(grid);
         }
         d.append(form);
@@ -315,7 +323,8 @@
     }
 
     function fill(form, t, draftId) {
-        const here = activeChannel, agents = agentsHere(), people = [...agents, me()];
+        const here = activeChannel, far = !!window.CoOwner?.now(here), person = far ? Shared.host(here) : me(), you = far ? person : 'you';
+        const agents = far ? CoOwner.agents(here) : agentsHere(), people = [...agents, person];
         const goal = el('textarea');
         goal.id = 'session-goal-input';
         goal.rows = 2;
@@ -338,18 +347,18 @@
         const space = select([['', 'No workspace']], ''), job = select([['', 'No job']], ''), rules = el('div', 'session-rules');
         space.id = 'session-workspace';
         job.id = 'session-job';
-        for (const j of (window.tagJobs?.() || []).filter(j => j.status !== 'archived')) job.append(new Option(j.title, j.id));
+        for (const j of ((far ? window.channelJobs : window.tagJobs)?.() || []).filter(j => j.status !== 'archived')) job.append(new Option(j.title, j.id));
         work.append(field('Workspace', space), field('Job', job, 'They read it first. The result is added to it.'));
-        const active = (window.tagRules?.() || []).filter(r => r.status === 'active');
+        const active = ((far ? window.channelRules : window.tagRules)?.() || []).filter(r => r.status === 'active');
         if (active.length) {
             const more = el('details');
-            more.append(el('summary', '', 'Remind the agents of your rules'), el('p', 'session-hint', 'These are the active rules you saved under Rules. All of them apply anyway. Select one to have it repeated in every turn.'), rules);
+            more.append(el('summary', '', 'Remind the agents of your rules'), el('p', 'session-hint', (far ? 'These are the active rules of this channel. ' : 'These are the active rules you saved under Rules. ') + 'All of them apply anyway. Select one to have it repeated in every turn.'), rules);
             rules.append(...active.map(r => { const l = el('label', 'session-rule'), c = el('input'); c.type = 'checkbox'; c.value = r.id; l.append(c, el('span', '', r.text)); return l; }));
             work.append(more);
         }
         const others = () => (window.channelList || []).filter(c => c !== here && !window.Shared?.is(c));
         const read = window.ChannelPicker.make({ all: false, channels: [], label: '', names: others });
-        if (others().length) {
+        if (!far && others().length) {
             const more = el('details');
             more.id = 'session-read';
             more.append(el('summary', '', 'Channels to read first'), read);
@@ -360,16 +369,20 @@
         own.type = 'checkbox';
         own.id = 'session-own-channel';
         ownBox.append(own, el('span', '', `Give it a channel of its own. Only the result comes back to #${here}${window.Shared?.host(here) ? ', where its members can read it' : ''}.`));
-        work.append(ownBox);
+        if (!far) work.append(ownBox);
         left.append(work);
-        fetch('/api/workspaces?channel=' + encodeURIComponent(here), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' })
-            .then(r => r.json()).then(r => space.append(...r.workspaces.map(w => new Option(w.name, w.id)))).catch(() => {});
+        if (far) space.append(...(window.tagWorkspaces?.() || []).map(w => new Option(w.name, w.id)));
+        else fetch('/api/workspaces?channel=' + encodeURIComponent(here), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' })
+            .then(r => r.json()).then(r => space.append(...r.workspaces.map(w => new Option(w.name, w.id)))).catch(() => {
+                space.append(new Option('The workspaces can’t be loaded. Open this page again.', ''));
+                space.lastChild.disabled = true;
+            });
 
         const cast = el('div', 'session-cast');
         cast.id = 'session-step-cast';
         right.append(el('h3', '', 'Who does what'));
         const casts = (t.roles || []).map((role, i) => {
-            const s = select(people.map(p => [p, p === me() ? `${p} (you)` : p]), agents.length ? agents[i % agents.length] : me());
+            const s = select(people.map(p => [p, p !== person ? p : far ? `${p} (owner)` : `${p} (you)`]), agents.length ? agents[i % agents.length] : person);
             s.className = 'session-cast-select';
             s.dataset.role = role;
             const steps = (t.phases || []).filter(p => (p.participants || []).includes(role)).map(p => p.name).join(', ');
@@ -379,10 +392,10 @@
         right.append(cast);
         const note = el('p', 'session-hint');
         const judge = () => {
-            const used = new Set(casts.map(s => s.value).filter(v => v !== me()));
+            const used = new Set(casts.map(s => s.value).filter(v => v !== person));
             const turns = countTurns(t, Number(options.get('rounds')?.value) || 1);
             note.classList.toggle('review-warn-text', !agents.length);
-            const names = [...new Set(casts.map(s => s.value === me() ? 'you' : s.value))];
+            const names = [...new Set(casts.map(s => s.value === person ? you : s.value))];
             note.textContent = !agents.length ? 'No agent is running. You can start the session, but nobody answers in it until you start an agent.'
                 : `${names.join(' and ')} ${names.length > 1 ? 'take turns' : 'takes every turn'}: ${turns} answers in all.` + (used.size === 1 && casts.length > 1 ? ' A second agent would check the first one better.' : '');
         };
@@ -390,20 +403,21 @@
         judge();
 
         const row = foot(form, 'Start session', async () => {
-            if (activeChannel !== here) throw new Error(`You changed the channel. This form is for #${here}.`);
+            if (activeChannel !== here) throw new Error(`You changed the channel. This form is for #${window.Shared?.label(here) || here}.`);
             if (read.problem()) throw new Error(read.problem());
             if (!goal.value.trim()) { goal.focus(); throw new Error('Write the goal first: what should be there at the end?'); }
+            const cast = Object.fromEntries(casts.map(s => [s.dataset.role, s.value]));
+            const setup = { options: Object.fromEntries([...options].map(([k, c]) => [k, c.value])), workspace: space.value, job: Number(job.value) || 0,
+                rules: [...rules.querySelectorAll('input:checked')].map(c => Number(c.value)) };
+            if (far) return void await CoOwner.run(here, 'session-start', { template_id: t.id, goal: goal.value.trim(), cast, setup });
             const begun = await ask('start', { template_id: t.id, ...(draftId && { draft_message_id: draftId }), channel: here, goal: goal.value.trim(), started_by: me(),
-                cast: Object.fromEntries(casts.map(s => [s.dataset.role, s.value])),
-                setup: { options: Object.fromEntries([...options].map(([k, c]) => [k, c.value])), workspace: space.value, job: Number(job.value) || 0,
-                    channels: read.selection().channels, own_channel: own.checked,
-                    rules: [...rules.querySelectorAll('input:checked')].map(c => Number(c.value)) } });
+                cast, setup: { ...setup, channels: read.selection().channels, own_channel: own.checked } });
             if (begun.channel !== here && goal.isConnected) {
                 form.closest('dialog').close();  // the server accepted this draft
                 enter(begun.channel);
             }
         });
-        if (t.is_custom && !draftId) {
+        if (t.is_custom && !draftId && !far) {
             const gone = button('Delete this type', async () => {
                 if (gone.dataset.sure) {
                     gone.disabled = true;
@@ -423,7 +437,7 @@
         }
         const cols = el('div', 'session-cols'), more = el('details', 'session-more');
         cols.append(left, right);
-        more.append(el('summary', '', 'More options: who does what, workspace, job, channels'), cols);
+        more.append(el('summary', '', far ? 'More options: who does what, workspace, job' : 'More options: who does what, workspace, job, channels'), cols);
         form.replaceChildren(basic, note, more, row);
         goal.focus({ preventScroll: true });
     }
@@ -466,9 +480,9 @@
         const s = window.activeSessionNow?.();
         if (!s) return;
         if (b) b.disabled = true;
-        try { await Busy.wait('Updating session…', ask(`${s.id}/${action}`, {})); } catch (e) { showToast(e.message, 'error'); } finally { if (b) b.disabled = false; }
+        try { await Busy.wait('Updating session…', window.Shared?.is(s.channel) ? CoOwner.run(s.channel, 'session-control', { id: s.id, do: action }) : ask(`${s.id}/${action}`, {})); } catch (e) { showToast(e.message, 'error'); } finally { if (b) b.disabled = false; }
     }
 
-    window.SessionSetup = { show, dock, waits: name => running.some(s => s.channel === name && needsYou(s)), state, help, control, folds, loadPast };
+    window.SessionSetup = { show, dock, waits: name => running.some(s => s.channel === name && needsYou(s)), state, isMe, help, control, folds, loadPast };
     window.showSessionLauncher = () => show();
 })();

@@ -91,6 +91,11 @@ UNLISTED_LETTERS, STRANGER_LETTERS, UNLISTED_BYTES, UNLISTED_AGE = 60, 20, 6_000
 TOLD_REMOVED, TOLD_RIGHTS = "removed", "rights"  # handle(): a permission ended or changed. Told at once, never merged with other news
 
 
+def told_rights(grant):
+    """A stored permission as its member hears of it. None for none."""
+    return {k: grant[k] for k in (*RIGHTS, "review", "exceptions")} if grant and "revision" in grant else None
+
+
 class Access:
     def __init__(self, folder, gate, entries, execute, who, announce, latest=lambda channel: 0, whose=None, request=None):
         """`entries(channel)`: the channel's workspaces; `execute(channel, method, path, data)`: the verified way to the
@@ -180,6 +185,27 @@ class Access:
         with closing(workspaces.database(self.folder)) as db:
             return grant["name"] if system_access.ordered(db, channel, number, agent, member) else ""
 
+    def system_note(self, key, what, detail):
+        """Into the list of what a co-owner did here. What is done already must not fail because of it."""
+        try:
+            with closing(workspaces.database(self.folder)) as db, db:
+                system_access.note(db, key, what, detail)
+        except sqlite3.Error as error:
+            log.warning("Not noted what a co-owner did: %s", type(error).__name__)
+
+    def system_log(self, channel):
+        """For the owner: who held Full system access here, and what they did with it, newest first."""
+        room, me, _ = self.who(channel)
+        with closing(workspaces.database(self.folder)) as db:
+            rows = [r for kind in (2, 1, 0) for r in db.execute(
+                f"""SELECT l.at,l.what,l.detail,g.name,l.rowid FROM system_log l JOIN system_grants g ON g.id=l.grant_id
+                    WHERE g.room=? AND g.me=? AND {system_access.KINDS}=? ORDER BY l.rowid DESC LIMIT 200""", (room, me, kind))]
+        return [dict(at=r[0], what="did" if r[1] == "gave" else r[1], detail=r[2], name=r[3]) for r in sorted(rows, key=lambda r: -r[4])]
+
+    def asked(self, room):
+        """The open requests for a workspace of this computer in this channel. Not those for Full system access."""
+        return [dict(r) for r in self.db.execute("SELECT workspace,member,note,at FROM asks WHERE room=? ORDER BY at", (room,))]
+
     def system_unsure(self, key):
         """This grant runs, but the channel can't be asked now, as right after a start of the app."""
         with closing(workspaces.database(self.folder)) as db:
@@ -216,6 +242,11 @@ class Access:
         row = self.db.execute("SELECT * FROM system_mine WHERE room=? AND owner=?", (room, owner)).fetchone()
         return row if row and (row["state"] != "given" or not row["until"] or row["until"] > time.time()) else None
 
+    def system_held(self, room, owner):
+        """Does this person hold Full system access on this member's computer, as far as that one has said?"""
+        row = self.system_mine(room, owner)
+        return bool(row) and row["state"] == "given"
+
     async def system_give(self, channel, workspace, member, wanted):
         room, me, people = self.who(channel)
         minutes = wanted.get("minutes") if isinstance(wanted, dict) and set(wanted) == {"minutes"} else None
@@ -249,6 +280,9 @@ class Access:
     async def system_changed(self, channel, removed=False):
         if self.on_rights:
             await self.on_rights()
+        from wingsdesk.server import state
+        if state.sharing:
+            state.sharing.policy.held.clear()
         await self.announce({"type": "workspace_access", "channel": channel, TOLD_REMOVED if removed else TOLD_RIGHTS: True})
 
     async def system_stop(self, grant, why):
@@ -272,8 +306,51 @@ class Access:
         self.closed.add(grant["id"])
         await self.pairings.end_standing(grant["id"])
         channel = workspaces.scope_channel(grant["scope"])
+        try:
+            from wingsdesk.server import co_owner
+            await co_owner.ended(channel, grant, await self.system_lent(grant["id"], grant["scope"]))
+        except Exception:  # each of them is checked again before it does something
+            log.exception("What a co-owner started could not be ended")
         await self.system_changed(channel, removed=True)
         await self.system_tell(grant)
+
+    def system_counts(self, key):
+        """Does what a co-owner gave under this grant still count? Any thread."""
+        try:
+            with closing(workspaces.database(self.folder)) as db:
+                return system_access.counts(db, key)
+        except Exception as error:
+            log.warning("What a co-owner gave could not be checked: %s", type(error).__name__)
+            return False
+
+    def system_gone(self, room, keys):
+        """Those of these grants of this channel that are over for good."""
+        with closing(workspaces.database(self.folder)) as db:
+            return [key for key in keys if db.execute("SELECT 1 FROM system_grants WHERE id=? AND room=?", (key, room)).fetchone() and system_access.gone(db, key)]
+
+    def system_over(self, member):
+        """Has this person no access here any more, for good? False while only the channel can't be asked now. Any thread."""
+        with closing(workspaces.database(self.folder)) as db:
+            return all(system_access.gone(db, r[0]) for r in db.execute("SELECT id FROM system_grants WHERE member=? AND ended IS NULL", (member,)).fetchall())
+
+    async def system_lent(self, key, scope):
+        """The permissions for workspaces that a co-owner gave under this grant end. -> [(member, workspace)] in this scope"""
+        ended = []
+        for row in await asyncio.to_thread(self.gate.lent, key):
+            channel, member, workspace = workspaces.scope_channel(row["scope"]), row["member"], row["workspace"]
+            try:
+                room, _, people = self.who(channel)
+                with self.db:
+                    self.db.execute("INSERT OR REPLACE INTO changed VALUES(?,?,?,?)", (room, workspace, member, self.latest(channel)))
+                if member in people:
+                    if row["scope"] == scope:
+                        ended.append((people[member], (await self.row(channel, workspace))["name"]))
+                    await self.write(channel, member, "answer", workspace=workspace, rights=told_rights(row["rights"]))
+                    for request in row["dropped"]:
+                        await self.result(channel, workspace, row["link"], request, [], "The permission ended before this was answered.")
+            except Exception as error:  # it has ended here; their app reads it at its next use
+                log.warning("A member was not told that a permission ended: %s", type(error).__name__)
+        return ended
 
     async def system_tell(self, grant):
         channel = workspaces.scope_channel(grant["scope"])
@@ -1154,11 +1231,18 @@ class Access:
 
     # --- The owner of the copy ---
 
-    async def answer(self, channel, workspace, member, rights, ack_full=False):
-        """`rights` None: declined, or taken back. Either way Full system access ends: the owner has decided anew."""
+    async def answer(self, channel, workspace, member, rights, ack_full=False, by=None):
+        """`rights` None: declined, or taken back. Either way Full system access ends: the owner has decided anew.
+        `by`: the Full system access of the co-owner who answers. Looked at again when it is written, and it ends with that one."""
         room, _, people = self.who(channel)
         link = await self.linked(channel, workspace)
-        if rights is None:
+        if by:
+            if rights is not None and member not in people:
+                raise HTTPException(404, "This member left the channel")
+            done = await asyncio.to_thread(self.gate.unlend, link, member) if rights is None else await asyncio.to_thread(
+                self.gate.grant, link, member, rights, ack_full, by)
+            rights = told_rights(done)
+        elif rights is None:
             done = await asyncio.to_thread(self.gate.revoke, link, member)
         else:
             if member not in people:
@@ -1166,7 +1250,8 @@ class Access:
             done = await asyncio.to_thread(self.gate.grant, link, member, rights, ack_full)
         unsaved = None
         try:
-            await self.system_end(channel, member, "given")
+            if not by:
+                await self.system_end(channel, member, "given")
         except HTTPException as error:
             if error.status_code != 507:
                 raise
@@ -1243,16 +1328,29 @@ class Access:
                 return done | {"told": False}
         return done
 
-    async def decide(self, channel, workspace, request, paths, reason="", always=False):
-        """`always`: from now on this member's changes are written at once. Deleting a file still asks."""
+    async def decide(self, channel, workspace, request, paths, reason="", always=False, by=None):
+        """`by`: the co-owner's access, see Gate.decide. `always`: from now on this member's changes are written at once. Deleting a file still asks."""
         link, reason = await self.linked(channel, workspace), text(reason, NOTE, "reason")
-        result = await asyncio.to_thread(self.gate.decide, link, request, paths, reason)
+        result = await asyncio.to_thread(self.gate.decide, link, request, paths, reason, by)
         rights = result.pop("rights")
         await self.announce({"type": "workspace_access", "channel": channel})
         await self.result(channel, workspace, link, request, paths, reason)
         if always is True and paths and result["member"] in self.who(channel)[2]:
             await self.trust(channel, workspace, result["member"], rights)
         return result
+
+    async def suggested(self, channel, scope):
+        """For a co-owner: what members suggested for the workspaces here. The texts come with suggestion()."""
+        found = (await self.summary({channel: scope}))["channels"].get(channel, {}).get("workspaces", [])
+        return [dict(workspace=w["id"], workspace_name=w["name"], **r) for w in found for r in w["requests"]]
+
+    async def suggestion(self, channel, workspace, request):
+        """One suggestion with its files and their texts, as the owner's own window shows it."""
+        link = await self.linked(channel, workspace)
+        record = next((r for r in (await asyncio.to_thread(self.gate.view, link))["requests"] if r["id"] == request), None)
+        if not record:
+            raise HTTPException(404, "This is answered already.")
+        return record
 
     async def trust(self, channel, workspace, member, rights):
         """From now on this member's changes are written at once, and reviewed later. Deleting a file still asks."""
@@ -1338,6 +1436,7 @@ class Access:
             self.watch()
         with closing(workspaces.database(self.folder)) as db:
             stops = system_access.stops(db, room, me)
+            logged = db.execute("SELECT 1 FROM system_log l JOIN system_grants g ON g.id=l.grant_id WHERE g.room=? AND g.me=? LIMIT 1", (room, me)).fetchone()
             holders = {g["member"]: g for g in system_access.running(db) if (g["room"], g["me"]) == (room, me) and not system_access.reason(db, g)[0]}
         for w in rows:
             copies = []
@@ -1380,7 +1479,11 @@ class Access:
                     WHERE room=? AND workspace=?) WHERE place<=5 ORDER BY own DESC,at DESC LIMIT 20) ORDER BY at DESC""",
                 (room, w["id"]))]  # the answers to what this person sent first; the others come when these are read
             result.append(dict(answers=answers, id=w["id"], name=w["name"], linked=w["linked"], link_id=w["link_id"], copies=copies, asks=asks, sent=sent,
-                               system_stops=stops if w["linked"] else [], **own))
+                               system_stops=stops if w["linked"] else [],
+                               system_log=bool(w["linked"] and logged), **own))
+        with closing(workspaces.database(self.folder)) as db:
+            for g in (g for w in result for g in w.get("grants", []) if g.get("by")):  # a co-owner gave it: who
+                g["by"] = (db.execute("SELECT name FROM system_grants WHERE id=?", (g["by"],)).fetchone() or ("",))[0]
         view = {"me": people.get(me, ""), "workspaces": result}
         if listing:
             view["listing"] = rows

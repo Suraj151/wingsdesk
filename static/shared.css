@@ -77,7 +77,7 @@
 .shared-from .shared-icon { margin: 0; }
 
 /* A channel someone else hosts: only what works there. #shared-note says why. */
-.in-joined-channel :is(#schedule-btn, #clear-chat-btn) { display: none; }
+.in-joined-channel:not(.co-owner) :is(#schedule-btn, #clear-chat-btn) { display: none; }
 .in-joined-channel:not(.can-ask-agents) .recipients-note { display: none; }
 @media (max-width: 480px) {
     .in-joined-channel #input-row .send-group { margin-left: auto; }
@@ -209,3 +209,4 @@ body.membership-unsure :is(#messages, #jobs-panel, #rules-panel, #pins-panel, #c
 .paused-icon, .member-paused { display: inline-flex; align-items: center; gap: 4px; }
 .paused-swap { color: inherit; }
 .member-paused { font-size: 12px; color: var(--warning); }
+body:not(.co-owner) .co-owner-only { display: none; }

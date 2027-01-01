@@ -17,13 +17,23 @@
     const paused = new Map();
     const PauseClock = '<svg class="paused-clock" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
     window.UsagePause = {
+        /** An own agent by its name or as me/agent, another person's as owner/agent. */
+        own(name) {
+            const [owner, agent] = String(name).split('/');
+            return agent && owner.toLowerCase() === window.Shared?.me()?.toLowerCase() ? agent : String(name);
+        },
         get(name) {
+            name = this.own(name);
             const p = paused.get(name);
-            return p && !(p.until && p.until * 1000 <= Date.now()) ? p : null;
+            if (p) return p.until && p.until * 1000 <= Date.now() ? null : p;
+            const theirs = name.includes('/') && window.Activity?.member(name);
+            return theirs && theirs.activity === 'waiting:limited' ? theirs : null;
         },
         text(name) {
             const p = this.get(name);
-            if (!p) return '';
+            return p ? this.words(p) : '';
+        },
+        words(p) {
             if (!p.until) return 'Usage limit reached · Paused';
             const at = new Date(p.until * 1000);
             return 'Usage limit reached · Paused until ' + at.toLocaleDateString(undefined, {day: 'numeric', month: 'short'}) + ' ' +
@@ -34,7 +44,7 @@
          *  with one button to ask another agent instead (Slack: the "Do not disturb" note above the message box). */
         note(box, names, input) {
             if (!box) return;
-            const own = [...new Set(names.map(n => String(n).split('/').pop()))].filter(n => this.get(n));
+            const own = [...new Set(names.map(n => this.own(n)))].filter(n => this.get(n));
             const others = (window.Shared?.agentsIn() || Object.keys(typeof agentConfig !== 'undefined' ? agentConfig : {})).filter(n => !this.get(n));
             const key = JSON.stringify([own.map(n => [n, this.text(n)]), others[0]]);
             if (box._key === key) return;
@@ -340,7 +350,7 @@
         } catch { /* A disconnected desktop bridge also needs a way back. */ }
         showToast('Could not open @' + name + ' here. In the owner’s WingsDesk window, select WingsDesk → Terminals.', 'error');
     }
-    window.AgentsPanel = { focus: focusAgent, refresh, answer, terminalControl, terminalRoute, needs, lastLines };
+    window.AgentsPanel = { word: state => states[state === 'background' ? 'waiting' : state], focus: focusAgent, refresh, answer, terminalControl, terminalRoute, needs, lastLines };
     const statusPills = document.getElementById('agent-status');
     let activity = new Map();
     // Preserve the normal pill menu on the agent name. Only the answer

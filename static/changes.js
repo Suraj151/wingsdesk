@@ -261,6 +261,37 @@
         return row;
     }
 
+    /** The code that is marked in a diff, without numbers and signs. A long diff draws only some rows: `_rows` has them all. */
+    function codeOf(box, range) {
+        const drawn = [...box.querySelectorAll('.changes-line:not(.hunk, .meta)')].filter(r => range.intersectsNode(r));
+        if (!drawn.length) return '';
+        const first = drawn[0], last = drawn.at(-1);
+        const all = box._rows ? box._rows.slice(box.contains(range.startContainer) ? first._at : 0, box.contains(range.endContainer) ? last._at + 1 : undefined).map(r => r.line)
+            : drawn.map(r => r.lastChild.textContent);
+        const lines = all.map(l => l.slice(1).replace(/\r$/, ''));
+        const upTo = (row, node, at) => {
+            const part = document.createRange();
+            part.selectNodeContents(row.lastChild);
+            const side = part.comparePoint(node, at);
+            if (!side) part.setEnd(node, at);
+            return side < 0 ? 0 : Math.max(0, part.toString().length - 1);  // without the sign
+        };
+        if (box.contains(range.endContainer)) lines.push(lines.pop().slice(0, upTo(last, range.endContainer, range.endOffset)));
+        if (box.contains(range.startContainer)) lines[0] = lines[0].slice(upTo(first, range.startContainer, range.startOffset));
+        return lines.join('\n');
+    }
+    document.addEventListener('copy', e => {
+        const selection = getSelection();
+        if (e.defaultPrevented || selection.isCollapsed || e.target.closest?.('textarea, input')) return;
+        const range = selection.getRangeAt(0), ends = [range.startContainer, range.endContainer].map(n => n.nodeType === 1 ? n : n.parentElement);
+        const box = ends.map(n => n?.closest('.changes-lines')).find(Boolean);
+        if (!box || ends.some(n => n?.closest('.review-note'))) return;  // an explanation between the lines is normal text
+        const code = codeOf(box, range);
+        if (!code) return;
+        e.clipboardData.setData('text/plain', code);
+        e.preventDefault();
+    });
+
     /** A diff as rows with both line numbers, some at a time. */
     function diffLines(text, each, short = false) {
         const items = parseDiff(text);
@@ -300,6 +331,7 @@
         }
         const frame = el('div', 'diff-frame'), scroll = el('div', 'diff-scroll');
         const lines = el('div', 'changes-lines review-lines');
+        lines._rows = rows;
         scroll.append(lines);
         frame.append(scroll);
         const comparison = got.side === 'staged' ? 'Staged · Last commit → Staged file'
@@ -311,7 +343,7 @@
         const checkpoints = [color.save()];
         let start = -1, pending = 0;
         function paint() {
-            // Keep small diffs fully selectable. On long files only replace rows across chunk boundaries.
+            // On long files only replace rows across chunk boundaries.
             const first = rows.length <= 2000 ? 0 : Math.max(0, Math.floor(scroll.scrollTop / height / 100) * 100 - 100);
             if (first === start) return;
             cancelAnimationFrame(pending);
@@ -339,15 +371,30 @@
             const ready = checkpoints.length > first / 100;
             if (!ready && lines.dataset.start === String(first)) return;
             lines.dataset.start = first;
+            // The rows where a selection starts and ends are never taken away: it survives scrolling, and Shift+click extends it.
+            const { anchorNode, focusNode } = getSelection();
+            const held = [...lines.children].filter(r => r.contains(anchorNode) || r.contains(focusNode) || r.remove());
             for (let i = first; i < end; ++i) {
-                const row = diffRow(rows[i]);
-                if (ready) color(row);
+                const kept = held.find(r => r._at === i);
+                if (kept) {
+                    if (ready) color.advance(rows[i]);
+                    kept.before(frag);
+                } else {
+                    const row = diffRow(rows[i]);
+                    row._at = i;
+                    if (ready) color(row);
+                    frag.append(row);
+                }
                 if (ready && i + 1 === checkpoints.length * 100) checkpoints.push(color.save());
-                frag.append(row);
             }
-            lines.style.paddingTop = first * height + 'px';
-            lines.style.paddingBottom = (rows.length - end) * height + 'px';
-            lines.replaceChildren(frag);
+            lines.insertBefore(frag, held.find(r => r._at >= end) || null);
+            let next = lines.firstChild?._at || 0;
+            lines.style.paddingTop = next * height + 'px';
+            for (const row of lines.children) {
+                if (row._at !== next || row.style.marginTop) row.style.marginTop = (row._at - next) * height + 'px';
+                next = row._at + 1;
+            }
+            lines.style.paddingBottom = (rows.length - next) * height + 'px';
         }
         scroll.onscroll = paint;
         paint();

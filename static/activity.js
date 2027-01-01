@@ -8,7 +8,10 @@
  *   since: Unix seconds. 'idle' (or a null entry) removes the agent. A snapshot replaces all state.
  *
  * Other people of a shared channel and their agents come as the full state of one channel each time:
- *   {type: 'channel_live', channel, typing: [{member_id, name}], agents: [{owner_id, owner, name, tag, activity, since}]}
+ *   {type: 'channel_live', channel, typing: [{member_id, name}], agents: [{owner_id, owner, name, tag, activity, since, until?}],
+ *    states: {<member_id>: [{name, activity, since, until?}]}}
+ *   states: their agents that nobody asked here, and only those that are not ready. A member who is missing in it has
+ *   an older WingsDesk, which does not tell this.
  *
  * Built for many agents: updates are merged into a map and rendered at most once per frame; only a few chips are
  * drawn, the rest collapse into one summary button whose list is built only when opened. One 1 s timer refreshes
@@ -27,7 +30,6 @@
         'tool:search': 'Searching',
         'tool:chat': 'Posting to chat',
         'tool:other': 'Using a tool',
-        waiting: 'Waiting for its owner',
         'waiting:approval': 'Needs your approval',
         'waiting:model': 'Model choice waiting in terminal',
         'waiting:limited': 'Usage limit reached',
@@ -37,11 +39,21 @@
         'waiting:context_full': 'Context full',
         'waiting:question': 'Asking a question in terminal',
     };
+    // For the agent of another person: nobody here can answer it. `waiting` is all an older WingsDesk says, for a question as
+    // well as for a usage limit or an error, and `online` what is known of its agents that have no work here.
+    const THEIRS = {
+        'waiting:approval': 'Waiting for its owner’s approval',
+        'waiting:model': 'Waiting for its owner’s model choice',
+        'waiting:question': 'Waiting for its owner’s answer',
+        'waiting:failed': 'Stopped with an error',
+        waiting: 'On hold',
+        online: 'Online',
+    };
     const MAX_CHIPS_WIDE = 4;
     const MAX_CHIPS_NARROW = 2;
 
     const state = new Map();      // agent -> {channel, activity, since}
-    const live = new Map();       // shared channel -> {typing: [name], agents: [[tag, state]], until}
+    const live = new Map();       // shared channel -> {typing: [name], agents: [[tag, state]], states, until}
     const TYPING_MS = 8000;       // the server ends it after 6 s; this is for a lost connection
     let pinned = new Set();       // agents mentioned in the user's last message (shown first)
     let frame = 0;
@@ -55,6 +67,32 @@
         return 'Working';
     }
     function isWaiting(a) { return a.activity.startsWith('waiting:'); }
+    const needsMe = a => isWaiting(a) && !a.theirs;
+    /** What an agent does, in words: of an own one as `label` says, of another person's in the same words where they fit. */
+    function words(a, name) {
+        if (a.activity === 'waiting:limited') return (a.theirs ? window.UsagePause?.words(a) : window.UsagePause?.text(name)) || label(a.activity);
+        return a.theirs && (THEIRS[a.activity] || !LABELS[a.activity] && window.AgentsPanel?.word(a.activity)) || label(a.activity);
+    }
+
+    /** What another person's agent does now: a row of Shared.offers(), or its name as owner/agent. Null: no such agent here. */
+    function member(agent, channel = currentChannel()) {
+        const a = typeof agent === 'string' ? window.Shared?.offers(channel).find(o => o.tag.toLowerCase() === agent.toLowerCase()) : agent;
+        if (!a) return null;
+        const now = live.get(channel), is = activity => ({ theirs: true, channel, activity });
+        if (!a.online) return is('offline');
+        if (!Shared.reached(channel)) return is('unknown');
+        const rows = now?.states?.[a.owner_id];
+        return now?.agents.find(([tag]) => tag === a.tag)?.[1]
+            || (rows ? { ...is('idle'), ...rows.find(r => r.name === a.name) } : is('online'));
+    }
+    const memberText = (agent, channel) => { const a = member(agent, channel); return a ? words(a) : ''; };
+    /** The colour of its dot, as agentStateOf() gives it for an own agent. */
+    function memberDot(agent, channel) {
+        const value = member(agent, channel)?.activity || '';
+        return value === 'thinking' || value === 'working' || value.startsWith('tool:') ? 'working'
+            : ['waiting', 'waiting:approval', 'waiting:model', 'waiting:question'].includes(value) ? 'waiting'
+            : value.startsWith('waiting:') ? 'problem' : 'idle';
+    }
 
     function currentChannel() {
         try { return typeof activeChannel === 'string' ? activeChannel : 'general'; } catch (_) { return 'general'; }
@@ -70,20 +108,27 @@
             if ((team || here) && window.Shared && !Shared.isIn(name, ch)) continue;  // it was taken out of this channel
             if (here || !a.channel || isWaiting(a)) out.push([name, a]);
         }
-        out.push(...(live.get(ch)?.agents || []));
+        // Other people's agents: at work here, and those that can't work now, wherever they were asked.
+        const theirs = live.get(ch)?.agents || [];
+        out.push(...theirs);
+        for (const a of window.Shared?.offers(ch) || []) {
+            const now = member(a, ch);
+            if (isWaiting(now) && !theirs.some(([tag]) => tag === a.tag)) out.push([a.tag, now]);
+        }
         // At its usage limit: one chip in every channel until the reset, also while nothing is queued for it.
         for (const name of window.UsagePause?.names() || []) {
             const row = out.find(([n]) => n === name);
             if (row) row[1] = {...row[1], activity: 'waiting:limited'};
             else if (!window.Shared || Shared.isIn(name)) out.push([name, {channel: '', also: [], activity: 'waiting:limited', since: UsagePause.get(name).since}]);
         }
-        out.sort((x, y) => (isWaiting(y[1]) - isWaiting(x[1])) ||
+        out.sort((x, y) => (needsMe(y[1]) - needsMe(x[1])) ||
                            (pinned.has(y[0]) - pinned.has(x[0])) ||
                            (y[1].since - x[1].since) || x[0].localeCompare(y[0]));
         return out;
     }
 
     function elapsed(since) {
+        if (!since) return '';  // another computer's clock is wrong, and its WingsDesk is too old to say by how much
         const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
         if (s < 60) return s + 's';
         const m = Math.floor(s / 60);
@@ -120,15 +165,16 @@
         who.textContent = shown;
         const what = document.createElement('span');
         what.className = 'activity-what';
-        const brief = a.activity === 'waiting:limited' && window.UsagePause?.text(name);
-        if (brief) el.classList.add('paused');
-        what.textContent = brief || label(a.activity);
+        const paused = a.activity === 'waiting:limited' && (a.theirs || window.UsagePause?.get(name)), said = words(a, name);
+        if (paused) el.classList.add('paused');
+        what.textContent = said;
         const t = document.createElement('span');
         t.className = 'activity-time';
         t.dataset.since = String(a.since);
         t.textContent = elapsed(a.since);
         el.append(dot, who, what, t);
-        el.title = shown + ': ' + (brief ? brief + '. Messages that name it are kept and handed over then; @all skips it.' : label(a.activity));
+        el.title = shown + ': ' + said + (paused ? '. Messages that name it are kept and handed over then; @all skips it.'
+            : a.activity === 'waiting' ? '. Its computer has an older WingsDesk, which does not say why.' : '');
         if (a.theirs) { el.classList.add('theirs'); return el; }  // works on its owner's computer: nothing to open here
         // Approvals open the Approvals dialog; any other chip opens that agent's quick settings.
         el.addEventListener('click', () => a.activity === 'waiting:approval'
@@ -137,9 +183,10 @@
     }
 
     function summaryText(entries) {
-        let waiting = 0, thinking = 0, tools = 0;
+        let waiting = 0, held = 0, thinking = 0, tools = 0;
         for (const [, a] of entries) {
-            if (isWaiting(a)) waiting++;
+            if (needsMe(a)) waiting++;
+            else if (a.activity.startsWith('waiting')) held++;
             else if (a.activity.startsWith('tool:')) tools++;
             else thinking++;
         }
@@ -147,6 +194,7 @@
         if (thinking) parts.push(thinking + ' thinking');
         if (tools) parts.push(tools + ' running tools');
         if (waiting) parts.push(waiting + ' need you');
+        if (held) parts.push(held + ' of other people on hold');
         return parts.join(' · ');
     }
 
@@ -236,17 +284,23 @@
     });
 
     /** Other people and their agents in one shared channel. */
-    function applyLive({ channel, typing: people, agents }) {
+    function applyLive({ channel, typing: people, agents, states }) {
         if (typeof channel !== 'string') return;
         const text = v => typeof v === 'string' && v;
         const now = {
             until: Date.now() + TYPING_MS,
             typing: (Array.isArray(people) ? people : []).map(p => p?.name).filter(text),
             agents: (Array.isArray(agents) ? agents : []).filter(a => text(a?.tag) && text(a.activity) && a.activity !== 'idle')
-                .map(a => [a.tag, { theirs: true, channel, activity: a.activity, since: Number.isFinite(+a.since) ? +a.since : Date.now() / 1000 }]),
+                .map(a => [a.tag, { theirs: true, channel, activity: a.activity, since: +a.since || 0, until: a.until }]),
+            states: states && typeof states === 'object' ? states : {},
         };
-        if (now.typing.length || now.agents.length) live.set(channel, now); else live.delete(channel);
-        if (channel === currentChannel()) schedule();
+        if (now.typing.length || now.agents.length || Object.keys(now.states).length) live.set(channel, now); else live.delete(channel);
+        if (channel !== currentChannel()) return;
+        schedule();
+        const seen = JSON.stringify([now.agents, now.states]);  // typing alone changes no agent
+        if (seen === applyLive.seen && channel === applyLive.channel) return;
+        Object.assign(applyLive, { seen, channel });
+        document.dispatchEvent(new CustomEvent('member-agents'));
     }
 
     // Called with the text the user just sent: mentioned agents are shown first while they work on it.
@@ -261,5 +315,5 @@
     window.addEventListener('resize', schedule, { passive: true });
     document.addEventListener('usage-pause', schedule);
     // `label`: the same words for the background workers in Agents (overview.js).
-    window.Activity = { apply, applyLive, noteMentions, label, render: schedule, _state: state };
+    window.Activity = { apply, applyLive, noteMentions, label, member, memberText, memberDot, render: schedule, _state: state };
 })();

@@ -27,7 +27,8 @@ TABLES = """CREATE TABLE IF NOT EXISTS system_grants(id TEXT PRIMARY KEY, scope 
         at REAL NOT NULL, PRIMARY KEY(grant_id,number,agent));
     CREATE TABLE IF NOT EXISTS system_log(grant_id TEXT NOT NULL, at REAL NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL);"""
 MAX_MINUTES = 1440
-LOGGED = 5000  # lines kept
+KINDS = "(CASE WHEN what IN ('given','ended') THEN 2 WHEN what='gave' THEN 1 ELSE 0 END)"  # the higher, the longer it is kept
+LOGGED, EACH = 5000, 200  # lines kept: of all, and of one kind under one grant (of `gave` five times as many)
 AGENT = ContextVar("system_access_agent", default=False)  # an agent of the member asks: it inherits nothing
 FULL = dict(read=True, create=True, modify=True, delete=True, review="full")
 present = {}  # data folder -> (grant) -> (why not, whether that is for good): who is in the channel now. Set by Access
@@ -42,6 +43,11 @@ def tables(db):
         make_tables(db, TABLES)
     except sqlite3.Error as error:
         log.warning("Full system access is not available: %s", error)
+
+
+def whole(rights):
+    """Are these rights of the Gate those of Full system access? Such a person does in the folder what its owner may."""
+    return bool(re.fullmatch("system:[0-9a-f]{32}", str(rights.get("revision"))))
 
 
 def _row(cursor, row):
@@ -123,6 +129,34 @@ def live(db, scope, member):
     except Exception as error:
         log.warning("Full system access could not be checked: %s", type(error).__name__)
         return None
+
+
+def counts(db, key):
+    """Does what a co-owner gave to others under this grant still count? It ends with the grant, and goes on under the one
+    that replaced it. Asked at every use, so it also holds after a restart and before anything was cleaned up. Any thread."""
+    try:
+        for _ in range(1000):
+            cursor = db.execute("SELECT * FROM system_grants WHERE id=?", (key,))
+            grant = _row(cursor, row) if (row := cursor.fetchone()) else None
+            if not grant or grant["ended"] is None:
+                return bool(grant) and not reason(db, grant)[0]
+            after = grant["why"] == "replaced" and db.execute("SELECT id FROM system_grants WHERE scope=? AND member=? AND made=? AND id<>?",
+                                                              (grant["scope"], grant["member"], grant["ended"], key)).fetchone()
+            if not after:
+                return False
+            key = after[0]
+    except Exception as error:
+        log.warning("What a co-owner gave could not be checked: %s", type(error).__name__)
+    return False
+
+
+def gone(db, key):
+    """Is it over for good? False while only nobody can say, as right after a start of the app."""
+    if counts(db, key):
+        return False
+    cursor = db.execute("SELECT * FROM system_grants WHERE id=?", (key,))
+    row = cursor.fetchone()
+    return not row or _row(cursor, row)["ended"] is not None or reason(db, _row(cursor, row))[1]
 
 
 def held(db, room, me, member):
@@ -225,16 +259,30 @@ def told(db, key):
 
 
 def note(db, key, what, detail):
-    """Who had it, when, and which orders and terminals. Never what was typed."""
-    detail = re.sub(r"[^\x20-\x7e\u00a0-\u2027\u202a-\uffff]", " ", str(detail))[:200]
-    db.execute("INSERT INTO system_log VALUES(?,?,?,?)", (key, time.time(), what, detail))
-    db.execute("DELETE FROM system_log WHERE rowid<=(SELECT max(rowid) FROM system_log)-?", (LOGGED,))
+    """Who had it, when, and which orders and terminals. Never what was typed. The same thing again within an hour is one line with
+    its number (when there are many lines: the same thing at any time). Each kind has its own limit, so that many small actions
+    never push out who had the access, and what was given, taken away or deleted under it (`gave`)."""
+    detail = re.sub(r"[^\x20-\x7e\u00a0-\u200a\u2010-\u2027\u202f-\u205f\u2070-\uffff]", " ", str(detail))[:180]
+    now, line = time.time(), detail
+    many = db.execute("SELECT count(*) FROM system_log WHERE grant_id=? AND what=?", (key, what)).fetchone()[0] >= EACH
+    for row, old in db.execute("SELECT rowid,detail FROM system_log WHERE grant_id=? AND what=? AND at>? AND substr(detail,1,?)=?",
+                               (key, what, 0 if many else now - 3600, len(detail), detail)).fetchall():
+        if again := re.fullmatch(r"(?: \((\d{1,9}) times\))?", old[len(detail):]):
+            line = f"{detail} ({int(again[1] or 1) + 1} times)"
+            db.execute("DELETE FROM system_log WHERE rowid=?", (row,))
+    db.execute("INSERT INTO system_log VALUES(?,?,?,?)", (key, now, what, line))
+    db.execute("""DELETE FROM system_log WHERE rowid IN (SELECT rowid FROM system_log WHERE grant_id=? AND what=?
+        ORDER BY rowid DESC LIMIT -1 OFFSET ?)""", (key, what, EACH * 5 if what == "gave" else EACH))
+    db.execute(f"DELETE FROM system_log WHERE rowid IN (SELECT rowid FROM system_log ORDER BY {KINDS} DESC,rowid DESC LIMIT -1 OFFSET ?)", (LOGGED,))
     log.info("Full system access %s: %s (%s)", key[:8], what, detail)
 
 
 def order(db, key, channel, number, agent):
     """This message was an order of the holder to this agent when it arrived."""
     with db:
+        # A channel that was made again under the same name numbers its jobs anew. In the same one an old order never counts again.
+        db.execute("""DELETE FROM system_orders WHERE channel=? AND number=? AND agent=? AND grant_id NOT IN
+            (SELECT id FROM system_grants WHERE room=(SELECT room FROM system_grants WHERE id=?))""", (channel, number, agent, key))
         db.execute("INSERT OR IGNORE INTO system_orders VALUES(?,?,?,?)", (key, channel, number, agent))
         db.execute("DELETE FROM system_orders WHERE rowid<=(SELECT max(rowid) FROM system_orders)-?", (LOGGED,))
         note(db, key, "order", f"message {number} in #{channel} to {agent}")
