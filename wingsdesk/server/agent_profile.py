@@ -57,7 +57,8 @@ ALPHA = 0.3
 _CUE = re.compile(
     r"(?<![\w'])(?:no|not|nope|wrong|incorrect|don'?t|doesn'?t|didn'?t|isn'?t|stop|instead|again|revert|undo|"
     r"never|still|already (?:told|said)|i said|i told|why did you|that'?s not|not what i)(?![\w'])", re.I)
-_QUOTED = re.compile(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d")
+_QUOTE = re.compile("[`\"\u201c]")
+_CLOSING = {"`": "`", '"': '"', "\u201c": "\u201d"}
 _MENTION = re.compile(r"(?<![\w.-])@(?:[\w-]+/)?([\w-]+)")
 
 KINDS = (
@@ -97,14 +98,32 @@ def error_type(text):
         return ""
     body = text.split(":", 1)[1] if ":" in text[:8] else text[5:]
     first = re.split(r"(?<=[.!?])\s", body.strip(), maxsplit=1)[0].rstrip(".!? ")
-    first = re.sub(r"[\"'\u201c\u2018][^\"'\u201d\u2019]*[\"'\u201d\u2019]", "…", first.lower())
+    first = first.lower()
+    last = max(map(first.rfind, "\"'\u201d\u2019")) + 1  # after the last closing mark no quote can end: nothing to look for there
+    first = re.sub(r"[\"'\u201c\u2018][^\"'\u201d\u2019]*[\"'\u201d\u2019]", "…", first[:last]) + first[last:]
     first = re.sub(r"#[\w-]+", "#…", first)
     first = re.sub(r"@?\d+", "N", first)
     return first[:60]
 
 
+def unquoted(text):
+    """The text with a space for everything quoted. A quote mark without an end stays, and is looked for only once."""
+    parts, at, pos, endless = [], 0, 0, set()
+    while mark := _QUOTE.search(text, pos):
+        pos = mark.end()
+        if mark[0] in endless:
+            continue
+        end = text.find(_CLOSING[mark[0]], pos)
+        if end < 0:
+            endless.add(mark[0])
+            continue
+        parts.append(text[at:mark.start()])
+        at = pos = end + 1
+    return " ".join([*parts, text[at:]])
+
+
 def is_question(text):
-    plain = _QUOTED.sub(" ", text or "").strip()
+    plain = unquoted(text or "").strip()
     return plain.endswith("?") or len(plain) < 12
 
 
@@ -390,7 +409,7 @@ class Profiles:
                 who = [replied["sender"]]
             else:
                 who = [a for a in addressed if ts - self._last_post.get((a, channel), -1e18) <= CORRECT_WITHIN]
-            if not who or not _CUE.search(_QUOTED.sub(" ", text)):
+            if not who or not _CUE.search(unquoted(text)):
                 self._save_soon()
                 return
             rule = best_rule(text, rules() if callable(rules) else rules)

@@ -10,6 +10,9 @@ waits for the owner's answer:
   anything else (defer, timeout, panel down, not paired, bad reply)
         -> prints nothing, so Claude Code shows its normal terminal prompt
 
+One exception needs no answer: reading through WingsDesk's own tools (reads_only), in the dedicated room
+and only when the owner allowed chat access. The server still checks what the agent may read.
+
 It fails closed: no answer from the owner never becomes an approval. It never
 grants more than the single request (no rule or mode changes), and it never
 sends terminal input.
@@ -167,6 +170,35 @@ def decision_output(reply: dict | None) -> dict | None:
     return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}
 
 
+READ_TOOLS = {"mcp__wingsdesk__chat_team_work", "mcp__wingsdesk__chat_read_review"}
+WORKSPACE_TOOL = "mcp__wingsdesk__chat_workspace"
+# Everything else asks, new actions too: change, copy, ask, answer, once, always, ask_again. "list" asks as well: it can tell
+# the channel about this computer's folders, and members that access ended (WorkspaceAccess.view).
+READ_ACTIONS = {"files", "read", "changes", "diff", "find", "search", "versions", "compare", "discussion"}
+
+
+def _data_dir():
+    from wingsdesk import paths
+    return paths.current(Path(__file__).resolve().parents[2]).data
+
+
+def reads_only(tool, tool_input, cwd, provider):
+    """Is this only reading with WingsDesk's own tools, where the owner allowed chat access?"""
+    if tool == WORKSPACE_TOOL:
+        action = tool_input.get("action") if isinstance(tool_input, dict) else None
+        if not isinstance(action, str) or action not in READ_ACTIONS:
+            return False
+    elif tool not in READ_TOOLS:
+        return False
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    try:
+        from wingsdesk.agents.launch_settings import room_chat_args
+        return bool(room_chat_args(_data_dir(), cwd, provider))  # the same consent and room as the chat tools
+    except Exception:
+        return False  # can't be read: the owner is asked
+
+
 def main(stdin=None, stdout=None, opener=None, provider="claude") -> int:
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout
@@ -178,6 +210,9 @@ def main(stdin=None, stdout=None, opener=None, provider="claude") -> int:
         return 0
     tool = data.get("tool_name")
     if not isinstance(tool, str) or not tool:
+        return 0
+    if reads_only(tool, data.get("tool_input"), data.get("cwd"), provider):
+        stdout.write(json.dumps(decision_output({"decision": "allow"})))
         return 0
     detail = json.dumps({"cwd": data.get("cwd"), "tool_input": data.get("tool_input")},
                         ensure_ascii=True, indent=2)

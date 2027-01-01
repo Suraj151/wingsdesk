@@ -475,7 +475,7 @@ def _(w):
     w.ben.click(("#ask-once button", "Cancel"))
     w.ben.click(("#members-dialog button", "Leave channel"))
     w.ben.click(("#ask-once button", "Leave"))
-    w.ben.wait("activeChannel === 'general' && !document.querySelector('#members-dialog')", "ben left", LONG)
+    w.ben.wait("activeChannel === 'general' && !document.querySelector('#members-dialog').open", "ben left", LONG)
     w.maya.wait("!document.querySelector('#members-dialog').innerText.includes('ben')", "gone from the open list by himself", LONG)
     w.maya.escape()
 

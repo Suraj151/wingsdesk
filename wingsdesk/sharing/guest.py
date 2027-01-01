@@ -21,6 +21,7 @@ from urllib.parse import quote, urlsplit
 
 import wingsdesk.channel_name as channel_name
 import wingsdesk.sharing.network as network
+import wingsdesk.sharing.reads as reads
 import wingsdesk.sharing.safe_db as safe_db
 import wingsdesk.sharing.tags as tagging
 import wingsdesk.usernames as usernames
@@ -63,9 +64,9 @@ class SharedError(Exception):
 
 class Refused(Exception):
     """The host answered with an error status."""
-    def __init__(self, status):
+    def __init__(self, status, retry_after=None):
         super().__init__(status)
-        self.status = status
+        self.status, self.retry_after = status, retry_after  # seconds, if the host said when to ask again
 
 
 class Offline(Exception):
@@ -250,9 +251,9 @@ class Link:
         return headers
 
     @staticmethod
-    def check(status):
+    def check(status, retry_after=None):
         if 400 <= status < 500 or status == 507:
-            raise Refused(status)
+            raise Refused(status, reads.seconds(retry_after))
         if status != 200:
             raise Offline  # Also a redirect, which is never followed.
 
@@ -264,7 +265,7 @@ class Link:
             async with asyncio.timeout(total or TIMEOUT + wait + 1):
                 async with self.client.stream(method, route, headers=self.headers(**(headers or {})),
                                               timeout=TIMEOUT + wait, **body) as response:
-                    self.check(response.status_code)
+                    self.check(response.status_code, response.headers.get("retry-after"))
                     raw = bytearray()
                     async for chunk in response.aiter_raw(65536):
                         if len(raw) + len(chunk) > most:
@@ -352,6 +353,7 @@ class Membership:
         self.task = None
         self.work_version = None
         self.letters = self.team = 0
+        self.reads = reads.Reads(lambda wait: Refused(429, wait))
         self.quick = None      # The loop that takes quick messages, with a host that has them
         self.quick_wake = asyncio.Event()  # the host answers again: the loop asks at once, without its wait
 
@@ -502,6 +504,38 @@ class Membership:
                 if not rows:
                     raise SharedError(502, Guest.UNREACHABLE) from None
         return {"messages": rows, "more": more}
+
+    async def following(self, after, limit):
+        """Up to `limit` messages after number `after`; `more`: newer ones follow. For a page that let them go."""
+        if self.status == "removed":
+            return {"messages": [], "more": False}
+        if self.last is None or self.doubt is not None:
+            raise SharedError(502, Guest.UNREACHABLE)
+        if self.complete or (self.messages and next(iter(self.messages)) <= after):
+            rows, more = [m for m in self.messages.values() if m["id"] > after], False
+        else:
+            try:
+                async with self.older:
+                    page = await self.fetch(after)
+                    while page["more"] and not page["messages"]:  # only messages that can't be read, or deleted ones
+                        page = await self.fetch(page["end"])
+            except Offline:
+                raise SharedError(502, Guest.UNREACHABLE) from None
+            except Refused as refused:
+                self.refused(refused)
+                if self.status == "removed":
+                    return {"messages": [], "more": False}
+                raise SharedError(502, Guest.UNREACHABLE) from None
+            rows, more = [m for m in page["messages"] if m["id"] not in self.gone], page["more"]
+        return {"messages": rows[:limit], "more": more or len(rows) > limit}
+
+    async def around(self, number, limit):
+        """The messages on both sides of one message; none when it is not there any more. `older`: earlier ones follow."""
+        before = await self.history(number + 1, limit // 2 + 1)
+        if not before["messages"] or before["messages"][-1]["id"] != number:
+            return {"messages": [], "more": False, "older": False}
+        then = await self.following(number, limit - len(before["messages"]))
+        return {"messages": before["messages"] + then["messages"], "more": then["more"], "older": before["more"]}
 
     # --- keeping up ---
     def keep(self, rows):

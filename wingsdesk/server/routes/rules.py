@@ -104,6 +104,61 @@ async def get_active_rules(request: Request):
     return JSONResponse(data)
 
 
+@routes.get("/api/rules/system-order")
+async def system_order(request: Request):
+    """Asked by an agent's wrapper right before it hands over an order: does exactly this grant still count for this message?"""
+    from wingsdesk.server.security import _resolve_authenticated_agent
+    from wingsdesk.server.routes import workspace_use
+    inst, q = _resolve_authenticated_agent(request), request.query_params
+    raw = q.get("message", "")
+    if not inst:  # also right after a start of the app, before the agent is known again
+        return JSONResponse({}, 403)
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 16:
+        return JSONResponse({})
+    channel = channels.current(q.get("channel", ""))
+    name = workspace_use.access().system_name(channel, q.get("sender", ""), q.get("grant", ""), int(raw), inst["name"])
+    if not name and workspace_use.access().system_unsure(q.get("grant", "")):
+        return JSONResponse({}, 503)  # no answer: nothing begins on it, and what runs gets half a minute
+    return JSONResponse({"name": name} if name else {})
+
+
+@routes.post("/api/rules/system-stopped")
+async def system_stopped(request: Request):
+    """From an agent's wrapper: the access ended while it worked on such an order, and this became of the work."""
+    from wingsdesk.server.security import _resolve_authenticated_agent
+    from wingsdesk.server.routes import workspace_use
+    inst = _resolve_authenticated_agent(request)
+    try:
+        body = json.loads(await request.body())
+    except ValueError:
+        body = None
+    if not inst:
+        return JSONResponse({"ok": False}, 403)
+    if not isinstance(body, dict) or not isinstance(body.get("channel"), str):
+        return JSONResponse({"ok": False})
+    said = await workspace_use.access().system_stopped(
+        channels.current(body["channel"]), body.get("grant"), body.get("number"), inst["name"], body.get("result"))
+    return JSONResponse({"ok": said is not None, "stop": said == "stop"})
+
+
+@routes.post("/api/rules/again")
+async def again(request: Request):
+    """From an agent's wrapper: these requests of members were in a turn that was stopped for another reason."""
+    from wingsdesk.server.routes import shared
+    from wingsdesk.server.security import _resolve_authenticated_agent
+    inst = _resolve_authenticated_agent(request)
+    try:
+        tickets = json.loads(await request.body())["tickets"]
+    except (ValueError, KeyError, TypeError):
+        tickets = None
+    if not inst:
+        return JSONResponse({"ok": False}, 403)
+    if not isinstance(tickets, list) or len(tickets) > 100 or not all(isinstance(t, str) for t in tickets) or not getattr(shared.guest, "local", None):
+        return JSONResponse({"ok": False})
+    shared.guest.local.again(inst["name"], tickets)
+    return JSONResponse({"ok": True})
+
+
 def _catch_up(name, channel, job, waiting):
     """After time away (usage limit, stop, crash, restart, offline, long quiet): a few words to read the gap and sum it up."""
     from wingsdesk.server import catchup, channel_agents, mcp_bridge, usage_pause

@@ -125,6 +125,14 @@ class Activity:
         for name in self.rows.keys() | self.answered.keys():
             self.finish(name, channel)
 
+    def settle(self, allowed):
+        """Somebody may have left a channel: work there is shown no more. allowed(channel, name) -> still in it?"""
+        for name in self.rows.keys() | self.answered.keys():
+            row = self.rows.get(name, {})
+            for channel in {row.get("channel"), *row.get("also", ()), self.answered.get(name, (None,))[0]} - {None}:
+                if not allowed(channel, name):
+                    self.finish(name, channel)
+
     def heartbeat(self, name, active, hint=None):
         if not active and (name in self.answered or name in self.resumed):
             self.finish(name)

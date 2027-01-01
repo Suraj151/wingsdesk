@@ -157,7 +157,7 @@ with LiveRoom() as maya, LiveRoom() as ben:
     check("nothing can be read before maya allows it", no["status"] >= 400 and "Shop" not in json.dumps(no), no)
     ben.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .add-agent').click(); document.querySelector('#ask-once .review-main').click()")
     ben.wait("!!document.querySelector('#members-dialog [data-manage=codex]')", "ben's agent is in", 400)
-    ben.js("document.querySelector('#members-dialog').close()")
+    ben.js("document.querySelector('#members-dialog').close(); Changes.toggle(true)")
     time.sleep(1)
     def request(action, **kwargs):
         return asyncio.run(tool(ben.mcp_url, agents["ben"][1], dict(channel=key, action=action, **kwargs)))

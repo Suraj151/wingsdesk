@@ -194,10 +194,10 @@ def _replace_private(path, text):
 
 
 def set_chat_access(allowed):
-    """Turn the six WingsDesk chat tools' prompt-free access on or off for an existing setup.
+    """Turn prompt-free chat, and reading of workspaces the agents may already read, on or off for an existing setup.
 
     Only the owner runs this (terminal or the setup window). It changes nothing else in the marker;
-    agents pick it up when they next start. Returns False when desktop approvals are not set up."""
+    agents pick it up for the chat when they next start, for reading workspaces at once. Returns False when desktop approvals are not set up."""
     if MARKER.is_symlink() or MARKER.parent.is_symlink():
         raise ValueError("Refusing linked setup metadata")
     if not MARKER.is_file():
@@ -265,7 +265,7 @@ def main():
     group.add_argument("--check", action="store_true")
     group.add_argument("--uninstall", action="store_true")
     group.add_argument("--chat-access", choices=("on", "off"),
-                       help="let agents use the six WingsDesk chat tools without a prompt")
+                       help="let agents use the chat and read workspaces they already have access to without a prompt")
     args = parser.parse_args()
     os.umask(0o077)
     if args.check:
@@ -312,7 +312,8 @@ def main():
         print("Keeping terminal approvals.")
         return
     print("Optional chat access lets agents read, send messages including attachments, claim names, join and list people and channels without a prompt.")
-    chat_access = input("Allow those six WingsDesk tools for both agents in this room? [y/N] ").strip().lower() == "y"
+    print("They may also read workspaces they already have access to without a prompt. Changing or copying files there is not included.")
+    chat_access = input("Allow this for both agents in this room? [y/N] ").strip().lower() == "y"
     enable(chat_access)
     print("Start WingsDesk, trust the room hooks in your CLIs, then select Agents → Owner approvals → Pair.")
 

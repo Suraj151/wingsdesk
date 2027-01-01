@@ -3,6 +3,7 @@ import asyncio
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -68,6 +69,27 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         res.raise_for_status()
         self.guest.headers["Authorization"] = "Bearer " + res.json()["token"]
         return res.json()["member_id"]
+
+    async def test_clearing_a_long_channel_is_one_write(self):
+        """One write per message held up the only thread of the server, and with it every page and member."""
+        await self.join(await self.invite())
+        host = state.sharing
+        for i in range(1200):
+            host.record(self.store.add("Maya", f"note {i}", channel="one", _bulk=True, **host.mark("one")))
+        kept = self.store.add("Maya", "stays", channel="two")
+        numbers = {r[0] for r in host.db.execute("SELECT id FROM feed WHERE removed IS NULL")}
+        self.assertGreaterEqual(len(numbers), 1200)
+        before = (await self.guest.get("sync")).json()
+        writes = []
+        host.db.set_trace_callback(lambda sql: writes.append(sql) if sql.startswith("COMMIT") else None)
+        self.store.clear(channel="one")
+        host.db.set_trace_callback(None)
+        self.assertLessEqual(len(writes), 6)
+        self.assertEqual(host.db.execute("SELECT count(*) FROM feed WHERE removed IS NULL").fetchone()[0], 0)
+        self.assertFalse([m for m in host.messages.values() if m["channel"] == "one"])
+        after = (await self.guest.get("sync", params={"since": max(numbers), "revision": before["revision"]})).json()
+        self.assertEqual(set(after["removed"]), numbers)
+        self.assertEqual(self.store.get_by_id(kept["id"])["text"], "stays")
 
     async def test_shared_find(self):
         self.store.add("Maya", "PRIVATE", channel="one")
@@ -392,6 +414,57 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         await allow()
         self.assertEqual(await again(5, ""), ("none", 0))
 
+    async def test_every_way_a_members_agent_leaves_ends_its_activity(self):
+        from wingsdesk.server import broadcast, channel_agents
+        from wingsdesk.server.channel_activity import Activity
+        from wingsdesk.server.routes import shared
+        from wingsdesk.sharing.guest import Guest
+        from wingsdesk.sharing.member_agents import MemberAgents
+        bots = {"bot": dict(name="bot", identity_id="1", epoch=1, label="Bot", state="active", home="a" * 64)}
+        activity, woken = Activity(AsyncMock()), AsyncMock()
+        local = Guest(self.home/"guest", shared._send, vault=Mock())
+        self.addAsyncCleanup(local.close)
+        local.local = MemberAgents(local, lambda: dict(bots), woken)
+        self.enterContext(patch.object(shared, "guest", local))
+        self.enterContext(patch.object(shared, "_broadcast", AsyncMock()))
+        self.enterContext(patch.object(broadcast, "_progress", activity))
+        await local.open()
+        secret = await self.invite(uses=1)
+        key = (await local.join(str(self.guest.base_url) + "#" + secret, "Asha", ["bot"]))["channel"]["key"]
+        m, host = local.get(key), state.sharing
+        room = host.rooms["one"]
+        async def until(check):
+            async with asyncio.timeout(6):
+                while not check():
+                    await asyncio.sleep(.02)
+        def work():
+            self.assertTrue(channel_agents.allowed(key, "bot"))
+            activity.queued("bot", key)
+            activity.queued("bot", "elsewhere")
+        def away():
+            activity.heartbeat("bot", True)
+            return activity.rows["bot"]["channel"] == "elsewhere" and "also" not in activity.rows["bot"]
+        self.enterContext(patch.object(channel_agents, "_list", lambda channel: None))
+        await until(lambda: host.relay.access(room, "owner"))
+        work()
+        await local.local.change(m, "drop", "bot")                  # its own person takes it out
+        self.assertTrue(away())
+        await m.link.call("POST", "/messages", dict(text="@all @Asha/bot hello", client_id="c" * 32))
+        await until(lambda: any("hello" in x["text"] for x in m.messages.values()))
+        woken.assert_not_awaited()
+        await local.local.change(m, "add", "bot")                   # and back
+        work()
+        await m.link.call("POST", "/messages", dict(text="@Asha/bot again", client_id="d" * 32))
+        await until(lambda: woken.await_count)
+        host.relay.bar("one", host.relay.access(room, "owner")[0]["id"])   # the host takes it out
+        await until(away)
+        host.relay.unbar("one", m.member_id, "bot")
+        await until(lambda: channel_agents.allowed(key, "bot"))
+        work()
+        await local.leave(key)                                      # the person leaves
+        self.assertTrue(away())
+        activity.timer.cancel()
+
     async def test_guests_see_running_agents_but_get_no_access(self):
         self.agents = {"claude": {"label": "Claude", "state": "active"}, "bot": {"label": "Bot", "state": "pending"}}
         await self.join(await self.invite())
@@ -624,6 +697,25 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         await say("Maya", "@claude continue")
         await say("claude", "@codex do this")
         self.assertEqual(woken("codex"), 1)
+
+    async def test_a_guest_reads_older_messages_only_through_sync_and_only_while_a_member(self):
+        """The page of a member asks its own app for a page of messages; that app has only /sync of the host for it."""
+        self.store.add("Maya", "PRIVATE", channel="one")
+        member = await self.join(await self.invite())
+        host = state.sharing
+        for i in range(5):
+            host.record(self.store.add("Maya", f"note {i}", channel="one", _bulk=True, **host.mark("one")))
+        for path in ("messages/window", "messages/pinned", "api/messages", "api/messages/window", "api/messages/pinned"):
+            answer = await self.guest.get("/" + path, params={"channel": "one", "after": -1})
+            self.assertIn(answer.status_code, (401, 403, 404, 405), path)
+            self.assertNotIn("PRIVATE", answer.text)
+        page = await self.guest.get("sync", params={"since": 0})
+        self.assertIn("note 4", page.text)
+        self.assertNotIn("PRIVATE", page.text)
+        (await self.owner.post("one/revoke", json=dict(member_id=member))).raise_for_status()
+        gone = await self.guest.get("sync", params={"since": 0})
+        self.assertIn(gone.status_code, (401, 403))
+        self.assertNotIn("note", gone.text)
 
     async def test_removed_person_cannot_rejoin_with_an_open_invite(self):
         code = await self.invite(uses=3)
@@ -880,6 +972,21 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
             await dispatch._handle_new_message(self.store.add("Maya", text, channel="one"))
         trigger.assert_awaited_once()
         self.assertEqual(trigger.await_args.args, ("codex",))
+        line = "claude is not in #one, so it didn't get this message. You can add agents in Members."
+        said = lambda: sum(m["text"] == line for m in self.store.get_recent(50, channel="one"))
+        self.assertEqual(said(), 2, "each time it was named, not for @all")
+        from wingsdesk.server.background import _dispatch_due
+        from wingsdesk.server.schedules import ScheduleStore
+        plans = ScheduleStore(str(self.home / "schedules.json"))
+        plans.create("daily report", ["claude"], channel="one", interval_seconds=60)
+        with patch("wingsdesk.server.schedules.time.time", return_value=time.time() + 61):
+            _dispatch_due(plans, self.store)
+        due = self.store.get_recent(1, channel="one")[0]
+        self.assertIn("daily report", due["text"])
+        await dispatch._handle_new_message(due)
+        self.assertEqual(said(), 3)
+        trigger.assert_awaited_once()
+        self.assertFalse(state.sharing.one("SELECT 1 FROM feed WHERE uid=?", self.store.get_recent(1)[0]["uid"]), "only on this computer")
         await sharing.shutdown()
         self.agents["codex"]["identity_id"] = "replacement"
         await sharing.startup()

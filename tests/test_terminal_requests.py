@@ -149,6 +149,7 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         access.pairings = self.s
         access.linked = AsyncMock(return_value="link")
         access.db = MagicMock()
+        access.system_end = AsyncMock()
         access.gate.revoke.return_value = {"dropped": []}
         await self.s.signal("team", "a", self.answer)
         other = "b" * 32

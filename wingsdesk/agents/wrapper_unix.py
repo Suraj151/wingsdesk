@@ -209,6 +209,40 @@ def _screen(pane):
     return None if result.returncode else "".join(result.stdout.decode("utf-8", "replace").split())
 
 
+def working(identity, pause=1):
+    """Is the agent in this pane in a turn, or does it ask something in one? It says so, or its screen moves."""
+    pane = _owned_pane(identity) if identity else None
+    if not pane:
+        return False
+
+    def look():
+        said = subprocess.run(["tmux", "capture-pane", "-p", "-t", pane], capture_output=True, timeout=TMUX_COMMAND_TIMEOUT).stdout
+        return _without_codex_input_animation(said)
+    says = re.compile(rb"(?i)esc\s+to\s+(interrupt|cancel)")
+    try:
+        before = look()
+        if says.search(before[-3000:]):
+            return True
+        time.sleep(pause)
+        after = look()
+        return after != before or bool(says.search(after[-3000:]))
+    except (OSError, subprocess.SubprocessError):
+        return True  # not known: whoever wants to stop it tries
+
+
+def interrupt(identity, tries=3):
+    """Stops the turn as a person does it, with Escape. -> True only when the agent is seen to be idle after it."""
+    for _ in range(tries):
+        pane = _owned_pane(identity) if identity else None
+        if not pane or subprocess.run(["tmux", "send-keys", "-t", pane, "Escape"], capture_output=True,
+                                      timeout=TMUX_COMMAND_TIMEOUT).returncode:
+            return False
+        time.sleep(1)
+        if not working(identity):
+            return True
+    return False
+
+
 def _traces(screen, text):
     """How often the end of the text, or the note a CLI shows for a long paste, is on the screen."""
     if screen is None:
@@ -502,6 +536,12 @@ def run_agent(
     if Path(command).stem.lower() == "claude":
         deliver.change_model = change_model
     deliver.managed_pane = lambda: identity
+    deliver.working = lambda: working(identity)
+
+    def stop_turn():
+        with input_lock:
+            return interrupt(identity)
+    deliver.interrupt = stop_turn
     deliver.permissions = permissions
     deliver.compact = compact
 

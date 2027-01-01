@@ -331,8 +331,10 @@ class Stores(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_host_with_an_older_version_gets_no_repeat(self):
         from collections import deque
+        from wingsdesk.sharing.guest import Refused
+        from wingsdesk.sharing.reads import Reads
         call = AsyncMock(side_effect=[ConnectionError, dict(result=dict(id=1)), dict(result=dict(id=2)), dict(result=dict(id=3))])
-        member = Mock(member_id="m", status="live", doubt=None, once=False, unanswered=deque(), link=Mock(call=call))
+        member = Mock(member_id="m", status="live", doubt=None, once=False, unanswered=deque(), link=Mock(call=call), reads=Reads(Refused))
         send = lambda key: JoinedChannel(member).run("c", Actor("m", "Ben"), "POST", "jobs", dict(title="A", client_id=key))  # noqa: E731
         with self.assertRaises(ConnectionError):
             await send("one")

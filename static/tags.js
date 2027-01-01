@@ -59,23 +59,25 @@
     function known(channel, list) {
         if (channel !== activeChannel) return;
         ++turns;
+        Again.done('tags');
         loaded = channel;
         workspaces = list;
         window.FirstSteps?.draw();
         window.SideLists?.draw();
     }
-    async function load(channel = activeChannel, wait = 3000) {
+    async function load(channel = activeChannel) {
         const turn = ++turns;  // an older answer must not replace a newer one
         if (loaded !== channel) workspaces = [];
         loaded = channel;
-        let found = null, again = true;  // the host of a shared channel may be starting: ask again, more and more rarely
+        let found = null, wrong = {};  // the host of a shared channel may be starting: ask again, more and more rarely
         try {
             const r = await fetch('/api/workspaces?channel=' + encodeURIComponent(channel), { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
             if (r.ok) found = (await r.json()).workspaces || [];
-            again = !r.ok && (r.status === 429 || r.status >= 500);
+            wrong = r.ok ? null : Again.failed(r, '');
         } catch { /* the other kinds still work */ }
         if (turn !== turns) return;
-        if (again) setTimeout(() => { if (turn === turns && channel === activeChannel) load(channel, Math.min(wait * 2, 30000)); }, wait);
+        if (wrong && LastRead.passing(wrong)) Again.later('tags', wrong, () => { if (turn === turns && channel === activeChannel) load(channel); });
+        else Again.done('tags');
         workspaces = found || workspaces;  // no answer: what was known stays in sight
         window.FirstSteps?.draw();
         window.SideLists?.draw();

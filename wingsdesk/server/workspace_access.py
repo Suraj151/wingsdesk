@@ -5,16 +5,18 @@ its gate (workspace_gate.py) holds the rights and is the only one that reads or 
 the verified one of the letter, never one written inside it.
 """
 import asyncio
+from contextlib import closing
 from .workspace_errors import public_error
 import hashlib
 import json
 import logging
+import os
 import secrets
 import sqlite3
 import time
 
 from fastapi import HTTPException
-from wingsdesk.server import once
+from wingsdesk.server import once, system_access, workspaces
 from wingsdesk.server.changes import ChangesError
 from wingsdesk.server.workspace_gate import REMOVED, REMOVED as GATE_REMOVED, off_link, off_workspace, removed_text
 from wingsdesk.sharing.safe_db import make_tables, sound
@@ -84,6 +86,8 @@ def passing(error):
     return isinstance(error, (OSError, sqlite3.OperationalError)) or getattr(error, "status_code", 0) in (429, 502, 503, 504)
 
 
+# Letters of somebody this app does not list yet, for one channel: how many, of one sender, how large together, how long.
+UNLISTED_LETTERS, STRANGER_LETTERS, UNLISTED_BYTES, UNLISTED_AGE = 60, 20, 6_000_000, 600
 TOLD_REMOVED, TOLD_RIGHTS = "removed", "rights"  # handle(): a permission ended or changed. Told at once, never merged with other news
 
 
@@ -127,8 +131,277 @@ class Access:
             CREATE TABLE IF NOT EXISTS asked(link TEXT, request TEXT, number INTEGER, PRIMARY KEY(link,request));
             CREATE TABLE IF NOT EXISTS changed(room TEXT, workspace TEXT, member TEXT, number INTEGER, PRIMARY KEY(room,workspace,member));
             CREATE TABLE IF NOT EXISTS served(registration TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS system_asks(room TEXT, workspace TEXT, member TEXT, note TEXT, at REAL, PRIMARY KEY(room,member));
+            CREATE TABLE IF NOT EXISTS system_mine(room TEXT, owner TEXT, state TEXT, id TEXT, until REAL, PRIMARY KEY(room,owner));
+            CREATE TABLE IF NOT EXISTS unlisted(room TEXT, number INTEGER, channel TEXT, sender TEXT, kind TEXT, body TEXT, at REAL,
+                PRIMARY KEY(room,number));
             CREATE TABLE IF NOT EXISTS askers(registration TEXT PRIMARY KEY, channel TEXT, member TEXT);
         """)
+        with self.db:
+            self.forget_unlisted()
+        self.on_rights = None  # called after a level ended or began: open files learn it at once
+        self.watching = None
+        self.watched = False
+        self.closed = set()  # ended grants whose terminals and pages are done; the member is not told yet
+        self.pairings.standing = self.system_now
+        system_access.present[os.path.realpath(folder)] = self.here
+
+    # --- Full system access: over the stored level, see system_access.py ---
+
+    def here(self, grant):
+        """Is the holder in that channel now, as the person who was allowed? See system_access.reason."""
+        try:
+            room, me, people = self.who(workspaces.scope_channel(grant["scope"]))
+        except Exception:
+            return "the channel can't be checked now", False
+        if (room, me) != (grant["room"], grant["me"]):
+            return "the channel is another one", True
+        if "owner" not in (me, grant["member"]) or people.get(grant["member"]) != grant["name"]:
+            return "the member left or has another name", True
+        return "", False
+
+    def system_now(self, channel, member):
+        """The grant that this member of the channel holds on this computer now, or None."""
+        try:
+            room, me, people = self.who(channel)
+            if member not in people or member == me:
+                return None
+            with closing(workspaces.database(self.folder)) as db:
+                return system_access.held(db, room, me, member)
+        except Exception as error:
+            log.debug("Full system access was not found: %s", type(error).__name__)
+            return None
+
+    def system_name(self, channel, member, key, number, agent):
+        """The holder's name, only if this message was an order to this agent under the grant `key` and that one still counts."""
+        grant = self.system_now(channel, member)
+        if not grant or not isinstance(key, str) or grant["id"] != key:
+            return ""
+        with closing(workspaces.database(self.folder)) as db:
+            return grant["name"] if system_access.ordered(db, channel, number, agent, member) else ""
+
+    def system_unsure(self, key):
+        """This grant runs, but the channel can't be asked now, as right after a start of the app."""
+        with closing(workspaces.database(self.folder)) as db:
+            return any(why and not final for g in system_access.running(db) if g["id"] == key for why, final in [system_access.reason(db, g)])
+
+    def system_order(self, channel, member, number, agent, key):
+        """Notes at receipt that this message of the holder is an order to this agent. -> whether it counts."""
+        grant = self.system_now(channel, member)
+        if not grant or grant["id"] != key or type(number) is not int or not 0 < number < 2**53:
+            return False
+        with closing(workspaces.database(self.folder)) as db:
+            system_access.order(db, key, channel, number, agent)
+        return True
+
+    async def system_stopped(self, channel, key, number, agent, result):
+        with closing(workspaces.database(self.folder)) as db:
+            said = system_access.stopped(db, key, channel, number, agent, result) if isinstance(
+                key, str) and type(number) is int and 0 < number < 2**53 else None
+        if said == "new":
+            await self.announce({"type": "workspace_access", "channel": channel})
+        return said
+
+    async def system_stop_anyway(self, channel, key, number, agent):
+        room, me, _ = self.who(channel)
+        if not isinstance(key, str) or not isinstance(agent, str) or type(number) is not int or not 0 < number < 2**53:
+            raise HTTPException(422, "Unknown work")
+        with closing(workspaces.database(self.folder)) as db:
+            if not system_access.stop_anyway(db, room, me, key, number, agent):
+                raise HTTPException(404, "This work is over or already being stopped.")
+        await self.announce({"type": "workspace_access", "channel": channel})
+        return {"ok": True}
+
+    def system_mine(self, room, owner):
+        row = self.db.execute("SELECT * FROM system_mine WHERE room=? AND owner=?", (room, owner)).fetchone()
+        return row if row and (row["state"] != "given" or not row["until"] or row["until"] > time.time()) else None
+
+    async def system_give(self, channel, workspace, member, wanted):
+        room, me, people = self.who(channel)
+        minutes = wanted.get("minutes") if isinstance(wanted, dict) and set(wanted) == {"minutes"} else None
+        if type(minutes) is not int or not 0 <= minutes <= system_access.MAX_MINUTES:
+            raise HTTPException(422, "Choose 1 to 1440 whole minutes, or until you end it.")
+        if member not in people or member == me:
+            raise HTTPException(404, "This member left the channel")
+        if "owner" not in (me, member):
+            raise HTTPException(403, "Only available with the person who hosts this channel")
+        link = await self.linked(channel, workspace)
+        if await asyncio.to_thread(off_link, self.gate.data, link):
+            raise HTTPException(403, removed_text(channel))
+        with closing(workspaces.database(self.folder)) as db:
+            before = system_access.held(db, room, me, member)
+            grant = system_access.give(db, link=link, room=room, me=me, member=member, name=people[member], channel=channel,
+                                       workspace=workspace, minutes=minutes)
+        if before:
+            await self.pairings.end_standing(before["id"])
+        with self.db:
+            self.db.execute("DELETE FROM asks WHERE room=? AND member=?", (room, member))
+            self.db.execute("DELETE FROM system_asks WHERE room=? AND member=?", (room, member))
+        self.watch()
+        await self.system_changed(channel)
+        try:
+            await self.write(channel, member, "system", step="given", workspace=workspace, id=grant["id"], until=grant["until"])
+        except BaseException:  # the owner is told that it failed, so nothing may stay open
+            await self.system_stop(grant, "the member could not be told")
+            raise
+        return {"ok": True, "system": system_access.shown(grant)}
+
+    async def system_changed(self, channel, removed=False):
+        if self.on_rights:
+            await self.on_rights()
+        await self.announce({"type": "workspace_access", "channel": channel, TOLD_REMOVED if removed else TOLD_RIGHTS: True})
+
+    async def system_stop(self, grant, why):
+        """Ends it here first, then closes what runs under it, then tells the member."""
+        again = grant["id"] in system_access.over  # ended before, but it was not on the disk yet
+        try:
+            with closing(workspaces.database(self.folder)) as db:
+                done = system_access.end(db, grant["id"], why)
+        except Exception as error:
+            log.warning("The end of a Full system access is not saved yet: %s", type(error).__name__)
+            system_access.over.add(grant["id"])  # also when the database could not even be opened. The watcher saves it later
+            grant["unsaved"] = not system_access.unmark(self.folder, grant["id"])  # without its mark it is over after a restart too
+            done = not again
+        if not done:
+            return False
+        await self.system_close(grant)
+        self.watch()
+        return True
+
+    async def system_close(self, grant):
+        self.closed.add(grant["id"])
+        await self.pairings.end_standing(grant["id"])
+        channel = workspaces.scope_channel(grant["scope"])
+        await self.system_changed(channel, removed=True)
+        await self.system_tell(grant)
+
+    async def system_tell(self, grant):
+        channel = workspaces.scope_channel(grant["scope"])
+        try:
+            room, _, people = self.who(channel)
+            if room == grant["room"] and grant["member"] in people:
+                asked = bool(self.db.execute("SELECT 1 FROM system_asks WHERE room=? AND member=?", (room, grant["member"])).fetchone())
+                await self.write(channel, grant["member"], "system", step="end", workspace=grant["workspace"], id=grant["id"], asked=asked)
+        except Exception as error:
+            if getattr(error, "status_code", 0) not in (403, 404, 410):
+                return  # tried again by the watcher. The access itself has ended.
+        try:
+            with closing(workspaces.database(self.folder)) as db:
+                system_access.told(db, grant["id"])
+            self.closed.discard(grant["id"])
+        except sqlite3.Error as error:
+            log.warning("Not noted that a member was told: %s", type(error).__name__)
+
+    async def system_end(self, channel, member, side=""):
+        """Either of the two ends it. Two people can have given it to each other: `side` "given" ends what this member holds
+        here, "held" what this person holds there; without it the first of the two that there is."""
+        room, me, people = self.who(channel)
+        with closing(workspaces.database(self.folder)) as db:
+            mine = [g for g in system_access.running(db) if (g["room"], g["me"], g["member"]) == (room, me, member)]
+        if side not in ("", "given", "held"):
+            raise HTTPException(422, "Unknown side")
+        asked = held = None
+        if side != "held":
+            for grant in mine:
+                await self.system_stop(grant, "ended by the owner")
+            with self.db:
+                asked = self.db.execute("DELETE FROM system_asks WHERE room=? AND member=?", (room, member)).rowcount
+        unsaved = any(grant.get("unsaved") for grant in mine)
+        if side == "held" or not side and not mine and not asked:
+            held = self.db.execute("SELECT id FROM system_mine WHERE room=? AND owner=?", (room, member)).fetchone()
+        if member in people and member != me:
+            if asked and not mine:
+                try:
+                    await self.write(channel, member, "system", step="end", workspace="", id="")
+                except HTTPException as error:  # the answer to an ask: it gives nothing, so it must not undo the owner's no
+                    log.warning("A member was not told of a no: %s", error.status_code)
+            if held:
+                await self.write(channel, member, "system", step="drop", workspace="", id=held["id"] or "")  # first: only their app can end it
+                with self.db:
+                    self.db.execute("DELETE FROM system_mine WHERE room=? AND owner=? AND id=?", (room, member, held["id"]))
+                await self.system_changed(channel, removed=True)
+        if unsaved:
+            raise HTTPException(507, "The access has ended, but this computer could not save that. It could count again after a restart of "
+                                "WingsDesk. Free some space on the disk, then end it again.")
+        return {"ok": True}
+
+    def watch(self):
+        """Ends what is over, also when nobody looks. Runs only while something has to be watched."""
+        self.watched = True
+        if self.watching is None or self.watching.done():
+            self.watching = asyncio.create_task(self.system_watch())
+
+    async def system_watch(self):
+        tries = 0
+        while True:
+            try:
+                with closing(workspaces.database(self.folder)) as db:
+                    running, owed = system_access.running(db), system_access.owed(db)
+                    over = [(g, why) for g in running for why, final in [system_access.reason(db, g)] if why and final]
+                for grant, why in over:
+                    await self.system_stop(grant, why)
+                for grant in owed:
+                    if grant["id"] not in self.closed:  # it ended with its folder or tag, or before the app was started again
+                        await self.system_close(grant)
+                    elif tries % 15 == 14:
+                        await self.system_tell(grant)
+                if not running and not owed and not over:
+                    return
+            except Exception as error:
+                log.warning("Full system access was not looked at: %s", type(error).__name__)
+            tries += 1
+            await asyncio.sleep(1)
+
+    async def system_letter(self, channel, room, member, body):
+        _, me, _ = self.who(channel)
+        step, key = body.get("step"), body.get("id")
+        if "owner" not in (me, member) or key is not None and (not isinstance(key, str) or len(key) > 32):
+            return False
+        if step == "ask":
+            try:
+                link = await self.linked(channel, body.get("workspace"))
+            except HTTPException as error:
+                if error.status_code not in (404, 409):
+                    raise
+                link = None
+            if not link or await asyncio.to_thread(off_link, self.gate.data, link):
+                await self.write(channel, member, "system", step="end", workspace="", id="")  # nobody can answer it: said, not left waiting
+                return False
+            if grant := self.system_now(channel, member):  # its answer was lost
+                await self.write(channel, member, "system", step="given", workspace=body["workspace"], id=grant["id"], until=grant["until"])
+                return False
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO system_asks VALUES(?,?,?,?,?)",
+                                (room, body["workspace"], member, text(body.get("note", ""), NOTE, "note"), time.time()))
+            await self.write(channel, member, "system", step="got", workspace=body["workspace"])
+            return True
+        if step == "drop":
+            with closing(workspaces.database(self.folder)) as db:
+                mine = [g for g in system_access.running(db) if (g["room"], g["me"], g["member"]) == (room, me, member)]
+            for grant in mine:
+                await self.system_stop(grant, "ended by the member")
+            with self.db:
+                self.db.execute("DELETE FROM system_asks WHERE room=? AND member=?", (room, member))
+            return True
+        with self.db:
+            if step == "got":  # the letter with the end of an older access can have taken the line of the new request away
+                return bool(self.db.execute("INSERT INTO system_mine VALUES(?,?,'waiting','',0) ON CONFLICT DO UPDATE SET state='waiting' WHERE state='sent'",
+                                            (room, member)).rowcount)
+            if step == "given":
+                until = body.get("until")
+                if not key or type(until) not in (int, float) or not 0 <= until < 1e11:
+                    return False
+                self.db.execute("INSERT OR REPLACE INTO system_mine VALUES(?,?,'given',?,?)", (room, member, key, until))
+                self.db.execute("DELETE FROM mine WHERE room=? AND owner=? AND state='waiting'", (room, member))  # answered with it: can be asked again later
+                return TOLD_RIGHTS
+            if step == "end":
+                # Not a later one that is already here, nor a new request that waits there
+                if key and body.get("asked") is True:
+                    done = self.db.execute("DELETE FROM system_mine WHERE room=? AND owner=? AND state='given' AND id=?", (room, member, key)).rowcount
+                    return TOLD_REMOVED if done else False
+                done = self.db.execute("DELETE FROM system_mine WHERE room=? AND owner=? AND (state<>'given' OR id=?)", (room, member, key or "")).rowcount
+                return TOLD_REMOVED if done else False
+        return False
 
     def served(self, registration):
         with self.db:
@@ -163,54 +436,133 @@ class Access:
     # --- Letters that arrived ---
 
     async def collect(self, channel):
-        """Fetches and handles the letters that wait for this app."""
-        room, me, people = self.who(channel)
+        """Fetches and handles the letters that wait for this app. -> False: something still waits and has to be tried again"""
+        room = self.who(channel)[0]
         async with self.locks.setdefault(room, asyncio.Lock()):
+            here, me, people = self.who(channel)
+            if here != room or me not in people:  # right after a start the members are not known yet: the letters wait at the host
+                return False
             known = self.db.execute("SELECT number FROM seen WHERE room=?", (room,)).fetchone()
-            after, told, later = known[0] if known else 0, False, False
-            await self.finish(channel, room, people)
+            after, told = known[0] if known else 0, False
+            owed = await self.finish(channel, room, people)
             try:
+                more, later = await self.release(channel, room, people)
+                told |= more
                 while not later and (rows := await self.execute(channel, "GET", "letters", {"after": after})):
-                    for letter in rows:
+                    here, me, people = self.who(channel)  # somebody can have joined while they were on their way
+                    if here != room or me not in people:
+                        return False
+                    more, later = await self.release(channel, room, people)
+                    told |= more
+                    for letter in () if later else rows:
                         if type(letter.get("id")) is not int or letter["id"] <= after:
                             return
                         number, sender, kind, body = letter["id"], letter.get("from"), letter.get("kind"), letter.get("body")
-                        once = letter_key(room, sender, kind, body)
-                        change = kind in ("change", "askedchange")
-                        if change and not once:
-                            log.warning("A change without a proper number was left out")
-                        elif sender in people and sender != me and isinstance(body, dict):
-                            before = self.handled(once, sender, body)
-                            if change:  # noted first: files must not be written twice. finish() answers if the app ends now
-                                reply = before["reply"] if before else json.dumps({"ref": body.get("ref"), "error": STOPPED})
-                                with self.db:
-                                    if not self.note_handled(once, room, sender, number, reply):  # not done, as it could not be told from a new one later
-                                        once, reply = None, json.dumps({"ref": body["ref"], "error": FULL})
-                                        before = {"reply": reply}
-                                    self.db.execute("INSERT OR REPLACE INTO doing VALUES(?,?,?,?)", (room, number, sender, reply))
-                                    self.db.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", (room, number))
-                            try:
-                                if before:  # it comes again, as the host went back to an older copy (the files, or the permission, can be others by now), or the list is full
-                                    await self.finish(channel, room, people)
-                                    done = False
-                                else:
-                                    done = await self.handle(channel, room, sender, kind, body, number)
-                                if done in (TOLD_REMOVED, TOLD_RIGHTS):  # never waits for the letters behind it
-                                    await self.announce({"type": "workspace_access", "channel": channel, done: True})
-                                else:
-                                    told |= bool(done)
-                            except Exception as error:
-                                log.warning("A letter could not be handled: %s", type(error).__name__)
-                                if kind not in ("change", "askedchange") and passing(error):
-                                    later = True  # it waits at the host, and all after it
+                        once, stranger = None, False
+                        if isinstance(sender, str) and sender != me and isinstance(body, dict):
+                            if sender in people:
+                                once, more, later = await self.one(channel, room, people, number, sender, kind, body)
+                                told |= more
+                                if later:  # it waits at the host, and all after it
                                     break
+                            else:
+                                stranger = isinstance(kind, str)
                         after = number
                         with self.db:  # last: a letter that a stop interrupted is handled again
-                            self.db.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", (room, after))
+                            if stranger:
+                                self.keep_unlisted(channel, room, number, sender, kind, body)
+                            self.position(room, after)
                             self.note_handled(once, room, sender, number)
+                return not later and not owed
             finally:  # what was handled is told, also if asking for more was refused: the next try no longer finds it
                 if told:
                     await self.announce({"type": "workspace_access", "channel": channel})
+
+    async def one(self, channel, room, people, number, sender, kind, body):
+        """Handles one letter of a listed member. -> (its key for note_handled, whether the pages have to be told,
+        whether it could not be done now and has to wait)"""
+        once, told = letter_key(room, sender, kind, body), False
+        change = kind in ("change", "askedchange")
+        if change and not once:
+            log.warning("A change without a proper number was left out")
+            return None, False, False
+        before = self.handled(once, sender, body)
+        if change:  # noted first: files must not be written twice. finish() answers if the app ends now
+            reply = before["reply"] if before else json.dumps({"ref": body.get("ref"), "error": STOPPED})
+            with self.db:
+                if not self.note_handled(once, room, sender, number, reply):  # not done, as it could not be told from a new one later
+                    once, reply = None, json.dumps({"ref": body["ref"], "error": FULL})
+                    before = {"reply": reply}
+                self.db.execute("INSERT OR REPLACE INTO doing VALUES(?,?,?,?)", (room, number, sender, reply))
+                self.position(room, number)
+        try:
+            if before:  # it comes again, as the host went back to an older copy (the files, or the permission, can be others by now), or the list is full
+                await self.finish(channel, room, people)
+                done = False
+            else:
+                done = await self.handle(channel, room, sender, kind, body, number)
+            if done in (TOLD_REMOVED, TOLD_RIGHTS):  # never waits for the letters behind it
+                await self.announce({"type": "workspace_access", "channel": channel, done: True})
+            else:
+                told = bool(done)
+        except Exception as error:
+            log.warning("A letter could not be handled: %s", type(error).__name__)
+            if not change and passing(error):
+                return once, told, True
+        return once, told, False
+
+    def position(self, room, number):
+        """How far this app has read. Never back: a letter that was kept has a lower number than those behind it."""
+        self.db.execute("INSERT INTO seen VALUES(?,?) ON CONFLICT DO UPDATE SET number=max(number,excluded.number)", (room, number))
+
+    # Somebody joins and writes at once: the letter can be here before this app lists them. It is kept, unread and with no
+    # effect, until they are listed. Few, small and not for long, as this app can't say yet who that is.
+
+    def keep_unlisted(self, channel, room, number, sender, kind, body):
+        """In the caller's transaction, together with the position."""
+        raw = json.dumps(body)
+        self.forget_unlisted()
+        count, size, own, own_size = self.db.execute("""SELECT count(*),coalesce(sum(length(body)),0),coalesce(sum(sender=:s),0),
+            coalesce(sum(CASE WHEN sender=:s THEN length(body) END),0) FROM unlisted WHERE room=:r""", dict(r=room, s=sender)).fetchone()
+        if (len(sender) > 64 or len(kind) > 32 or count >= UNLISTED_LETTERS or own >= STRANGER_LETTERS
+                or size + len(raw) > UNLISTED_BYTES or own_size + len(raw) > UNLISTED_BYTES // 2):
+            log.warning("A letter of somebody who is not listed was left out")
+            return
+        self.db.execute("INSERT OR IGNORE INTO unlisted VALUES(?,?,?,?,?,?,?)", (room, number, channel, sender, kind, raw, time.time()))
+
+    def forget_unlisted(self):
+        now = time.time()
+        self.db.execute("DELETE FROM unlisted WHERE at<? OR at>?", (now - UNLISTED_AGE, now + 60))
+
+    def ready(self, channel):
+        """Is somebody listed now whose letter was kept?"""
+        try:
+            room, me, people = self.who(channel)
+        except HTTPException:
+            return False
+        now = time.time()
+        return any(r[0] in people for r in self.db.execute(
+            "SELECT DISTINCT sender FROM unlisted WHERE room=? AND at BETWEEN ? AND ?", (room, now - UNLISTED_AGE, now + 60)))
+
+    async def release(self, channel, room, people):
+        """Handles the kept letters of those who are listed now, before anything newer of them. -> (told, later) as one()"""
+        rows = self.db.execute("SELECT * FROM unlisted WHERE room=? ORDER BY number", (room,)).fetchall()
+        if not rows:
+            return False, False
+        told, now = False, time.time()
+        for row in rows:
+            if row["sender"] not in people or not now - UNLISTED_AGE <= row["at"] <= now + 60:
+                continue
+            once, more, later = await self.one(channel, room, people, row["number"], row["sender"], row["kind"], json.loads(row["body"]))
+            told |= more
+            if later:
+                return told, True
+            with self.db:
+                self.db.execute("DELETE FROM unlisted WHERE room=? AND number=?", (room, row["number"]))
+                self.note_handled(once, room, row["sender"], row["number"])
+        with self.db:
+            self.forget_unlisted()
+        return told, False
 
     def handled(self, letter, sender, body):
         """This letter, if it was here before. A version without this list kept only the changes that it took."""
@@ -244,15 +596,16 @@ class Access:
             self.db.execute("UPDATE handled SET reply=? WHERE room=? AND number=?", (kept, room, number))
 
     async def finish(self, channel, room, people):
-        """Answers the changes whose answer did not get away: the app ended meanwhile, or the host was not there."""
+        """Answers the changes whose answer did not get away: the app ended meanwhile, or the host was not there. -> True: it still is not"""
         for row in self.db.execute("SELECT * FROM doing WHERE room=? ORDER BY number", (room,)).fetchall():
             try:
                 if row["member"] in people:
                     await self.write(channel, row["member"], "reply", **json.loads(row["reply"]))
             except Exception as error:
                 if passing(error):
-                    return
+                    return True
             self.done(room, row["number"])
+        return False
 
     def done(self, room, number):
         with self.db:
@@ -269,9 +622,13 @@ class Access:
         if kind == "termpair":
             try:
                 await self.pairings.signal(channel, member, body, incoming=True)
-            except HTTPException:
-                pass  # stale, duplicated or malformed offers cannot block the channel
+            except HTTPException as error:
+                if passing(error):
+                    raise  # the host was away while the request was looked at: it still waits
+                # stale, duplicated or malformed offers cannot block the channel
             return False
+        if kind == "system":
+            return await self.system_letter(channel, room, member, body)
         if kind == "reply":
             future, owner = self.waiting.get(body.get("ref"), (None, None))
             if future and owner == member and not future.done():
@@ -346,6 +703,9 @@ class Access:
         try:
             link = await self.linked(channel, workspace)
         except HTTPException as error:
+            if kind == "ask" and error.status_code in (404, 409):  # nobody can answer it any more: said, or they would wait for ever
+                await self.write(channel, member, "answer", workspace=workspace, rights=None, removed=removed_text(channel))
+                return False
             if kind.removeprefix("asked") not in ("files", "read", "change"):
                 raise
             # Not in this channel (any more), or untagged here: the member is told at once instead of waiting.
@@ -368,6 +728,8 @@ class Access:
         if kind not in ("files", "read", "change"):
             return False
         reply = {"ref": body.get("ref")}
+        # An agent of the member never works with the member's Full system access. An older app doesn't say who asks: an agent.
+        of_agent = system_access.AGENT.set(bool(asked or body.get("by_agent") is not False or body.get("agent")))
         try:
             agent = text(body.get("agent", ""), 64, "agent")
             by, limit = await self.allowed(channel, link, member, body.get("message"), agent) if asked else ("", ((), ()))
@@ -438,6 +800,8 @@ class Access:
                 await self.moved(channel, workspace, link, await asyncio.to_thread(self.gate.moved, link))
                 if said := await self.lost(channel, link, member):
                     reply.update(none=True, error=said)
+        finally:
+            system_access.AGENT.reset(of_agent)
         if kind == "change":
             self.answer_is(room, number, reply)
         try:
@@ -477,6 +841,7 @@ class Access:
         """`asked`: {agent, message} of an agent that works on somebody's message. `ref`: the number of a letter that may
         have been sent before. Its addressee handles it once and gives the same answer again."""
         ref = ref or secrets.token_hex(16)
+        body["by_agent"] = bool(system_access.AGENT.get())
         future = asyncio.get_running_loop().create_future()
         self.waiting[ref] = future, owner
         try:
@@ -542,15 +907,44 @@ class Access:
         if changed:
             await self.announce({"type": "workspace_access", "channel": channel, "removed": True})
 
-    async def ask(self, channel, workspace, owner, note=""):
+    async def ask(self, channel, workspace, owner, note="", want=""):
         room, me, people = self.who(channel)
         row = await self.row(channel, workspace)
         if owner == me or owner not in people or owner not in row.get("copies", []):
             raise HTTPException(404, "This member has no copy of the workspace")
-        await self.write(channel, owner, "ask", workspace=workspace, note=text(note, NOTE, "note"))
+        if want not in ("", "system"):
+            raise HTTPException(422, "Unknown access")
+        if (holds := self.system_mine(room, owner)) and holds["state"] == "given":
+            return {"state": "allowed"}  # there is nothing more to ask for
+        if want:
+            if "owner" not in (me, owner):
+                raise HTTPException(403, "Only available with the person who hosts this channel")
+            # A letter of its own kind: an older app leaves it alone. "sent" becomes "waiting" when the other app has it.
+            # Noted first: the answer can be here before the host has confirmed the letter, and must not be written over.
+            note = text(note, NOTE, "note")
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO system_mine VALUES(?,?,'sent','',0)", (room, owner))
+            try:
+                await self.write(channel, owner, "system", step="ask", workspace=workspace, note=note)
+            except BaseException:
+                with self.db:
+                    self.db.execute("DELETE FROM system_mine WHERE room=? AND owner=? AND state='sent'", (room, owner))
+                raise
+            await self.announce({"type": "workspace_access", "channel": channel})
+            return {"state": "sent"}
+        note, key = text(note, NOTE, "note"), (room, workspace, owner)
+        before = self.db.execute("SELECT state FROM mine WHERE room=? AND workspace=? AND owner=?", key).fetchone()
         with self.db:
-            self.db.execute("INSERT INTO mine VALUES(?,?,?,'waiting','null') ON CONFLICT DO UPDATE SET state=CASE state WHEN 'allowed' THEN state ELSE 'waiting' END",
-                            (room, workspace, owner))
+            self.db.execute("INSERT INTO mine VALUES(?,?,?,'waiting','null') ON CONFLICT DO UPDATE SET state=CASE state WHEN 'allowed' THEN state ELSE 'waiting' END", key)
+        try:
+            await self.write(channel, owner, "ask", workspace=workspace, note=note)
+        except BaseException:  # not sent, as far as this app knows: what stood here before, unless an answer came
+            with self.db:
+                if before:
+                    self.db.execute("UPDATE mine SET state=? WHERE room=? AND workspace=? AND owner=? AND state='waiting'", (before[0], *key))
+                else:
+                    self.db.execute("DELETE FROM mine WHERE room=? AND workspace=? AND owner=? AND state='waiting'", key)
+            raise
         await self.announce({"type": "workspace_access", "channel": channel})  # an agent may have asked, or another window
         return {"state": "waiting"}
 
@@ -633,6 +1027,9 @@ class Access:
 
         def allowed():
             got = self.db.execute("SELECT state FROM mine WHERE room=? AND workspace=? AND owner=?", key).fetchone()
+            holds = None if system_access.AGENT.get() else self.system_mine(room, owner)
+            if holds and holds["state"] == "given":
+                return
             if not got or got["state"] != "allowed":
                 self.listed.pop(key, None)
                 raise HTTPException(403, f"Ask {people.get(owner, 'the owner')} for permission first. Then the files are listed here.")
@@ -758,7 +1155,7 @@ class Access:
     # --- The owner of the copy ---
 
     async def answer(self, channel, workspace, member, rights, ack_full=False):
-        """`rights` None: declined, or taken back."""
+        """`rights` None: declined, or taken back. Either way Full system access ends: the owner has decided anew."""
         room, _, people = self.who(channel)
         link = await self.linked(channel, workspace)
         if rights is None:
@@ -767,6 +1164,13 @@ class Access:
             if member not in people:
                 raise HTTPException(404, "This member left the channel")
             done = await asyncio.to_thread(self.gate.grant, link, member, rights, ack_full)
+        unsaved = None
+        try:
+            await self.system_end(channel, member, "given")
+        except HTTPException as error:
+            if error.status_code != 507:
+                raise
+            unsaved = error  # the rest of the answer goes on; then the owner is told
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO changed VALUES(?,?,?,?)", (room, workspace, member, self.latest(channel)))
             self.db.execute("DELETE FROM asks WHERE room=? AND workspace=? AND member=?", (room, workspace, member))
@@ -778,6 +1182,8 @@ class Access:
             for request in done["dropped"]:  # nobody waits for an answer that can't come any more
                 await self.result(channel, workspace, link, request, [], "The permission changed before this was answered. Please send it again."
                                   if rights else "The permission was taken back.")
+        if unsaved:
+            raise unsaved
         return {"ok": True}
 
     async def moved(self, channel, workspace, link, people):
@@ -901,7 +1307,8 @@ class Access:
         found = await asyncio.to_thread(self.gate.waiting, {scope for _, scope, _ in targets.values()})  # this db only in its own connection
         rooms = {room for room, _, _ in targets.values()}
         asks = {}
-        for r in self.db.execute("SELECT room,workspace,member,note,at FROM asks ORDER BY at"):
+        for r in self.db.execute("""SELECT room,workspace,member,note,at,'' AS want FROM asks UNION ALL
+                SELECT room,workspace,member,note,at,'system' FROM system_asks ORDER BY at"""):
             if r["room"] in rooms:
                 asks.setdefault((r["room"], r["workspace"]), []).append(r)
         links = {w["link"] for _, scope, _ in targets.values() for w in found[scope] if w["requests"]}
@@ -911,7 +1318,7 @@ class Access:
         for channel, (room, scope, people) in targets.items():
             items = []
             for w in found[scope]:
-                a = [dict(member=r["member"], name=people[r["member"]], note=r["note"], at=r["at"]) for r in asks.get((room, w["id"]), [])
+                a = [dict(member=r["member"], name=people[r["member"]], note=r["note"], at=r["at"], want=r["want"]) for r in asks.get((room, w["id"]), [])
                      if r["member"] in people]
                 q = [dict(r, name=people.get(r["member"], "Someone who left"), note=notes.get((w["link"], r["id"])) or "") for r in w["requests"]]
                 if a or q:
@@ -927,19 +1334,35 @@ class Access:
         result = []
         rows = await self.entries(channel)
         await self.offer(channel, me, rows)
+        if not self.watched:  # after a start of the app
+            self.watch()
+        with closing(workspaces.database(self.folder)) as db:
+            stops = system_access.stops(db, room, me)
+            holders = {g["member"]: g for g in system_access.running(db) if (g["room"], g["me"]) == (room, me) and not system_access.reason(db, g)[0]}
         for w in rows:
             copies = []
             waiting = dict(self.db.execute("SELECT owner,COUNT(*) FROM sent WHERE room=? AND workspace=? AND state='waiting' GROUP BY owner", (room, w["id"])))
             for member in w.get("copies", []):
                 if member != me and member in people:
                     got = mine.get((w["id"], member))
+                    holds = None if system_access.AGENT.get() else self.system_mine(room, member)
+                    system = {"id": holds["id"], "until": int(holds["until"])} if holds and holds["state"] == "given" else None
+                    if system:
+                        got = dict(state="allowed", rights=json.dumps(system_access.FULL))
                     copies.append(dict(member=member, terminal_host="owner" in (me, member), name=people[member], state=got["state"] if got else "none", waiting=waiting.get(member, 0),
-                                       rights=json.loads(got["rights"]) if got else None))
+                                       rights=json.loads(got["rights"]) if got else None,
+                                       system=system, system_ask=holds["state"] if holds and not system else ""))
             own = await asyncio.to_thread(self.gate.view, w["link_id"]) if w["linked"] else {"grants": [], "requests": [], "history": []}
             if moved := own.pop("moved", None):
                 await self.moved(channel, w["id"], w["link_id"], moved)
-            asks = [dict(member=r["member"], name=people[r["member"]], note=r["note"], at=r["at"]) for r in self.db.execute(
-                "SELECT * FROM asks WHERE room=? AND workspace=? ORDER BY at", (room, w["id"])) if r["member"] in people]
+            asks = [dict(member=r["member"], name=people[r["member"]], note=r["note"], at=r["at"], want=r["want"]) for r in self.db.execute(
+                """SELECT member,note,at,'' AS want FROM asks WHERE room=:r AND workspace=:w UNION ALL
+                SELECT member,note,at,'system' FROM system_asks WHERE room=:r AND workspace=:w ORDER BY at""", dict(r=room, w=w["id"])) if r["member"] in people]
+            if w["linked"]:
+                known = {g["member"] for g in own["grants"]}
+                own["grants"] = [dict(g, system=system_access.shown(holders.get(g["member"]))) for g in own["grants"]] + [
+                    dict(read=False, create=False, modify=False, delete=False, review="before", exceptions=[], revision="", member=m, open=0,
+                         system=system_access.shown(g)) for m, g in holders.items() if m not in known]
             notes = {r["id"]: self.db.execute("SELECT note FROM received WHERE link=? AND request=?", (w["link_id"], r["id"])).fetchone() for r in own["requests"]}
             for group in ("grants", "requests", "history"):
                 own[group] = [dict(r, name=people.get(r["member"], "Someone who left")) for r in own.get(group, [])]
@@ -956,7 +1379,8 @@ class Access:
                     FROM answers JOIN sent USING(ref) LEFT JOIN kept ON kept.ref=sent.ref LEFT JOIN told ON told.ref=sent.ref
                     WHERE room=? AND workspace=?) WHERE place<=5 ORDER BY own DESC,at DESC LIMIT 20) ORDER BY at DESC""",
                 (room, w["id"]))]  # the answers to what this person sent first; the others come when these are read
-            result.append(dict(answers=answers, id=w["id"], name=w["name"], linked=w["linked"], link_id=w["link_id"], copies=copies, asks=asks, sent=sent, **own))
+            result.append(dict(answers=answers, id=w["id"], name=w["name"], linked=w["linked"], link_id=w["link_id"], copies=copies, asks=asks, sent=sent,
+                               system_stops=stops if w["linked"] else [], **own))
         view = {"me": people.get(me, ""), "workspaces": result}
         if listing:
             view["listing"] = rows

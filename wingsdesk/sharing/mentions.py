@@ -5,10 +5,31 @@ from fastapi import HTTPException
 from wingsdesk.message_limits import MESSAGE_CHARS
 
 # Preserve examples, links and quotations. Only complete, standalone tags count.
-_TOKEN = re.compile(
-    r"(?P<literal>`+[^`\n]*`+|(?:https?://|www\.)\S+|\[[^\[\]\n]*\]\([^\n)]*\)|\\@[\w/-]+)"
-    r"|(?<![\w./@-])@(?P<tag>[\w-]+(?:/[\w-]+)*)(?![\w/-])", re.I)
+_PARTS = (r"(?P<literal>`+[^`\n]*`+|(?:https?://|www\.)\S+|\\@[\w/-]+)"
+          r"|(?<![\w./@-])@(?P<tag>[\w-]+(?:/[\w-]+)*)(?![\w/-])")
+_TOKEN = re.compile(_PARTS + r"|(?P<link>\[[^\[\]\n]*\]\()", re.I)  # a link up to its address; _swap looks for the end
+_NO_LINK = re.compile(_PARTS, re.I)
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _swap(replace, line, literal=lambda words: words):
+    """`replace` for every tag of a line and `literal` for what is only quoted. Where the next ")" and the next line begin is
+    looked up once and kept, so thousands of "](" without an end cost no more than one."""
+    parts, at, pos, end, below, tokens = [], 0, 0, -1, -1, _TOKEN
+    while match := tokens.search(line, pos):
+        start, pos = match.span()
+        if match.lastgroup == "link":
+            if end < pos:
+                end = line.find(")", pos)
+            if below < pos:
+                below = line.find("\n", pos) % (len(line) + 1)
+            if end < 0 or below < end:  # no link: what stands inside it counts like any other text
+                pos, tokens = start + 1, _NO_LINK if end < 0 else _TOKEN
+                continue
+            pos = end + 1
+        parts += line[at:start], replace(match) if match["tag"] else literal(line[start:pos])
+        at = pos
+    return "".join([*parts, line[at:]])
 
 
 def _map(text, replace):
@@ -21,7 +42,7 @@ def _map(text, replace):
         elif marker:
             fence = marker[1]
         elif not line.lstrip().startswith(">"):
-            yield _TOKEN.sub(replace, line)
+            yield _swap(replace, line)
             continue
         yield line
 
@@ -84,7 +105,7 @@ def decision_choices(choices, sender, names, host=None, room=None):
     result = []
     for index, choice in enumerate(choices, 1):
         # Mask code, URLs, escaped examples and existing mentions before checking plain names.
-        plain = _TOKEN.sub(" ", choice)
+        plain = _swap(lambda _: " ", choice, lambda _: " ")
         for word in re.findall(r"(?<![\w@.-])[\w-]+(?:/[\w-]+)?", plain):
             if word.split("/")[-1].casefold() in others:
                 form = "@owner/agent" if shared else "@agent"

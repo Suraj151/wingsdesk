@@ -176,6 +176,7 @@ window.WorkspaceTree = (() => {
         const tree = section('Files', 0), changes = section('Changed files', 1);
         const top = el('div','wt-section'), bottom = el('div','wt-section');
         const title = el('div','wt-title'), heading = el('span','wt-heading-name','Changed files'), count = el('span','wt-count');
+        heading.title = heading.textContent;
         const back = el('button','wt-back','All');
         back.type = 'button';
         back.title = 'Show the changes of the whole workspace';
@@ -313,7 +314,7 @@ window.WorkspaceTree = (() => {
             onRepository(base);
         }
         function name() {
-            heading.textContent = repository ? 'Changes in ' + repository.split('/').pop() : 'Changed files';
+            heading.textContent = heading.title = repository ? 'Changes in ' + repository.split('/').pop() : 'Changed files';
             title.title = repository;
             back.hidden = !repository;
             changes.box.setAttribute('aria-label', repository ? 'Changed files in ' + repository : 'Changed files');

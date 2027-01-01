@@ -7,6 +7,7 @@
 #review-card[hidden] { display: none; }
 .review-card-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); }
 .review-tag { flex: none; font-size: 11px; font-weight: 700; color: var(--accent-text); }
+.list-stale { margin: 0; padding: 4px 12px; color: var(--text-muted); font-size: 12px; }
 .review-dim { color: var(--text-muted); font-size: 12px; font-weight: 400; }
 :is(.review-main, .review-plain, .review-x) { flex: none; min-height: 32px; padding: 4px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; cursor: pointer; }
 .review-x { width: 36px; padding: 0; font-size: 17px; }
@@ -148,7 +149,8 @@
 
 /* Sharing a review, and the card of a shared one in the chat. */
 .review-from { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.5; color: var(--text); background: var(--accent-soft); }
-.review-share { box-sizing: border-box; margin: auto; width: min(560px, 94vw); max-height: 84vh; overflow: auto; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text); }
+/* The upper edge stays where it is when the window grows, as in help.css. */
+.review-share { box-sizing: border-box; margin: 8vh auto auto; width: min(560px, 94vw); max-height: 84vh; overflow: auto; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-header); color: var(--text); }
 .review-share::backdrop { background: var(--bg-overlay); }
 .review-share h2 { font-size: 17px; color: var(--text-strong); }
 .review-share > p { margin: 8px 0; font-size: 13px; line-height: 1.5; }
@@ -175,7 +177,14 @@
 .workspace-extra { display: grid; gap: 4px; padding: 8px 10px; font-size: 13px; }
 :is(.workspace-extra input, .workspace-find, .workspace-note) { box-sizing: border-box; width: 100%; min-height: 34px; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 13px; }
 .workspace-danger { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; padding: 10px; border: 1px solid var(--error-color); border-radius: var(--radius-md); font-size: 13px; line-height: 1.5; color: var(--text-strong); cursor: pointer; }
-.workspace-danger[hidden] { display: none; }
+.workspace-danger[hidden], .workspace-system[hidden], .workspace-more[hidden] { display: none; }
+.workspace-allow .review-share-files { max-height: none; }
+.workspace-allow .review-share-files > p { margin: 6px 10px 10px; }  /* one scroll bar: the window's. Its buttons stay in view. */
+.workspace-allow > .review-share-row { position: sticky; bottom: -16px; z-index: 1; margin-bottom: -16px; padding: 10px 0 16px; background: var(--bg-header); }
+.workspace-system .workspace-extra input { width: 8em; }
+.workspace-say > span { display: block; }
+.workspace-say > .workspace-system-point { margin-top: 4px; padding-left: 14px; text-indent: -10px; }
+.workspace-system-point::before { content: '• '; }
 .workspace-danger input { flex: none; margin-top: 3px; }
 .workspace-find { margin-bottom: 8px; }
 .workspace-file { display: flex; flex-direction: column; min-height: 0; padding: 12px; gap: 8px; background: var(--bg); }

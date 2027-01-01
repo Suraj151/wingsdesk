@@ -17,7 +17,7 @@ Use the Agents panel to check which coding assistant is available, how much conv
 
 Claude Code and Codex can start background agents of their own. Open **Agents**, select the agent and open **Background agents** on its card. There is one row per worker, unfinished ones first:
 
-- its own name: the short description it was started with, and on the right its state and when it last did something
+- its own name: the short description it was started with, and on the right its state and when it last did something. **Stopped before it finished** means that it was stopped, reached its usage limit or was cut off by a restart
 - what it does now, in the same words as the note in the channel (**Running a command**, **Editing files**, **Thinking…**), followed by its own words for the step if it wrote any. A worker that waits or has finished shows its last message or report instead
 - its model, how long it has run, how often it used a tool, how full its conversation is, and its short ID
 

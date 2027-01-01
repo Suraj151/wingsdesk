@@ -133,6 +133,128 @@ window.pressable = function (el) {
     return el;
 };
 
+/** A control that is replaced between press and release loses the click: the person pressed, and nothing happens. Whoever
+    draws a list with controls again asks here first. `Press.wait(box, draw)`: true while the mouse, a finger or the space
+    key is down on something in `box`; `draw` then runs right after the click, once. */
+window.Press = (() => {
+    let on = null;
+    const later = new Map();
+    const begin = e => { if (!e.button) on = e.target; };  // not the menu of the right button
+    const end = () => {
+        const mine = on;
+        if (mine) setTimeout(() => {  // the click comes after the release
+            if (on !== mine) return;  // pressed again already
+            on = null;
+            const draws = [...later.values()];
+            later.clear();
+            for (const draw of draws) try { draw(); } catch (error) { console.error(error); }
+        });
+    };
+    document.addEventListener('pointerdown', begin, true);
+    document.addEventListener('keydown', e => { if (e.key === ' ' && e.target.closest?.('button, summary, [role=button]')) begin(e); }, true);
+    for (const kind of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(kind, end, true);
+    document.addEventListener('keyup', e => { if (e.key === ' ') end(); }, true);
+    window.addEventListener('blur', e => { if (e.target === window) end(); }, true);
+    return {
+        wait(box, draw) {
+            if (!on || !box?.contains(on)) return false;
+            later.set(box, draw);
+            return true;
+        },
+    };
+})();
+
+/** Reading again after a failed read, for every list: soon, then more and more rarely (1, 2, 4, 8, 10 s, a little spread), or when
+    the server says so (Retry-After). As soon as the connection is back, all that still waits is read at once; only what the
+    server put off keeps its time. */
+window.Again = (() => {
+    const LONGEST = 10000, waits = new Map();  // name -> {run, tries, timer, until: put off by the server}
+    let last = 0;
+    function fire(name) {
+        const w = waits.get(name);
+        if (!w) return;
+        clearTimeout(w.timer);
+        w.timer = 0;
+        w.run();
+    }
+    /** `error`: why the read failed. `run` reads once more; it calls later() again if that fails too, and done() if not. */
+    function later(name, error, run) {
+        const w = waits.get(name) || waits.set(name, { tries: 0 }).get(name), told = error?.retryAfter;
+        clearTimeout(w.timer);
+        const wait = (told ? told * 1000 : Math.min(1000 * 2 ** w.tries++, LONGEST)) + Math.random() * 300;
+        Object.assign(w, { run, until: told ? Date.now() + wait : 0, timer: setTimeout(fire, wait, name) });
+    }
+    function done(name) {
+        clearTimeout(waits.get(name)?.timer);
+        waits.delete(name);
+    }
+    /** This read starts now anyway, for another reason: the waiting one is not needed. How often it failed is still known. */
+    function begun(name) {
+        const w = waits.get(name);
+        if (w) { clearTimeout(w.timer); w.timer = 0; }
+    }
+    /** The connection is back. Not more than once a second: one that comes and goes must not become a storm. */
+    function now() {
+        if (Date.now() - last < 1000) return;
+        last = Date.now();
+        for (const [name, w] of [...waits]) if (w.timer && w.until <= Date.now()) { w.tries = 0; fire(name); }
+    }
+    window.addEventListener('online', now);
+    /** The error of a refused answer, with what later() needs. */
+    const failed = (response, text) => {
+        const after = Number(response.headers?.get('Retry-After'));
+        return Object.assign(new Error(text), { status: response.status, ...(after > 0 && { retryAfter: Math.min(after, 60) }) });
+    };
+    return { later, done, begun, now, failed };
+})();
+
+/** A list that is read again keeps its last answer in sight while the app can't give a new one (too many requests, busy, no
+    connection): that says nothing about the list. A quiet line above it says so, and it is read again, more and more rarely.
+    A clear no (no access, gone) empties it: nothing stays in sight that the person has just lost.
+    `about`: what the list belongs to, such as its channel. An error of `get` carries the `status` of the answer, if there was
+    one. `spot`: the id of the element with the list. `again`: reads and draws it once more. */
+window.LastRead = (() => {
+    const last = new Map(), wrong = new Map();
+    const passing = e => !e?.status || e.status === 429 || e.status >= 500;
+    /** The line above `spot`: there while any list in it could not be read. */
+    function say(list, spot, on) {
+        const lists = wrong.get(spot) || wrong.set(spot, new Set()).get(spot), box = document.getElementById(spot);
+        if (on) lists.add(list); else lists.delete(list);
+        let note = document.querySelector(`.list-stale[data-of="${spot}"]`);
+        if (!lists.size || !box) return void note?.remove();
+        if (note) return;
+        note = document.createElement('p');
+        note.className = 'list-stale';
+        note.dataset.of = spot;
+        note.setAttribute('role', 'status');
+        note.textContent = 'Could not refresh. Trying again…';
+        box.before(note);
+    }
+    function good(list, spot) {
+        Again.done('list ' + list);
+        say(list, spot, false);
+    }
+    function failed(list, spot, again, error) {
+        say(list, spot, true);
+        Again.later('list ' + list, error, again);
+    }
+    async function read(list, about, get, spot, again) {
+        try {
+            const got = await get();
+            last.set(list, { about, got });
+            good(list, spot);
+            return got;
+        } catch (e) {
+            const had = last.get(list);
+            if (!passing(e)) { last.delete(list); good(list, spot); throw e; }
+            failed(list, spot, again, e);
+            if (had?.about === about) return had.got;
+            throw e;
+        }
+    }
+    return Object.assign(read, { passing, say });
+})();
+
 /** A window that closes on a click beside it, as a modal in VS Code or Slack: only one single click that began and ended
     beside it. The second click of the double click that opened the window lands beside it too, and keeps it open; so does a
     press that began inside (selecting text, dragging) and was let go beside it. `beside(e)`: is this click beside the window. */
@@ -213,7 +335,7 @@ window.Waiting = (() => {
     const QUIET = /\/api\/(overview|version_check|heartbeat|owner\/|workspace-use\/live\/pull)/;
     // Sent with POST, but no act of a button: lookups while a list is shown or a name is typed, and what an open file sends by
     // itself (its text while the person types, the cursor, news, closing). The button pressed last has nothing to do with them.
-    const ITSELF = /\/api\/(find\/|shared\/(name|preview)|workspace-use\/(read|seen|live\/(?!feedback|git)))/;
+    const ITSELF = /\/api\/(find\/|shared\/(name|preview)|workspace-use\/(read|seen|summary|live\/(?!feedback|git|index)))/;
     let pressed = null, waits = 0, bar = null, slowTimer = 0;
     // A busy button takes no click (also Enter and Space on it, which click). Registered first, so it runs before the others.
     document.addEventListener('click', e => {
@@ -316,31 +438,51 @@ window.Waiting = (() => {
 
 // Keep the original button contents and accessible name, including icons and shortcuts.
 window.Busy = (() => {
-    const pending = new WeakSet();
-    async function run(button, label, work) {
+    const pending = new WeakSet(), running = new Set();
+    // A button is what it says, in the line it stands in. Other words in that line are a new state: its button is a new one.
+    const line = b => [...(b.parentElement?.childNodes || [])].filter(n => !n.matches?.('button')).map(n => n.textContent).join('|');
+    const keyOf = b => [b.closest('section, dialog')?.getAttribute('aria-label') || '', line(b), b.getAttribute('aria-label') || '', b.textContent].join('\n');
+    function lock(button, held) {
+        const previous = button.getAttribute('aria-busy');
+        pending.add(button);
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        held.push(() => {
+            pending.delete(button);
+            button.disabled = false;
+            if (previous === null) button.removeAttribute('aria-busy');
+            else button.setAttribute('aria-busy', previous);
+        });
+    }
+    /** `button` takes no click and shows that it works (style.css) until `work`, then `after` (reading the page anew), have ended. */
+    async function run(button, label, work, after) {
         if (button && (pending.has(button) || button.disabled)) return;
-        const previous = button?.getAttribute('aria-busy');
-        const done = window.beginActivity(label);
-        if (button) {
-            pending.add(button);
-            button.disabled = true;
-            button.setAttribute('aria-busy', 'true');
-        }
+        const done = window.beginActivity(label), held = [], own = button?.parentElement && { key: keyOf(button), held };
+        if (own) running.add(own);
+        if (button) lock(button, held);
         try {
-            return await work();
+            const got = await work();
+            running.delete(own);  // what is drawn from here on knows the answer
+            await after?.();
+            return got;
         } finally {
+            running.delete(own);
             done();
-            if (button) {
-                pending.delete(button);
-                button.disabled = false;
-                if (previous === null) button.removeAttribute('aria-busy');
-                else button.setAttribute('aria-busy', previous);
-            }
+            held.forEach(free => free());
+        }
+    }
+    /** A list was drawn again: the same button, in the same state, of an action not answered yet stays locked. */
+    function redrawn(box) {
+        if (!running.size) return;
+        for (const b of box.querySelectorAll('button')) {
+            if (b.disabled) continue;
+            const key = keyOf(b);
+            for (const one of running) if (one.key === key) { lock(b, one.held); break; }
         }
     }
     // Forms with several controls already manage their own disabled state.
     const wait = (label, result) => run(null, label, () => result);
-    return { run, wait, is: button => pending.has(button) };
+    return { run, wait, redrawn, is: button => pending.has(button) };
 })();
 
 // A button that was used with the keyboard is often gone when its answer has come: the list was drawn again, or the row went away.

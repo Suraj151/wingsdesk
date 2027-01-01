@@ -5,7 +5,7 @@ In a team channel you can ask for access to another member’s copy of a project
 ## Get started
 
 1. Both join the same [team channel](members.md). The owner links a folder to the [workspace](workspaces.md).
-2. Open **Workspaces**. Teammates’ copies appear under the workspace as `maya/shop`. Click **Ask for access**. The card then says **Waiting for maya to give permission.**
+2. Open **Workspaces**. Teammates’ copies appear under the workspace as `maya/shop`. Click **Ask for access**. The card then says **Waiting for maya to give permission.** The request waits until the owner’s app has it, also if that app was closed or no window was open. It is kept for up to seven days.
 3. The owner sees the request above the message box, clicks **Choose access…** and selects one of these:
 
 | Access | What the teammate can do |
@@ -14,6 +14,7 @@ In a team channel you can ask for access to another member’s copy of a project
 | **Suggest edits** | Send changes. Nothing is written until the owner accepts it. |
 | **Edit** | Create and change files, together with the owner and the others. It is saved straight away. Deleting is off. |
 | **Full access** | The same, and files can be renamed and deleted too. The owner has to confirm a warning first. |
+| **Full system access** | Everything your account can do on this computer: all files, a terminal at any time, and orders to your agents. See [Full system access](#full-system-access). |
 
 ![The owner chooses what a teammate may do, with a sentence that explains the choice](../images/workspace-access.png)
 
@@ -148,6 +149,8 @@ Everyone in the channel sees short grey lines for requests, decisions and change
 ## Troubleshooting
 
 - **The owner has to allow a workspace again.** The owner chose another folder. Click **Ask for access**, or wait until the owner answers.
+- **Access removed from #launch. Ask for access.** You also see this if the workspace is no longer in the channel: a request that waited is answered so and does not stay on **Waiting**.
+- **Could not refresh. Trying again…** The connection was lost for a moment or the host is busy. The last list stays and is read again by itself, at once when the connection is back. If a busy host names a waiting time, the page waits that long, a minute at most.
 - **No teammate’s copy in the list.** The owner has to link a folder and open Workspaces once. Both need this version of WingsDesk.
 - **The app of a teammate does not answer.** The teammate’s WingsDesk must be open and connected to read and edit files. A suggestion you send is kept for up to seven days and handled when their app opens.
 - **Not connected.** Keep the window open: your text stays there, but it is not saved until the connection is back. If the owner’s app was closed meanwhile, choose **Put my text in** or **Copy my text**.
@@ -159,7 +162,7 @@ Everyone in the channel sees short grey lines for requests, decisions and change
 
 ## Terminal sessions
 
-Choose **Ask for terminal access** on the workspace owner’s copy. The owner sees your name, the channel and the workspace. No code is needed. Even **Full access** to files requires separate terminal approval.
+Choose **Ask for terminal access** on the workspace owner’s copy. The owner sees your name, the channel and the workspace. No code is needed. Even **Full access** to files requires separate terminal approval; only **Full system access** includes the terminal. The request waits three minutes, also for a window the owner opens meanwhile. Asking again replaces the earlier one.
 
 ![Terminal request with session length, Decline and Allow session](../images/terminal-request.png)
 
@@ -176,6 +179,24 @@ The owner sees who has access beside the workspace and in its window, and ends i
 Reloading or quitting WingsDesk on either computer, or losing the connection between the two, also ends the access. Ask again to continue.
 
 A terminal lets the person commit and push with the owner’s Git identity and saved login where repository rules allow. The owner’s app logs the member, channel, workspace and opening and closing times, not commands or output.
+
+## Full system access
+
+This is the last entry in the access list. It lets one person use your computer like you do. Give it only to somebody you would hand your unlocked computer to.
+
+- **Ask:** choose **Ask for access**, or **Ask for full system access** once you have a lower level. The owner chooses **Choose access…** and **Full system access**.
+- **Give:** the owner sets a length from 1 to 1,440 minutes (default 15) or **Until I end it**, reads the warning and ticks the box. **Allow** stays off until then.
+- **Use:** the person opens every workspace that the owner shares in this channel, and clicks **Terminal** there at any time. Nothing is asked again, also after a reload. They can give orders to the owner’s agents by tagging them, for example `@maya/claude`.
+- **End:** either side chooses **End access** beside the workspace. The owner also finds it in the open workspace and under **Members**. The access from before is back, terminals close, agent work that the person ordered is stopped and new orders are no longer accepted as the owner’s. The owner’s card says if an agent could not be stopped. An agent that works on a request of the owner in the same turn is not stopped by itself: the owner can choose **Stop it anyway**, which breaks off their own request too.
+
+| Default theme | Light theme |
+| --- | --- |
+| ![The owner chooses Full system access with a length and reads the warning](../images/full-system-access-default.png) | ![The same window in the light theme](../images/full-system-access-light.png) |
+| ![A teammate’s workspace with Full system access and its terminal](../images/full-system-terminal-default.png) | ![The same workspace in the light theme](../images/full-system-terminal-light.png) |
+
+It counts for one person in one channel. That person’s agents and other members get nothing. It is only available between the person who hosts the channel and a member.
+
+Ending does not undo changes and does not stop programs already started. An agent that is working on the person’s order is stopped, together with anything you typed into that agent’s terminal meanwhile. Other people’s messages in the same work are given to the agent again. While it lasts, the person could change the computer so that they keep access.
 
 ## Sync files
 

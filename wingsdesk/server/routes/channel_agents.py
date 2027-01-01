@@ -19,7 +19,6 @@ class Change(Body):
 
 @routes.post("/api/channel-agents")
 async def change(data: Change):
-    from wingsdesk.server.mcp_bridge import mentions
     channel = channels.current(data.channel)
     if channel not in state.room_settings["channels"]:
         return JSONResponse({"error": "This channel was deleted."}, 404)
@@ -40,7 +39,9 @@ async def change(data: Change):
             state.room_settings[channel_agents.KEY] = before or {}
             return JSONResponse({"error": "This could not be saved. Check the free disk space."}, 507)
         if not data.added:
-            mentions.read(data.agent, channel)  # nobody waits for its answer there any more
+            if state.agents:
+                state.agents.left(data.agent, channel)
+            channel_agents.settle()
             await broadcast_status()
         await broadcast_settings()
     return {channel_agents.KEY: channel_agents.lists()}

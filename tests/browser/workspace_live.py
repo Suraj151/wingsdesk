@@ -605,7 +605,7 @@ with TeamRoom() as maya, LiveRoom() as ben:
     check("it is the same window, not a new one", maya.js(f"{WINDOW}?.dataset.same") == "1")
     first = wide + f" && {BOX}.innerText.includes('buy milk') && {BOX}.querySelector('[aria-pressed=true]').textContent === 'File'"
     maya.wait(first, "the workspace on the left leads back to the file", 100)
-    for leave in (f"{WINDOW}.querySelector('.review-x').click()", "document.querySelector('.channel-sidebar-row.active').click()", "document.querySelector('#side-workspace .side-more').click()", "document.querySelector('#overview-toggle').click()"):
+    for leave in (f"{WINDOW}.querySelector('.review-x').click()", "document.querySelector('.channel-sidebar-row.active').click()", "document.querySelector('#side-workspace .side-more').click()"):  # Agents, Approvals and Settings keep it below (tool_pages.py)
         click(maya, "Chat", WINDOW)
         maya.wait(f"!({wide})", "the chat is beside it", 100)
         maya.js(leave)

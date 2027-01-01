@@ -1,6 +1,6 @@
 """The second tag in the line under a message: what it did to earlier decisions. Taken down and answered by real agents with
 chat_expect; opened with mouse and keyboard, undone, kept for one request, confirmed; later than the answer, in a second window of the
-same channel, after a page load and a restart; "Earlier decisions" in the Decisions window; wide, narrow, dark and light."""
+same channel, after a page load and a restart; "Earlier decisions" on the Decisions page; wide, narrow, dark and light."""
 import base64
 import json
 import os
@@ -174,7 +174,7 @@ with LiveRoom(1280, 800) as room:
     wait("!document.querySelector('.expect-earlier')", "nothing earlier left")
     check("it holds again", js(f"!!document.querySelector('#expect-decisions .expect-list .expect-point[data-point=\"{mine}\"]')"))
     d.key("Escape")
-    wait(f"!document.querySelector('#expect-decisions') && {tag(m5)} === ''", "the tag went too")
+    wait(f"!document.querySelector('#expect-decisions').open && {tag(m5)} === ''", "the tag went too")
 
     # 9. Narrow and wide, dark and light: two tags and the open list, nothing cut off
     for width, look in ((360, "dark"), (360, "light"), (1280, "light"), (1280, "dark")):

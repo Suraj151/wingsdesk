@@ -243,7 +243,7 @@
             size(value);
             try { localStorage.setItem(pref, String(height)); } catch { /* session only */ }
         };
-        const keys = e => { if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'Backquote' && main?.isConnected) { e.preventDefault(); e.stopPropagation(); toggle(); } };
+        const keys = e => { if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'Backquote' && main?.isConnected && !main.closest('[inert]')) { e.preventDefault(); e.stopPropagation(); toggle(); } };
         const resized = new ResizeObserver(() => active?.fit());
 
         // A reader owns the keyboard and layout only while mounted. The workspace

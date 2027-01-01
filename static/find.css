@@ -94,7 +94,8 @@
 .find-list .fb-list { --fb-list-height: min(40vh, 320px); min-height: 0; }
 .find-list .fb-row { cursor: pointer; }
 .rule-filters .find-list { flex: 1 1 260px; min-width: 0; }
-.rule-filters:has(.find-list:not([hidden])) { align-items: flex-start; }
+.rule-filters { align-items: flex-start; }
+.rule-filters > #rule-search { box-sizing: border-box; min-height: 34px; }  /* as high as the find bar that takes its place */
 #session-find { padding: 4px 8px; }
 #session-find .fb-switch { min-width: 20px; height: 20px; font-size: 11px; }
 #workspace-find { margin: 0 0 10px; }

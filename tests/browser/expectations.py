@@ -122,8 +122,8 @@ with LiveRoom(1280, 800) as room:
     js("Expect.decisions()")
     wait("document.querySelectorAll('#expect-decisions[open] .expect-point').length === 2", "decisions of the channel")
     shot(room, "expectations-decisions")
-    box = js("(r => [r.left, innerWidth - r.right])(document.querySelector('#expect-decisions').getBoundingClientRect())")
-    check("in the middle", abs(box[0] - box[1]) < 2, box)
+    box = js("(r => [r.left, innerWidth - r.right])(document.querySelector('#expect-decisions').getBoundingClientRect()).concat(document.querySelector('#app-main').getBoundingClientRect().left)")
+    check("a page in the middle, no popup", abs(box[0] - box[2]) < 2 and box[1] < 2 and not js("document.querySelector('#expect-decisions').matches(':modal')"), box)
     third = f"#expect-decisions .expect-point[data-point='{ids[2]}'] [data-expect=delete]"
     d.click(third)
     check("asks once", d.text(third) == "Remove it?")
@@ -142,7 +142,7 @@ with LiveRoom(1280, 800) as room:
         shot(room, f"expectations-nearly-full-{width}")
     js("window.fetch = window.realFetch; 1")
     d.key("Escape")
-    wait("!document.querySelector('#expect-decisions')", "closed")
+    wait("!document.querySelector('#expect-decisions').open", "closed")
 
     # 7. Narrow and light: nothing cut off
     for width, look in ((375, "dark"), (375, "light"), (1280, "light")):

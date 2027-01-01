@@ -38,7 +38,7 @@ class Restart(unittest.TestCase):
             path = folder / "requests.json"
             msg = dict(id=17, sender="alice", text="@codex report", channel=channel, timestamp=100.0)
             ExpectationStore(path).ledger(channel, "room", 7).assigned(channel, msg, "codex")
-            local = SimpleNamespace(rows=lambda key: [dict(registration="i:2", offer="yes")])
+            local = SimpleNamespace(rows=lambda key: [dict(registration="i:2", offer="yes")], includes=lambda key, name: name == "codex")
             guest = SimpleNamespace(local=local, current=lambda key: SimpleNamespace(channel_id="room"))
             with (patch.object(shared, "guest", guest),
                   patch.object(state, "expectations", ExpectationStore(path)),

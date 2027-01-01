@@ -15,10 +15,10 @@
     async function load(channel) {
         if (loading.has(channel)) return void loading.set(channel, true);
         loading.set(channel, false);
-        let retry = false;
+        let retry = false, wrong = null;
         try {
             const response = await fetch(`/api/channel-work/${encodeURIComponent(channel)}`, { headers: { 'X-Session-Token': window.SESSION_TOKEN }, cache: 'no-store' });
-            if (!response.ok) throw response.status;
+            if (!response.ok) throw Again.failed(response, '');
             const data = await response.json();
             problem.delete(channel);
             // Answers can overtake each other: an older one never replaces a newer.
@@ -28,7 +28,9 @@
                 syncBoard(channel, data.jobs);
                 syncRules(channel, data.rules, data.me, data.can_approve === true);
             }
-        } catch (status) {
+        } catch (error) {
+            const status = error?.status;
+            wrong = error;
             const host = window.Shared.host(channel);
             retry = status !== 404 && status !== 405 && window.Shared.host(channel) && (window.Shared.status(channel) ?? 'live') === 'live';  // the host is there: look again, or the list would stay empty
             problem.set(channel, status === 404 || status === 405 ? `${host}’s WingsDesk doesn’t have shared jobs and rules yet. They appear after ${host} updates.`
@@ -38,8 +40,9 @@
         loading.delete(channel);
         tell();
         window.refreshAllJobs?.();
-        if (again) load(channel);
-        else if (retry) setTimeout(() => { if (channel === activeChannel && problem.has(channel)) load(channel); }, 3000);
+        if (!retry) Again.done('board ' + channel);
+        if (again && !wrong?.retryAfter) load(channel);
+        else if (retry) Again.later('board ' + channel, wrong, () => { if (problem.has(channel) && (channel === activeChannel || LastRead.passing(wrong))) load(channel); else Again.done('board ' + channel); });
     }
     function tell() {
         const text = isShared(activeChannel) && problem.get(activeChannel) || '';

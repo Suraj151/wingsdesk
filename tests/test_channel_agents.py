@@ -82,6 +82,45 @@ class ChannelAgents(unittest.TestCase):
         self.say("@codex hello", "other")
         self.assertEqual(self.woken(), dict(claude=1, codex=1))
 
+    def test_what_waited_is_not_handed_over_also_after_adding_again(self):
+        from wingsdesk.agents.wrapper import _selected_entry
+        path = self.dir / "codex_queue.jsonl"
+        def open_():
+            return [_selected_entry(path, e) for e in self.queue("codex")]
+        self.say("@codex one")
+        self.say("@codex elsewhere", "other")
+        old = [{k: v for k, v in e.items() if k != "queued_at"} for e in self.queue("codex")]  # as before the update
+        self.assertTrue(all(_selected_entry(path, e) for e in old))
+        self.assertEqual(open_(), [True, True])
+        self.set("codex", False)
+        self.assertEqual(open_(), [False, True])
+        self.assertEqual([_selected_entry(path, e) for e in old], [False, True])
+        self.set("codex", True)
+        self.assertEqual(open_(), [False, True])
+        self.say("@codex two")
+        self.assertEqual(open_(), [False, True, True])
+
+    def test_nobody_waits_for_a_removed_agent(self):
+        from unittest.mock import AsyncMock
+        from wingsdesk.server import broadcast, mcp_bridge
+        from wingsdesk.server.channel_activity import Activity
+        from wingsdesk.server.routes import channel_agents as route
+        activity = Activity(AsyncMock())
+        async def run():
+            with patch.object(broadcast, "_progress", activity):
+                for channel in ("design", "other"):
+                    activity.queued("codex", channel)
+                    mcp_bridge.mentions.note("codex", channel, 1)
+                activity.queued("claude", "design")
+                await route.change(route.Change(channel="design", agent="codex", added=False))
+                activity.heartbeat("codex", True)
+                self.assertEqual({n: (r["channel"], r.get("also")) for n, r in activity.rows.items()},
+                                 {"codex": ("other", None), "claude": ("design", None)})
+                self.assertEqual(list(mcp_bridge.mentions._waiting["codex"]), ["other"])
+                activity.timer.cancel()
+        self.addCleanup(mcp_bridge.mentions.forget, "codex")
+        asyncio.run(run())
+
     def test_an_agent_cannot_wake_one_that_is_out(self):
         self.set("codex", False)
         self.say("@codex please check", sender="claude")

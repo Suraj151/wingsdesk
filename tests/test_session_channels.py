@@ -36,6 +36,26 @@ class SessionChannels(unittest.TestCase):
         self.assertEqual(sent['channel'], 'general')
         self.assertNotIn('Review payment retry', sent['prompt'])
 
+    def test_a_turn_of_a_removed_agent_pauses_and_says_so(self):
+        from unittest.mock import patch
+        from wingsdesk.server import channel_agents
+        second, out = self.start()['id'], {('checkout', 'claude'), ('general', 'codex')}
+        with patch.object(channel_agents, 'allowed', lambda channel, name: (channel, name) not in out):
+            asked = self.trigger.trigger_sync.call_count
+            self.engine.settle()
+            self.engine.settle()  # said once
+            self.assertEqual((self.store.get(second)['state'], self.store.get(self.first)['state']), ('paused', 'waiting'))
+            self.assertEqual([m['text'][:22] for m in self.messages.get_recent(9, channel='checkout')].count('The session is paused:'), 1)
+            self.messages.add('claude', 'A', channel='general')  # now it is the turn of one that left before
+            self.pending.pop()()
+            self.assertEqual(self.store.get(self.first)['state'], 'paused')
+            self.assertEqual(self.trigger.trigger_sync.call_count, asked)
+            out.clear()
+            self.engine.control(self.first, 'continue')
+            self.engine.control(self.first, 'ask')
+            self.assertEqual(self.store.get(self.first)['state'], 'waiting')
+            self.assertEqual(self.trigger.trigger_sync.call_args.args[0], 'codex')
+
     def test_decision_in_one_channel_does_not_block_another(self):
         second = self.start()['id']
         question = ask(self.messages)

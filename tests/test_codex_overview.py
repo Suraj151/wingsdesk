@@ -1,6 +1,7 @@
 """Only synthetic Codex rollouts are used here."""
 import json
 import os
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
@@ -120,6 +121,17 @@ class CodexOverviewTests(unittest.TestCase):
         # Reconnect / follow-up: the same worker starts a new turn and counts again.
         self.append(b, "event_msg", type="task_started", turn_id="b2")
         self.assertEqual(self.kids(), ["idle", "working"])
+
+    def test_a_worker_that_was_cut_off_does_not_work(self):
+        parent, _ = self.session()
+        _, a = self.session(parent=parent, name="a")
+        _, b = self.session(parent=parent, name="b")
+        self.append(b, "response_item", type="function_call", call_id="x", name="exec", arguments="{}")
+        self.assertEqual(self.kids(), ["tool", "working"])
+        old = time.time() - 1900
+        for path in (a, b):
+            os.utime(path, (old, old))
+        self.assertEqual(self.kids(), ["unknown", "unknown"])
 
     def test_known_zero_workers_is_an_empty_list(self):
         parent, _ = self.session()

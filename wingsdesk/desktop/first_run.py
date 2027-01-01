@@ -43,8 +43,8 @@ APPROVAL_TEXT = (
     "authentication action. Ubuntu asks for your password now. You can turn it off later with "
     "desktop_setup.py --uninstall.")
 
-CHAT_ACCESS_TEXT = ("Let agents read and post in this chat without asking each time "
-                    "(only WingsDesk's own six chat tools; every other action still asks)")
+CHAT_ACCESS_TEXT = ("Let agents read and post in this chat, and read workspaces they already have access to, "
+                    "without asking each time. Changing or copying files in a workspace is not included.")
 
 
 def offer_approvals(no_launch=False):

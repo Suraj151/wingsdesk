@@ -175,7 +175,7 @@ async def _ask_agents(job_id, sender, text, ask, asked, message=None):
                     continue
             if state.agents.is_available(target):
                 await state.agents.trigger(target, message=chat_msg, channel=channel,
-                                     job_id=job_id)
+                                     job_id=job_id, others=state.router.is_agent(sender))
                 asked.add(target)
 
 

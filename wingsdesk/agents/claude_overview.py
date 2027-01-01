@@ -241,6 +241,14 @@ def _handed_back(records: list[dict]) -> bool:
     return False
 
 
+def _words(rec: dict) -> str:
+    """The first text of a turn."""
+    content = (rec.get("message") or {}).get("content") if isinstance(rec.get("message"), dict) else None
+    if isinstance(content, list):
+        content = next((c.get("text") for c in content if isinstance(c, dict) and c.get("type") == "text"), None)
+    return content if isinstance(content, str) else ""
+
+
 def _child_state(records: list[dict]) -> str:
     last = _last_turn_record(records)
     if last is None:
@@ -250,8 +258,10 @@ def _child_state(records: list[dict]) -> str:
     if _is_tool_call(last):
         return "waiting" if _tool_name(last) in _WAIT_TOOLS else "tool"
     msg = last.get("message")
-    if last.get("type") == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") == "end_turn":
-        return "idle"
+    if last.get("type") == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") in ("end_turn", "stop_sequence"):
+        return "idle" if msg["stop_reason"] == "end_turn" else "stopped"  # a usage limit or an error ended it
+    if last.get("type") == "user" and _words(last).startswith("[Request interrupted by user"):
+        return "stopped"
     return "working"
 
 
@@ -286,6 +296,8 @@ def _call_words(rec: dict) -> str:
 def _cached_child(log: Path, stamp: tuple) -> dict:
     """State and short facts from the tail. The transcript itself stays out of the cache."""
     records = _tail_records(log, TAIL_BYTES // 4)
+    if stamp[2] > TAIL_BYTES // 4 and not any(rec.get("type") == "assistant" for rec in records):  # a long note behind its last call, often the hand-back
+        records = _tail_records(log)
     out = {"state": _child_state(records)}
     if out["state"] == "tool":
         last = _last_turn_record(records)
@@ -347,7 +359,9 @@ def _uses(line: bytes) -> int:
 _tools = workers.Counter(_uses)
 
 
-def _children(session_dir: Path) -> list[dict]:
+def _children(session_dir: Path, began: float | None = None, now: float | None = None) -> list[dict]:
+    """The workers of a session. ``began``: when the program that runs it was started; a worker lives inside that program."""
+    now = time.time() if now is None else now
     folder = session_dir / "subagents"
     try:
         logs = sorted(folder.glob("agent-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -372,11 +386,18 @@ def _children(session_dir: Path) -> list[dict]:
         updated = st.st_mtime if st else None
         state = facts.pop("state", "unknown")
         # A fresh transcript with no turn yet in its tail is a starting agent.
-        if state == "unknown" and updated is not None and time.time() - updated < RECENT_SECONDS:
+        if state == "unknown" and updated is not None and now - updated < RECENT_SECONDS:
             state = "working"
+        # Cut off by a restart it never wrote an end: nothing of it can run in a program started after its last line.
+        if state not in ("idle", "stopped") and updated is not None and began and updated < began:
+            state = "stopped"
+            facts.pop("tool", None)
+            facts.pop("doing", None)
+        elif state == "working" and updated is not None and now - updated > STALE_SECONDS:
+            state = "unknown"
         # Unfinished agents are all listed, so the panel can count them;
         # finished ones only while the list is short.
-        if state == "idle" and len(out) >= MAX_CHILDREN:
+        if state in ("idle", "stopped") and len(out) >= MAX_CHILDREN:
             continue
         child = {"name": _clean(str(name)), "state": state, "kind": role, **facts}
         if workers.valid_id(full):
@@ -560,7 +581,8 @@ def snapshot(cwd: Path, *, home: Path | None = None, since=None, now: float | No
         out["updated"] = int(updated)
     out.update(_usage(records, since))
     out.update(_telemetry(session_id, state, now, login_at, since=since, records=records))
-    children = _children(project / session_id)
+    began = entry.get("startedAt")
+    children = _children(project / session_id, began / 1000 if isinstance(began, (int, float)) and began > 0 else None, now)
     if children:
         out["children"] = children
     return out

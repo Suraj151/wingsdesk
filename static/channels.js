@@ -398,6 +398,15 @@ function switchChannel(name) {
     window.Expect?.schedule();
     Store.set('activeChannel', name);
     document.querySelector('#channel-tabs .channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const older = window.fetchBack?.(name, unreadTarget?.id || _channelScrollMsg[name]);
+    if (!older) return placeChannel(name);
+    autoScroll = false;
+    const at = performance.now();
+    older.then(() => { if (window.activeChannel === name && handAt < at) placeChannel(name); });  // unless moved meanwhile
+}
+
+/** Shows the opened channel where it belongs: its first unread message, the place it was left at, or its newest. */
+function placeChannel(name) {
     if (unreadTarget) {
         autoScroll = false;
         if (showFirstUnread(name) || historyLoading || window.Shared?.is(name)) return;
@@ -411,6 +420,11 @@ function switchChannel(name) {
             window.revealMessage?.(el);
             autoScroll = false;
             el.scrollIntoView({ block: 'start', behavior: 'instant' });
+            // Rows not yet drawn have estimated heights: once they are real, the row is put there again.
+            const at = performance.now();
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (window.activeChannel === name && handAt < at) el.scrollIntoView({ block: 'start', behavior: 'instant' });
+            }));
             if (typeof dayFloatRefresh === 'function') dayFloatRefresh();
             return;
         }

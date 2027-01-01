@@ -1,7 +1,7 @@
 'use strict';
 // Owner-only team invitations. Network names are display text, never identifiers.
 window.createNearby = function ({ask, el, button, dialog, field, actions, problem, during,
-                                 chooseAgents, nameField, joined, refreshHosted, trust}) {
+                                 chooseAgents, nameField, nameNote, joined, refreshHosted, trust}) {
     const read = path => ask('GET', '/api/nearby' + path);
     const send = (path, body = {}) => ask('POST', '/api/nearby' + path, body);
     const route = (direction, entry, action) => '/' + direction + '/' + encodeURIComponent(entry.id) + '/' + action;
@@ -138,11 +138,16 @@ window.createNearby = function ({ask, el, button, dialog, field, actions, proble
     function openInbox() {
         const {d, body} = dialog('nearby-dialog', 'Team invitations');
         const cards = new Map();
-        const available = ask('GET', '/api/shared/agents').then(r => r.agents.map(a => a.name), () => []);
+        const loading = muted('Loading invitations…');
+        loading.setAttribute('role', 'status');
+        body.append(loading);
+        let names = null;  // this person's agents. The cards wait for them: they stand above Join
+        ask('GET', '/api/shared/agents').then(r => r.agents.map(a => a.name), () => []).then(got => { names = got; loading.remove(); draw(); });
         function draw() {
             if (!d.open) return;
             const entries = state?.incoming || [];
             if (!entries.length) return d.close();
+            if (!names) return;
             for (const [id, card] of cards) {
                 if (!entries.some(i => i.id === id && i.state === card.dataset.state)) {
                     card.remove();
@@ -160,15 +165,14 @@ window.createNearby = function ({ask, el, button, dialog, field, actions, proble
                 const name = nameField(username);
                 let pick;
                 const controls = el('div');
-                available.then(names => {
-                    if (!card.isConnected || !names.length) return;
+                if (names.length) {
                     pick = chooseAgents(names, name);
                     pick.box.append(el('p', 'help-muted trust-host', trust));
                     controls.append(pick.box);
-                });
+                }
                 const hint = problem();
                 checkName(entry, name, hint);
-                card.append(field('Join as', name), hint, muted('This name is only for this channel. Your profile stays the same.'), controls);
+                card.append(field('Join as', name), nameNote(hint, 'This name is only for this channel. Your profile stays the same.'), controls);
                 function action(text, kind, cls) {
                     const b = button(text, () => during(b, async () => {
                         const joining = kind === 'join';
@@ -196,13 +200,14 @@ window.createNearby = function ({ask, el, button, dialog, field, actions, proble
         status.setAttribute('role', 'status');
         search.type = 'search';
         search.placeholder = 'Name or device nickname';
-        root.append(field('Find teammates', search), status, error, pending, results, note);
-        note.setAttribute('role', 'status');     // outside the list, which scrolls
-        root.hidden = true;
-        let people = [], issue = '', last, timer, busy = false;
+        const found = el('div', 'nearby-found'), order = new Map();
+        found.append(status, error, pending, results, note);
+        root.append(field('Find teammates', search), found);
+        note.setAttribute('role', 'status');
+        let people = [], issue = '', last, timer, busy = false, asked = false;
         function draw() {
-            if (!state || !d.open) { root.hidden = true; return; }
-            root.hidden = false;
+            root.hidden = state === null || !d.open;  // null: this app can't look for teammates
+            if (!state || root.hidden || !asked) return;  // until the first answer it says that it looks
             // Only the latest invitation of each person. Whether somebody is in the channel is said in the list.
             const latest = new Map(state.outgoing.filter(i => i.channel === channel).map(i => [i.person.id, i]));
             const inside = p => p.standing === 'member', listed = new Map(people.map(p => [p.id, p]));
@@ -270,9 +275,12 @@ window.createNearby = function ({ask, el, button, dialog, field, actions, proble
             if (!document.hidden && state) {
                 try {
                     const response = await read('/people?channel=' + encodeURIComponent(channel));
-                    people = response.people;
+                    // Somebody new comes below those on show: nobody's Invite moves to another person's place.
+                    for (const p of response.people) if (!order.has(p.id)) order.set(p.id, order.size);
+                    people = response.people.sort((a, b) => order.get(a.id) - order.get(b.id));
                     issue = response.problem || '';
                 } catch (e) { people = []; issue = e.message; }
+                asked = true;
                 draw();
             }
             if (d.open && d.isConnected) timer = setTimeout(poll, 2000);
@@ -280,6 +288,7 @@ window.createNearby = function ({ask, el, button, dialog, field, actions, proble
         search.oninput = draw;
         finder = {draw};
         d.addEventListener('close', () => { clearTimeout(timer); if (finder?.draw === draw) finder = null; });
+        draw();
         poll();
         return root;
     }

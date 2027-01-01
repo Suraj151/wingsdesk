@@ -27,8 +27,8 @@
     }
     async function read(path, signal) {
         const r = await fetch('/api/reviews' + path, { headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' }, signal, cache: 'no-store' });
-        if (!r.ok) throw new Error(r.status === 404 ? 'This review or file is no longer available.'
-            : r.status === 409 ? 'This review belongs to another folder. Choose that folder in Changes, then open it again.' : 'The review could not be read. Try again.');
+        if (!r.ok) throw Object.assign(new Error(r.status === 404 ? 'This review or file is no longer available.'
+            : r.status === 409 ? 'This review belongs to another folder. Choose that folder in Changes, then open it again.' : 'The review could not be read. Try again.'), { status: r.status });
         return r.json();
     }
     const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
@@ -43,7 +43,7 @@
     async function refresh() {
         const channel = activeChannel, mine = ++ticket;
         let data = {};
-        try { data = await read('?channel=' + encodeURIComponent(channel)); } catch { /* none to show */ }
+        try { data = await LastRead('reviews', channel, () => read('?channel=' + encodeURIComponent(channel)), 'review-list', () => { if (channel === activeChannel) refresh(); }); } catch { /* none to show */ }
         if (mine !== ticket || channel !== activeChannel) return;
         list = data.reviews || [];
         const wait = waits.get(channel);

@@ -4,9 +4,10 @@ import base64
 import hmac
 import itertools
 import json
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import logging
+import math
 from pathlib import Path
 import re
 import secrets
@@ -141,6 +142,7 @@ class Host:
         self.presence_versions = {}
         self.messages = {}
         path = Path(directory) / "channel-sharing.sqlite3"
+        self.db_path = path
         self.db = sqlite3.connect(sound(path, "team channels"))
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -250,7 +252,13 @@ class Host:
         message, O(W x W) per edit (MC22). Kept in memory and dropped by every change of the members (roster_changed)."""
         names, owner = self._roster.get(room), self.owner
         if names is None or names["owner"] != owner:  # one mapping per room, replaced when the owner's name changes
-            names = dict(self.db.execute("SELECT id,name FROM members WHERE room=?", (room,)))
+            query = "SELECT id,name FROM members WHERE room=?", (room,)
+            try:
+                names = dict(self.db.execute(*query))
+            except sqlite3.ProgrammingError:  # a rights check on a worker thread, right after somebody joined or left
+                path = self.db_path.resolve().as_uri() + "?mode=ro"
+                with closing(sqlite3.connect(path, uri=True)) as db:
+                    return MappingProxyType(dict(db.execute(*query)) | {"owner": owner})
             names["owner"] = owner
             names = self._roster[room] = MappingProxyType(names)
         return names
@@ -607,16 +615,19 @@ class Host:
         msg = self.messages.get(row[0]) if row else None
         return msg and msg["id"]
 
-    def remove(self, room, uid, files=True):
+    def remove(self, room, *uids, files=True):
+        """All of them in one go: one write for each of thousands (a cleared channel) held up everybody for half a minute."""
         with self.db:
             self.bump(room)
-            self.db.execute("UPDATE feed SET removed=(SELECT revision FROM rooms WHERE id=?) WHERE uid=?",
-                            (room, uid))
-        msg = self.messages.pop(uid, None)
-        if msg:
-            self.ids.pop((room, msg["id"]), None)
-        if files:
-            self.files.purge("uid=?", (uid,))
+            self.db.executemany("UPDATE feed SET removed=(SELECT revision FROM rooms WHERE id=?) WHERE uid=?",
+                                [(room, uid) for uid in uids])
+        for uid in uids:
+            msg = self.messages.pop(uid, None)
+            if msg:
+                self.ids.pop((room, msg["id"]), None)
+        for i in range(0, len(uids) if files else 0, 500):
+            some = uids[i:i + 500]
+            self.files.purge(f"uid IN ({','.join('?' * len(some))})", some)
 
     def reacted_changed(self, msg):
         """A message's reactions changed, here or by a member: the members fetch them with their next sync."""
@@ -655,9 +666,12 @@ class Host:
 
     def removed(self, ids):
         ids = set(ids)
-        matches = [(msg["shared_channel_id"], uid) for uid, msg in self.messages.items() if msg["id"] in ids]
-        for room, uid in matches:
-            self.remove(room, uid)
+        matches = {}
+        for uid, msg in self.messages.items():
+            if msg["id"] in ids:
+                matches.setdefault(msg["shared_channel_id"], []).append(uid)
+        for room, uids in matches.items():
+            self.remove(room, *uids)
 
     def public(self, row, channel):
         msg = self.messages[row["uid"]]
@@ -692,7 +706,7 @@ class Host:
         while bucket and bucket[0] < now - window:
             bucket.popleft()
         if len(bucket) >= limit:
-            raise HTTPException(429, "Please slow down")
+            raise HTTPException(429, "Please slow down", {"Retry-After": str(max(1, math.ceil(bucket[0] + window - now)))})
         bucket.append(now)
 
     def say(self, key, *args, **kwargs):
@@ -883,7 +897,7 @@ def guest_app(host, route=None):
                 try:
                     host.rate(host.auth(request), "letters", 60)
                 except HTTPException as error:
-                    return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+                    return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=error.headers)
                 limit = letters.SIZE + 65536
             if (not length.isdecimal() or len(length) > 10 or int(length) > limit
                     or "transfer-encoding" in request.headers):
@@ -892,7 +906,7 @@ def guest_app(host, route=None):
                 try:
                     host.rate(host.auth(request), "upload", 40)
                 except HTTPException as error:
-                    return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+                    return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=error.headers)
         response = await next_handler(request)
         response.headers["Cache-Control"] = "no-store"
         return response

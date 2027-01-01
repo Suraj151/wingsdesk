@@ -546,6 +546,11 @@ function drawnRow(id) {
     const row = rowsById.get(String(id));
     return row && onPage(row) ? row : null;
 }
+/** Takes a row off the page for good. Every removal goes through here: a row left in the list above stays in memory with all its text. */
+function dropRow(row) {
+    for (const part of [row, ...row.querySelectorAll('[data-id]')]) if (rowsById.get(part.dataset.id) === part) rowsById.delete(part.dataset.id);
+    row.remove();
+}
 /** Whether this page has the message, drawn or not. */
 const hasMessage = id => undrawnById.has(String(id)) || !!drawnRow(id);
 /** The row of one message. An undrawn one is drawn first, with everything after it in its channel. */
@@ -556,7 +561,7 @@ function messageRow(id) {
 }
 /** To read from only: an undrawn message is drawn aside, and nothing else with it. */
 function peekRow(id) {
-    const msg = undrawnById.get(String(id));
+    const msg = undrawnById.get(String(id)) || !drawnRow(id) && (pageQuotes?.get(String(id)) || pinnedAway.get(String(id)));
     if (!msg) return drawnRow(id);
     const aside = document.createDocumentFragment();
     drawEarlier(() => appendMessage(msg, { history: true, aside: true, container: aside }), {});
@@ -647,7 +652,11 @@ function parkOlderHistory(live = false) {
         if (!isCollapsed && (range.intersectsNode(anchorNode) || range.intersectsNode(focusNode))) return;
         if (container.contains(active) && range.intersectsNode(active)) return;
     }
-    const older = range.extractContents();
+    putAway(range.extractContents());
+}
+
+/** Rows that are older than every other row of their channel on show: parked, without their tools. */
+function putAway(older) {
     // A long-running chat also parks live rows and previously revealed history.
     for (const row of older.children) {
         if (row._pendingTools !== false) continue;  // no tools, or a different kind of card
@@ -663,7 +672,22 @@ function parkOlderHistory(live = false) {
 // Parked rows are kept up to PARKED_KEEP per channel. Beyond that the oldest are let go, with the channel's undrawn
 // messages that are older still, and come back from the server page by page when somebody scrolls or jumps there
 // (a virtual list, as in Slack). Before, every message of a long session stayed in memory as about 22 DOM nodes.
-const PARKED_KEEP = 600;
+// All channels together are kept to PARKED_TOTAL. The channel opened longest ago is let go first, down to its newest
+// PARKED_SPARE rows, so that it still opens at once. The open channel keeps its own.
+const PARKED_KEEP = 600, PARKED_TOTAL = 1200, PARKED_SPARE = 40;
+const openedAt = new Map();  // channel -> when it was last opened; never opened counts as longest ago
+let openings = 0;
+function parkedKeeps(rows) {
+    const keep = new Map([...rows].map(([channel, list]) => [channel, Math.min(list.length, PARKED_KEEP)]));
+    let over = [...keep.values()].reduce((a, b) => a + b, 0) - PARKED_TOTAL;
+    for (const channel of [...keep.keys()].sort((a, b) => (openedAt.get(a) || 0) - (openedAt.get(b) || 0))) {
+        const cut = Math.min(over, keep.get(channel) - PARKED_SPARE);
+        if (channel === activeChannel || cut <= 0) continue;
+        keep.set(channel, keep.get(channel) - cut);
+        over -= cut;
+    }
+    return keep;
+}
 function trimParked() {
     const rows = new Map();  // channel -> its parked message rows, oldest first
     for (const el of parked.children) {
@@ -672,19 +696,21 @@ function trimParked() {
         if (!rows.has(channel)) rows.set(channel, []);
         rows.get(channel).push(el);
     }
+    const keeps = parkedKeeps(rows);
     for (const [channel, list] of rows) {
-        if (list.length <= PARKED_KEEP || paging.has(channel)) continue;
+        if (!keeps.has(channel) || list.length <= keeps.get(channel) || paging.has(channel)) continue;
         // The first kept row must be a saved message: its id is where the server goes on from.
-        let at = list.length - PARKED_KEEP;
-        while (at < list.length && !(/^\d+$/.test(list[at].dataset.id) && list[at].dataset.id < 1e12)) at++;
+        let at = list.length - keeps.get(channel);
+        while (at < list.length && savedIn(list[at]) === null) at++;
         if (at >= list.length) continue;
         const first = withDivider(list[at]), ids = new Set();
         for (let el = first.previousElementSibling, prev; el; el = prev) {
             prev = el.previousElementSibling;
             if ((el.dataset.channel || 'general') !== channel) continue;
             for (const part of [el, ...el.querySelectorAll('[data-id]')]) if (/^\d+$/.test(part.dataset.id || '')) ids.add(part.dataset.id);
-            el.remove();
+            letGo(el);
         }
+        if (window.Shared?.is(channel)) { Shared.olderThere(channel, true); continue; }  // its host's app has them, page by page
         const older = undrawn.get(channel)?.length || 0, cursor = olderPages.get(channel);
         setUndrawn(channel, []);
         const more = cursor && cursor[1] == null ? null : (cursor?.[1] || 0) + older + ids.size;
@@ -698,12 +724,222 @@ function trimParked() {
 const PARK_EVERY = 50;
 let liveRows = 0, parkedAt = -Infinity;
 function parkAfterLive() {
-    if (++liveRows < PARK_EVERY || !autoScroll || historyLoading || deleteMode) return;
+    if (++liveRows < PARK_EVERY || historyLoading || deleteMode) return;
     liveRows = 0;
+    if (!autoScroll) return boundRows();
     parkOlderHistory(true);
     parkedAt = performance.now();
     scrollToBottom(true);
 }
+
+// --- The rows around what is read ---
+// Somebody who reads further up keeps a bounded number of rows too, as in Slack: those far below the view are let go, those far
+// above it are parked. The newer ones come back from the server page by page on the way down, or all at once with the newest
+// page (the arrow at the bottom, sending, opening the channel again). Before, every message that came meanwhile stayed drawn.
+const ROWS_KEEP = 200, ROWS_CUT = 320;  // on each side of the view: beyond CUT, down to KEEP
+const newerPages = new Map();  // channel -> number of its last row here; what is newer was let go
+const turning = new Map();     // channel -> the page on its way, with what happened to messages meanwhile
+const pinnedAway = new Map();  // id -> message: a pinned one stays in the list of pins while its row is not here
+let pageQuotes = null;         // id -> message, for the answers on the page being drawn
+
+const numberOf = id => Number(String(id).split('-').pop());
+/** The highest message number in a row (a line of several jobs has more than one), or null. */
+function savedIn(row) {
+    let most = null;
+    for (const part of [row, ...row.querySelectorAll('[data-id]')]) {
+        const n = /^(?:shared-[0-9a-f]{16}-)?\d+$/.test(part.dataset.id || '') ? numberOf(part.dataset.id) : Infinity;
+        if (n < 1e12) most = Math.max(most ?? 0, n);  // a line of this page only has the time as its number
+    }
+    return most;
+}
+/** Takes a row off this page that the server still has. */
+function letGo(row) {
+    const id = row.dataset.id;
+    if (id && row._msg && (todos[id] || window.Shared?.is(row.dataset.channel) && Shared.pinState(id))) pinnedAway.set(id, row._msg);
+    dropRow(row);
+}
+/** The day of the newest row of a channel that is here. */
+function lastDay(channel) {
+    const row = messageRows().findLast(el => el.dataset.channel === channel && (el._msg || el.classList.contains('job-group')));
+    const msg = row?._msg || [...row?.querySelectorAll('[data-id]') || []].at(-1)?._msg;
+    return msg && getMessageDate(msg);
+}
+/** Somebody marks text, has the keyboard or typed something in one of these rows. */
+function inUse(rows) {
+    const { anchorNode, focusNode, isCollapsed } = getSelection(), active = document.activeElement;
+    return rows.some(row => !isCollapsed && (row.contains(anchorNode) || row.contains(focusNode)) || row.contains(active)
+        || [...row.querySelectorAll('textarea, input:not([type=checkbox], [type=radio])')].some(i => i.value));
+}
+
+let boundDue = 0, boundAt = 0;
+/** While somebody scrolls. The rows below the view go at once; those above it once the scrolling rests, because taking them
+ *  changes where the view is, which would stop a smooth movement (or when there are very many). */
+function boundSoon() {
+    clearTimeout(boundDue);
+    const many = document.getElementById('messages').childElementCount;
+    if (autoScroll || many < 2 * ROWS_CUT) return;
+    if (Math.abs(many - boundAt) >= HISTORY_REVEAL) boundRows(many > 800);
+    boundDue = setTimeout(boundRows, 200);
+}
+function boundRows(above = true) {
+    if (autoScroll || historyLoading || deleteMode) return;
+    const timeline = document.getElementById('timeline'), view = timeline.getBoundingClientRect();
+    const mine = [], others = document.createDocumentFragment();
+    for (const el of [...document.getElementById('messages').children])
+        if ((el.dataset.channel || 'general') === activeChannel) mine.push(el); else others.append(el);
+    if (others.childElementCount) putAway(others);
+    let first = -1, last = -1;
+    mine.forEach((el, i) => {
+        const at = el.getBoundingClientRect();
+        if (!at.height || at.bottom <= view.top || at.top >= view.bottom) return;
+        if (first < 0) first = i;
+        last = i;
+    });
+    boundAt = mine.length;
+    if (first < 0) return;
+    if (mine.length - last > ROWS_CUT) {
+        let cut = last + ROWS_KEEP;
+        while (cut > last + 1 && savedIn(mine[cut - 1]) === null) cut--;  // the last row must be a saved message: the server goes on from it
+        const below = mine.slice(cut), end = savedIn(mine[cut - 1]);
+        if (end !== null && !inUse(below)) {
+            below.forEach(letGo);
+            newerPages.set(activeChannel, end);
+            turning.delete(activeChannel);  // it would join on to a row that is gone
+            lastMessageDates[activeChannel] = lastDay(activeChannel);
+            window.Shared?.shareLines();
+            boundAt = cut;
+        }
+    }
+    if (above && first > ROWS_CUT) {
+        let cut = first - ROWS_KEEP;
+        if (mine[cut - 1].classList.contains('date-divider')) cut--;
+        const gone = mine.slice(0, cut);
+        if (inUse(gone)) return;
+        const anchor = mine[first], before = anchor.getBoundingClientRect().top, box = document.createDocumentFragment();
+        box.append(...gone);
+        putAway(box);
+        const shift = anchor.getBoundingClientRect().top - before;
+        parkedAt = performance.now();
+        if (shift) timeline.scrollTo({ top: timeline.scrollTop + shift, behavior: 'instant' });
+    }
+}
+
+/** Whether the server has this message and the page let it go. */
+function wentAway(channel, id) {
+    if (hasMessage(id)) return false;
+    const n = numberOf(id), older = window.Shared?.is(channel) ? Shared.olderThere(channel) : olderPages.get(channel)?.[0];
+    return n > (newerPages.get(channel) ?? Infinity) || n < (older ?? -Infinity);
+}
+/** Draws messages after the last row of their channel. */
+function drawNewer(channel, messages) {
+    const box = document.createDocumentFragment(), container = document.getElementById('messages'), batch = historyBatchRows;
+    const dates = { [channel]: lastDay(channel) };
+    historyBatchRows = new Map();
+    try {
+        drawEarlier(() => { for (const msg of messages) if (!hasMessage(msg.id)) appendMessage(msg, { history: true, container: box }); }, dates);
+    } finally { historyBatchRows = batch; }
+    if (dates[channel]) lastMessageDates[channel] = dates[channel];
+    const crumbs = [...box.querySelectorAll('.job-breadcrumb')];
+    if (deleteMode) addDeleteCircles([...box.querySelectorAll('.message[data-id]')], []);
+    container.append(box);
+    for (const el of crumbs) if (el.isConnected) window._collapseJobBreadcrumbs?.(container, el);
+    window.Shared?.shareLines();
+}
+/** Asks for a page of a channel and draws it: `after` its last row, or in place of all its rows. False when that did not work. */
+function turnPage(channel, kind, query, wanted = () => true) {
+    const running = turning.get(channel);
+    if (running?.kind === kind && running.query === query) return running.done;
+    const turn = { kind, query, came: [], changed: new Map(), gone: new Set() };
+    turning.set(channel, turn);
+    const path = window.Shared?.is(channel) ? `/api/shared/${channel}/messages?` : `/api/messages/window?channel=${encodeURIComponent(channel)}&`;
+    turn.done = (async () => {
+        try {
+            const response = await fetch(path + 'limit=100' + query, { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
+            if (!response.ok) return false;
+            const page = await response.json();
+            if (turning.get(channel) !== turn || !wanted()) return false;
+            const own = m => window.Shared?.is(channel) ? Shared.local(channel, m) : m;
+            const now = m => ({ ...m, ...turn.changed.get(String(m.id)) });
+            let messages = page.messages.map(own), more = page.more;
+            if (kind === 'around' && !messages.length) return false;  // the message is not there any more: the reader stays where he is
+            if (window.Shared?.is(channel) && kind === 'newest') { page.older = page.more; more = false; }
+            const end = messages.length ? numberOf(messages.at(-1).id) : newerPages.get(channel);
+            if (!more) messages = messages.concat(turn.came.filter(m => numberOf(m.id) > end));
+            messages = messages.filter(m => !turn.gone.has(String(m.id))).map(now);
+            if (kind !== 'after') {
+                for (const el of messageRows()) if ((el.dataset.channel || 'general') === channel) letGo(el);
+                setUndrawn(channel, []);
+                paging.get(channel)?.done(false);
+                olderPages.delete(channel);
+                if (window.Shared?.is(channel)) Shared.olderThere(channel, !!page.older);
+                else if (page.cursor) olderPages.set(channel, page.cursor);
+                allShownIn = null;
+            }
+            pageQuotes = new Map((page.quotes || []).map(m => [String(m.id), m]));
+            try { drawNewer(channel, messages); } finally { pageQuotes = null; }
+            if (more) newerPages.set(channel, end); else newerPages.delete(channel);
+            return true;
+        } catch { return false; }  // no connection: scrolling or the next press asks again
+        finally { if (turning.get(channel) === turn) turning.delete(channel); }
+    })();
+    return turn.done;
+}
+function newerOnScroll(timeline) {
+    const channel = activeChannel, near = () => timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight <= timeline.clientHeight;
+    if (historyLoading || autoScroll || !newerPages.has(channel) || turning.has(channel) || !near()) return;
+    turnPage(channel, 'after', '&after=' + newerPages.get(channel)).then(ok => {
+        if (!ok || channel !== activeChannel) return;
+        boundSoon();
+        newerOnScroll(timeline);
+        if (!newerPages.has(channel)) timeline.dispatchEvent(new Event('scroll'));  // perhaps this is the end now
+    });
+}
+/** To the newest message of the open channel when its rows were let go. */
+function toNewest() {
+    const channel = activeChannel;
+    autoScroll = true;
+    updateScrollAnchor();
+    turnPage(channel, 'newest', '', () => channel === activeChannel && autoScroll).then(ok => {
+        if (channel !== activeChannel || !autoScroll) return;
+        if (ok) return scrollToBottom(true);
+        if (!newerPages.has(channel) || turning.has(channel)) return;
+        autoScroll = false;
+        updateScrollAnchor();
+        showToast('The newest messages could not be loaded. Try again in a moment.', 'error');
+    });
+}
+/** Every message that was here is deleted, one by one, and newer ones were let go: the newest that are left are shown. */
+function allGone(channel) {
+    if (!newerPages.has(channel) || messageRows().some(el => el.classList.contains('message') && (el.dataset.channel || 'general') === channel)) return;
+    if (channel === activeChannel) toNewest(); else turnPage(channel, 'newest', '');
+}
+/** Puts the page around one message that was let go. */
+const loadAround = (channel, id) => turnPage(channel, 'around', '&around=' + numberOf(id));
+
+/** A new message of a channel whose newest rows are not here: told like every other one, and read from the server later. */
+function passBy(msg) {
+    const days = lastMessageDates;
+    lastMessageDates = { ...days };
+    try { appendMessage(msg, { aside: true, container: document.createDocumentFragment() }); } finally { lastMessageDates = days; }
+    rowsById.delete(String(msg.id));
+}
+/** What happens to messages while a page is on its way. */
+function meanwhile(channel, note) {
+    for (const [name, turn] of turning) if (channel == null || channel === name) note(turn);
+}
+/** A changed message: also in the list of pins and on a page on its way. */
+function changedAway(id, change) {
+    meanwhile(null, turn => turn.changed.set(String(id), { ...turn.changed.get(String(id)), ...change }));
+    const pinned = pinnedAway.get(String(id));
+    if (pinned) pinnedAway.set(String(id), { ...pinned, ...change });
+}
+/** The channel is empty or gone: nothing of it may come back. Without a name: all channels. */
+function forgetPages(channel) {
+    for (const map of [newerPages, turning, olderPages]) if (channel == null) map.clear(); else map.delete(channel);
+    for (const [name, page] of [...paging]) if (channel == null || channel === name) page.done(false);
+    for (const [id, msg] of pinnedAway) if (channel == null || channelOf(msg) === channel) pinnedAway.delete(id);
+}
+Object.assign(window, { newerThere: channel => newerPages.has(channel), passBy, meanwhile, changedAway, forgetPages, allGone });
 
 // Move the newest parked rows of the open channel, `count` messages with their day dividers, back
 // above the view, keeping what is on screen where it was. Other channels' rows stay parked: moving
@@ -758,6 +994,7 @@ window.revealMessage = revealMessage;
 // After a channel switch: keep only the newest HISTORY_KEEP rows of the new channel
 // rendered, revealing parked ones if it has fewer on show.
 function fillVisibleHistory() {
+    openedAt.set(activeChannel, ++openings);
     if (historyLoading) return;
     allShownIn = null;
     parkOlderHistory();
@@ -785,10 +1022,14 @@ function requestOlder(channel) {
     ws.send(JSON.stringify({type:'older_history', channel, cursor}));
     return promise;
 }
+/** For the way back to a channel whose rows were let go: fetches the page around message `id`.
+ *  null when there is nothing to fetch. */
+window.fetchBack = (channel, id) => {
+    if (id == null || !wentAway(channel, id)) return null;
+    return loadAround(channel, id);
+};
 window.loadHistoryHit = async (channel, id, dialog) => {
-    while (dialog.open && !hasMessage(id) && olderPages.has(channel) && id < olderPages.get(channel)[0]) {
-        if (!await requestOlder(channel)) break;
-    }
+    if (dialog.open && wentAway(channel, id)) await loadAround(channel, id);
 };
 function maybeRevealOnScroll(timeline) {
     if (!historyLoading && timeline.scrollTop <= timeline.clientHeight && olderPages.has(activeChannel)
@@ -798,6 +1039,8 @@ function maybeRevealOnScroll(timeline) {
             if (ok && channel === activeChannel) maybeRevealOnScroll(timeline);
         });
     }
+    newerOnScroll(timeline);
+    boundSoon();
     if (historyLoading || revealPending || timeline.scrollTop > timeline.clientHeight || allShownIn === activeChannel || !olderHistoryBox() && !undrawn.has(activeChannel)) return;
     revealPending = true;
     requestAnimationFrame(() => {
@@ -822,6 +1065,35 @@ function forgetDeleted() {
         && el._live !== historyGeneration  // newer than the history, arrived while it was sent
         && channelList.includes(el.dataset.channel) && el.dataset.id >= (oldest[el.dataset.channel] ?? 0) && !came.has(el.dataset.id));
     if (gone.length) handleDeleteBroadcast(gone.map(el => Number(el.dataset.id)));
+}
+
+/** After a lost connection: of the history sent again only what is newer than the rows here is drawn. What this page had let go stays away. */
+function joinHistory(older) {
+    turning.clear();
+    const channels = new Map(), rows = new Map();
+    const put = (map, channel, item) => map.get(channel)?.push(item) ?? map.set(channel, [item]);
+    for (const m of pendingHistory) put(channels, channelOf(m), m);
+    for (const el of messageRows()) {
+        const n = el._live === historyGeneration ? null : savedIn(el);
+        if (n !== null) put(rows, el.dataset.channel, n);
+    }
+    pendingHistory = [];
+    for (const [channel, sent] of channels) {
+        const here = [...rows.get(channel) || [], ...(undrawn.get(channel) || []).map(m => m.id)];
+        const first = Math.min(...here), last = Math.max(...here), gap = newerPages.has(channel);
+        if (!here.length || !gap && older[channel] && sent[0].id > last) {  // nothing here, or messages between are missing: start again
+            for (const el of messageRows()) if (el.dataset.channel === channel && el._live !== historyGeneration) letGo(el);
+            const cut = channel === activeChannel ? Math.max(0, sent.length - HISTORY_KEEP) : sent.length;
+            setUndrawn(channel, sent.slice(0, cut));
+            if (cut) lastMessageDates[channel] = getMessageDate(sent[cut - 1]); else delete lastMessageDates[channel];
+            pendingHistory.push(...sent.slice(cut));
+            continue;
+        }
+        pendingHistory.push(...sent.filter(m => hasMessage(m.id) || !gap && m.id > last));
+        const away = sent.filter(m => m.id < first).length, rest = older[channel];
+        if (away) olderPages.set(channel, [first, rest ? rest[1] === null ? null : rest[1] + away : away]);
+        else if (rest && first < rest[0]) olderPages.set(channel, [first, rest[1]]);
+    }
 }
 
 /** Takes out what is drawn later: all but the newest messages of the open channel. */
@@ -978,7 +1250,7 @@ function handleServerEvent(event) {
         for (const [channel, cursor] of Object.entries(event.older || {})) olderPages.set(channel, cursor);
         historyReceived = true;
         giveBack();
-        if (!firstHistory) forgetDeleted();
+        if (!firstHistory) { forgetDeleted(); joinHistory(event.older || {}); }
         window.ReadMarks.history(pendingHistory);
         if (firstHistory && !parked.firstChild) splitHistory();
         scheduleHistoryRender();
@@ -987,7 +1259,7 @@ function handleServerEvent(event) {
     // Emit through Hub for modules to subscribe (PR 1 seam)
     Hub.emit(event.type, event);
     if (event.type === 'reaction') {
-        if (event.job_id == null) MessageReactions.update(event.id, event.reactions);
+        if (event.job_id == null) { changedAway(event.id, { reactions: event.reactions }); MessageReactions.update(event.id, event.reactions); }
         else if (Number.isInteger(event.job_id) && Number.isInteger(event.id)) {
             const row = document.querySelector(`#jobs-conv-messages [data-local-job="${event.job_id}"][data-msg-id="${event.id}"]`);
             if (row) {
@@ -998,6 +1270,7 @@ function handleServerEvent(event) {
     } else if (event.type === 'message_update') {
         // Re-render an updated message in-place (e.g. decision card resolved)
         const updated = event.message;
+        if (updated?.id != null) changedAway(updated.id, updated);
         if (updated && updated.id != null && !changeUndrawn(updated)) {
             const existing = messageRow(updated.id);
             if (existing && updated.type === 'decision') {
@@ -1016,7 +1289,9 @@ function handleServerEvent(event) {
         if (soundEnabled && !document.hasFocus() && event.data.type !== 'join' && event.data.type !== 'leave' && event.data.type !== 'summary' && event.data.sender && event.data.sender.toLowerCase() !== username.toLowerCase()) {
             playNotificationSound(event.data.sender);
         }
-        appendMessage(event.data);
+        meanwhile(channelOf(event.data), turn => turn.came.push(event.data));
+        if (newerPages.has(channelOf(event.data))) passBy(event.data);
+        else appendMessage(event.data);
     } else if (event.type === 'agent_renamed') {
         window.Recipients?.rename(event.old_name, event.new_name);
         // The colour chosen for the agent goes with its new name (before getColor below).
@@ -1169,6 +1444,12 @@ function handleServerEvent(event) {
         if (pendingChannelSwitch === event.old_name) {
             pendingChannelSwitch = event.new_name;
         }
+        turning.delete(event.old_name);  // asked for with the old name; scrolling asks again
+        if (newerPages.has(event.old_name)) {
+            newerPages.set(event.new_name, newerPages.get(event.old_name));
+            newerPages.delete(event.old_name);
+        }
+        for (const m of pinnedAway.values()) if (channelOf(m) === event.old_name) m.channel = event.new_name;
         // Migrate data-channel on existing DOM elements
         const waiting = undrawn.get(event.old_name) || [];
         setUndrawn(event.old_name, []);
@@ -1196,6 +1477,7 @@ function handleServerEvent(event) {
     } else if (event.type === 'edit') {
         // A message was edited/demoted — re-render it in place
         const updatedMsg = event.message;
+        if (updatedMsg?.id != null) changedAway(updatedMsg.id, updatedMsg);
         if (updatedMsg && updatedMsg.id != null && !changeUndrawn(updatedMsg)) {
             const el = messageRow(updatedMsg.id);
             if (el) {
@@ -1234,8 +1516,9 @@ function handleServerEvent(event) {
                     toRemove.push(el);
                 }
             }
-            toRemove.forEach(el => el.remove());
+            toRemove.forEach(dropRow);
             setUndrawn(clearChannel, []);
+            forgetPages(clearChannel);
             // Clean up orphaned date dividers and reset tracking
             delete lastMessageDates[clearChannel];
             filterMessagesByChannel();
@@ -1243,7 +1526,9 @@ function handleServerEvent(event) {
             // Full clear (all channels)
             document.getElementById('messages').innerHTML = '';
             parked.replaceChildren();
+            rowsById.clear();
             keepUndrawn(() => false);
+            forgetPages();
             lastMessageDate = null;
             lastMessageDates = {};
         }
@@ -1826,6 +2111,7 @@ function appendMessage(msg, options = {}) {
     rowsById.set(String(msg.id), el);
     el.dataset.id = msg.id;
     el._state = messageState(msg);
+    el._msg = msg;
     if (showingLiveDuringHistory) el._live = historyGeneration;
     const msgChannel = msg.channel || 'general';
     el.dataset.channel = msgChannel;
@@ -2084,12 +2370,14 @@ function mentionColor(name) {
 }
 
 function scrollToBottom(instant = false) {
+    if (newerPages.has(activeChannel)) return toNewest();
     const timeline = document.getElementById('timeline');
     // Long jumps go straight to the bottom; smooth-scrolling thousands of pixels is slow.
     const far = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight > 3 * timeline.clientHeight;
     const behavior = instant || historyLoading || far ? 'instant' : 'auto';
     toEnd = true;
     handAt = -Infinity;  // what a person did before this no longer counts
+    if (timeline.scrollHeight <= timeline.clientHeight) autoScroll = true;  // all of it is shown: no movement will tell that this is the end
     timeline.scrollTo({ top: timeline.scrollHeight, behavior });
     if (behavior === 'instant') {
         // Off-screen messages use an estimated height (content-visibility in desktop.css) until
@@ -3130,14 +3418,13 @@ function applySettings(data) {
 
 /** A deleted channel leaves nothing on the page: a new one with its name starts empty. */
 function forgetChannel(name) {
-    paging.get(name)?.done(false);
-    olderPages.delete(name);
+    forgetPages(name);
     const there = m => (m.channel || 'general') !== name;
     pendingHistory = pendingHistory.filter(there);
     setUndrawn(name, []);
     for (const el of messageRows()) if (el.dataset.channel === name) {
         delete todos[el.dataset.id];
-        el.remove();
+        dropRow(el);
     }
     redrawPins();
     delete lastMessageDates[name];
@@ -4011,7 +4298,7 @@ function setupScroll() {
         const distFromBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
         // Only moving up stops following. The smooth scroll down to a new tall message is also far from
         // the bottom for a moment; treating that as reading history lost the next message of a burst.
-        if (distFromBottom < 60) {
+        if (distFromBottom < 60 && !newerPages.has(activeChannel)) {
             if (timeline.scrollTop > lastTop) {  // back at the end
                 if (!autoScroll && !byHand()) {
                     // A jump or a channel change can take precedence before the next frame.
@@ -4082,40 +4369,116 @@ function closeReader() {
 function openReader(d) {
     if (!closeReader()) return false;
     const main = document.getElementById('app-main'), opener = document.activeElement;
-    const covered = [...main.children].filter(e => !e.inert && !e.matches('dialog:modal'));
+    const covered = [...main.children].filter(e => !e.inert);
     covered.forEach(e => e.inert = true);
     d.classList.add('center-reader');
     main.append(d);
     const close = d.close.bind(d);
     d.close = () => {
         if (!d.open) return;
+        const above = main.querySelector(':scope > .page-above');
         main.classList.remove('reader-beside');
-        covered.forEach(e => e.inert = false);
+        const top = above && !above.inert;
+        for (const e of main.children) if (!above || top || covered.includes(e)) e.inert = false;
         close();
         d.remove();
-        if (opener?.isConnected) opener.focus({preventScroll: true});
+        if (top) {  // now a page like any other, and it keeps the keyboard
+            above.classList.remove('page-above');
+            above.below = null;
+        }
+        else if (opener?.isConnected) opener.focus({preventScroll: true});
     };
     /** The chat stays usable on the left, and the window takes the rest. */
     d.beside = on => {
         main.classList.toggle('reader-beside', on);
-        covered.forEach(e => { e.inert = on ? e.matches('aside') : true; });
+        covered.forEach(e => { e.inert = !e.matches('.page-above:not([inert])') && (on ? e.matches('aside') : true); });
     };
     d.show();
     return true;
 }
 
-/** Agents, Approvals and Settings: a <dialog> that stands as a page in the middle. `above`: over a window that is in use. */
-function toolPage(dialog) {
-    const page = dialog.closest('.tool-page');
-    const close = dialog.close;
-    dialog.close = () => { close.call(dialog); showPage(page, false); };
-    return (above = false) => {
-        if (dialog.open) return;
-        if (above) return dialog.showModal();
+/** Agents, Approvals, Settings, Members, Decisions, the Guide and a pending request: a <dialog> that stands as a page in the middle,
+    however it is opened. Over a file or a review it takes the place of that window, which stays as it is below (VS Code:
+    Settings opens as an editor). `from`: the page this one belongs to. It comes back too. */
+function toolPage(dialog, from) {
+    const page = dialog.closest('.tool-page'), main = document.getElementById('app-main'), close = dialog.close;
+    const reader = () => main.querySelector(':scope > .center-reader[open]');
+    const others = () => [...main.querySelectorAll(':scope > .tool-page:not(.hidden)')].filter(p => p !== page);
+    dialog.close = () => {
+        if (!dialog.open) return;
+        const { below } = page;  // exactly what it made inert when it opened, also when that is closed by now
+        close.call(dialog);
+        showPage(page, false);
+        page.classList.remove('page-above');
+        page.below = null;
+        const next = others().some(p => !p.inert);  // another page took its place
+        if (below && !others().some(p => p.below === below) && (below === reader() || !reader())) {
+            below.inert = false;
+            if (!next && below.lastFocus?.isConnected) below.lastFocus.focus({ preventScroll: true });
+        }
+        if (!next) DialogsAside.back();
+    };
+    return () => {
+        const below = reader() || from && main.querySelector(`:scope > #${from}:not(.hidden)`);
+        DialogsAside.put();
+        if (below && (page.inert || !page.below)) {
+            page.classList.add('page-above');
+            page.below = below;
+            page.inert = false;
+            below.inert = true;
+        }
+        if (dialog.open) {  // it was open below
+            if (!page.contains(document.activeElement)) page.querySelector('.page-close').focus({ preventScroll: true });
+            return;
+        }
         showPage(page, true);
         dialog.show();
+        if (!page.contains(document.activeElement)) page.querySelector('.page-close').focus({ preventScroll: true });
     };
 }
+
+/** Where the keyboard was in what a page can lie over, for when that page closes. */
+document.addEventListener('focusin', e => {
+    const below = e.target.closest?.('.center-reader, #app-main > aside:not(.tool-page)');
+    if (below && !e.target.matches('.waits-above')) below.lastFocus = e.target;
+});
+
+/** A question or a form (a modal dialog) would lie over the page and block it. It waits, still open and as it was filled in,
+    until the page closes. For its own code nothing happened: it hears no close event. */
+const DialogsAside = (() => {
+    let waiting = [];
+    const { close } = HTMLDialogElement.prototype;
+    function quietly(d) {
+        const once = e => { if (e.target === d) { e.stopImmediatePropagation(); removeEventListener('close', once, true); } };
+        addEventListener('close', once, true);
+        close.call(d);
+    }
+    return {
+        put() {
+            const at = document.activeElement, open = [...document.querySelectorAll('dialog:modal')];
+            open.sort((a, b) => a.contains(at) - b.contains(at));  // the one in use was the last to open
+            for (const d of open) {
+                waiting.push({ d, focus: d.contains(at) ? at : null });
+                quietly(d);
+                d.classList.add('aside');
+                d.inert = true;
+                d.show();
+            }
+        },
+        back() {
+            const list = waiting;
+            waiting = [];
+            for (const { d, focus } of list) {
+                d.classList.remove('aside');
+                d.inert = false;
+                if (!d.open || !d.isConnected || d.matches(':modal')) continue;  // its own code closed it or showed it again
+                quietly(d);
+                d.showModal();
+                if (focus?.isConnected) focus.focus({ preventScroll: true });
+            }
+        },
+    };
+})();
 
 /** One row while the text is short, and the text over the buttons as soon as it needs more than a line. It goes back
     only with an empty box, so nothing jumps while writing. */
@@ -4149,6 +4512,10 @@ function setupPanelRoom() {
         'agents-page': () => document.getElementById('agent-overview').close(),
         'approvals-page': () => document.getElementById('approvals-dialog').close(),
         'settings-page': () => window.SettingsDialog.close(),
+        'decisions-page': () => document.getElementById('expect-decisions').close(),
+        'members-page': () => document.getElementById('members-dialog').close(),
+        'pending-page': () => document.getElementById('pending-detail').close(),
+        'guide-page': () => document.getElementById('guide-dialog').close(),
     };
     const panels = Object.keys(close).map(id => document.getElementById(id)).filter(Boolean), isOpen = p => !p.classList.contains('hidden');
     let news = 0, opener = null, last = null;
@@ -4157,17 +4524,23 @@ function setupPanelRoom() {
     const main = document.getElementById('app-main'), narrow = matchMedia('(max-width: 900px)');
     // Beside the chat or over its whole width: one choice for all pages, remembered. A narrow window has no room for both.
     let wish = localStorage.getItem('wingsdesk-page-beside') === '1';
-    // Agents, Approvals and Settings use the whole width: they have two columns of their own.
-    const tools = { 'agents-page': 'overview-toggle', 'approvals-page': 'approvals-toggle', 'settings-page': 'settings-toggle' };
-    const tool = () => panels.find(p => tools[p.id] && isOpen(p));
+    // These use the whole width: they have columns of their own.
+    const tools = { 'agents-page': 'overview-toggle', 'approvals-page': 'approvals-toggle', 'settings-page': 'settings-toggle',
+        'decisions-page': 'rules-decisions', 'members-page': 'members-btn', 'pending-page': '', 'guide-page': 'help-btn' };
+    const tool = () => panels.find(p => p.id in tools && isOpen(p));
     const beside = () => wish && !narrow.matches && !tool();
+    const chatBeside = () => beside() || !narrow.matches && main.classList.contains('reader-beside');
     const icon = shape => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${shape}</svg>`;
     const back = () => {
+        const above = main.querySelector(':scope > .page-above');  // it leads back to the file or the review below it
         const open = asks.filter(a => a && !a.hidden && a.childElementCount), waits = open.length, answer = open.every(a => a.dataset.answers === 'only');
         document.querySelectorAll('.page-back').forEach(b => {
+            if (above?.contains(b)) { b.textContent = '← Back'; b.classList.add('plain'); return; }
             b.textContent = waits ? `← Back to chat (${answer ? 'you have an answer' : 'a request waits'})` : news ? `← Back to chat (${news} new)` : '← Back to chat';
             b.classList.toggle('plain', !waits && !news);
         });
+        const at = document.activeElement;  // that way back may be hidden now, × is always there
+        if (at?.matches('.page-back') && !at.checkVisibility({ visibilityProperty: true })) at.closest('aside').querySelector('.page-close').focus({ preventScroll: true });
         if (window.coveredNews !== news) { window.coveredNews = news; updateUnread(activeChannel); if (!news) window.ReadMarks.look(); }
         document.querySelectorAll('.page-mode').forEach(b => {
             b.innerHTML = icon(beside() ? '<rect x="4" y="4" width="16" height="16" rx="2"/>' : '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M13 4v16"/>');
@@ -4190,7 +4563,7 @@ function setupPanelRoom() {
         x.title = x.ariaLabel = 'Close';
         x.innerHTML = icon('<path d="M5 5l14 14M19 5L5 19"/>');
         x.id = b.parentElement.dataset.close || '';
-        x.onclick = () => { const d = b.closest('dialog'); if (d?.matches(':modal')) d.close(); else window.closePages(); };
+        x.onclick = () => window.closePages();
         mode.onclick = () => { wish = !wish; localStorage.setItem('wingsdesk-page-beside', wish ? '1' : '0'); place(); };
         corner.append(...b.closest('.tool-page') ? [x] : [mode, x]);
         b.parentElement.append(corner);
@@ -4219,28 +4592,42 @@ function setupPanelRoom() {
     emptyOrNot();
     place();
     /** Back to the chat, where nothing has moved. */
-    window.showChat = () => { if (!beside()) window.closePages(); };
+    window.showChat = () => { if (!chatBeside()) window.closePages(true); };
     document.addEventListener('click', e => {
-        if (!e.target.closest('#channel-sidebar, #overview-toggle, #settings-toggle') ||
+        if (!e.target.closest('#channel-sidebar') ||
             e.target.closest('#channel-sidebar-add, .channel-sidebar-row-actions, .channel-inline-create') ||
-            e.target.closest('.side-name[data-shown], .side-fold, .channel-sidebar-grip, #side-rail-toggle, #approvals-toggle, input, textarea') ||
+            e.target.closest('.side-name[data-shown], .side-fold, .channel-sidebar-grip, #side-rail-toggle, #overview-toggle, #approvals-toggle, #settings-toggle, input, textarea') ||
             !e.target.closest('button, a, [role="button"], .channel-tab')) return;
         if (e.target.closest('.side-hash') && main.classList.contains('reader-beside')) return;  // into the message, which is in sight
         if (!closeReader()) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
-    window.closePages = () => panels.filter(isOpen).forEach(p => close[p.id]());
+    /** `all`: also what a page lies over; without it that is where one comes back to. */
+    window.closePages = (all = false) => {
+        const above = all ? [] : panels.filter(p => isOpen(p) && p.classList.contains('page-above'));
+        (above.length ? above : panels.filter(isOpen)).forEach(p => close[p.id]());
+    };
+    /** Something was opened in the file or review that lies below a page: that page makes room. */
+    window.showReader = () => { if (main.querySelector(':scope > .page-above:not([inert])')) window.closePages(); };
     /** A page's own button leads to its first view, whatever was open there last. Pressed on that view it leads back to the chat,
         unless it should `stay`. Links to one job, workspace, agent or setting don't come here: they open that place.
         Each page says where it stands: PageStart[id] = { at: () => is this the first view?, show: opens it }. */
     window.pageButton = (id, stay = false) => {
         const start = window.PageStart[id];
-        if (!isOpen(document.getElementById(id)) || !start.at()) start.show();
+        const page = document.getElementById(id);
+        const below = isOpen(page) && page.inert;
+        // Only the pages of `tools` lie over a file or a form. Any other page takes its place, wherever its button stands.
+        if (!(id in tools) && !closeReader()) return;
+        if (isOpen(page) && page.inert && !main.querySelector(':scope > .center-reader[open]')) {  // Decisions lies over its Rules
+            window.closePages();
+        }
+        if (below && !page.inert && start.at()) return;  // it was covered: now it is in sight, that was the wish
+        if (!isOpen(page) || page.inert || !start.at()) start.show();  // inert: open, but below a file or a review
         else if (!stay) close[id]();
     };
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('dialog:modal')) return;
         if (e.target.closest?.('.channel-inline-create')) return;
-        if (main.querySelector(':scope > .center-reader[open]')) {
+        if (main.querySelector(':scope > .center-reader[open]:not([inert])')) {
             e.preventDefault();
             closeReader();
             return;
@@ -4249,16 +4636,20 @@ function setupPanelRoom() {
         if (e.target.matches?.('input, textarea, select') && !(e.target.closest('.tool-page') && !(e.target.type === 'search' && e.target.value))) return;
         if (panels.some(isOpen)) { e.preventDefault(); window.closePages(); }
     });
-    window.chatCovered = () => !beside() && panels.some(isOpen);
+    window.chatCovered = () => !chatBeside() && panels.some(isOpen);
     window.pageNews = () => { if (window.chatCovered()) { news++; back(); } };
     const watcher = new MutationObserver((records) => {
+        const fresh = records.some(r => isOpen(r.target) && /\bhidden\b/.test(r.oldValue || ''));  // what opened now goes before what came free
         for (const { target, oldValue } of records) {
-            if (!/\bhidden\b/.test(oldValue || '') || !isOpen(target)) continue;
-            if (!target.contains(document.activeElement)) {  // the keyboard goes on in what has opened
+            const above = target.classList.contains('page-above'), opened = /\bhidden\b/.test(oldValue || '');
+            if (!isOpen(target) || !opened && (fresh || above || !/\bpage-above\b/.test(oldValue || ''))) continue;
+            if (opened && target.id in tools) opener = last;  // their own window has taken the keyboard already
+            if (opened && !target.contains(document.activeElement)) {  // the keyboard goes on in what has opened
                 opener = last;
                 [...target.querySelectorAll('.page-back, .page-close')].find(b => b.checkVisibility({ visibilityProperty: true }))?.focus({ preventScroll: true });
             }
-            panels.filter(p => p !== target && isOpen(p)).forEach(p => close[p.id]());
+            // One at a time. A page below a reader comes back with that reader.
+            panels.filter(p => p !== target && isOpen(p) && (!above || p.id in tools)).forEach(p => close[p.id]());
         }
         if (main.classList.contains('beside') !== beside()) place();
         for (const [page, button] of Object.entries(tools)) {
@@ -4397,7 +4788,11 @@ function cancelReply() {
 function scrollToMessage(msgId, instant = false) {
     unreadTarget = null;  // an explicit search or pin jump wins over an unfinished channel switch
     const el = messageRow(msgId);
-    if (!el) return;
+    if (!el) {
+        const channel = activeChannel;  // let go meanwhile: it comes back first
+        if (wentAway(channel, msgId)) loadAround(channel, msgId).then(ok => { if (ok && channel === activeChannel && hasMessage(msgId)) scrollToMessage(msgId, true); });
+        return;
+    }
     window.showChat?.();
     cancelScrollRestore?.();
     autoScroll = false;
@@ -4462,8 +4857,9 @@ function todoRemove(msgId) {
 
 function updateTodoState(msgId, status) {
     todoSent(msgId);
+    if (!status) pinnedAway.delete(String(msgId));
     const el = messageRow(msgId);
-    if (!el) return;
+    if (!el) return redrawPins();
 
     el.classList.remove('msg-todo', 'msg-todo-todo', 'msg-todo-done');
 
@@ -4667,14 +5063,17 @@ document.addEventListener('keydown', (e) => {
 function handleDeleteBroadcast(ids) {
     const lost = new Set(ids.map(String));
     keepUndrawn(m => !lost.has(String(m.id)));
+    meanwhile(null, turn => { for (const id of lost) turn.gone.add(id); });
+    for (const id of lost) pinnedAway.delete(id);
     window.ReadMarks.gone(ids);
     for (const id of ids) {
         const el = drawnRow(id);
-        if (el) el.remove();
+        if (el) dropRow(el);
         // Clean from todos
         delete todos[id];
         deleteSelected.delete(id);
     }
+    for (const channel of [...newerPages.keys()]) allGone(channel);
     window._joinJobLines?.(document.getElementById('messages'));
     if (deleteMode) updateDeleteBar();
     redrawPins();
@@ -4691,12 +5090,28 @@ function togglePinsPanel() {
     });
 }
 
+/** Pinned messages whose rows were let go before they were pinned, in another window for example: read from the server. */
+let pinsAsked = '';
+async function fetchPinned() {
+    const missing = Object.keys(todos).filter(id => !hasMessage(id) && !pinnedAway.has(id)).join();
+    if (!missing || missing === pinsAsked) return;
+    pinsAsked = missing;  // one that can't be shown is not asked for again and again
+    try {
+        const response = await fetch('/api/messages/pinned', { headers: { 'X-Session-Token': SESSION_TOKEN }, cache: 'no-store' });
+        if (!response.ok) { pinsAsked = ''; return; }
+        let some = false;
+        for (const m of (await response.json()).messages) if (todos[m.id] && wentAway(channelOf(m), m.id)) { pinnedAway.set(String(m.id), m); some = true; }
+        if (some) redrawPins();
+    } catch { pinsAsked = ''; }  // no connection: asked again when the list is drawn
+}
+
 function renderTodosPanel() {
+    fetchPinned();
     const list = document.getElementById('pins-list');
     list.innerHTML = '';
 
     const personal = window.Shared?.pinned() || {};
-    const todoIds = [...Object.keys(todos).map(Number).filter(hasMessage), ...Object.keys(personal)];
+    const todoIds = [...Object.keys(todos).map(Number).filter(id => hasMessage(id) || pinnedAway.has(String(id))), ...Object.keys(personal)];
     if (todoIds.length === 0) {
         list.innerHTML = '<div class="pins-empty"><strong>No pinned messages</strong><span>Pin a message to find it again quickly: point at the message and click <b>pin</b>. Here you can open it, tick it as done or unpin it.</span></div>';
         return;
@@ -5383,8 +5798,17 @@ function toggleSchedulePopover(e) {
             toggleRelativeFields();
         }
         updateSchedulePopoverState();
+        keepAboveInside(pop);
     }
 }
+
+/** A popover that opens upwards ends inside the window: it gets the room above what it hangs on, and scrolls in it. */
+function keepAboveInside(pop) {
+    if (!pop.offsetParent) return;
+    pop.style.maxHeight = Math.max(120, pop.offsetParent.getBoundingClientRect().top - 16) + 'px';
+}
+new ResizeObserver(() => keepAboveInside(document.getElementById('schedule-popover'))).observe(document.querySelector('footer'), { box: 'border-box' });
+window.addEventListener('resize', () => keepAboveInside(document.getElementById('schedule-popover')));
 
 function closeSchedulePopover() {
     const pop = document.getElementById('schedule-popover');
@@ -5908,11 +6332,11 @@ document.addEventListener('keydown', (e) => {
     if (btn) { e.preventDefault(); btn.click(); btn.focus(); }
 });
 
-// --- Help Guide (row-based layout with stacked modal fallback) ---
+// --- Help: the Guide ---
 var _helpOpen = false;
 
 function toggleHelp() {
-    _helpOpen ? closeHelp() : openHelp();
+    _helpOpen && !document.getElementById('guide-page').inert ? closeHelp() : openHelp();
 }
 
 // --- Card content definitions (shared between both modes) ---
@@ -6064,39 +6488,11 @@ function _helpCardDefs() {
     ];
 }
 
-// --- One window; two columns where there is room ---
-function _openHelpStacked(cardDefs) {
-    // Main overlay container
-    // A modal window: the keyboard stays in it and goes back to where it was.
-    var overlay = document.createElement('dialog');
-    overlay.setAttribute('aria-label', 'Guide');
-    overlay.className = 'help-guide';
-    overlay.id = 'help-guide';
-
-    // Backdrop (inside overlay)
-    var backdrop = document.createElement('div');
-    backdrop.className = 'hg-backdrop';
-    window.closeOnClickBeside(backdrop, closeHelp);
-    overlay.appendChild(backdrop);
-
-    var modal = document.createElement('div');
-    modal.className = 'hg-modal';
-
+// --- A page in the middle; two columns where there is room ---
+function _fillGuide(cardDefs) {
     var content = document.createElement('div');
-    content.className = 'hg-content';
-
-    // Sticky header
-    var header = document.createElement('div');
-    header.className = 'hg-modal-header';
-    header.innerHTML = '<span class="hg-modal-title">Guide</span>';
-    var closeBtn = document.createElement('button');
-    closeBtn.className = 'hg-modal-close';
-    closeBtn.type = 'button';
-    closeBtn.setAttribute('aria-label', 'Close the guide');
-    closeBtn.innerHTML = '&times;';
-    closeBtn.addEventListener('click', closeHelp);
-    header.appendChild(closeBtn);
-    content.appendChild(header);
+    content.id = 'help-guide';
+    content.tabIndex = -1;
 
     // What somebody new needs comes first
     var stackedOrder = ['hg-start', 'hg-mentions', 'hg-channels', 'hg-invite', 'hg-workspaces', 'hg-jobs', 'hg-approvals', 'hg-rules', 'hg-skills', 'hg-sessions', 'hg-scheduling', 'hg-agents'];
@@ -6120,35 +6516,33 @@ function _openHelpStacked(cardDefs) {
     content.appendChild(docs);
     window.HelpMenu?.docsLink(docs);
 
-    modal.appendChild(content);
-    overlay.appendChild(modal);
-    overlay.addEventListener('cancel', function(e) { e.preventDefault(); closeHelp(); });
-    document.body.appendChild(overlay);
-    overlay.showModal();
-    closeBtn.focus();
+    document.querySelector('#guide-dialog .tool-body').replaceChildren(content);
+    return content;
 }
 
+var _showGuide;
 function openHelp() {
-    closeHelp();
+    var dialog = document.getElementById('guide-dialog');
+    if (!_showGuide) {
+        _showGuide = toolPage(dialog);
+        var close = dialog.close;
+        dialog.close = function() {  // whichever way it closes
+            close();
+            _helpOpen = false;
+            document.getElementById('help-guide')?.remove();
+            localStorage.setItem('help_seen', '1');
+        };
+    }
+    dialog.close();
     _helpOpen = true;
-
-    var cardDefs = _helpCardDefs();
-
-    _openHelpStacked(cardDefs);
-
-    document.addEventListener('keydown', _helpKeyHandler);
+    var content = _fillGuide(_helpCardDefs());
+    _showGuide();
+    content.focus({ preventScroll: true });  // the arrow keys scroll it
 }
 
 function closeHelp() {
-    _helpOpen = false;
-    var el = document.getElementById('help-guide');
-    if (el) { if (el.open) el.close(); el.remove(); }
-    document.removeEventListener('keydown', _helpKeyHandler);
+    if (_helpOpen) document.getElementById('guide-dialog').close();
     localStorage.setItem('help_seen', '1');
-}
-
-function _helpKeyHandler(e) {
-    if (e.key === 'Escape') closeHelp();
 }
 
 window.toggleHelp = toggleHelp;

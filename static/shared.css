@@ -135,6 +135,13 @@ body.membership-unsure :is(#messages, #jobs-panel, #rules-panel, #pins-panel, #c
 .shared-error { margin: 6px 0; color: color-mix(in srgb, var(--error-color) 80%, var(--text-strong)); }
 .shared-error:empty { display: none; }
 .shared-dialog .help-muted { margin: 4px 0 0; }
+/* What is wrong with a name takes the place of the line that explains it: the fields and buttons below stay. */
+.name-note { display: grid; align-content: start; min-height: 3.4em; font-size: 13px; }
+.name-note:has(> .help-muted:empty) { min-height: 1.9em; }
+.name-note > * { grid-area: 1 / 1; margin: 4px 0 0; }
+.name-note > .shared-error:not(:empty) ~ .help-muted { visibility: hidden; }
+/* The way in without a code, while there is none. */
+.join-later:not([hidden]) ~ .nearby-card { display: none; }
 .shared-link { padding: 0 2px; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 #shared-note button + button { margin-left: 6px; }
 .invite-help { margin-top: 14px; font-size: 13px; }
@@ -161,6 +168,7 @@ body.membership-unsure :is(#messages, #jobs-panel, #rules-panel, #pins-panel, #c
 .member-row > button:hover { border-color: var(--accent); }
 .member-ask { font-size: 13px; }
 .members-find { margin-top: 12px; }
+#members-dialog .tool-body { --column: 760px; }
 
 #setting-picture { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #picture-preview { width: 40px; height: 40px; margin: 0; font-size: 18px; }

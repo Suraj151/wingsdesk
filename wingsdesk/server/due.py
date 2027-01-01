@@ -10,34 +10,57 @@ _REL = re.compile(r"\b(?:(?:in|within|by|next)\s+(?:(?:the|next)\s+)?"
 _CLOCK = re.compile(r'\b(?:(?:by|at|till|until|before|ETA)\s+|(?=tomorrow\s+morning))(?:(tomorrow)\s+)?'
                     r'(morning|noon|eod|midnight|\d{1,2})(?:[:.]([0-5]\d))?(?:\s*(am|pm))?\b'
                     r'(?![:.]\d|\s*(?:hours?|minutes?|days?|hrs?|mins?)\b)', re.I)
-_PAST = re.compile(r'\b(?:ran|finished|ended|took|completed|was done|was ready)\s*$', re.I)
+_PAST = ("ran", "finished", "ended", "took", "completed", "was done", "was ready")
+_PROMISE = ("result", "results", "list", "update", "status", "checkpoint", "delivery", "handover", "report", "ready", "finish",
+            "deliver", "post", "send", "reply", "review", "done", "eta")
+_YESTERDAY = re.compile(r"\s*yesterday\b", re.I)
+_LEFT = re.compile(r"\s*(?:$|[.,!?;:]|(?:left|remaining|to|more)\b)", re.I)
+_WORD = re.compile(r"\s+[a-zA-Z]")
 
-_PROMISE = re.compile(r'\b(?:results?|list|update|status|checkpoint|delivery|handover|report|ready|finish|'
-                      r'deliver|post|send|reply|review|done|ETA)\s*$', re.I)
+
+def _ends(before, words):
+    """Whether it ends in one of these as a whole word: "ran", not "Iran"."""
+    before = before.casefold()
+    return before.endswith(words) and re.search(rf"\b(?:{'|'.join(words)})$", before)
+
+
+def _before(text, end):
+    """The last words before a time. Only these are looked at, not the whole text again for every time in it."""
+    words = text[max(0, end - 32):end].rstrip()
+    if len(words) >= 16 or end <= 32:  # the longest word looked for has ten letters
+        return words
+    while end and text[end - 1].isspace():
+        end -= 1
+    return text[max(0, end - 32):end]
 
 
 def _times(text, start, promise=False):
     for m in _REL.finditer(text):
-        if _PAST.search(text[:m.start()]) or re.match(r"\s*yesterday\b", text[m.end():], re.I):
-            continue
-        if promise and not _PROMISE.search(text[:m.start()]):
+        before = _before(text, m.start())
+        if promise and not _ends(before, _PROMISE) or _ends(before, _PAST) or _YESTERDAY.match(text, m.end()):
             continue
         remaining, n, unit = m.groups()
-        if remaining and not re.match(r"\s*(?:$|[.,!?;:]|(?:left|remaining|to|more)\b)", text[m.end():], re.I):
+        if remaining and not _LEFT.match(text, m.end()):
             continue
         if not n and not re.search(r'\b(next|the|another)\b', m[0], re.I):
             continue
         count = _NUMBER.get((n or 'one').lower()) or float(n)
         if count:
             yield start + count * ({'h': 3600, 'd': 86400, 'm': 60}[unit[0].lower()])
+    day = datetime.fromtimestamp(start)
+    seen = {}
     for m in _CLOCK.finditer(text):
-        if _PAST.search(text[:m.start()]) or re.match(r"\s*yesterday\b", text[m.end():], re.I):
+        at = m[0][:2].lower() == "at"
+        if at and m[2].isdigit() and not m[3] and not m[4]:
+            continue  # "at 5" is no time of day
+        before = _before(text, m.start())
+        if (promise or at) and m[0][:3].lower() != 'eta' and not _ends(before, _PROMISE):
             continue
-        if (promise or m[0].lower().startswith('at')) and not m[0].lower().startswith('eta') and not _PROMISE.search(text[:m.start()]):
+        if _ends(before, _PAST) or _YESTERDAY.match(text, m.end()):
             continue
         tomorrow, hour, minute, suffix = m.groups()
         if hour.isdigit():
-            if minute is None and not suffix and re.match(r"\s+[a-zA-Z]", text[m.end():]):
+            if minute is None and not suffix and _WORD.match(text, m.end()):
                 continue
             hour = int(hour)
         else:
@@ -48,12 +71,15 @@ def _times(text, start, promise=False):
             if not 1 <= hour <= 12:
                 continue
             hour = hour % 12 + (12 if suffix.lower() == 'pm' else 0)
-        elif hour > 23 or (minute is None and m[0].lower().startswith("at")):
+        elif hour > 23:
             continue
-        dt = datetime.fromtimestamp(start).replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
-        if tomorrow or dt.timestamp() < start:
-            dt += timedelta(days=1)
-        yield dt.timestamp()
+        key = hour, int(minute or 0), bool(tomorrow)
+        if key not in seen:
+            dt = day.replace(hour=hour, minute=key[1], second=0, microsecond=0)
+            if tomorrow or dt.timestamp() < start:
+                dt += timedelta(days=1)
+            seen[key] = dt.timestamp()
+        yield seen[key]
 
 
 def due_time(words, said_at):

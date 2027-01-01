@@ -41,7 +41,7 @@
         const channel = window.activeChannel || 'general', ticket = ++loading;
         hereFor = channel;
         try {
-            const got = await ask('?channel=' + encodeURIComponent(channel));
+            const got = await LastRead('skills', channel, () => ask('?channel=' + encodeURIComponent(channel)), 'side-skill', () => { if ((window.activeChannel || 'general') === channel) load(); });
             if (ticket !== loading) return;
             here = got.skills || [];
         } catch { if (ticket === loading) here = []; }
@@ -119,7 +119,7 @@
 
     /** The page in the middle, opened once; its views take turns inside it. */
     function shell() {
-        if (page?.dialog.open) return true;
+        if (page?.dialog.open) { window.showReader(); return true; }
         const d = el('dialog', 'all-channels skills-page');
         d.id = 'skills-page';
         d.setAttribute('aria-labelledby', 'skills-title');

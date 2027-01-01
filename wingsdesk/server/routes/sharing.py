@@ -36,6 +36,10 @@ async def startup():
             await host.lan.start()  # also when only members who were away still have to hear that their channel is gone
             if host.rooms:
                 await host.start()
+                from wingsdesk.server.routes import workspace_use
+                for channel, room in list(host.rooms.items()):  # what came just before the app was closed
+                    if host.letters.newest(room, "owner"):
+                        workspace_use.letters(channel)
         except HTTPException:
             logging.getLogger(__name__).warning("Team channels offline: listener unavailable")
         except Exception:  # read-only, locked, a full disk: everything else still works
@@ -92,6 +96,7 @@ def current(*, create=False):
         host.reaction_came = reaction_came
         from wingsdesk.server.routes import workspace_use
         host.policy.served = workspace_use.served
+        host.policy.system = lambda channel, member: workspace_use.access().system_now(channel, member)
         host.letter_came = workspace_use.letters
         from wingsdesk.server.routes import workspace_live
         host.quick_came = workspace_live.came

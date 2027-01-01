@@ -20,6 +20,9 @@ class AgentPolicy:
         self.instances = instances
         self.changed = changed
         self.served = lambda name, channel, member, own=False: None  # told for whom an agent is woken
+        self.system = lambda channel, member: None  # the grant of Full system access this member holds here, see Access.system_now
+        self.ordered = {}  # of the name that consume() just gave: the grant it came under. Read before the next await
+        self.orders = {}  # message uid -> the grant it came under
         self.pending = {}
         self.followed = None  # the agents that ran when follow() last looked
         make_tables(host.db, """CREATE TABLE IF NOT EXISTS agent_access(
@@ -90,7 +93,8 @@ class AgentPolicy:
     def guest(self, member):
         self.follow()
         rows = self.rows(member["id"])
-        return [dict(agent, state=rows[key]["state"] if key in rows else "none")
+        holds = self.system(member["channel"], member["id"])  # needs no permission of its own for an agent
+        return [dict(agent, state="allowed" if holds else rows[key]["state"] if key in rows else "none")
                 for key, agent in self.added(member["room"]).items()]
 
     def owner(self, channel):
@@ -170,34 +174,51 @@ class AgentPolicy:
         self.follow()
         running = self.added(member["room"])
         own = {row[0].lower() for row in self.host.db.execute("SELECT name FROM offers WHERE member=?", (member["id"],))}
-        plain = re.sub(r"(?<![\w.-])@([\w-]+)(?![\w/-])",
-                       lambda m: " " if m[1].lower() in own else m[0], msg["text"])
-        text = local_tags(plain, self.host.owner, {a["name"].lower() for a in running.values()})
-        tags = {m.lower() for m in re.findall(r"(?<![\w.-])@([\w-]+)", text)}
+
+        def tagged(words):
+            plain = re.sub(r"(?<![\w.-])@([\w-]+)(?![\w/-])", lambda m: " " if m[1].lower() in own else m[0], words)
+            text = local_tags(plain, self.host.owner, {a["name"].lower() for a in running.values()})
+            return {m.lower() for m in re.findall(r"(?<![\w.-])@([\w-]+)", text)}
+        tags = tagged(msg["text"])
         if not tags:
             return
         rows = self.rows(member["id"])
-        tickets = {key: rows[key]["request"] for key, agent in running.items()
+        holds = self.system(member["channel"], member["id"])
+        # An order needs the agent's name in the person's own words: one that stands in a quote or in code is somebody else's.
+        from wingsdesk.server.routes.workspace_use import unquoted
+        said = tagged(unquoted(msg["text"])) if holds else set()
+        ordered = {key for key, agent in running.items() if "all" in said or agent["name"].lower() in said}
+        tickets = {key: rows[key]["request"] if key in rows and rows[key]["state"] == "allowed" else None for key, agent in running.items()
                    if ("all" in tags or agent["name"].lower() in tags)
-                   and key in rows and rows[key]["state"] == "allowed"}
+                   and (key in ordered or key in rows and rows[key]["state"] == "allowed")}
         if tickets:
             if len(self.pending) >= 1024:
-                self.pending.pop(next(iter(self.pending)))
+                old = next(iter(self.pending))
+                self.pending.pop(old)
+                self.orders.pop(old, None)
+            if ordered:
+                self.orders[msg["uid"]] = holds["id"], ordered
             self.pending[msg["uid"]] = tickets
 
     def consume(self, msg):
         # Recheck after WebSocket broadcast. Even re-approval issues a new request ID.
         tickets = self.pending.pop(msg.get("uid"), None)
+        order, ordered = self.orders.pop(msg.get("uid"), None) or (None, ())
         room = self.host.rooms.get(msg.get("channel"))
         if not tickets or not room or room != msg.get("shared_channel_id"):
             return
         member = msg["member_id"]
         if not self.host.one("SELECT 1 FROM members WHERE id=? AND room=?", member, room):
             return
+        holds = order and (self.system(msg["channel"], member) or {}).get("id") == order
         for key, request in tickets.items():
             agent = self.added(room).get(key)
-            if agent and self.host.one("""SELECT 1 FROM agent_access WHERE member=? AND agent=?
+            if agent and holds and key in ordered:
+                self.ordered = {agent["name"]: order}
+                yield agent["name"]
+            elif agent and request and self.host.one("""SELECT 1 FROM agent_access WHERE member=? AND agent=?
                     AND request=? AND state='allowed'""", member, key, request):
+                self.ordered = {}
                 yield agent["name"]
 
     def refresh_permissions(self):

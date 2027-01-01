@@ -13,11 +13,11 @@ from panel_tools import Agent, Desk, check
 
 LIVE = "/api/workspace-use/live/"
 ITSELF = [LIVE + op for op in ("files", "search", "answers", "open", "push", "pull", "cursor", "leave", "versions", "version")] + [
-    "/api/workspace-use/read", "/api/workspace-use/seen", "/api/find/chat", "/api/find/jobs", "/api/shared/name", "/api/shared/preview"]
+    "/api/workspace-use/read", "/api/workspace-use/seen", "/api/workspace-use/summary", "/api/find/chat", "/api/find/jobs", "/api/shared/name", "/api/shared/preview"]
 PRESSED = ["/api/jobs", "/api/jobs/5", "/api/jobs/5/messages", "/api/rules", "/api/skills", "/api/schedules", "/api/messages/5/resolve_decision",
     "/api/messages/5/demote", "/api/channel-agents", "/api/shared/shared-1/messages", "/api/shared/join", "/api/sharing/one/agents/decide",
     "/api/channel-work/one/jobs", "/api/channel-work/one/rules", "/api/workspaces/one", "/api/workspace-use/ask", "/api/workspace-use/change",
-    LIVE + "feedback", LIVE + "git", "/api/reviews/5/file", "/api/team-work/commit", "/api/expectations/5/confirm", "/api/nearby/invite"]
+    LIVE + "feedback", LIVE + "git", LIVE + "index", "/api/reviews/5/file", "/api/team-work/commit", "/api/expectations/5/confirm", "/api/nearby/invite"]
 
 with LiveRoom(1280, 800) as room:
     desk = Desk(room)

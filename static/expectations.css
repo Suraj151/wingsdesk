@@ -23,12 +23,10 @@
 .expect-send { padding: 2px 12px; border: 1px solid var(--border-strong); border-radius: 6px; }
 .expect-scope select { min-height: 28px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--text); font: inherit; }
 .expect-error { color: var(--error-color); }
-#expect-decisions { box-sizing: border-box; margin: auto; width: min(640px, calc(100vw - 24px)); max-height: 80vh; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-elevated); color: var(--text); font-size: 13px; }
-#expect-decisions::backdrop { background: rgba(0, 0, 0, .5); }
+#expect-decisions { font-size: 13px; }
+:is(#expect-decisions, #pending-detail) .tool-body { --column: 760px; color: var(--text); }
 .expect-earlier { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .expect-earlier summary { min-height: 28px; color: var(--text-strong); cursor: pointer; }
-.expect-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.expect-top h2 { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text-strong); font-size: 16px; }
 .expect-room { margin: 4px 0; color: var(--text-muted); font-size: 12px; }
 .expect-room[data-near] { color: var(--warning); }
 
@@ -44,8 +42,6 @@
 }
 #pending-list .side-name { display: block; width: 100%; padding: 6px 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pending-list .side-name:hover { background: var(--white-06); }
-#pending-detail { box-sizing: border-box; margin: auto; width: min(540px, calc(100vw - 24px)); max-height: 80vh; padding: 18px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-elevated); color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
-#pending-detail::backdrop { background: rgba(0, 0, 0, .5); }
 #pending-detail .expect-point { padding: 14px 0; border-top: 1px solid var(--border-subtle); }
 #pending-detail .expect-point p { margin: 7px 0; line-height: 1.4; }
 #pending-detail .expect-point strong { color: var(--text-strong); }

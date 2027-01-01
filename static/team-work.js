@@ -16,7 +16,7 @@
         const r = await fetch('/api/team-work' + path, { method: body ? 'POST' : 'GET', cache: 'no-store', body: body && JSON.stringify(body),
             headers: { 'X-Session-Token': SESSION_TOKEN, ...(body && { 'Content-Type': 'application/json' }) } }).catch(() => { throw new Error('WingsDesk can’t be reached. Check that it is running, then try again.'); });
         const got = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error((typeof got.detail === 'string' && got.detail) || 'Not possible now. Try again.');
+        if (!r.ok) throw Again.failed(r, (typeof got.detail === 'string' && got.detail) || 'Not possible now. Try again.');
         return got;
     }
     const shared = () => window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel);
@@ -31,9 +31,11 @@
             if (turn !== turns) return;
             data = got;
             channel = mine;
-        } catch {
+            Again.done('team work');
+        } catch (e) {
             if (turn !== turns) return;
             if (channel !== mine) data = none();
+            if (LastRead.passing(e)) Again.later('team work', e, () => { if (mine === activeChannel) load(); else Again.done('team work'); });
         }
     }
     async function changed(which) {

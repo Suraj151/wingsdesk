@@ -67,6 +67,7 @@ with LocalRoom() as a, LocalRoom() as b:
         host.wait("document.querySelector('.nearby-results')?.innerText.includes('Invited before')", 'known, but not in this channel')
         host.click('.nearby-results button')
         guest.click('#nearby-inbox button')
+        guest.wait("document.querySelector('#nearby-dialog .primary')?.checkVisibility({visibilityProperty: true})", 'Join is there')
         assert guest.sees('#nearby-dialog .primary')
         guest.click(('#nearby-dialog button', 'Decline'))
         host.wait("document.querySelector('.nearby-card')?.innerText.includes('Declined')", 'declined')

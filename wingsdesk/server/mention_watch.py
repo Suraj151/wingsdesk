@@ -53,6 +53,12 @@ class MentionWatch:
         for agent in list(self._waiting):
             self.read(agent, name)
 
+    def settle(self, allowed):
+        """Nobody waits for the answer of an agent that is not in the channel any more."""
+        with self._lock:
+            waiting = [(agent, channel) for agent, rows in self._waiting.items() for channel in rows]
+        return any([self.read(agent, channel) for agent, channel in waiting if not allowed(channel, agent)])
+
     def forget(self, agent):
         with self._lock:
             self._waiting.pop(agent, None)

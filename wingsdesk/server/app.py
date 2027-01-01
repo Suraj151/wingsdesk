@@ -171,7 +171,8 @@ def configure(cfg: dict, session_token: str = ""):
     mcp_bridge.on_read = _schedule_status
     def queued(name, channel):
         if state._event_loop and not state._event_loop.is_closed():
-            state._event_loop.call_soon_threadsafe(_progress.queued, name, channel)
+            # Asked again on the loop: it can have left the channel meanwhile.
+            state._event_loop.call_soon_threadsafe(lambda: channel_agents.allowed(channel, name) and _progress.queued(name, channel))
     state.agents.on_queued = queued
 
     def selection_version(name, channel):

@@ -1,6 +1,6 @@
 """Read and send messages, and wake an agent without posting."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
@@ -25,6 +25,25 @@ async def get_messages(request: Request, since_id: int = 0, limit: int = 50, cha
     if inst and inst.get("private_tools"):
         return _private_messages(rows)
     return rows
+
+
+@routes.get("/api/messages/window")
+async def message_window(channel: str, after: int | None = Query(None, ge=-1, le=2**53 - 1),
+                         around: int | None = Query(None, ge=0, le=2**53 - 1), limit: int = Query(100, ge=1, le=200)):
+    """A page of a private channel for the chat page, which keeps only the messages around what is read."""
+    if channel not in state.room_settings["channels"]:
+        return JSONResponse({"error": "This channel was deleted."}, status_code=404)
+    most = state.room_settings.get("history_limit", "all")
+    rows, more, cursor = state.store.history_window(channel, limit, after, around, None if most == "all" else int(most))
+    answered = {m.get("reply_to") for m in rows} - {None} - {m["id"] for m in rows}  # what the answers quote may be far away
+    quotes = [m for m in state.store.by_ids(answered) if m.get("channel", "general") == channel]
+    return {"messages": rows, "more": more, "cursor": cursor, "quotes": quotes}
+
+
+@routes.get("/api/messages/pinned")
+async def pinned_messages():
+    """The pinned messages, for the list of pins of a page that keeps only the messages around what is read."""
+    return {"messages": state.store.by_ids(set(state.store.get_todos()))}
 
 
 @routes.post("/api/send")

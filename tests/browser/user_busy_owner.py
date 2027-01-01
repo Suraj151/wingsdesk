@@ -170,7 +170,8 @@ def talking(desk, room, agents):
     for t in crowd:
         t.join(60)
     check("every agent's message was taken", all(len(t.answers) == len(t.lines) for t in crowd), [len(t.answers) for t in crowd])
-    desk.wait("[...document.querySelectorAll('#messages .message')].filter(e => /news \\d+ for/.test(e.dataset.rawText || '')).length >= 320", "all have arrived")
+    # The rows of the other channels may be parked at that moment (chat.js boundRows): messageRows() has both.
+    desk.wait("messageRows().filter(e => /news \\d+ for/.test(e.dataset.rawText || '')).length >= 320", "all have arrived")
     for channel in mine + quiet:
         got = texts(desk, channel)
         check(f"#{channel} has its own messages and no others", sorted(t for t in got if t.startswith("owner ")) == sorted(w for w, c in sent.items() if c == channel)

@@ -434,6 +434,7 @@ class GuestTeamChannel(unittest.TestCase):
         local = MemberAgents.__new__(MemberAgents)
         local.guest, local.barred = guest, {}
         local.rows = lambda key: [{"registration": "i1:1", "offer": "o1", "name": "codex"}]
+        local.includes = lambda key, name: name == "codex"
         local.running = lambda: {"i1:1"}
         local.allowed = lambda r, writer: False
         guest.local = local

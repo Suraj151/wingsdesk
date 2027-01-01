@@ -33,9 +33,13 @@
         b.onclick = e => { if (e.isTrusted) fn(); };
         return b;
     }
+    /** With full system access nothing is asked: the owner allowed it before, and the owner's server has just checked that
+     * (`standing`, which never comes from the other person). The member's own click on Terminal starts it (`quiet`). */
     function start(info, hosting) {
         const {channel, workspace, member, id, name, project} = info;
         if (sessions.has(id)) return;
+        const standing = hosting && Number.isInteger(info.standing?.minutes) && info.standing.minutes >= 1 ? info.standing.minutes : 0;
+        const quiet = !!standing || !hosting && !!info.quiet;
         const d = node('dialog', '', 'review-share terminal-request');
         const title = node('h2', hosting ? name + ' requests terminal access' : 'Terminal on ' + name + '’s computer');
         const state = node('p');
@@ -62,12 +66,13 @@
         let legacy = hosting && !supportsTabs(info.sdp);
         let earlyOutput = '', legacyReady = false;
         const single = crypto.randomUUID();
-        let pc, pipe, timer, ready = false, approved = false, closed = false, waiting = hosting;
+        let pc, pipe, timer, ready = false, approved = false, closed = false, waiting = hosting && !quiet;
         const signal = async (step, sdp = '') => {
             const response = await fetch('/api/workspace-use/terminal-pair', {
                 method: 'POST', headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
                 body: JSON.stringify({channel, workspace, member, id, step, sdp, minutes: step === 'answer' ? minutes : undefined, offer: step === 'answer' ? info.sdp : undefined})
             });
+            if (standing && step === 'answer' && !response.ok) return end(undefined, false);  // another window of this app answered, or the access ended
             if (response.status === 403) throw Error('Check access and use a channel hosted by you or the other person.');
             if (!response.ok) throw Error('Terminal request unavailable. Check membership and update both apps.');
         };
@@ -87,6 +92,7 @@
             d.close();
             d.remove();
             window.updateNeeds?.();
+            if (quiet && !live) updates.dispatchEvent(new Event('change'));  // its Terminal button can be used again
             if (live) {
                 changed(channel);
                 if (!hosting) WorkspaceTerminal.forget(channel, workspace, member);
@@ -125,7 +131,8 @@
             d.close();
             d.remove();
             changed(channel);
-            window.showToast?.(hosting ? name + ' has terminal access to ' + project + '. End access in the workspace or its card.' :
+            if (standing) window.showToast?.(name + ' is connected to the terminal of this computer (full system access).', 'info', approvalNotice.signal);
+            else if (!quiet) window.showToast?.(hosting ? name + ' has terminal access to ' + project + '. End access in the workspace or its card.' :
                 'Terminal access approved. Open Terminal in ' + project + '.', 'info', approvalNotice.signal);
         }
         function openTab() {
@@ -242,8 +249,8 @@
         }
         async function connect() {
             if (hosting) {
-                if (!field.reportValidity()) return;
-                minutes = field.valueAsNumber;
+                if (!standing && !field.reportValidity()) return;
+                minutes = standing || field.valueAsNumber;
                 deadline = Date.now() + minutes * 60000;
                 duration.remove();
             }
@@ -277,10 +284,10 @@
             if (closed) { signal('end').catch(() => {}); return; }
             if (hosting) { approved = true; timeout(30000); launch(); }
         }
-        sessions.set(id, {channel, workspace, hosting, name, member, id, openTab, count: () => tabs.size, live: () => live && !closed && Date.now() < deadline, waiting: () => waiting, end, handle(reply) {
+        sessions.set(id, {channel, workspace, hosting, name, member, id, quiet, standing: !!standing, openTab, count: () => tabs.size, live: () => live && !closed && Date.now() < deadline, waiting: () => waiting, end, handle(reply) {
             if (channel !== reply.channel || member !== reply.member || workspace !== reply.workspace) return;
             if (reply.step === 'end') {
-                const again = hosting ? '' : ' Select Ask for terminal access to try again.';
+                const again = hosting || quiet ? '' : ' Select Ask for terminal access to try again.';
                 return end((approved ? 'The terminal session ended.' :
                     hosting ? 'The terminal request was cancelled.' : 'Terminal access was not granted.') + again, false);
             }
@@ -295,10 +302,14 @@
                 pc.setRemoteDescription({type:'answer', sdp:reply.sdp}).catch(fail);
             }
         }});
-        timeout(180000);
+        if (quiet && !hosting) {
+            clearTimeout(timer);
+            timer = setTimeout(() => end(name + '’s WingsDesk does not answer. It must be open on that computer. Then click Terminal again.'), 30000);
+        } else timeout(Math.min(180, info.seconds || 180) * 1000);  // a request that waited while no page was open has less left
         d.oncancel = e => { e.preventDefault(); end(); };
         d.onclose = () => end();
         if (hosting) state.textContent = 'Only ' + name + ' can use this session. They can run programs as you on this computer and access files outside this folder. End access disconnects them but cannot undo changes or stop detached programs.';
+        if (quiet) return void connect().catch(fail);
         d.showModal();
         exit.focus();
         window.updateNeeds?.();
@@ -311,13 +322,42 @@
     window.addEventListener('pagehide', () => { for (const s of sessions.values()) s.end(); });
     window.TerminalPair = {
         active, revoke,
+        /** Access was given or ended: the open workspace shows its Terminal button accordingly. */
+        refresh: () => updates.dispatchEvent(new Event('change')),
         mount({main, corner, channel, w, c, onChange}) {
-            let shell, previous, controls = [];
+            let shell, previous, controls = [], wanted = false;
+            const system = () => !c.own && window.WorkspaceUse?.systemOf?.(channel, w.id, c.member);
+            const connecting = () => [...sessions.values()].some(s => s.quiet && !s.hosting && !s.live() &&
+                s.channel === channel && s.workspace === w.id && s.member === c.member);
+            function connect() {
+                if (connecting() || active(channel, w.id, c.member).length) return;
+                wanted = true;
+                start({channel, workspace:w.id, member:c.member, name:c.name, project:w.name, quiet:true,
+                    id:crypto.randomUUID().replaceAll('-', '')}, false);
+                draw();
+            }
+            // The same button and key as in an own workspace. The connection is made with the first click.
+            function terminal() {
+                const b = action(connecting() ? 'Connecting…' : 'Terminal', connect, 'review-plain workspace-terminal-button');
+                b.disabled = connecting();
+                b.title = 'Open a terminal on ' + c.name + '’s computer (Ctrl+`)';
+                b.setAttribute('aria-pressed', 'false');
+                return b;
+            }
+            const keys = e => {
+                if (!e.isTrusted || !e.ctrlKey || e.shiftKey || e.altKey || e.code !== 'Backquote' || main.closest('[inert]')
+                    || !system() || active(channel, w.id, c.member).length) return;
+                e.preventDefault();
+                e.stopPropagation();
+                connect();
+            };
             function draw() {
                 controls.forEach(b => b.remove());
                 controls = [];
                 if (c.own) {
-                    controls = active(channel, w.id).map(revoke);
+                    controls = [...(window.WorkspaceUse?.systemGrants?.(channel, w.id) || []).map(g =>
+                        action(g.name + ' · Full system access · End access', () => g.end(), 'review-plain terminal-revoke')),
+                        ...active(channel, w.id).filter(s => !s.standing).map(revoke)];
                 } else {
                     const [grant] = active(channel, w.id, c.member);
                     if (previous !== grant) {
@@ -328,14 +368,18 @@
                             where:{channel, workspace:w.id, owner:c.member}, name:w.name,
                             link:grant.id, connect:grant.openTab});
                     }
-                    if (!grant) controls.push(TerminalPair.button(channel, w, c));
+                    if (!grant) controls.push(system() ? terminal() : TerminalPair.button(channel, w, c));
+                    if (grant && wanted) { wanted = false; shell.toggle(); }
+                    else if (!grant && !connecting()) wanted = false;
                 }
                 corner.prepend(...controls);
                 onChange?.();
             }
             updates.addEventListener('change', draw);
+            document.addEventListener('keydown', keys, true);
             draw();
             return () => {
+                document.removeEventListener('keydown', keys, true);
                 updates.removeEventListener('change', draw);
                 controls.forEach(b => b.remove());
                 shell?.destroy();

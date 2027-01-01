@@ -34,7 +34,7 @@ async function request(path, body) {
             const block = info.ok ? await info.json() : {};
             throw Object.assign(Error('Pairing canceled or unavailable. Retry after 10 seconds.'), {block});
         }
-        throw Object.assign(Error(r.status === 409 ? 'This request has expired.' : 'Pair again in the private panel.'), {over: r.status === 409});
+        throw Object.assign(Error(r.status === 409 ? 'This request has expired.' : 'Pair again in the private panel.'), {over: r.status === 409, status: r.status});
     }
     return r.json();
 }
@@ -299,11 +299,13 @@ async function refresh() {
         }
         parent.postMessage({type:'approval-count', count:records.length}, '*');
     } catch (err) {
-        parent.postMessage({type:'approval-count',count:0,stamp:0}, '*');
-        publish(key ? 'reconnecting' : (desktop ? 'desktop' : 'code'));
+        // No answer says nothing about the requests: they stay, with the words written in them. A clear no takes them away.
+        const stays = key && (!err.status || err.status === 429 || err.status >= 500);
         previous = '';
-        cards.replaceChildren();
-        statusLine.textContent = err.message;
+        if (!stays) cards.replaceChildren();
+        parent.postMessage({type:'approval-count',count:cards.childElementCount,stamp:0}, '*');
+        publish(key ? 'reconnecting' : (desktop ? 'desktop' : 'code'));
+        statusLine.textContent = stays ? 'Could not refresh. Trying again…' : err.message;
     } finally {
         refresh.busy = false;
         if (refresh.again) { refresh.again = false; refresh(); }
