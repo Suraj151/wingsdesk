@@ -164,6 +164,7 @@ class ScheduleStore:
         created_by: str = "user",
         refs: list[dict] | None = None,
         request: str | None = None,
+        co_owner: dict | None = None,
     ) -> dict:
         """Create a schedule. Either interval_seconds or daily_at must be set.
         If one_shot=True, the schedule auto-deletes after firing once.
@@ -171,6 +172,7 @@ class ScheduleStore:
         `refs`: the # tags picked in the message; they are checked again when it is sent.
         `request`: once.mark(). The same one again gives the schedule that is there. A single one that was sent already is
         gone, and its time is over: it is refused below, so nothing is sent twice.
+        `co_owner`: the member with Full system access whose message it is, see server/co_owner.py.
         """
         schedule_id = str(uuid.uuid4())[:8]
         now = time.time()
@@ -225,6 +227,8 @@ class ScheduleStore:
                 s["refs"] = refs
             if request:
                 s["request"] = request
+            if co_owner:
+                s["co_owner"] = co_owner
             self._schedules.append(s)
             self._save()
         self._fire("create", s)
@@ -255,7 +259,9 @@ class ScheduleStore:
             s = next((s for s in self._schedules if s.get("id") == schedule["id"]), None)
             if not s or s.get("next_run") != schedule.get("next_run"):
                 return None
-            if s.get("one_shot"):
+            if s.get("one_shot") and not (s.get("before") or {"one_shot": True}).get("one_shot"):
+                self._restore(s)  # a co-owner made the owner's repeating message a single one: that one was sent
+            elif s.get("one_shot"):
                 self._schedules.remove(s)
             else:
                 now = time.time()
@@ -263,19 +269,32 @@ class ScheduleStore:
                 s["next_run"] = compute_next_run(s.get("interval_seconds", 3600), now, daily_at=s.get("daily_at"))
             self._save(refused=False)
             result = dict(s)
-        self._fire("delete" if result.get("one_shot") else "update", result)
+            there = s in self._schedules
+        self._fire("update" if there else "delete", result)
         return result
 
-    def update(self, schedule_id: str, prompt: str, when: dict | None = None, refs: list[dict] | None = None) -> dict | None:
+    def update(self, schedule_id: str, prompt: str, when: dict | None = None, refs: list[dict] | None = None,
+               by: str = "", co_owner: dict | None = None) -> dict | None:
         """Change the words, and the time when `when` is given: {interval_seconds, daily_at, one_shot, next_run}.
         A paused schedule stays paused. Without a new time the next run stays where it was.
-        `refs`: the # tags in the new words; None leaves them as they are."""
+        `refs`: the # tags in the new words; None leaves them as they are.
+        `by`, `co_owner`: whose words they are now. What a co-owner changes is kept as it was, and comes back when that
+        person's access ends (co_owner_ended)."""
         with self._lock:
             s = next((s for s in self._schedules if s.get("id") == schedule_id), None)
             if not s:
                 return None
             before = dict(s)
             s.update(when or {}, prompt=prompt.strip())
+            if co_owner:
+                if (s.get("co_owner") or {}).get("member") != co_owner["member"]:
+                    s["before"] = before
+                    s.pop("toggled", None)
+                s.update(co_owner=co_owner, created_by=by)
+            else:
+                s.pop("before", None)
+                if s.pop("co_owner", None):
+                    s["created_by"] = by
             if refs is not None:
                 s.pop("refs", None)
                 if refs:
@@ -301,7 +320,9 @@ class ScheduleStore:
         with self._lock:
             moved = [s for s in self._schedules if s.get("channel", "general") == name]
             for s in moved:
-                s.update(values)
+                while s:
+                    s.update(values)
+                    s = s.get("before")
             if moved:
                 self._save()
         for s in moved:
@@ -320,10 +341,59 @@ class ScheduleStore:
         self._fire("delete", result)
         return result
 
-    def toggle(self, schedule_id: str) -> dict | None:
+    @staticmethod
+    def _restore(s):
+        """The version from before a co-owner changed it. A single one whose time passed meanwhile waits for its owner, paused."""
+        before, now = s["before"], time.time()
+        s.clear()
+        s.update(before)
+        if s.get("next_run", 0) <= now:
+            if s.get("one_shot"):
+                s["active"] = False
+            else:
+                s["next_run"] = compute_next_run(s.get("interval_seconds", 3600), now, daily_at=s.get("daily_at"))
+
+    def co_owner_ended(self, member, holds) -> tuple[int, int, int]:
+        """The access of this member is over: his messages go, those he changed are again as they were, and those of others that he
+        started are paused again. `holds`: who still is a co-owner. -> (deleted, put back, left paused)"""
+        deleted, back, paused, fired = 0, 0, 0, []
+        with self._lock:
+            for s in list(self._schedules):
+                his = (s.get("co_owner") or {}).get("member") == member
+                if not his and (s.get("toggled") or {}).get("member") != member:
+                    continue
+                was = s.get("active", True)
+                while (who := s.get("co_owner")) and not holds(who["member"]) and "before" in s:
+                    self._restore(s)
+                if s.get("co_owner") and not holds(s["co_owner"]["member"]):
+                    self._schedules.remove(s)
+                    deleted += 1
+                    fired.append(("delete", dict(s)))
+                    continue
+                back += his
+                toggled = s.pop("toggled", None)
+                if toggled and toggled["member"] == member and not toggled["active"]:
+                    s["active"] = False  # he started what was paused
+                elif toggled and toggled["member"] != member:
+                    s["toggled"] = toggled
+                if not s.get("active", True) and (was or toggled and toggled["member"] == member):
+                    paused += 1
+                fired.append(("update", dict(s)))
+            if fired:
+                self._save(refused=False)
+        for action, s in fired:
+            self._fire(action, s)
+        return deleted, back, paused
+
+    def toggle(self, schedule_id: str, co_owner: dict | None = None) -> dict | None:
+        """`co_owner`: who did it, with how it stood before, if it is not his own message."""
         with self._lock:
             for s in self._schedules:
                 if s.get("id") == schedule_id:
+                    if not co_owner:
+                        s.pop("toggled", None)
+                    elif (s.get("co_owner") or {}).get("member") != co_owner["member"]:
+                        s["toggled"] = dict(member=co_owner["member"], active=(s.get("toggled") or {"active": s.get("active", True)})["active"])
                     s["active"] = not s.get("active", True)
                     self._save()
                     result = dict(s)

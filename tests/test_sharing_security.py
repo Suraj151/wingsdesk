@@ -29,7 +29,9 @@ KEY = "a" * 32
 JSON = {"content-type": "application/json"}
 # A valid body for each route, so that only the missing rights can be the reason for a refusal.
 BODIES = {"/messages": dict(text="x", client_id="x"), "/live": dict(typing=True, agents=[]), "/offers": dict(agents=[]),
-          "/answers": dict(request="x", allow=True), "/work": dict(method="GET", path="/jobs"), "/quick": dict(to=["owner"]), "/react": dict(id=1, emoji="👍")}
+          "/answers": dict(request="x", allow=True), "/work": dict(method="GET", path="/jobs"), "/quick": dict(to=["owner"]), "/react": dict(id=1, emoji="👍"),
+          "/undelivered": dict(agent_id="x", writer="owner", number=1),
+          "/messages/1/decide": dict(choice="x"), "/own": dict(action="look", data={})}
 OPEN = {"/preview", "/name", "/join"}  # These need an invite instead of a membership.
 
 

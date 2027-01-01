@@ -37,6 +37,7 @@ def api(page, path, body=None, method=None):
 
 def shot(page, name):
     if SHOTS:
+        page.call("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)  # a row under the mouse looks like the chosen one
         time.sleep(.4)
         (SHOTS / f"use-{name}.png").write_bytes(base64.b64decode(page.call("Page.captureScreenshot", format="png")["data"]))
 

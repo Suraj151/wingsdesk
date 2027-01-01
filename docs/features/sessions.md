@@ -68,7 +68,7 @@ Choose **Design your own**, say what you need and pick an agent. It proposes rol
 
 ## Limits and details
 
-One session runs per channel. Use a channel of its own for a second one. Sessions are started in your own channels, not in a channel that somebody else hosts. They continue after a restart of WingsDesk. Deleting a channel ends its session and deletes the discussion. An accepted result stays in **Results** of the channel you started from, and its card there gets a red border.
+One session runs per channel. Use a channel of its own for a second one. Sessions are started in your own channels. In a channel that somebody else hosts you need [Full system access](workspace-access.md) to the host’s computer: then you choose from the host’s agents and session types, and you can pause, skip, accept or end the session as the host can. Only the host can write an answer in place of an agent. Your session ends when your access ends. They continue after a restart of WingsDesk. Deleting a channel ends its session and deletes the discussion. An accepted result stays in **Results** of the channel you started from, and its card there gets a red border.
 
 The built-in types tell agents never to commit or push. This is an instruction, not a lock. [Approvals](approvals.md) decide what an agent may really do.
 

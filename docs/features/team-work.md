@@ -28,7 +28,7 @@ Open **Discussion** beside the file to talk about a line. **Versions** shows who
 2. Open **More** on your workspace card and click **Share a commit…**. Choose the commit, add a note if you like and click **Share it**.
 3. A grey line appears in the channel. A teammate clicks **Look at it** and then **Try it with my files**. The answer says whether it fits, or which files clash. **Review with my agent** prepares a request for their own agent.
 
-![A shared commit that fits with the teammate’s files](../images/team-commit.png)
+![Choosing the commit to share, with a note for the others](../images/team-commit.png)
 
 ## Limits and details
 

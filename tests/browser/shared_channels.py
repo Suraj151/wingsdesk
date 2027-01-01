@@ -319,7 +319,7 @@ with LiveRoom() as room:
     # Older rows wait outside the page until someone scrolls up, their day line with them.
     days = room.js(f"[...olderHistoryBox().querySelectorAll('.date-divider'), ...document.querySelectorAll('.date-divider')].filter(e => e.dataset.channel === '{KEY}').map(e => e.dataset.date + ' before ' + (e.nextElementSibling?.dataset.id || '-'))")
     check("day lines", len(days) == 2, days)
-    check("personal pin, no delete on another member's message", room.js(f"!!document.querySelector('#message-{KEY}-301 .todo-hint') && !document.querySelector('#message-{KEY}-301 .delete-btn')"))
+    check("personal pin, no delete on another member's message", room.js(f"!!document.querySelector('#message-{KEY}-301 .todo-hint') && [...document.querySelectorAll('#message-{KEY}-301 .delete-btn')].every(b => getComputedStyle(b).display === 'none')"))
     # A double click on a personal pin pins once (it is kept on this device, so there is no answer to wait for).
     room.js(f"(b => {{ b.click(); b.click(); }})(document.querySelector('#message-{KEY}-301 .todo-hint'))")
     check("personal pin: a double click pins once, not pin and unpin", room.js(f"Shared.pinState('{KEY}-301')") == "todo", room.js(f"Shared.pinState('{KEY}-301')"))
@@ -509,7 +509,7 @@ with LiveRoom() as room:
     room.wait(f"{ACTIVE}.at(-1).dataset.rawText === 'to people'", "sent without a tag")
     room.js("document.querySelector('#shared-note-text button').click()")
     row = "[...document.querySelectorAll('#members-dialog .member-row')].at(-1)"
-    check("the host's agent with the host's name", room.js(f"{row}.innerText.replace(/\\s+/g, ' ').trim()") == "asha/codex Ask to use", room.js(f"{row}.innerText"))
+    check("the host's agent with the host's name", room.js(f"{row}.innerText.replace(/\\s+/g, ' ').trim()") == "asha/codex Online Ask to use", room.js(f"{row}.innerText"))
     shot(room, "agent-ask-1280")
     room.js(f"{row}.querySelector('button').click()")
     room.wait(f"/Waiting for approval/.test({row}.innerText) && !{row}.querySelector('button')", "waiting")

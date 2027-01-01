@@ -703,7 +703,7 @@ def _(w):
     assert "Update available: aaaaaaa → bbbbbbb" in text and "git pull --ff-only" in text, text
     u.key("Escape")
     u.wait("!document.querySelector('#update-dialog').open", "closed with Escape")
-    u.wait("!document.querySelector('#update-notice').hidden", "the notice at the bottom right")
+    u.wait("!document.querySelector('#update-notice').hidden", "the notice at the bottom")
     u.click(".update-notice-close")
     u.wait("document.querySelector('#update-notice').hidden", "dismissed")
     u.js("__update = 'offline'; 0")

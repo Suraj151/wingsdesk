@@ -767,10 +767,10 @@ window.WorkspaceTree = (() => {
             /** Stage, unstage and commit are offered: an own workspace whose repository takes them, with its whole list known. */
             setGit(on, canCommit = true) {
                 on = canGit && !!on;
+                commitBox.hidden = !on || !canCommit;  // also while staging stays as it is: who may commit can change alone
                 if (on === gitOn) return;
                 gitOn = on;
                 again.hidden = !on;
-                commitBox.hidden = !on || !canCommit;
                 part_sig_reset(); rebuild();
             },
             /** The folders that are open now, with the tag of what is shown: the window asks only for these again. */

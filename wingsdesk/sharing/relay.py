@@ -23,6 +23,12 @@ class Publish(Body):
     agents: list[Offer] = Field(max_length=64)
 
 
+class Undelivered(Body):
+    agent_id: str = Field(max_length=64)
+    writer: str = Field(max_length=64)
+    number: int | None = Field(None, ge=0, le=2**53 - 1)
+
+
 class Answer(Body):
     request: str = Field(max_length=64)
     allow: StrictBool
@@ -39,6 +45,7 @@ class Relay:
         self.seen = {}
         self.signals = {}
         self.stopped = {}  # member -> offers whose agent is not running now
+        self.holds = lambda room, member: False  # has this member given the host Full system access? See Access.system_mine
         make_tables(host.db, """
             CREATE TABLE IF NOT EXISTS offers(
                 id TEXT PRIMARY KEY, member TEXT REFERENCES members(id) ON DELETE CASCADE,
@@ -136,6 +143,15 @@ class Relay:
         return self.host.rooms[channel]
 
     def access(self, room, writer):
+        # What a member gave another member's computer knows only that computer, so here it is asked for the host alone.
+        rows = self.host.db.execute(
+            """
+            SELECT o.*,m.name owner,r.state FROM offers o JOIN members m ON o.member=m.id
+            LEFT JOIN relay_requests r ON r.offer=o.id AND r.writer=?
+            WHERE m.room=? AND m.id<>?""",
+            (writer, room, writer),
+        ).fetchall()
+        held = {m for m in {r["member"] for r in rows} if self.holds(room, m)} if writer == "owner" else ()
         return [
             dict(
                 id=r["id"],
@@ -145,15 +161,10 @@ class Relay:
                 owner=r["owner"],
                 tag=r["owner"] + "/" + r["name"],
                 online=self.online(r["member"]) and r["id"] not in self.stopped.get(r["member"], ()),
-                state=r["state"] or "none",
+                state="allowed" if r["member"] in held else r["state"] or "none",
+                **({"held": True} if r["member"] in held and r["state"] != "allowed" else {}),
             )
-            for r in self.host.db.execute(
-                """
-            SELECT o.*,m.name owner,r.state FROM offers o JOIN members m ON o.member=m.id
-            LEFT JOIN relay_requests r ON r.offer=o.id AND r.writer=?
-            WHERE m.room=? AND m.id<>?""",
-                (writer, room, writer),
-            )
+            for r in rows
         ]
 
     def inbox(self, member):

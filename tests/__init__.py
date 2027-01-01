@@ -3,4 +3,7 @@ invites a real WingsDesk on the same network, and a real one never finds it (win
 import os
 import secrets
 
+from tests.loopback import sitecustomize as loopback
+
 os.environ.setdefault("WINGSDESK_NEARBY_GROUP", "test-" + secrets.token_hex(6))
+loopback.children()

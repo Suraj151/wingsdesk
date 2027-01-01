@@ -189,6 +189,7 @@ async function fetchAllActiveSessions() {
                 const channel = session?.channel || 'general';
                 activeSessionsByChannel[channel] = session;
             });
+            for (const key of window.Shared?.keys() || []) _farSession(key);
             activeSession = activeSessionsByChannel[window.activeChannel] || null;
             updateSessionBar();
         }
@@ -197,8 +198,16 @@ async function fetchAllActiveSessions() {
     }
 }
 
+/** The session of a joined channel comes from its host, and only for a co-owner. */
+function _farSession(key) {
+    const session = window.CoOwner?.now(key)?.session;
+    if (session && typeof session === 'object') activeSessionsByChannel[key] = { ...session, channel: key };
+    else delete activeSessionsByChannel[key];
+}
+
 async function fetchActiveSession(channelName) {
     if (channelName === undefined) channelName = window.activeChannel;
+    if (window.Shared?.is(channelName)) return;  // 'co_owner' below
     const news = sessionNews;
     try {
         const res = await fetch(`/api/sessions/active?channel=${encodeURIComponent(channelName)}`, { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
@@ -278,14 +287,15 @@ function updateSessionBar() {
         const extraCount = otherSessions.length - 1;
         const targetChannel = target.channel || 'general';
         const targetName = target.template_name || target.template_id || 'Session';
-        const channelListText = otherSessions.map(session => `#${session.channel || 'general'}`).join(', ');
+        const shown = name => window.Shared?.label(name) || name;
+        const channelListText = otherSessions.map(session => `#${shown(session.channel || 'general')}`).join(', ');
 
         sessionIndicatorTargetChannel = targetChannel;
         clearEndSessionConfirm();
         bar.classList.remove('hidden');
         bar.classList.add('session-elsewhere');
         templateEl.textContent = otherSessions.length === 1
-            ? `Session active in #${targetChannel}`
+            ? `Session active in #${shown(targetChannel)}`
             : `${otherSessions.length} sessions active elsewhere`;
         phaseEl.textContent = otherSessions.length === 1
             ? targetName
@@ -294,8 +304,8 @@ function updateSessionBar() {
         bar.querySelector('.session-help').textContent = '';
         if (jumpBtn) {
             jumpBtn.textContent = extraCount > 0
-                ? `Go to #${targetChannel} (+${extraCount})`
-                : `Go to #${targetChannel}`;
+                ? `Go to #${shown(targetChannel)} (+${extraCount})`
+                : `Go to #${shown(targetChannel)}`;
             jumpBtn.classList.remove('hidden');
             jumpBtn.style.display = '';
         }
@@ -327,7 +337,7 @@ function updateSessionBar() {
     const paused = s.state === 'paused', pause = document.getElementById('session-pause-btn');
     pause.textContent = paused ? 'Continue' : 'Pause';
     pause.onclick = () => SessionSetup.control(paused ? 'continue' : 'pause', pause);
-    const review = s.state === 'review', mine = !review && !paused && s.current_agent === window.username;
+    const review = s.state === 'review', mine = !review && !paused && SessionSetup.isMe(s, s.current_agent);
     bar.classList.toggle('session-review', review);
     bar.querySelector('.session-help').textContent = SessionSetup.help(s);
     for (const b of bar.querySelectorAll('.session-control')) b.style.display = review ? 'none' : '';
@@ -409,12 +419,12 @@ function toggleEndSessionConfirm(event) {
 async function endActiveSession() {
     if (!activeSession) return;
 
-    const done = window.beginActivity('Ending session…');
+    const done = window.beginActivity('Ending session…'), { id, channel } = activeSession;
     try {
-        const res = await fetch(`/api/sessions/${activeSession.id}/end`, {
+        const res = await (window.Shared?.is(channel) ? CoOwner.asAnswer(CoOwner.run(channel, 'session-end', { id })) : fetch(`/api/sessions/${id}/end`, {
             method: 'POST',
             headers: { 'X-Session-Token': window.SESSION_TOKEN },
-        });
+        }));
         if (!res.ok) {
             const data = await res.json().catch(() => ({}));
             alert(data.error || 'Failed to end session');
@@ -595,6 +605,15 @@ function scrollToSessionOutput(messageId) {
 
 Hub.on('session', function (event) {
     handleSessionEvent(event.action, event.data);
+});
+
+Hub.on('co_owner', function ({ channel }) {
+    _farSession(channel);
+    if (channel === window.activeChannel) {
+        activeSession = activeSessionsByChannel[channel] || null;
+        SessionSetup.loadPast(channel);
+    }
+    updateSessionBar();
 });
 
 Hub.on('message_update', function ({ message }) {

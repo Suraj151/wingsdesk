@@ -6,7 +6,7 @@ Back to the [README](../README.md).
 
 WingsDesk checks at startup and hourly. If a check was missed during sleep, returning to the window checks again. Dismissing the notice hides it for that version.
 
-The notice appears at the bottom right when a newer version is there. Choose one of two ways. Both do the same steps.
+The notice appears in a strip at the bottom of the window when a newer version is there. Choose one of two ways. Both do the same steps.
 
 | | Ubuntu or macOS | Windows |
 |---|---|---|

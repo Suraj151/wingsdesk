@@ -391,6 +391,8 @@ def main():
     print(f"  @{name} mentions trigger model calls")
     print(f"  Ctrl+C to stop\n")
 
+    from wingsdesk.agents.wrapper import checked
+    selected = checked(server_port, get_token)
     try:
         while True:
             try:
@@ -400,8 +402,7 @@ def main():
 
                 with pickup(qf) as snapshot:
                     if snapshot:
-                        from wingsdesk.agents.wrapper import _selected_entry
-                        for end, batch in snapshot.batches(_selected_entry, lambda item: (item.get("channel", "general"), item.get("job_id"))):
+                        for end, batch in snapshot.batches(selected, lambda item: (item.get("channel", "general"), item.get("job_id"))):
                             channel, job_id = batch[0].get("channel", "general"), batch[0].get("job_id")
                             snapshot.deliver(end, lambda: handle_trigger(channel, job_id))
             except Exception as exc:

@@ -482,6 +482,11 @@ class SessionEngine:
         if self._pause_without(session, agent):
             return
 
+        from wingsdesk.server import co_owner
+        if (more := co_owner.order(session, agent)) is None:
+            self.end_session(session["id"], f"the access of {session['co_owner']['name']} ended")
+            return
+
         # Assemble the prompt
         prompt = self._assemble_prompt(session, tmpl, phase, role)
         if unread := self._untold(session, agent):
@@ -498,7 +503,7 @@ class SessionEngine:
                  session["id"], agent, role, phase["name"])
 
         try:
-            self._trigger.trigger_sync(agent, channel=channel, prompt=prompt)
+            self._trigger.trigger_sync(agent, channel=channel, prompt=prompt, **more)
         except Exception as exc:
             log.error("Session %d: failed to trigger %s: %s",
                       session["id"], agent, exc)

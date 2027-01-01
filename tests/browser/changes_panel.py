@@ -6,7 +6,9 @@ note, inline diff with line numbers and add/del rows, diff text never parsed as 
 close/refresh, keyboard open, and phone layout. Run: ../../.tools/desktop-qt/bin/python changes_panel.py
 """
 import json
+import time
 
+from diff_marks import marks
 from live_harness import LiveRoom
 
 FIXTURE = {
@@ -96,6 +98,11 @@ def main():
         assert room.js("document.querySelector('.changes-file.active .changes-path').textContent") == "src/a.py"
         assert room.js("document.querySelector('.changes-open').hidden"), "no editor bridge in a browser"
 
+        marks(room, "ctx", "three", "ctx\nold\nnew <img src=x onerror=window.__xss=1>\ntwo\nthree")
+        room.js("window.dispatchEvent(new Event('focus'))")
+        time.sleep(.5)
+        assert room.js("getSelection().toString()").strip() == "three", "a refresh of the list takes the selection away"
+
         # Refresh updates both the list and the file already open.
         room.js("window.beforeRefresh = __changesCalls.length; document.querySelector('.changes-refresh').click()")
         room.wait("__changesCalls.length >= beforeRefresh + 2 && document.querySelectorAll('.changes-line').length > 5", "list and diff refreshed")
@@ -161,7 +168,6 @@ def main():
         room.wait("document.querySelector('.changes-diff .changes-path').textContent === 'f1.txt' && document.querySelectorAll('.changes-line').length === 800", "second diff")
         assert room.js("window.__listRef === document.querySelector('.changes-files') && document.querySelectorAll('.changes-file').length === 450"), "file list rebuilt when switching diffs"
         before = room.js("__changesCalls.length")
-        import time
         time.sleep(2.5)
         assert room.js("__changesCalls.length") == before, "panel polls while idle"
         room.js("Changes.toggle(false)")

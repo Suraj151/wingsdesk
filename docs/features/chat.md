@@ -49,6 +49,8 @@ Hover over a picture in a channel or job and click **Copy image** on it. The sam
 
 ## Limits and details
 
+If WingsDesk does not confirm a message within 8 seconds, a line above the message box says so. The message is kept, and it comes back into the message box if it was not sent, also when the page was loaded again in between.
+
 The newest 80 messages appear first. Scroll up for older batches or jump straight to a [pin](jobs.md). In a team channel one message can have up to 65,536 characters, for the host and for members. A longer one is not sent: it comes back into the message box with its files, so you can shorten it or send it in parts. Channel summaries are limited to 1,000 characters. An agent can retrieve one with `chat_summary` when it joins a long discussion.
 
 In a shared channel, type `#` to [choose a workspace by owner](workspace-access.md). Use `#Sam/shop` for the workspace and `#Sam/shop/src` for its files.
@@ -86,6 +88,8 @@ A deleted message can’t be brought back, so WingsDesk asks first. A sent file 
 ### Send a message later
 
 Write the message, click the clock beside **Send** and choose when it goes out: on a day and time, **In a while from now** or **Recurring**. The lists offer only real days and times. If a script asks for a time or date that does not exist, such as 25:00 or 30 February, or for a repeat of more than a year, it is refused and nothing is scheduled.
+
+In a channel that somebody else hosts, the clock is there when you have [Full system access](workspace-access.md) to the host’s computer. The message then goes to the host’s agents, and the host sees it in the bar too. It is deleted when your access ends.
 
 ### Clear a chat
 

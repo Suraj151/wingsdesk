@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import time
 
+from diff_marks import marks
 from live_harness import LiveRoom
 
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
@@ -115,6 +116,12 @@ def main():
         check("nothing from the code or an agent runs", js("window.__xss === undefined && !document.querySelector('.review-dialog img')"))
         check("requests carry the session token", js("__headers.every(Boolean)"))
         shot("window")
+        marks(room, "        view.profile.delete()", "        page.delete()", """        view.profile.delete()
+        view.page.delete()
+        page = view.page  # the page goes first <img src=x onerror=window.__xss=1>
+        page.destroyed.connect(view.profile.delete)
+        page.delete()""")
+        marks(room, "    for view in self.views:", "        view.page.delete()", "    for view in self.views:\n        view.profile.delete()\n        view.page.delete()")  # over an explanation
         js("document.documentElement.dataset.theme = 'light'")
         shot("light")
         js("document.documentElement.dataset.theme = 'default'")
@@ -229,6 +236,9 @@ def main():
         room.wait("!!document.querySelector('.review-share')", "the Share window")
         check("no code is selected at first, pictures can't be", js("[...document.querySelectorAll('.review-share input')].every(b => !b.checked)") and "logo.png" not in text(".review-share-files"))
         js("document.querySelector('.review-share input').click()")
+        if SHOTS:  # the picture is for the docs: without the attack this test hides in the code
+            js("""(w => { while (w.nextNode()) w.currentNode.data = w.currentNode.data.replace(' <img src=x onerror=window.__xss=1>', ''); })(
+                document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT))""")
         shot("share")
         js("document.querySelector('.review-share .review-main').click()")
         room.wait("document.querySelector('.review-from')?.innerText.includes('Not sent yet')", "the exact preview")

@@ -48,6 +48,7 @@ async def get_active_rules(request: Request):
                 data.update(room=room,shared_rules=[x for x in active["rules"] if isinstance(x,str) and len(x)<=MAX_TEXT_CHARS])
             mcp_bridge.bind_work(inst,channel,job,data.get("room"))
             if not job and not (inst.get("private_tools") and data.get("room")):
+                mcp_bridge.handed(inst, channel, 0, data.get("room"), mcp_bridge.mentions.asked(inst["name"], channel))
                 waiting = mcp_bridge.waiting_for(inst["name"], channel, handoffs=True, room=data.get("room"))
                 if waiting:
                     data["waiting"] = waiting
@@ -93,11 +94,15 @@ async def get_active_rules(request: Request):
                     data["deadline_notices"] = {str(r["id"]): r["deadline_notice"] for r in pending
                                                 if r.get("deadline_notice") and r["deadline_notice"][2] == r.get("deadline")}
                     data["pending_total"] = len(pending)
+                    mcp_bridge.handed(inst, channel, job, data.get("room"),
+                                      [r["request"] for r in data["pending_tasks"] if r["phase"] != "review"])
             if not data.get("room") and (text := mcp_bridge.expected(inst["name"], channel, job)):
                 data["expectations"] = text
             if not data.get("room") and (hints := mcp_bridge.agent_hints(inst["name"], channel)):
                 data["hints"] = hints  # what the app learned about this agent (lane AH); never for team channels
             from wingsdesk.server.task_context import describe
+            if mcp_bridge.open_elsewhere(inst, channel, job):
+                data["open_elsewhere"] = True  # not where: a team prompt names no other channel
             roles = mcp_bridge.get_all_roles()
             data["role"] = roles.get(inst["name"]) or roles.get(inst.get("base"), "")
             data["task"] = describe(inst, channel, job, data.get("room"), data.get("waiting"), shared_names, team)
@@ -157,6 +162,49 @@ async def again(request: Request):
         return JSONResponse({"ok": False})
     shared.guest.local.again(inst["name"], tickets)
     return JSONResponse({"ok": True})
+
+
+_looked_at = {}  # requests of guests that were looked at again, so that a lost answer does not hand one over twice
+
+
+@routes.post("/api/rules/late")
+async def late(request: Request):
+    """From an agent's wrapper: this request of a member is not valid any more at hand-over. Checked anew here: it is asked
+    again under a new check, or both sides are told that it was not delivered."""
+    from wingsdesk.server.routes import shared
+    from wingsdesk.server.security import _resolve_authenticated_agent
+    inst = _resolve_authenticated_agent(request)
+    if not inst:
+        return JSONResponse({"ok": False}, 403)
+    try:
+        entry = json.loads(await request.body())
+        ticket, writer, channel, job = (entry.get(k) for k in ("member_ticket", "asked_by", "channel", "job_id"))
+        number, prompt, at = entry.get("asked_message"), entry.get("prompt", ""), entry.get("queued_at")
+    except (ValueError, AttributeError):
+        return JSONResponse({"ok": False}, 422)
+    if not (isinstance(ticket, str) or isinstance(writer, str)) or not isinstance(channel, str) or not isinstance(prompt, str) \
+            or len(prompt) > 200_000 or type(job) not in (int, type(None)) or type(number) not in (int, type(None)):
+        return JSONResponse({"ok": False}, 422)
+    name = inst["name"]
+    if isinstance(ticket, str):
+        local = getattr(shared.guest, "local", None)
+        if not local:
+            return JSONResponse({"ok": False}, 503)  # not opened yet: asked again
+        return JSONResponse({"ok": True, "again": await local.late(name, ticket, job, prompt)})
+    host = state.sharing
+    if not host:
+        return JSONResponse({"ok": False}, 503)
+    seen = name, channel, writer, number, job, at if isinstance(at, (int, float)) else 0
+    if seen in _looked_at or channel not in host.rooms:
+        return JSONResponse({"ok": True, "again": False})
+    asked = host.policy.still(channel, writer, name) and await state.agents.trigger(
+        name, message="", channel=channel, prompt=prompt, guest=True, job_id=job, asked_by=writer, asked_message=number) is not False
+    if not asked and (person := host.one("SELECT name FROM members WHERE id=?", writer)):
+        host.notice(channel, f"{host.owner}/{name} did not get a request of {person[0]}: the permission it was sent with no longer counts.")
+    _looked_at[seen] = True
+    while len(_looked_at) > 1000:
+        del _looked_at[next(iter(_looked_at))]
+    return JSONResponse({"ok": True, "again": asked})
 
 
 def _catch_up(name, channel, job, waiting):

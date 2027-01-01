@@ -171,7 +171,9 @@ def permission_changes(maya, ben, key, shop, path):
     base = {"channel": key, "workspace": shop, "owner": "owner"}
     refused(ben, "reads the passwords with Edit", "workspace-use/read", {**base, "path": ".env"}, reason=False)
     refused(ben, "reads outside of the folder", "workspace-use/read", {**base, "path": "../../data/settings.json"})
-    version = json.loads(ask(ben, "workspace-use/read", {**base, "path": "src/cart.py"})[1])["version"]
+    cart = ask(ben, "workspace-use/read", {**base, "path": "src/cart.py"})
+    check("another file can be read while it is allowed", cart[0] == 200 and "total = 1" in cart[1], cart)
+    version = json.loads(cart[1])["version"]
     ask(ben, "workspace-use/change", {**base, "files": [dict(path="src/cart.py", op="delete", version=version, text="")], "note": ""})
     time.sleep(1)
     check("Edit deletes nothing without a yes", (path / "src/cart.py").exists())
@@ -194,19 +196,10 @@ def permission_changes(maya, ben, key, shop, path):
     shot(ben, "nothing")
     print("    the window says:", repr(ben.js(f"{WINDOW}?.innerText?.slice(0, 500)")), ben.texts(".toast"))
     refused(ben, "reads after everything was taken back", "workspace-use/read", {**base, "path": "README.md"}, reason=False)
-    # A click on another file of the list that is still there: the answer is for a person.
-    if ben.js(f"!!{WINDOW}?.querySelector('.wt-find')"):
-        ben.js(f"(i => {{ i.value = 'cart'; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})({WINDOW}.querySelector('.wt-find'))")
-        tree = "[role=tree][aria-label=Files] [role=treeitem][data-path='src/cart.py']"
-        ben.wait(f"!!document.querySelector({json.dumps(tree)}) || !{WINDOW}", "the file in the list", 100)
-        if ben.js(f"!!document.querySelector({json.dumps(tree)})"):
-            ben.click(tree)
-            time.sleep(1.5)
-            said = ben.js(f"{OPENED}?.innerText") or ""
-            print("    a click on another file says:", repr(said), ben.texts(".toast"))
-            shot(ben, "other-file")
-            check("another file is refused in plain words", "total = 1" not in said and any(w in said + str(ben.texts(".toast")) for w in ("no longer have access", "Ask maya", "permission")), said)
-    ben.js(f"{WINDOW}?.querySelector('.workspace-corner .review-x').click()")
+    # A file that was never open. Asked for directly: the window closes by itself, so a click on it may come too late.
+    said = ask(ben, "workspace-use/read", {**base, "path": "src/cart.py"})
+    check("another file is refused in plain words", said[0] == 409 and "maya has to allow this workspace again." in said[1] and "total = 1" not in said[1], said)
+    ben.wait(f"!{WINDOW}", "the window closes after everything was taken back", LONG)
 
 
 def open_job(desk, title):

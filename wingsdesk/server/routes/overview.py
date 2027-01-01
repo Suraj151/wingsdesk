@@ -94,10 +94,8 @@ async def agent_overview(request: Request):
         pause.polled = time.monotonic()
         pause.observe(result["agents"])
         state.agents.release_due()
-        paused = pause.view()
-        for row in result["agents"]:
-            if row["name"] in paused:
-                row["paused"] = paused[row["name"]]
+        pause.mark(result["agents"])
+    _progress.look(result["agents"])
     from wingsdesk.server import agent_profile
 
     def profiles(rows, paused):

@@ -2,7 +2,7 @@
 
 Help menu: opens from the header button and by keyboard; About shows version details; Check for updates shows
 up to date / update available (revision -> latest, steps with copyable commands) / unknown (steps still shown);
-the bottom-right notice appears for an available update, dismisses per version, and comes back for a newer one.
+the strip at the bottom appears for an available update, dismisses per version, and comes back for a newer one.
 """
 import base64
 import json
@@ -135,7 +135,7 @@ def exercise(ws, url):
         assert not js("document.querySelector('#update-notice').hidden")
         assert '9abc123' in js("document.querySelector('#update-notice').innerText")
         assert js("""(() => { const r = document.querySelector('#update-notice').getBoundingClientRect();
-            return r.right <= innerWidth && r.bottom <= innerHeight && r.right > innerWidth - 40 && r.left >= 0; })()"""), width
+            return r.right <= innerWidth && r.bottom <= innerHeight && r.left >= 0 && document.querySelector('#app-body').getBoundingClientRect().bottom <= r.top + 1; })()"""), width  # it covers nothing
         js("document.querySelector('.update-notice-how').click()")
         assert js("document.querySelector('#update-dialog').open")
         js("document.querySelector('#update-dialog').close()")
@@ -170,7 +170,7 @@ def exercise(ws, url):
               dispatchEvent(new Event('pywebviewready'))""")
         wait("!!document.querySelector('.update-result.ok')")
         assert js("""(() => { const r = document.querySelector('.update-result').getBoundingClientRect(), i = document.querySelector('#input').getBoundingClientRect(), n = document.querySelector('#update-notice').getBoundingClientRect();
-            return r.left >= 0 && r.right <= innerWidth && r.bottom <= i.top + 1 && (!n.width || r.bottom <= n.top) && !document.querySelector('.update-result').contains(document.activeElement); })()""")
+            return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight + 1 && r.top >= i.bottom && (!n.width || r.top >= n.bottom - 1) && document.querySelector('#app-body').getBoundingClientRect().height > 200 && !document.querySelector('.update-result').contains(document.activeElement); })()""")
         picture(call, f"result-{width}")
         js("document.querySelector('.update-result .update-notice-close').click()")
         assert not js("!!document.querySelector('.update-result')")

@@ -14,6 +14,12 @@ IDLE = 2           # looks without work until the turn is over
 LATE = 60          # seconds an agent may take to begin after the hand-over, also on a slow computer
 WAIT = 600         # seconds an order waits for the agent to finish what it does
 AGAIN = 5          # seconds until messages of others are queued once more, when that failed
+JOB = 10 ** 9      # the number of an order in a job: the job's number times this, plus the message's own. A channel's own stay below
+
+
+def words(number):
+    """How a person and an agent call the message of an order."""
+    return f"#{number}" if number < JOB else f"#{number % JOB} in job #{number // JOB}"
 
 
 class OrderGuard:

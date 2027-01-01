@@ -54,19 +54,17 @@
 }
 .help-actions button:hover { background: var(--accent); color: var(--text-on-accent); }
 .help-link { color: var(--accent-text); font-size: 13px; }
+/* A strip of its own at the bottom of the window: it takes room from the page and covers none of its buttons. */
 .update-notice {
-    position: fixed; right: 16px; bottom: 16px; z-index: 900; display: flex; align-items: center; gap: 10px;
-    max-width: min(360px, calc(100vw - 32px)); padding: 10px 10px 10px 14px; border-radius: 12px;
-    background: var(--bg-header); border: 1px solid var(--warning); box-shadow: 0 8px 24px rgba(0,0,0,.35);
+    display: flex; flex: none; align-items: center; gap: 10px; padding: 6px 10px 6px 14px;
+    background: var(--bg-header); border-top: 1px solid var(--warning);
     color: var(--text-muted); font-size: 13px;
 }
 .update-notice[hidden] { display: none; }
-.update-notice.update-result { bottom: 88px; align-items: flex-start; max-height: 60vh; overflow-y: auto; }
+.update-notice.update-result { align-items: flex-start; max-height: 40vh; overflow-y: auto; }
 .update-notice.update-result span { white-space: pre-line; overflow-wrap: anywhere; }
 .update-notice.update-result.ok { border-color: var(--success); }
 .update-notice.update-result.ok strong { color: var(--success); }
-#update-notice:not([hidden]) ~ .update-result { bottom: 164px; }
-@media (max-width: 600px) { .update-notice.update-result.update-result { top: 64px; bottom: auto; } }  /* the message box can be high there */
 .update-now {
     display: block; margin: 12px 0 4px; padding: 9px 18px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer;
     background: var(--accent); color: var(--text-on-accent);
@@ -75,7 +73,7 @@
 .update-now:disabled { opacity: .6; cursor: default; }
 .help-body details { margin: 12px 0; }
 .help-body summary { cursor: pointer; }
-.update-notice-text { display: flex; flex-direction: column; min-width: 0; }
+.update-notice-text { display: flex; flex: 1; flex-wrap: wrap; gap: 0 8px; min-width: 0; }
 .update-notice-text strong { color: var(--warning); }
 .update-notice-how {
     background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong);

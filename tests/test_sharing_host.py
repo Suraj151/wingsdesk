@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi import FastAPI
 import httpx
 
+from tests.sharing_room import Traces
 from wingsdesk.message_limits import MESSAGE_BYTES, MESSAGE_CHARS
 from wingsdesk.server import dispatch, mcp_bridge, state
 from wingsdesk.server.routes import sharing
@@ -25,6 +26,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("wingsdesk.sharing.lan.Lan.invite",local))
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.home = Path(directory)
+        self.traces = Traces(self, self.home)
         self.store = MessageStore(str(self.home / "log"))
         self.agents = {}
         self.settings = dict(username="Maya", channels=["general", "one", "two"])
@@ -52,7 +54,8 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
                                     headers={"x-wingsdesk-desktop": state.desktop_key})
         res.raise_for_status()
         url, secret = res.json()["invite"].split("#")
-        self.guest = await self.enterAsyncContext(httpx.AsyncClient(base_url=url, trust_env=False))
+        self.guest = await self.enterAsyncContext(httpx.AsyncClient(
+            base_url=url, trust_env=False, event_hooks={"response": [self.traces.look]}))
         return secret
 
     async def test_the_first_invite_takes_the_workspaces_along(self):
@@ -69,6 +72,20 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         res.raise_for_status()
         self.guest.headers["Authorization"] = "Bearer " + res.json()["token"]
         return res.json()["member_id"]
+
+    async def test_an_error_of_the_listener_is_shown_with_its_trace(self):
+        await self.join(await self.invite())
+        with patch.object(state.sharing, "info", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(AssertionError, r"(?s)500 from GET /sync.*MB free.*No space left on device"):
+                await self.guest.get("sync")
+
+    async def test_reading_needs_no_room_on_the_disk(self):
+        """A full disk stops what is new. It must not stop members from reading what is there."""
+        await self.join(await self.invite())
+        host = state.sharing
+        host.db.execute("PRAGMA query_only=ON")
+        self.addCleanup(host.db.execute, "PRAGMA query_only=OFF")
+        self.assertEqual((await self.guest.get("sync")).status_code, 200)
 
     async def test_clearing_a_long_channel_is_one_write(self):
         """One write per message held up the only thread of the server, and with it every page and member."""
@@ -262,7 +279,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(m.messages.values())[-1]["owner"],"Asha")
         self.assertEqual(list(m.messages.values())[-1]["text"], "@all agent reply @Asha/bot")
         from wingsdesk.sharing.live import Live
-        progress = Mock(rows={"bot":dict(channel=key,activity="waiting:approval",since=time.time())})
+        progress = Mock(states={}, rows={"bot":dict(channel=key,activity="waiting:approval",since=time.time())})
         feed = Live(local,lambda:host,progress)
         self.addAsyncCleanup(feed.close)
         feed.presence("window", "busy")
@@ -270,7 +287,48 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         await until(lambda: m.member_id in host.relay.signals.get(room,{}))
         signal = host.relay.signals[room][m.member_id][1]
         self.assertTrue(signal["typing"])
-        self.assertEqual(signal["agents"][0]["activity"],"waiting")
+        self.assertEqual(signal["agents"][0]["activity"],"waiting:approval")
+        # Steady states are sent once, not every few seconds, and stay as long as that computer is there.
+        pause = dict(activity="waiting:limited", since=time.time(), until=time.time()+600)
+        progress.rows = {}
+        progress.states = {"bot": pause, "private": dict(activity="working", since=time.time())}
+        states = lambda: (feed.shown.get("one") or {}).get("states")
+        await until(lambda: states() == {m.member_id: [dict(name="bot", **pause)]})
+        self.assertNotIn("private", str(host.relay.signals[room][m.member_id]))
+        feed.type("window", key, False)
+        await until(lambda: not host.relay.signals[room][m.member_id][1]["typing"])
+        sent = host.relay.signals[room][m.member_id][0]
+        await asyncio.sleep(4)
+        self.assertEqual(host.relay.signals[room][m.member_id][0], sent, "nothing new, nothing sent")
+        self.assertEqual(states(), {m.member_id: [dict(name="bot", **pause)]})
+        # The other way, with the agent of the host.
+        host.policy.added = lambda _: {"1": dict(name="hosts")}
+        progress.states = {"hosts": dict(activity="waiting:signin", since=5), "secret": dict(activity="working", since=5)}
+        await until(lambda: feed.shown.get(key, {}).get("states") == {"owner": [dict(name="hosts", activity="waiting:signin", since=5)]})
+        self.assertNotIn("secret", str(m.agent_states))
+        progress.states = {}
+        await until(lambda: feed.shown.get(key, {}).get("states") == {"owner": []})
+        # Two computers whose clocks are two hours apart: the time that went by is right on both, and no agent is hidden.
+        now = time.time()
+        await m.link.call("POST", "/live", dict(typing=False, agents=[dict(name="bot", activity="thinking", since=now+7170)], quiet=[], now=now+7200))
+        self.assertAlmostEqual(host.relay.signals[room][m.member_id][1]["agents"][0]["since"], now-30, delta=3)
+        self.assertNotIn("ahead", str(host.info("one")))
+        from wingsdesk.sharing import guest as guest_side
+        with patch.object(guest_side, "time", Mock(wraps=time, time=lambda: time.time()-7200)):
+            progress.states = {"hosts": dict(activity="waiting:billing", since=now-30)}
+            await until(lambda: abs(((feed.shown.get(key, {}).get("states") or {}).get("owner") or [dict(since=0)])[0]["since"] - now + 7230) < 3)
+        progress.states = {}
+        await until(lambda: feed.shown.get(key, {}).get("states") == {"owner": []})
+        # An agent that waits for hours stays in the line of a channel whose members write nothing.
+        progress.rows = {"hosts": dict(channel="one", activity="waiting:question", since=5)}
+        m.live_names = ["hosts"]
+        await until(lambda: feed.shown[key]["agents"])
+        for _ in range(24):
+            await asyncio.sleep(.5)
+            self.assertEqual([a["activity"] for a in feed.shown[key]["agents"]], ["waiting:question"])
+        progress.rows = {}
+        await until(lambda: not feed.shown[key]["agents"])
+        feed.type("window", key, True)
         feed.type("window",key,False)
         await until(lambda: not host.relay.signals[room][m.member_id][1]["typing"])
         await until(lambda: m.presence.get("owner") == m.presence.get(m.member_id) == "busy")
@@ -1153,7 +1211,7 @@ class Sharing(unittest.IsolatedAsyncioTestCase):
         await sharing.shutdown()
         state.store = MessageStore(str(self.home/"log"))
         await sharing.startup()
-        self.assertEqual((await self.guest.get("sync")).json(), original)
+        self.assertEqual(dict((await self.guest.get("sync")).json(), now=0), dict(original, now=0))
         self.settings["channels"].append("renamed")
         state.sharing.rename("one","renamed")
         state.store.rename_channel("one","renamed")

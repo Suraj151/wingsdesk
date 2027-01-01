@@ -371,6 +371,9 @@ def get_activity_checker(session_name, trigger_flag=None, *, provider=""):
     return check
 
 
+LOG_SIZE = 1_000_000
+
+
 class _TerminalOutput:
     """stdout/stderr that survive the terminal window closing.
 
@@ -378,7 +381,7 @@ class _TerminalOutput:
     gone terminal fail with EIO; from then on, output goes to a private log in the room's data folder."""
 
     def __init__(self, stream, log_path):
-        self._stream, self._log_path, self._log = stream, log_path, None
+        self._stream, self._log_path, self._log, self._size = stream, log_path, None, 0
 
     def _fallback(self):
         if self._log is None:
@@ -386,6 +389,7 @@ class _TerminalOutput:
             fd = os.open(self._log_path, flags, 0o600)
             try:
                 info = os.fstat(fd)
+                self._size = info.st_size
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                         or info.st_nlink != 1 or info.st_mode & 0o077):
                     raise PermissionError("Unsafe wrapper log")
@@ -402,7 +406,12 @@ class _TerminalOutput:
             except (OSError, ValueError):
                 pass
         try:
-            return self._fallback().write(text)
+            log = self._fallback()
+            self._size += len(text)
+            if self._size > LOG_SIZE:  # the same line every second for weeks must not fill the disk
+                log.truncate(0)
+                self._size = len(text)
+            return log.write(text)
         except OSError:
             return len(text)
 

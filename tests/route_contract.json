@@ -1383,6 +1383,17 @@
    "status_code": null
   },
   {
+   "path": "/api/rules/late",
+   "kind": "APIRoute",
+   "name": "late",
+   "methods": [
+    "POST"
+   ],
+   "guards": [],
+   "params": {},
+   "status_code": null
+  },
+  {
    "path": "/api/rules/remind",
    "kind": "APIRoute",
    "name": "remind_agents",
@@ -1876,6 +1887,22 @@
    "status_code": null
   },
   {
+   "path": "/api/shared/{key}/messages/{number}/decide",
+   "kind": "APIRoute",
+   "name": "decide_shared_question",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)",
+    "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
    "path": "/api/shared/{key}/messages/{number}/remove",
    "kind": "APIRoute",
    "name": "remove_shared_message",
@@ -1886,6 +1913,21 @@
    "params": {
     "key": "path <class 'str'> Path(PydanticUndefined)",
     "number": "path <class 'int'> Path(PydanticUndefined)"
+   },
+   "status_code": null
+  },
+  {
+   "path": "/api/shared/{key}/own",
+   "kind": "APIRoute",
+   "name": "own_shared_channel",
+   "methods": [
+    "POST"
+   ],
+   "guards": [
+    "owner_window"
+   ],
+   "params": {
+    "key": "path <class 'str'> Path(PydanticUndefined)"
    },
    "status_code": null
   },
@@ -2916,6 +2958,22 @@
     "named"
    ],
    "params": {},
+   "status_code": null
+  },
+  {
+   "path": "/api/workspace-use/system-log",
+   "kind": "APIRoute",
+   "name": "system_log",
+   "methods": [
+    "GET"
+   ],
+   "guards": [
+    "guard",
+    "owner_window"
+   ],
+   "params": {
+    "channel": "query <class 'str'> Query(PydanticUndefined)"
+   },
    "status_code": null
   },
   {

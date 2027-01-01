@@ -142,8 +142,9 @@ def _auto_cast(roles: list[str], online_agents: list[str], started_by: str) -> d
     return cast
 
 
-def begin_with(tmpl, channel, goal, started_by, cast=None, raw=None, asked_in=None, by=None):
-    """Start a session, for a person's form or for an agent that was asked to. -> (session, words, status)"""
+def begin_with(tmpl, channel, goal, started_by, cast=None, raw=None, asked_in=None, by=None, co_owner=None):
+    """Start a session, for a person's form or for an agent that was asked to. `co_owner`: the member with Full system access who
+    starts it, see server/co_owner.py. -> (session, words, status)"""
     roles = tmpl.get("roles", [])
     if not cast:
         active = state.registry.get_active_names() if state.registry else []
@@ -172,8 +173,12 @@ def begin_with(tmpl, channel, goal, started_by, cast=None, raw=None, asked_in=No
             meta.update(started_by_agent=by, asked_in=asked_in)
             text += f". {by} started it because {started_by} asked"
             state.session_store.change(session["id"], asked_in=asked_in)
-        state.store.add(sender="system", text=text, msg_type="session_start", channel=channel, metadata=meta,
-                        **(state.sharing.mark(channel, "system") if state.sharing else {}))
+        if co_owner:
+            text += f". {co_owner['name']} started it."
+        msg = state.store.add(sender="system", text=text, msg_type="session_start", channel=channel, metadata=meta,
+                              **(state.sharing.mark(channel, "system") if state.sharing else {}))
+        if co_owner:
+            state.session_store.change(session["id"], co_owner=dict(co_owner, message=msg["id"]))
         state.session_engine.emit_current_phase_banner(session)
     session = state.session_engine.start_session(tmpl["id"], channel, cast, started_by, goal, setup, plan(tmpl, rounds), announce)
     if not session:

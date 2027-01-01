@@ -30,6 +30,10 @@ def reserved_channel(channel):
     return isinstance(channel, str) and channel.strip().casefold().startswith("shared-")
 
 
+class _OtherForm(Exception):
+    """The saved log does not stand line by line as it is in memory: an older form, or changed by hand."""
+
+
 class MessageStore(Store):
     def __init__(self, path: str):
         super().__init__(path)
@@ -166,8 +170,9 @@ class MessageStore(Store):
 
         return msg
 
-    def resolve_decision(self, msg_id, username, chosen, *, custom=False):
-        """Persist an answer and its linked chat reply together before notifying observers."""
+    def resolve_decision(self, msg_id, username, chosen, *, custom=False, member=None, saved=lambda reply: None):
+        """Persist an answer and its linked chat reply together before notifying observers. `member`: the sharing fields of
+        a co-owner who answers instead of the owner, and `tag`, how this person calls the agent. `saved`: gets the reply first."""
         with self._lock:
             msg = next((m for m in self._messages if m["id"] == msg_id), None)
             if not msg:
@@ -182,13 +187,16 @@ class MessageStore(Store):
             sender = msg.get("sender")
             reply = {
                 "id": self._next_id, "uid": str(uuid.uuid4()), "sender": username,
-                "text": f"@{sender} {chosen}" if sender else chosen,
+                "text": f"@{member['tag'] if member else sender} {chosen}" if sender else chosen,
                 "type": "chat", "timestamp": time.time(), "time": time.strftime("%H:%M:%S"),
                 "attachments": [], "channel": msg.get("channel", "general"), "reply_to": msg_id,
             }
             if msg.get("shared_channel_id"):  # the members read the question, so they read the answer too
                 reply.update(shared_channel_id=msg["shared_channel_id"], member_id="owner")
-            updated = dict(msg, metadata=dict(meta, resolved=True, chosen=chosen, custom=custom))
+            if member:
+                reply.update(origin="guest", member_id=member["member_id"])
+            updated = dict(msg, metadata=dict(meta, resolved=True, chosen=chosen, custom=custom,
+                                              **({"by": username, "by_member": member["member_id"]} if member else {})))
             # A partial write must leave both the original log and in-memory card intact.
             idx = self._messages.index(msg)
             self._keep_next(self._messages)
@@ -200,6 +208,7 @@ class MessageStore(Store):
             self.search_epoch += 1
             self._messages.append(reply)
             self._next_id += 1
+        saved(reply)
         for cb in self._callbacks:
             try:
                 cb(reply)
@@ -236,7 +245,7 @@ class MessageStore(Store):
             else:
                 msg.pop("reactions", None)
             try:
-                self._rewrite_jsonl()
+                self._rewrite_jsonl({msg_id})
             except Exception:
                 if before is None:
                     msg.pop("reactions", None)
@@ -398,7 +407,7 @@ class MessageStore(Store):
                     if "id" in updates:
                         self._ordered_ids = False
                     m.update(updates)
-                    self._rewrite_jsonl()
+                    self._rewrite_jsonl(() if "id" in updates else {msg_id})
                     return dict(m)
             return None
 
@@ -409,13 +418,46 @@ class MessageStore(Store):
             for m in found:
                 m["metadata"] = changes[m["id"]]
             if found:
-                self._rewrite_jsonl()
+                self._rewrite_jsonl({m["id"] for m in found})
             return [dict(m) for m in found]
 
-    def _rewrite_jsonl(self):
+    def _edit(self, out, changed, gone):
+        """Copies the saved log with only these messages written anew or left out. Raises _OtherForm when it is not line by
+        line what is in memory. Writing all of 20,000 messages for one reaction held up everybody for 0.15 seconds."""
+        rows, at = self._messages, 0
+        try:
+            saved = self._path.open("rb")
+        except OSError as error:
+            raise _OtherForm from error
+        with saved:
+            for line in saved:
+                number = line[7:line.find(b",", 7)]
+                if line == b"\n":
+                    continue
+                if not line.startswith(b'{"id": ') or not number.isdigit() or not line.endswith(b"\n"):
+                    raise _OtherForm
+                number = int(number)
+                if number in gone:
+                    continue
+                if at == len(rows) or rows[at]["id"] != number:
+                    raise _OtherForm
+                out.write((json.dumps(rows[at], ensure_ascii=False) + "\n").encode("utf-8") if number in changed else line)
+                at += 1
+        if at != len(rows):
+            raise _OtherForm
+
+    def _rewrite_jsonl(self, changed=(), gone=()):
+        """`changed`, `gone`: the numbers of the only messages that are different from the saved log."""
         self.search_epoch += 1
         try:
             self._keep_next(self._messages)
+            if changed or gone:
+                try:
+                    with self._snapshot(mode="wb") as stream:
+                        self._edit(stream, changed, gone)
+                    return
+                except _OtherForm:
+                    pass  # written as a whole
             with self._snapshot() as stream:
                 for row in self._messages:
                     stream.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -478,7 +520,7 @@ class MessageStore(Store):
             if gone:
                 with self._releasing(gone):
                     self._messages = [m for m in self._messages if m["id"] not in ids]
-                    self._rewrite_jsonl()
+                    self._rewrite_jsonl(gone=ids)
                 if ids & self._todos.keys():
                     self._todos = {k: v for k, v in self._todos.items() if k not in ids}
                     self._save_todos()

@@ -1184,16 +1184,33 @@ function finishHistory() {
 const UNSEEN = 'wingsdesk-unseen';
 let unseen = [];
 function expectBack({ uid, text, channel, attachments }, who, reply) {
-    if (!/^(@[\w-]+\s+)*\//.test(text)) unseen.push({ uid, text, channel, files: attachments, who, reply });  // a command may never show up
+    if (/^(@[\w-]+\s+)*\//.test(text)) return;  // a command may never show up
+    unseen.push({ uid, text, channel, files: attachments, who, reply });
+    keepUnseen();
+    setTimeout(() => {  // connected, but the app does not answer: it hangs, or its disk does
+        if (unseen.some(u => u.uid === uid)) document.getElementById('attachment-status').textContent = UNCONFIRMED;
+    }, 8000);
+}
+/** What is not confirmed yet comes back into the box when the page is loaded again. */
+function keepUnseen() {
+    try {
+        if (unseen.length) sessionStorage.setItem(UNSEEN, JSON.stringify(unseen));
+        else sessionStorage.removeItem(UNSEEN);
+    } catch (_) { /* no storage */ }
 }
 /** The message with this number is in the chat, or was refused: it is not waited for any more. */
 function settled(uid) {
     const at = uid && unseen.length ? unseen.findIndex(u => u.uid === uid) : -1;
-    return at < 0 ? null : unseen.splice(at, 1)[0];
+    if (at < 0) return null;
+    const found = unseen.splice(at, 1)[0], status = document.getElementById('attachment-status');
+    keepUnseen();
+    if (!unseen.length && status.textContent === UNCONFIRMED) status.textContent = '';
+    return found;
 }
 function giveBack() {
     const back = unseen;
     unseen = [];
+    keepUnseen();
     for (const { channel, text, files, reply } of back) window.Shared?.putBack(channel, text, files, reply);
     if (back.some(u => u.channel === activeChannel)) document.getElementById('attachment-status').textContent = 'The connection broke, so this was not sent. Press Send to send it.';
     else if (back.length) showToast(`The connection broke, so your message in #${back[0].channel} was not sent. It waits there.`, 'error');
@@ -1278,7 +1295,7 @@ function handleServerEvent(event) {
                 const choicesEl = existing.querySelector('.decision-choices');
                 const meta = updated.metadata || {};
                 if (choicesEl && meta.resolved) {
-                    showAnswer(choicesEl, meta.chosen, meta.custom);
+                    showAnswer(choicesEl, meta.chosen, meta.custom, meta.by);
                 }
             }
         }
@@ -1551,7 +1568,8 @@ function handleServerEvent(event) {
     }
 }
 
-const UNSENT = 'Reconnecting. Your message has not been sent.', AGAIN = 'Connected again. Press Send to send your message.';
+const UNSENT = 'Reconnecting. Your message has not been sent.', AGAIN = 'Connected again. Press Send to send your message.',
+    UNCONFIRMED = 'WingsDesk has not confirmed your last message yet. It is kept and comes back here if it was not sent.';
 
 /** The notice stands above the message box. With a page in front of that, it moves to a strip right under the header,
  *  which pushes the page down (VS Code's "restart required" banner): nothing is covered. A modal dialog makes the rest
@@ -1608,8 +1626,7 @@ function sessionSocket(url) {
 
 function connectWebSocket() {
     try {
-        unseen.push(...JSON.parse(sessionStorage.getItem(UNSEEN) || '[]'));
-        sessionStorage.removeItem(UNSEEN);
+        if (!unseen.length) unseen.push(...JSON.parse(sessionStorage.getItem(UNSEEN) || '[]'));
     } catch (_) { /* no storage */ }
     if (liveAnchor && liveAnchor.isConnected) liveAnchor.remove();
     liveAnchor = null;
@@ -1648,7 +1665,6 @@ function connectWebSocket() {
         // Auto-reload to pick up the fresh token from the new HTML page.
         if (e.code === 4003) {
             console.warn('Session token rejected (server restarted?) — reloading page...');
-            try { if (unseen.length) sessionStorage.setItem(UNSEEN, JSON.stringify(unseen)); } catch (_) { /* no storage */ }
             if (!writingElsewhere()) return location.reload();
             // Nothing loads or reconnects until the page is loaded again: no spinner, and the pollers stop asking.
             window.sessionEnded = true;
@@ -2074,9 +2090,9 @@ function addMessageTools(el, inJoined) {
         pin.title = pin.textContent = statusLabel;
         pin.dataset.msgAct = 'pin';
         actions.append(pin);
-        if (el.classList.contains('self')) {
+        {
             const remove = document.createElement('button');
-            remove.className = 'delete-btn';
+            remove.className = el.classList.contains('self') ? 'delete-btn' : 'delete-btn co-owner-only';  // shared.css shows it to a co-owner
             remove.title = 'Delete';
             remove.setAttribute('aria-label', 'Delete');
             remove.textContent = 'del';
@@ -2096,7 +2112,7 @@ function appendMessage(msg, options = {}) {
             MessageReactions.render(prior, msg.reactions);
         const card = prior.querySelector('.decision-choices');
         if (card && msg.type === 'decision' && msg.metadata?.resolved)
-            showAnswer(card, msg.metadata.chosen, msg.metadata.custom);
+            showAnswer(card, msg.metadata.chosen, msg.metadata.custom, msg.metadata.by);
         else if (options.history && prior._state !== messageState(msg)) pendingLiveEvents.push({ type: 'edit', message: msg });  // changed while the connection was lost
         return;
     }
@@ -2270,6 +2286,7 @@ function appendMessage(msg, options = {}) {
         if (msg.metadata?.refs) { el.tagRefs = msg.metadata.refs; window.Tags?.decorate(el.querySelector('.msg-text'), el.tagRefs); }
         loadPictures(el);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
+        if (inJoined) Shared.question(el, msg.channel, msg.id);
         window.Recipients?.addLine(el, msg, !options.history);
         if (!who && !options.aside) window.Expect?.row(el, msg, isSelf);
         if (!options.history && !isSelf && (msg.channel || 'general') === activeChannel) window.pageNews?.();
@@ -2893,14 +2910,7 @@ function showPillPopover(pillEl, opts) {
     confirmBtn.addEventListener('click', () => {
         const label = inputEl.value.trim();
         if (!label) return;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            if (opts.mode === 'pending') {
-                ws.send(JSON.stringify({ type: 'name_pending', name: opts.name, label }));
-            } else {
-                ws.send(JSON.stringify({ type: 'rename_agent', name: opts.name, label }));
-            }
-        }
-        closePopover();
+        if (_askServer({ type: opts.mode === 'pending' ? 'name_pending' : 'rename_agent', name: opts.name, label })) closePopover();
     });
 
     inputEl.addEventListener('keydown', (e) => {
@@ -3173,19 +3183,14 @@ function _addCustomRole(role) {
     const lower = role.trim().toLowerCase();
     if (list.some(r => r.toLowerCase() === lower)) return;
     const updated = [...list, role.trim()].slice(-20);
-    window.customRoles = updated;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'update_settings', data: { custom_roles: updated } }));
-    }
+    if (_askServer({ type: 'update_settings', data: { custom_roles: updated } })) window.customRoles = updated;
 }
 
 function _deleteCustomRole(role) {
     const lower = role.trim().toLowerCase();
     const updated = (window.customRoles || []).filter(r => r.toLowerCase() !== lower);
+    if (!_askServer({ type: 'update_settings', data: { custom_roles: updated } })) return;
     window.customRoles = updated;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'update_settings', data: { custom_roles: updated } }));
-    }
     // Unassign from any agents currently using this role
     for (const [agentName, agentRole] of Object.entries(_agentRoles)) {
         if (agentRole && agentRole.toLowerCase() === lower) {
@@ -3210,14 +3215,25 @@ function fetchRoles() {
 
 /** What the colour of the agent's tag says: working, waiting (for the owner), problem or idle. */
 function agentStateOf(name) {
+    if (name.includes('/')) return window.Activity?.memberDot(name) || 'idle';
     const tag = document.getElementById(`status-${name}`)?.classList;
     return tag?.contains('ov-problem') ? 'problem' : tag?.contains('ov-terminal') ? 'waiting' : tag?.contains('working') ? 'working' : 'idle';
+}
+/** What the mouse reads over its picture: the title of its tag, or what another person's computer says about it. */
+function agentTitleOf(name) {
+    return name.includes('/') ? name + ' · ' + window.Activity?.memberText(name) : document.getElementById('status-' + name)?.title || '';
 }
 /** The agent's picture among the members has the same dot. Called after every change of a tag. */
 function syncAgentDots() {
     for (const dot of document.querySelectorAll('.agent-dot')) {
         const state = agentStateOf(dot.dataset.agent);
         if (dot.dataset.state !== state) dot.dataset.state = state;
+        const title = agentTitleOf(dot.dataset.agent);
+        if (dot.parentElement.title !== title) dot.parentElement.title = title;
+    }
+    for (const line of document.querySelectorAll('.member-state')) {
+        const text = window.Activity?.memberText(line.dataset.memberAgent) || '';
+        if (line.textContent !== text) line.textContent = text;
     }
 }
 
@@ -3459,7 +3475,7 @@ function _clearChatOutsideClick(e) {
 
 /** The icon beside the pin asks first, in a small box under it. A second click on the icon closes the question. */
 function clearChat() {
-    if (window.Shared?.blocked('Clearing the chat can')) return;
+    if (!window.Shared?.coOwner(activeChannel) && window.Shared?.blocked('Clearing the chat can')) return;
     if (document.getElementById('clear-chat-confirm')) return _clearClearChatConfirm(true);
     const btn = document.getElementById('clear-chat-btn'), channel = activeChannel;  // the question is about this channel, whatever is opened meanwhile
     const box = document.createElement('div');
@@ -3468,7 +3484,7 @@ function clearChat() {
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', 'Clear chat');
     const words = document.createElement('p');
-    words.textContent = window.Shared?.host(channel) ? `Clear all messages in #${channel} for every member?` : `Clear all messages in #${channel}?`;
+    words.textContent = window.Shared?.host(channel) ? `Clear all messages in #${Shared.label(channel)} for every member?` : `Clear all messages in #${channel}?`;
     const button = (text, name, run) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -3479,7 +3495,8 @@ function clearChat() {
     };
     const no = button('Cancel', 'ch-confirm-no', () => _clearClearChatConfirm(true));
     const yes = button('Clear chat', 'ch-confirm-yes', () => {
-        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'message', text: '/clear', sender: username, channel }));
+        if (window.Shared?.is(channel)) Shared.own(channel, 'clear').catch(e => showToast(e.message, 'error'));
+        else if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'message', text: '/clear', sender: username, channel }));
         else showToast('Not connected. Nothing was cleared.');
         _clearClearChatConfirm(true);
     });
@@ -3504,8 +3521,7 @@ function saveSettings() {
     const newContrast = document.getElementById('setting-contrast').value;
     const newRulesRefresh = document.getElementById('setting-rules-refresh').value;
 
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({
+    _askServer({
             type: 'update_settings',
             data: {
                 username: newUsername,  // empty: back to the name everyone starts with
@@ -3516,8 +3532,7 @@ function saveSettings() {
                 contrast: newContrast,
                 rules_refresh_interval: parseInt(newRulesRefresh) || 0,
             }
-        }));
-    }
+    }, 'Reconnecting. This setting is not saved. Change it again in a moment.');
 }
 
 function setupSettingsKeys() {
@@ -3762,7 +3777,7 @@ function sharedCommand(text) {
 function sharedCommandHint(text) {
     const status = document.getElementById('command-status');
     if (!status) return;
-    const hint = window.Shared?.is(activeChannel) && sharedCommand(text.trim())
+    const hint = window.Shared?.is(activeChannel) && sharedCommand(text.trim()) && !(Shared.coOwner(activeChannel) && /^\/c(l(e(ar?)?)?|o(n(t(i(n(ue?)?)?)?)?)?)?$/i.test(text.trim()))
         ? 'Use slash commands in a private channel such as #general. They won’t run here.' : '';
     if (status.textContent !== hint) status.textContent = hint;
 }
@@ -4822,9 +4837,8 @@ function todoStatusLabel(status) {
 // a second click or a held key on its Pin, tick or Unpin button is ignored, and the change sent is the one the button showed.
 const todoSending = new Map();
 function todoSend(msgId, type) {
-    if (!ws || ws.readyState !== WebSocket.OPEN || todoSending.has(String(msgId))) return;
+    if (todoSending.has(String(msgId)) || !_askServer({ type, id: msgId })) return;
     todoSending.set(String(msgId), setTimeout(() => todoSending.delete(String(msgId)), 4000));
-    ws.send(JSON.stringify({ type, id: msgId }));
 }
 function todoSent(msgId) {
     clearTimeout(todoSending.get(String(msgId)));
@@ -5004,9 +5018,8 @@ function updateDeleteBar() {
 }
 
 function confirmDelete() {
-    if (!ws || deleteSelected.size === 0) return;
-    ws.send(JSON.stringify({ type: 'delete', ids: [...deleteSelected] }));
-    exitDeleteMode();
+    if (deleteSelected.size === 0) return;
+    if (_askServer({ type: 'delete', ids: [...deleteSelected] }, 'Reconnecting. Nothing was deleted. Try again in a moment.')) exitDeleteMode();
 }
 
 function exitDeleteMode() {
@@ -5551,7 +5564,9 @@ window.escapeHtml = escapeHtml;
 // --- Schedules strip ---
 
 /** Those of the open channel. A message that was sent counts as unread in its channel, like any other. */
-const schedulesHere = () => schedulesList.filter(s => (s.channel || 'general') === activeChannel);
+const schedulesHere = () => window.Shared?.is(activeChannel) ? (window.CoOwner?.now()?.schedules || []).map(s => ({ ...s, channel: activeChannel }))
+    : schedulesList.filter(s => (s.channel || 'general') === activeChannel);
+Hub.on('co_owner', ({ channel }) => { if (channel === activeChannel) renderSchedulesBar(); });
 Store.watch('activeChannel', () => { renderSchedulesBar(); updateUnreadNotice(lastUnreadStatus); });
 
 function handleScheduleEvent(action, schedule) {
@@ -5632,7 +5647,7 @@ function renderSchedulesBar() {
             ? '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M5 3l8 5-8 5V3z" fill="currentColor"/></svg>'
             : '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="4" y="3" width="3" height="10" rx="0.5" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx="0.5" fill="currentColor"/></svg>';
         pauseBtn.title = isPaused ? 'Resume' : 'Pause';
-        pauseBtn.onclick = () => toggleSchedule(s.id, pauseBtn);
+        pauseBtn.onclick = () => toggleSchedule(s, pauseBtn);
 
         const trashBtn = document.createElement('button');
         trashBtn.className = 'schedule-delete-inline';
@@ -5683,7 +5698,7 @@ function renderSchedulesBar() {
         toggleBtn.className = 'schedule-toggle';
         toggleBtn.textContent = s.active === false ? '▶' : '⏸';
         toggleBtn.title = s.active === false ? 'Resume' : 'Pause';
-        toggleBtn.onclick = () => toggleSchedule(s.id, toggleBtn);
+        toggleBtn.onclick = () => toggleSchedule(s, toggleBtn);
 
         const deleteBtn = document.createElement('button');
         deleteBtn.className = 'schedule-delete';
@@ -5754,11 +5769,16 @@ function toggleSchedulesExpand() {
 
 /** Pause or Resume, once: while the answer is awaited the button is busy, and after it the button stays used until the
     list is drawn again with the new state, so a double click does not pause and resume again. */
-async function toggleSchedule(id, button) {
+async function toggleSchedule(s, button) {
     if (button?.dataset.sent) return;
     try {
         await Busy.run(button, 'Updating schedule…', async () => {
-            const resp = await fetch(`/api/schedules/${id}/toggle`, {
+            if (window.Shared?.is(s.channel)) {
+                await CoOwner.run(s.channel, 'schedule-toggle', { id: s.id });
+                if (button) button.dataset.sent = '1';
+                return;
+            }
+            const resp = await fetch(`/api/schedules/${s.id}/toggle`, {
                 method: 'PATCH',
                 headers: { 'X-Session-Token': SESSION_TOKEN },
             });
@@ -5785,7 +5805,7 @@ function showScheduleConfirmation() {
 function toggleSchedulePopover(e) {
     if (e) e.stopPropagation();
     const pop = document.getElementById('schedule-popover');
-    if (!pop || window.Shared?.blocked('Scheduled messages')) return;
+    if (!pop || !window.CoOwner?.now() && window.Shared?.blocked('Scheduled messages')) return;
     const opening = pop.classList.contains('hidden');
     pop.classList.toggle('hidden');
     if (opening) {
@@ -5979,7 +5999,13 @@ function getScheduleSendAtMs() {
 
 /** Tagged names, or those a message without a name goes to. owner/agent is known in shared channels. */
 const SCHEDULE_TAG = /(?<![\w.-])@\w[\w-]*(?:\/\w[\w-]*)?/g;  // not the second half of an e-mail address
-const scheduleMine = tag => { const [owner, name] = tag.split('/'); return !name ? owner : owner.toLowerCase() === window.Shared?.me()?.toLowerCase() ? name : null; };
+const scheduleMine = tag => { const [owner, name] = tag.split('/'); if (window.CoOwner?.now()) return scheduleTheirs(owner, name); return !name ? owner : owner.toLowerCase() === window.Shared?.me()?.toLowerCase() ? name : null; };
+/** A co-owner schedules for the host's agents, as the host does. A short name is the writer's own agent, or else the host's. */
+function scheduleTheirs(owner, name) {
+    if (!name && owner.toLowerCase() === 'all') return 'all';
+    if (name ? owner.toLowerCase() !== Shared.host()?.toLowerCase() : Shared.usable(activeChannel).includes(owner)) return null;
+    return (CoOwner.now().agents || []).find(a => a.added && a.name.toLowerCase() === (name || owner).toLowerCase())?.name || null;
+}
 /** Everyone this text is for, typed or not: a reply or "the agent I asked last" can name somebody else's agent too. */
 function scheduleNames(text) {
     const who = window.Recipients?.current(text);
@@ -5991,6 +6017,7 @@ const scheduleTargets = text => new Set(scheduleNames(text).map(scheduleMine).fi
 /** Why this text can't be scheduled because of who it is for, or ''. */
 function scheduleNobody(text) {
     const other = scheduleNames(text).find(name => scheduleMine(name) === null);
+    if (other && window.CoOwner?.now()) return `@${other} is no agent of ${Shared.host()} in this channel. Only they can get a scheduled message here.`;
     if (other) return `@${other} belongs to somebody else. Only your own agents can get a scheduled message.`;
     return scheduleTargets(text).size ? '' : 'No agent would get this. Type @name or @all in the message.';
 }
@@ -6114,7 +6141,7 @@ async function submitSchedulePopover() {
         if (!recurring) body.one_shot = true;
         if (sendAtEpoch !== null) body.send_at = sendAtEpoch;
 
-        const resp = await Busy.wait('Updating schedule…', Once.run('schedule ' + here, body, sent => fetch('/api/schedules', {
+        const resp = await Busy.wait('Updating schedule…', Once.run('schedule ' + here, body, sent => window.Shared?.is(here) ? CoOwner.asAnswer(CoOwner.run(here, 'schedule-add', (({ channel, created_by, ...rest }) => rest)(sent))) : fetch('/api/schedules', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -6169,11 +6196,12 @@ document.addEventListener('keydown', (e) => {
 
 // Refresh "next: Xm" countdowns every 30s
 setInterval(() => {
-    if (schedulesList.length > 0) renderSchedulesBar();
+    if (schedulesHere().length > 0) renderSchedulesBar();
 }, 10000);
 
 // --- Decision card: explicitly select, then send a chat reply. ---
-function showAnswer(card, answer, custom) {
+/** `by`: who answered, when it was not this person. */
+function showAnswer(card, answer, custom, by) {
     if (card.draftKey) {
         try { sessionStorage.removeItem(card.draftKey); } catch {}
     }
@@ -6182,7 +6210,7 @@ function showAnswer(card, answer, custom) {
     summary.setAttribute('role', 'status');
     const label = document.createElement('strong');
     label.textContent = String(answer ?? '');
-    summary.append(custom ? 'You answered: ' : 'You chose: ', label);
+    summary.append(`${by || 'You'} ${custom ? 'answered' : 'chose'}: `, label);
     card.removeAttribute('data-decision');
     card.replaceChildren(summary);
 }
@@ -6192,7 +6220,7 @@ function renderQuestion(card, msg) {
     // The message UUID survives a server restart, unlike the session token.
     // A draft stays in this tab and is never submitted on reload.
     if (msg.uid) card.draftKey = 'decision-draft:' + msg.uid;
-    if (meta.resolved) return showAnswer(card, meta.chosen, meta.custom);
+    if (meta.resolved) return showAnswer(card, meta.chosen, meta.custom, meta.by);
     card.dataset.decision = msg.id;
     card.setAttribute('role', 'group');
     card.setAttribute('aria-label', 'Choose a reply');
@@ -6286,8 +6314,9 @@ function renderQuestion(card, msg) {
         card.querySelectorAll('button,textarea').forEach(el => el.disabled = true);
         status.textContent = 'Sending…';
         try {
-            const result = await Busy.wait('Sending answer…', resolveDecision(msg.id, selected, custom.value));
-            showAnswer(card, result.chosen, result.custom ?? (selected === null));
+            const result = await Busy.wait('Sending answer…', (msg.answer || resolveDecision)(msg.id, selected, custom.value));
+            showAnswer(card, result.chosen, result.custom ?? (selected === null), result.by);
+            if (result.by) showToast(`Already answered by ${result.by}.`);
         } catch (error) {
             sending = false;
             card.querySelectorAll('button,textarea').forEach(el => el.disabled = false);

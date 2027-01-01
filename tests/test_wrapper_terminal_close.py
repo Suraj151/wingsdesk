@@ -27,6 +27,20 @@ class TerminalCloseTests(unittest.TestCase):
             stream.flush()
         self.assertEqual(public.read_bytes(), b"")
 
+    def test_the_log_does_not_grow_without_end(self):
+        import io
+        from wingsdesk.agents import wrapper_unix
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "codex.log"
+        closed = io.StringIO()
+        closed.close()
+        for _ in range(2):  # also over a restart
+            stream = wrapper_unix._TerminalOutput(closed, path)
+            for i in range(1500):
+                stream.write(f"{i:04} " + "x" * 994 + "\n")
+                self.assertLessEqual(path.stat().st_size, wrapper_unix.LOG_SIZE)
+            stream.flush()
+        self.assertIn("1499 x", path.read_text()[-1001:])
+
     def test_wrapper_survives_window_close_and_logs_privately(self):
         import pty
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -21,7 +21,10 @@ async def get_schedules():
 
 @routes.post("/api/schedules")
 async def create_schedule(request: Request):
-    body = await request.json()
+    return create(await request.json())
+
+
+def create(body, co_owner=None):
     prompt = body.get("prompt", "")
     targets = body.get("targets", [])
     channel = body.get("channel", "general")
@@ -34,12 +37,12 @@ async def create_schedule(request: Request):
         return JSONResponse({"error": "This channel was deleted."}, status_code=404)
     if isinstance(targets, list):
         targets = [t for t in targets if not isinstance(t, str) or t.strip().lstrip("@")]
-    if not prompt.strip() or not targets or not spec:
+    if not isinstance(prompt, str) or not isinstance(spec, str) or not prompt.strip() or not targets or not spec:
         return JSONResponse({"error": "prompt, targets, and spec are required"}, status_code=400)
     if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets) or any("/" in t for t in targets):
         # owner/agent: at the set time nobody would ask that person, so it is refused here too.
         return JSONResponse({"error": "Only your own agents can get a scheduled message."}, status_code=400)
-    if not isinstance(prompt, str) or len(prompt) > MAX_PROMPT:
+    if len(prompt) > MAX_PROMPT:
         return JSONResponse({"error": TOO_LONG}, status_code=400)
     # A relative send ("in 2h 30m") is resolved by the client, which posts the
     # resulting moment directly; there is no recurrence to parse out of it.
@@ -72,7 +75,7 @@ async def create_schedule(request: Request):
             prompt=prompt, targets=targets, channel=channel,
             interval_seconds=interval_sec, daily_at=daily_at,
             one_shot=one_shot, send_at=send_at,
-            created_by=created_by, refs=shape(body.get("refs")), request=once.mark("owner", body),
+            created_by=created_by, refs=shape(body.get("refs")), request=once.mark(co_owner["member"] if co_owner else "owner", body), co_owner=co_owner,
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -89,8 +92,11 @@ async def delete_schedule(schedule_id: str):
 
 @routes.patch("/api/schedules/{schedule_id}")
 async def edit_schedule(schedule_id: str, request: Request):
+    return edit(schedule_id, await request.json())
+
+
+def edit(schedule_id, body, co_owner=None):
     """{prompt, and for another time either spec ("every 2h", "daily at 09:00") or send_at for once}"""
-    body = await request.json()
     prompt = body.get("prompt") if isinstance(body, dict) else None
     if not isinstance(prompt, str) or not prompt.strip():
         return JSONResponse({"error": "Write a message."}, status_code=400)
@@ -108,7 +114,8 @@ async def edit_schedule(schedule_id: str, request: Request):
             return JSONResponse({"error": "Choose a time."}, status_code=400)
         when = dict(one_shot=False, interval_seconds=interval, daily_at=daily, next_run=compute_next_run(interval, None, daily))
     try:
-        result = state.schedules.update(schedule_id, prompt, when, shape(body["refs"]) if "refs" in body else None)
+        result = state.schedules.update(schedule_id, prompt, when, shape(body["refs"]) if "refs" in body else None,
+                                        co_owner["name"] if co_owner else state.room_settings.get("username", "user"), co_owner)
     except OSError:
         return JSONResponse({"error": "Could not save. Nothing was changed."}, status_code=507)
     if not result:

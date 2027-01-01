@@ -1,10 +1,9 @@
 """Store changes, from any thread, passed on to the open pages."""
 
-import asyncio
 import json
 
 from wingsdesk.server import state
-from wingsdesk.server.broadcast import broadcast_agents, broadcast_job, broadcast_rule, broadcast_schedule, broadcast_session, broadcast_status
+from wingsdesk.server.broadcast import _broadcast, broadcast_agents, broadcast_job, broadcast_rule, broadcast_schedule, broadcast_session, broadcast_status, run
 from wingsdesk.server.dispatch import _handle_new_message
 
 
@@ -12,91 +11,57 @@ def set_event_loop(loop):
     state._event_loop = loop
 
 
+def _message_stuck(msg, error):
+    """The message is saved, but showing it or asking an agent failed (a full disk, for example). Nobody would know."""
+    if msg.get("sender") == "system":
+        return
+    why = f" ({error.strerror})" if isinstance(error, OSError) and error.strerror else ""
+    run(_broadcast(json.dumps({"type": "error", "channel": msg.get("channel", "general"), "text":
+        f"The message from {msg.get('sender', '?')} in #{msg.get('channel', 'general')} is saved, but it may not have reached "
+        f"every agent{why}. Check the free disk space, then send it again."})))
+
+
 def _on_store_message(msg: dict):
     """Called from any thread when a message is added to the store."""
     if state._event_loop is None:
         return
-    try:
-        # If called from the event loop thread (e.g. WebSocket handler),
-        # schedule directly as a task
-        loop = asyncio.get_running_loop()
-        if loop is state._event_loop:
-            asyncio.ensure_future(_handle_new_message(msg))
-            return
-    except RuntimeError:
-        pass  # No running loop — we're in a different thread (MCP)
-    asyncio.run_coroutine_threadsafe(_handle_new_message(msg), state._event_loop)
+    run(_handle_new_message(msg), lambda error: _message_stuck(msg, error))
 
 
 def _on_rule_change(action: str, rule: dict):
     """Called from any thread when a rule changes."""
     if state._event_loop is None:
         return
-    try:
-        loop = asyncio.get_running_loop()
-        if loop is state._event_loop:
-            asyncio.ensure_future(broadcast_rule(action, rule))
-            return
-    except RuntimeError:
-        pass
-    asyncio.run_coroutine_threadsafe(broadcast_rule(action, rule), state._event_loop)
+    run(broadcast_rule(action, rule))
 
 
 def _on_skill_change(action: str, skill: dict):
     """Called from any thread when a skill is made, changed or deleted: the open pages read the list again."""
     if state._event_loop is None:
         return
-    from wingsdesk.server.broadcast import _broadcast
     raw = json.dumps({"type": "skills_changed", "data": {"action": action, "id": skill["id"]}})
-    try:
-        if asyncio.get_running_loop() is state._event_loop:
-            asyncio.ensure_future(_broadcast(raw))
-            return
-    except RuntimeError:
-        pass
-    asyncio.run_coroutine_threadsafe(_broadcast(raw), state._event_loop)
+    run(_broadcast(raw))
 
 
 def _on_expectation_change(action: str, point: dict):
     """Called from any thread when a point is taken down, reported or changed: the open pages read it again."""
     if state._event_loop is None:
         return
-    from wingsdesk.server.broadcast import _broadcast
     raw = json.dumps({"type": "expectations_changed", "data": {"channel": point["channel"], "requests": sorted({point["message_id"], *(r["request"] for r in point["reports"])})}})
-    try:
-        if asyncio.get_running_loop() is state._event_loop:
-            asyncio.ensure_future(_broadcast(raw))
-            return
-    except RuntimeError:
-        pass
-    asyncio.run_coroutine_threadsafe(_broadcast(raw), state._event_loop)
+    run(_broadcast(raw))
 
 def _on_job_change(action: str, data: dict):
     """Called from any thread when a job changes."""
     if state._event_loop is None:
         return
-    try:
-        loop = asyncio.get_running_loop()
-        if loop is state._event_loop:
-            asyncio.ensure_future(broadcast_job(action, data))
-            return
-    except RuntimeError:
-        pass
-    asyncio.run_coroutine_threadsafe(broadcast_job(action, data), state._event_loop)
+    run(broadcast_job(action, data))
 
 
 def _on_schedule_change(action: str, schedule: dict):
     """Called from any thread when a schedule changes."""
     if state._event_loop is None:
         return
-    try:
-        loop = asyncio.get_running_loop()
-        if loop is state._event_loop:
-            asyncio.ensure_future(broadcast_schedule(action, schedule))
-            return
-    except RuntimeError:
-        pass
-    asyncio.run_coroutine_threadsafe(broadcast_schedule(action, schedule), state._event_loop)
+    run(broadcast_schedule(action, schedule))
 
 
 def _on_session_change(action: str, session: dict):
@@ -142,14 +107,7 @@ def _on_session_change(action: str, session: dict):
             metadata={"session_id": session.get("id"), "reason": reason},
         )
 
-    try:
-        loop = asyncio.get_running_loop()
-        if loop is state._event_loop:
-            asyncio.ensure_future(broadcast_session(action, session))
-            return
-    except RuntimeError:
-        pass
-    asyncio.run_coroutine_threadsafe(broadcast_session(action, session), state._event_loop)
+    run(broadcast_session(action, session))
 
 
 def _on_registry_change():
@@ -163,5 +121,5 @@ def _on_registry_change():
         state.router.update_agents(all_names)
     # Broadcast to WebSocket clients
     if state._event_loop:
-        asyncio.run_coroutine_threadsafe(broadcast_agents(), state._event_loop)
-        asyncio.run_coroutine_threadsafe(broadcast_status(), state._event_loop)
+        run(broadcast_agents())
+        run(broadcast_status())

@@ -29,6 +29,7 @@
     const unsent = new Map();   // channel -> the last message that failed there, and its number
     const drafts = new Map();   // channel -> {text, files, reply} not sent yet, while another channel is open
     let sending = false, draftOf = null;  // `draftOf`: the channel the text box belongs to
+    const asked = new Map();    // channel -> the questions for a co-owner that its rows show
     const waiting = [];         // sent while another was on its way
 
     const is = name => KEY.test(name || '');
@@ -174,10 +175,12 @@
     const base = channel => is(channel) ? `/api/shared/${channel}` : `/api/sharing/${encodeURIComponent(channel)}`;
     const pictureOf = (channel, id) => `${base(channel)}/avatars/${encodeURIComponent(id)}`;
 
-    function face({ id, name, agent, external, picture }) {
-        const badge = agent && !external ? `<span class="agent-dot" data-state="${agentStateOf(name)}" data-agent="${escapeHtml(name)}"></span>`
+    function face({ id, name, label, agent, external, picture, access }) {
+        // The same dot for the agents of other people, known by owner/agent. In messages there is none.
+        const known = access ? label : name, dot = agent && (!external || access);
+        const badge = dot ? `<span class="agent-dot" data-state="${agentStateOf(known)}" data-agent="${escapeHtml(known)}"></span>`
             : external ? '<span class="away-badge" title="From another computer"></span>' : '';
-        return `<div class="avatar-wrap"><div class="avatar" style="background-color: ${agent ? getColor(name) : People.color(id)}">`
+        return `<div class="avatar-wrap"${dot ? ` title="${escapeHtml(agentTitleOf(known))}"` : ''}><div class="avatar" style="background-color: ${agent ? getColor(name) : People.color(id)}">`
             + `${agent ? getAvatarSvg(name) : People.avatar({ name, picture })}</div>${badge}</div>`;
     }
 
@@ -331,8 +334,31 @@
         } catch (error) { showToast(error.message, 'error'); }
     }
 
+    /** A co-owner (Full system access to the host's computer) does here what the host can, see server/co_owner.py. */
+    const coOwner = key => joined.get(key)?.own === true && joined.get(key).status === 'live';
+    const ownVersion = key => joined.get(key)?.own_version || '';
+    async function own(key, action, data = {}) {
+        try { return (await ask('POST', `${base(key)}/own`, { action, data })).result; }
+        catch (error) {
+            if (!error.status || error.status === 502) delete error.status;  // no answer: it may have been done
+            throw error;
+        }
+    }
+    /** As `ask` to the host's own routes, for the same pages. */
+    function askHost(key, method, path, body) {
+        if (!is(key)) return ask(method, `${base(key)}${path}`, body);
+        const cancel = /^\/invites\/(.+)$/.exec(path);
+        if (method === 'GET') return own(key, 'look');
+        if (cancel) return CoOwner.run(key, 'invite-cancel', { id: decodeURIComponent(cancel[1]) });
+        return CoOwner.run(key, { '/invites': 'invite', '/revoke': 'revoke' }[path] || path.slice(1), body);
+    }
+
     function removeOwn(row, control) {
         const key = row.dataset.channel, n = number(row.dataset.id);
+        if (!row.classList.contains('self')) return askOnce('Delete this message?', ['This removes it and its attachments for everyone in the channel.'], 'Delete', async () => {
+            try { await Busy.run(control, 'Deleting message…', () => own(key, 'message-delete', { id: n })); }
+            catch (error) { showToast(error.message, 'error'); }
+        });
         askOnce('Delete this message?', ['This removes your message and its attachments for everyone in the channel.'], 'Delete', async () => {
             if (!row.isConnected || key !== activeChannel) return;
             try {
@@ -351,6 +377,27 @@
             attachments: (Array.isArray(m.attachments) ? m.attachments : []).map(f => file(key, f)),
             reactions: m.kind !== 'system' && m.reactions && typeof m.reactions === 'object' ? { ...m.reactions } : undefined,
         };
+    }
+
+    /** The buttons of a question that the host's agent asks, for a co-owner (Full system access to the host's computer). The
+     *  host says which questions are open to this person, and looks at the access again when the answer comes. */
+    function question(row, key, id) {
+        const c = joined.get(key), n = Number(String(id).slice(key.length + 1)), card = c?.cards?.find(q => q.id === n);
+        const state = card ? JSON.stringify(card) : '';
+        if ((row._question || '') === state) return;
+        row._question = state;
+        let box = row.querySelector('.decision-choices');
+        if (!card) return void box?.remove();
+        if (!box) row.querySelector('.msg-text').after(box = el('div', 'decision-choices'));
+        box.replaceChildren();
+        const other = by => by.by_id === c.me.member_id ? '' : by.by;
+        if (card.resolved) return showAnswer(box, card.chosen, card.custom, other(card));
+        renderQuestion(box, { id, uid: id, metadata: { choices: card.choices }, answer: async (_, choice, text) => {
+            try {
+                const said = await ask('POST', `${base(key)}/messages/${n}/decide`, choice === null ? { other: text } : { choice });
+                return { ...said, by: other(said) };
+            } catch (error) { throw Object.assign(error, { replyHint: error.message }); }
+        } });
     }
 
     // One reaction of mine on a message of a joined channel; the same emoji again takes it back.
@@ -568,6 +615,11 @@
         known = true;
         if (back) Again.now();
         for (const [key, c] of joined) updatePictures(key, c.members);
+        for (const [key, c] of joined) {
+            const cards = JSON.stringify(c.cards || []);
+            if ((asked.get(key) || '[]') !== cards) for (const row of rows(key)) if (row.dataset.id) question(row, key, row.dataset.id);
+            asked.set(key, cards);
+        }
         renameOwners();
         window.WorkspaceLines?.refresh();  // the owner's buttons on grey lines drawn before this was known
         if (is(activeChannel) && !joined.has(activeChannel)) switchChannel('general');
@@ -722,13 +774,13 @@
     }
 
     /** Every own channel but #general can be shared, also before its first invitation. */
-    const canInvite = (name = activeChannel) => !!canHost && name !== 'general' && !is(name);
+    const canInvite = (name = activeChannel) => is(name) ? coOwner(name) : !!canHost && name !== 'general';
 
     function render() {
         const input = $('input'), head = $('channel-head');
         const c = joined.get(activeChannel), inJoined = is(activeChannel), removed = c?.status === 'removed';
         const own = hosted.has(activeChannel);
-        if (known) { window.ChannelWork?.follow(); window.WorkspaceUse?.follow(); }
+        if (known) { window.ChannelWork?.follow(); window.WorkspaceUse?.follow(); window.CoOwner?.follow(); }
         $('channel-head-name').textContent = '# ' + label(activeChannel);
         head.title = tooltip(activeChannel);
         $('channel-head-icon').hidden = !c && !own;
@@ -774,6 +826,7 @@
             : c.unsure ? `Checking whether you are still a member of this channel… The messages are hidden until ${possessive(c.owner)} computer has confirmed it.`
             : long ? `${possessive(c.owner)} computer can’t be reached. Both computers must be on the same network, with WingsDesk open. Still trying… If it doesn’t come back, ask ${c.owner} whether you are still in this channel, and for a new invite code.`
             : away ? `${possessive(c.owner)} computer can’t be reached right now. Reconnecting… You can send again when it is back.`
+                : coOwner(activeChannel) ? `You have Full system access to ${possessive(c.owner)} computer: here you can do what ${c.owner} can. What you start ends with your access.`
                 : 'Commands, sessions and scheduled messages work only in your own channels.';
         const online = c && !removed && !away && !c.unsure ? offers().filter(a => a.online && a.state !== 'allowed') : [];
         const available = online.filter(a => a.state !== 'waiting');
@@ -800,7 +853,9 @@
 
     /** Members who ask to use one of this computer's agents. Shown in every channel until answered. */
     function requests() {
-        const bar = $('agent-requests'), open = [...hosted, ...joined].flatMap(([channel, h]) => (h.requests || []).map(r => ({ ...r, channel })));
+        const bar = $('agent-requests'), open = [...[...hosted, ...joined].flatMap(([channel, h]) => (h.requests || []).map(r => ({ ...r, channel }))),
+            ...[...joined].flatMap(([channel, h]) => (window.CoOwner?.now(channel)?.requests || []).filter(r => r.member_id !== h.me.member_id)
+                .map(r => ({ ...r, channel, host: h.owner, agent: `${h.owner}/${r.agent_name || r.agent}` })))];
         const key = JSON.stringify(open);
         if (requests.key === key || Press.wait(bar, requests)) return;
         const fresh = open.some(r => !requests.ids?.has(r.id));
@@ -810,13 +865,13 @@
         bar.replaceChildren(...open.map(r => {
             const line = el('div', 'agent-request'), words = el('div', 'agent-request-words'), error = problem();
             words.append(el('strong', '', `${r.member} wants to use ${r.agent} in #${label(r.channel)}`),
-                el('span', '', `${r.agent} will work in your project when ${r.member} asks. It can read and post in your other channels too, so accept only people you trust.`), error);
+                el('span', '', `${r.agent} will work in ${r.host ? possessive(r.host) : 'your'} project when ${r.member} asks. It can read and post in ${r.host ? 'their' : 'your'} other channels too, so accept only people you trust.`), error);
             const answer = allow => async e => {
                 const all = [...line.querySelectorAll('button')];
                 all.forEach(b => { b.disabled = true; });
                 error.textContent = '';
                 try {
-                    await Busy.wait('Sending answer…', ask('POST', `${base(r.channel)}/agents/decide`, { id: r.id, allow }));
+                    await Busy.wait('Sending answer…', r.host ? CoOwner.run(r.channel, 'agents/decide', { id: r.id, allow }) : ask('POST', `${base(r.channel)}/agents/decide`, { id: r.id, allow }));
                     await readAgain(r.channel);
                     $('input').focus();
                 } catch (problem) {
@@ -929,6 +984,13 @@
     async function send(text) {
         const key = activeChannel, channel = joined.get(key), input = $('input');
         if (!channel || channel.status === 'removed' || !filesFit(pendingAttachments)) return;
+        if (coOwner(key) && /^\/(clear|continue)$/i.test(text)) {
+            input.value = '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            if (/clear/i.test(text)) return void window.clearChat();
+            try { await own(key, 'continue'); } catch (error) { showToast(error.message, 'error'); }
+            return;
+        }
         if (sharedCommand(text)) {
             sharedCommandHint(text);
             blocked('Commands');
@@ -1147,6 +1209,7 @@
         const mine = me.value.trim();
         if (mine.toLowerCase() === 'user') { me.focus(); throw new Error('“user” is the default name everyone starts with. Choose your own, for example your first name.'); }
         if (!USERNAME.test(mine)) { me.focus(); throw new Error(mine ? USERNAME_RULE : 'Choose a username first.'); }
+        if (ws?.readyState !== WebSocket.OPEN) throw new Error('Reconnecting. Try again in a moment.');
         ws.send(JSON.stringify({ type: 'update_settings', data: { username: mine } }));
         await until(() => username === mine, 'Your username could not be saved. Try again.');
     }
@@ -1300,7 +1363,12 @@
             const row = el('div', 'member-row'), words = el('div', 'member-words');
             words.append(el('span', 'member-name', m.label || m.name));
             if (detail) words.append(el('span', 'member-detail', detail));
-            const pause = m.agent && window.UsagePause?.text(String(m.name).split('/').pop());
+            if (m.access && m.access.online) {  // offline: the badge at the end of the row says it
+                const now = el('span', 'member-detail member-state', Activity.memberText(m.label, name));
+                now.dataset.memberAgent = m.label;
+                words.append(now);
+            }
+            const pause = m.agent && !m.external && window.UsagePause?.text(String(m.name));
             if (pause) {  // Slack: a small clock beside a person in "Do not disturb"
                 const note = el('span', 'member-paused');
                 note.innerHTML = UsagePause.clock;
@@ -1312,6 +1380,34 @@
         }
 
         // --- This computer's agents in a shared channel: who can use them, and whether they are in it at all ---
+
+        /** What a co-owner sees of the host's side of this joined channel. Null for everybody else. */
+        const host = () => c && window.CoOwner?.now(name) || null;
+        const byOwner = (action, data) => () => CoOwner.run(name, action, data);
+        /** The host's agents, for a co-owner: in this channel or not. */
+        function hostAgent(a) {
+            const tag = `${c.owner}/${a.name}`, here = a.added && offers(name).find(o => o.owner_id === 'owner' && o.name === a.name);
+            const row = line({ name: a.name, label: tag, agent: true, external: true, access: here }, a.added ? a.running ? '' : 'Not running' : 'Not in this channel');
+            if (here) row.append(...accessButtons(name, { label: tag, access: here }, error));
+            if (a.added) row.append(asking('Remove', `Remove ${tag} from this channel`, `Remove ${tag} from #${label(name)}?`, 'Nobody can ask it anything here.', byOwner('agents/drop', { agent: a.name })));
+            else {
+                const add = button('Add', () => during(add, byOwner('agents/add', { agent: a.name }), error), 'add-agent');
+                add.setAttribute('aria-label', `Add ${tag} to this channel`);
+                row.append(add);
+            }
+            const users = host().access.filter(u => u.agent_name === a.name && u.member_id !== c.me.member_id && !host().holders.includes(u.member_id)).map(u => {
+                const user = c.members.find(m => m.member_id === u.member_id), each = user && line({ id: u.member_id, name: user.name, external: true, picture: pictureOf(name, u.member_id) }, 'Can use it');
+                if (!each) return [];
+                const stop = button('Stop', () => during(stop, byOwner('agents/remove', { member_id: u.member_id, agent_id: u.agent_id }), error));
+                stop.setAttribute('aria-label', `Stop ${user.name} using ${tag}`);
+                each.append(stop);
+                return each;
+            }).flat();
+            if (!users.length) return [row];
+            const box = el('div', 'agent-users');
+            box.append(...users);
+            return [row, box];
+        }
 
         const access = () => shared(name)?.access || [];
         function myAgent(a) {
@@ -1373,25 +1469,25 @@
             if (g) {
                 row.append(el('span', 'access-badge', 'Full system access'), button('End access', e => g.end(e)));
             }
-            if (c || !m.external) return [row];
-            row.append(asking('Remove', `Remove ${m.name}`, `Remove ${m.name} from #${name}?`, `${m.name} can no longer read or write here. Open invites stop working too.`, post('/revoke', { member_id: m.id })));
+            if (c ? !host() || m.you || m.host || host().holders.includes(m.id) : !m.external) return [row];
+            row.append(asking('Remove', `Remove ${m.name}`, `Remove ${m.name} from #${label(name)}?`, `${m.name} can no longer read or write here. Open invites stop working too.`, c ? byOwner('revoke', { member_id: m.id }) : post('/revoke', { member_id: m.id })));
             return [row];
         }
         function agent(m) {
             const row = line(m);
             if (m.access) {
                 row.append(...accessButtons(name, m, error));
-                if (!c && m.access.id) row.append(asking('Remove', 'Remove ' + m.label, 'Remove ' + m.label + ' from #' + name + '?', '',
-                    post('/member-agents/drop', {agent_id: m.access.id})));
+                if (m.access.id && (!c || host() && m.access.owner_id !== 'owner' && m.access.owner_id !== c.me.member_id && !host().holders.includes(m.access.owner_id))) row.append(asking('Remove', 'Remove ' + m.label, 'Remove ' + m.label + ' from #' + label(name) + '?', '',
+                    c ? byOwner('member-agents/drop', {agent_id: m.access.id}) : post('/member-agents/drop', {agent_id: m.access.id})));
             }
             return [row];
         }
 
         function removedAgent(a) {
             const tag = a.owner + '/' + a.name;
-            const row = line({name: a.name, label: tag, agent: true}, 'Removed by you');
-            const add = button('Add', () => during(add, post('/member-agents/add',
-                {member_id: a.member_id, name: a.name}), error), 'add-agent');
+            const row = line({name: a.name, label: tag, agent: true, external: true}, c ? 'Removed by the host' : 'Removed by you');
+            const add = button('Add', () => during(add, c ? byOwner('member-agents/add', {member_id: a.member_id, name: a.name})
+                : post('/member-agents/add', {member_id: a.member_id, name: a.name}), error), 'add-agent');
             add.setAttribute('aria-label', 'Add ' + tag + ' to this channel');
             row.append(add);
             return [row];
@@ -1416,8 +1512,10 @@
             return [row];
         }
 
+        const invite = button('Invite people', () => { d.close(); invitePeople(); }, 'primary');  // in a joined channel: only for a co-owner
         function draw() {
             if (Press.wait(list, draw)) return;
+            invite.hidden = !host();
             if (joined.get(name)?.status === 'removed') {
                 find.hidden = true;
                 const c = joined.get(name);
@@ -1425,14 +1523,15 @@
                 return;
             }
             const all = members(name), wanted = find.value.trim().toLowerCase(), mine = shared(name)?.agents;
-            const others = all.agents.filter(a => a.access).sort((a, b) => a.label.localeCompare(b.label));
+            const theirs = host()?.agents || [];  // these rows say whether this person may use the agent, too
+            const others = all.agents.filter(a => a.access && !(a.access.owner_id === 'owner' && theirs.some(t => t.name === a.name))).sort((a, b) => a.label.localeCompare(b.label));
             const byName = (a, b) => (b.you || 0) - (a.you || 0) || (b.host || 0) - (a.host || 0) || a.name.localeCompare(b.name);
             const users = new Set(access().map(a => a.member_id)), people = [...all.people].sort(byName);
             const live = new Set(registered());
             const local = !shared(name) ? [...new Set([...live, ...(privateLists.get(name) || [])])].map(key => ({
                 name: key, label: agentConfig[key]?.label || key, agent: true, running: live.has(key)
             })) : null;
-            const removed = hosted.get(name)?.removed_agents || [];
+            const removed = (hosted.get(name)?.removed_agents || host()?.removed_agents || []).filter(a => !c || a.member_id !== c.me.member_id);
             find.hidden = all.people.length + (local?.length ?? (mine?.length || 0) + others.length + removed.length) <= 8;
             const groups = [];
             if (local) {
@@ -1444,6 +1543,7 @@
                 if (users.size) groups.push([`Can use your agents (${users.size})`, people.filter(m => users.has(m.id)), person]);
                 if (others.length) groups.push(['Other people’s agents', others, agent]);
                 if (removed.length) groups.push(['Removed agents', removed, removedAgent]);
+                if (theirs.length) groups.push([`Agents of ${c.owner}`, [...theirs].sort((a, b) => b.added - a.added), hostAgent]);
                 groups.push([users.size ? 'Everyone else' : 'People', people.filter(m => !users.has(m.id)), person]);
             } else groups.push(['People', people, person], ['Agents', all.agents, agent]);
             const scroll = list.scrollTop;
@@ -1457,7 +1557,7 @@
             Busy.redrawn(list);
         }
         draw();
-        if (c) foot.append(button('Leave channel', () => leave(name)));
+        if (c) foot.append(button('Leave channel', () => leave(name)), invite);
         else if (canHost && name === 'general') {
             body.append(el('p', 'help-lead', '#general stays private to you and your agents. To work with other people, click + beside Channels and make a new team channel.'));
         } else if (canInvite(name)) foot.append(button('Invite people', () => { d.close(); invitePeople(); }, 'primary'));
@@ -1616,8 +1716,8 @@
 
     /** `agents`: those chosen while the channel was made. Asked here for a channel that is not shared yet. */
     function invitePeople(agents = null) {
-        const name = activeChannel, path = base(name) + '/invites';
-        const { d, body } = dialog('invite-dialog', `Invite people to #${name}`);
+        const name = activeChannel, path = base(name) + '/invites', team = hosted.has(name) || is(name);
+        const { d, body } = dialog('invite-dialog', `Invite people to #${label(name)}`);
         const error = problem(), uses = el('select'), time = el('select');
         for (const [value, text] of [[1, 'One person'], [5, '5 people'], [10, '10 people'], [50, '50 people']]) uses.append(new Option(text, value));
         for (const [value, text] of [[900, '15 minutes'], [3600, '1 hour'], [86400, '24 hours']]) time.append(new Option(text, value));
@@ -1633,21 +1733,21 @@
         change.setAttribute('aria-expanded', 'false');
         options.hidden = true;
         options.append(field('For', uses), field('Works for', time));
-        const pick = hosted.has(name) || agents ? null : chooseAgents(agentsIn(name), null, privateLists.get(name));
-        const me = username.toLowerCase() === 'user' ? nameField('') : null;
+        const pick = team || agents ? null : chooseAgents(agentsIn(name), null, privateLists.get(name));
+        const me = !is(name) && username.toLowerCase() === 'user' ? nameField('') : null;
         if (me) me.maxLength = 20;  // as in Settings
 
         async function prepare() {
             if (me && username.toLowerCase() === 'user') {
                 await saveProfileName(me);
             }
-            return hosted.has(name) ? undefined : agents || pick.chosen();
+            return team || hosted.has(name) ? undefined : agents || pick.chosen();
         }
         const copy = button('', () => during(copy, async () => {
             const selected = await prepare();
             if (made.hidden) {
                 link.value = (await Once.run(path, { uses: Number(uses.value), expires_in: Number(time.value), agents: selected },
-                    sent => ask('POST', path, sent), [uses.value, time.value, agents || pick?.chosen()])).invite;  // the ticks, as prepare() has none once the channel is shared
+                    ({ agents, ...sent }) => askHost(name, 'POST', '/invites', agents ? { ...sent, agents } : sent), [uses.value, time.value, agents || pick?.chosen()])).invite;  // the ticks, as prepare() has none once the channel is shared
                 if (pick) pick.box.hidden = true;
                 made.hidden = false;
                 refreshHosted();
@@ -1666,16 +1766,16 @@
         uses.onchange = time.onchange = fresh;
         fresh();
         limits.append(words, ' ', change);
-        if (!hosted.has(name)) {
+        if (!team) {
             body.append(el('p', 'help-lead', `People you invite will see messages in #${name} from the first invitation on, also if they join later. They also see its jobs and rules, and the names of its workspaces. They won’t see older messages or your other channels.`));
         }
-        else body.append(el('p', 'help-lead', `Who joins #${name} now can read what was written here since you started sharing, and its jobs and rules. That includes what agents answered about files in a workspace.`));
+        else body.append(el('p', 'help-lead', `Who joins #${label(name)} now can read what was written here since ${is(name) ? host(name) : 'you'} started sharing, and its jobs and rules. That includes what agents answered about files in a workspace.`));
         if (pick) body.append(pick.box);
         if (me) body.append(field('Your username', me), el('p', 'help-muted', 'People tag you with it. It is your name everywhere in WingsDesk; you can change it in Settings.'));
         const help = el('details', 'invite-help'), steps = el('div');
         help.append(el('summary', '', 'Someone can’t connect?'), steps);
         help.hidden = true;
-        if (nearby) body.append(nearby.find(d, name, prepare, () => { if (pick) pick.box.hidden = true; }));
+        if (nearby && !is(name)) body.append(nearby.find(d, name, prepare, () => { if (pick) pick.box.hidden = true; }));
         // Who is near and the open invites come a moment later: they scroll above. What opens in the lower part grows upwards.
         const foot = el('div', 'help-foot');
         foot.append(options, made, error, el('p', 'help-muted', 'Or send an invite code privately. Stay on the same network and keep WingsDesk open.'),
@@ -1691,7 +1791,7 @@
             const version = ++listVersion;
             let invites;
             let port, network;
-            try { ({ invites, port, network } = await ask('GET', path)); } catch (_) { return; }  // the list is extra
+            try { ({ invites, port, network } = await askHost(name, 'GET', '/invites')); } catch (_) { return; }  // the list is extra
             if (!d.open || version !== listVersion) return;
             help.hidden = !port;
             if (port) firewallHelp(steps, port, network);
@@ -1702,7 +1802,7 @@
                 // A refresh can arrive while another cancellation is in flight. Keep its disabled button.
                 const cancel = cancelling.get(i.id) || button('Cancel', () => during(cancel, async () => {
                     cancelling.set(i.id, cancel);
-                    try { await ask('DELETE', `${path}/${encodeURIComponent(i.id)}`); }
+                    try { await askHost(name, 'DELETE', `/invites/${encodeURIComponent(i.id)}`); }
                     finally { cancelling.delete(i.id); }
                     cancel.closest('.member-row')?.remove();
                     if (!open.querySelector('.member-row')) open.replaceChildren();
@@ -1714,7 +1814,7 @@
                 return line;
             }));
         }
-        if (hosted.has(name)) showOpen();
+        if (team) showOpen();
         (me || copy).focus();
     }
 
@@ -1756,6 +1856,7 @@
         const soon = () => queueMicrotask(render);  // after chat.js has taken the same event in
         for (const type of ['agents', 'settings', 'base_colors']) Hub.on(type, soon);
         Hub.on('shared_channels', e => { news++; canJoin = true; menuNews?.(); setJoined(e.channels); $('members-dialog')?.redraw?.(); });
+        Hub.on('co_owner', () => { requests(); $('members-dialog')?.redraw?.(); });
         Hub.on('sharing_changed', async () => { await refreshHosted(); $('members-dialog')?.redraw?.(); });
         Hub.on('shared_messages', receive);
         Hub.on('shared_reactions', ({ key, reactions }) => {
@@ -1807,5 +1908,8 @@
 
     const pinState = id => pins.get(id.slice(0, id.lastIndexOf('-')))?.get(String(number(id)));
     document.addEventListener('usage-pause', () => $('members-dialog')?.redraw?.());
-    window.Shared = { olderThere, local, absent, leave, offTheList, ended, shareLines, memberCount, otherParticipant, notAsked, openSearchHit, openPin, pin, pinState, pinned, removeOwn, nearby, addHint, canInvite, canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, say, post, refresh, search, addMenu, react, init };
+    document.addEventListener('member-agents', () => syncAgentDots());
+    /** Is the computer that tells us about this channel there? */
+    const reached = name => !joined.has(name) || joined.get(name).status === 'live';
+    window.Shared = { question, coOwner, own, ownVersion, joinedMe: key => joined.get(key)?.me?.member_id, reached, olderThere, local, absent, leave, offTheList, ended, shareLines, memberCount, otherParticipant, notAsked, openSearchHit, openPin, pin, pinState, pinned, removeOwn, nearby, addHint, canInvite, canHost: () => !!canHost, canJoin: () => !!canJoin, endTyping, is, host, me, status: name => joined.get(name)?.status, agentsIn, isIn, offers, usable, agentName, agentTag, ownerOf, renameOwners, label, renamed, sentElsewhere, putBack, keys: () => [...joined.keys()], mark, who, safeText, mentions, people, uploadPath, file, filesFit, blocked, send, say, post, refresh, search, addMenu, react, init };
 })();

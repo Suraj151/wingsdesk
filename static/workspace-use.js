@@ -69,7 +69,7 @@
         && (window.Shared?.is(activeChannel) || window.Shared?.host(activeChannel));
 
     let soon = 0, turns = 0, open = '';
-    const grants = () => channel + JSON.stringify(data.workspaces.map(w => [w.id, w.copies.map(c => [c.member, c.state, c.rights, c.system, c.system_ask]), w.grants.map(g => [g.member, g.system]), w.system_stops]));
+    const grants = () => channel + JSON.stringify(data.workspaces.map(w => [w.id, w.copies.map(c => [c.member, c.state, c.rights, c.system, c.system_ask]), w.grants.map(g => [g.member, g.system]), w.system_stops, w.system_log]));
     /** What waits for this person, and everyone's copies. Asked for when something changed, never on a timer. */
     let newest = null;  // the load that counts now: one that a newer load took over ends with that newer one
     let listed = null;  // the last listing: it stays on the page while the app can't answer, or every card would go
@@ -267,7 +267,7 @@
     function bar() {
         const box = document.getElementById('workspace-asks'), lines = [];
         // The same questions stay as they are: a click on a button that is just being replaced would be lost.
-        const now = JSON.stringify([channel, data.workspaces.filter(w => w.asks.length || w.requests.length || w.answers.length), [...far].filter(([name]) => name !== activeChannel)]);
+        const now = JSON.stringify([channel, data.workspaces.filter(w => w.asks.length || w.requests.length || w.answers.length), [...far].filter(([name]) => name !== activeChannel), theirAsks(), theirChanges()]);
         if (now === shown) return window.SideLists?.draw();
         if (Press.wait(box, bar)) return;
         shown = now;
@@ -285,6 +285,20 @@
                 lines.push([words, button('Look at it', () => suggestion(w, r), 'review-main')]);
             }
         }
+        for (const a of theirAsks()) {  // the channel stays this one, whatever is opened meanwhile
+            const key = activeChannel, w = { id: a.workspace, name: a.workspace_name, host: Shared.host(key), key }, words = el('div', 'agent-request-words');
+            words.append(el('strong', '', `${a.name} wants to use the workspace ${w.name} of ${w.host}`), note(a.note || 'You choose what is allowed.'));
+            lines.push([words, button('Choose access…', () => allow(w, a.member, a.name), 'review-main'),
+                button('Decline', e => act(e, () => CoOwner.run(key, 'asks/answer', { workspace: w.id, member: a.member, rights: null })))]);
+        }
+        for (const r of theirChanges()) {
+            const key = activeChannel, w = { id: r.workspace, name: r.workspace_name, host: Shared.host(key), key }, words = el('div', 'agent-request-words');
+            words.append(el('strong', '', `${r.name} suggests a change to the workspace ${w.name} of ${w.host}`), note(r.note || count(r.files)));
+            lines.push([words, button('Look at it', e => act(e, async () => {
+                const full = await CoOwner.run(key, 'changes/look', { workspace: w.id, request: r.id });
+                if (key === activeChannel) suggestion(w, { ...r, files: full.files });
+            }), 'review-main')]);
+        }
         for (const w of data.workspaces) for (const a of w.answers) {
             const what = `${a.owner}/${w.name}`, some = a.applied.length && a.applied.length < a.paths.length, words = el('div', 'agent-request-words'), few = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
             words.append(el('strong', '', a.undone ? `${a.owner} undid your change in ${what}` : some ? `${a.owner} accepted ${a.applied.length} of ${a.paths.length} files you sent to ${what}` : a.applied.length ? `${a.owner} accepted your change to ${what}` : `${a.owner} did not accept your change to ${what}`));
@@ -297,10 +311,13 @@
         lines.push(...others);
         box.replaceChildren(...lines.map(parts => { const line = el('div', 'agent-request'); line.append(...parts); return line; }));
         Busy.redrawn(box);
-        box.dataset.answers = others.length || data.workspaces.some(w => w.asks.length || w.requests.length) ? '' : 'only';
+        box.dataset.answers = others.length || theirAsks().length || theirChanges().length || data.workspaces.some(w => w.asks.length || w.requests.length) ? '' : 'only';
         box.hidden = !lines.length;
         window.SideLists?.draw();
     }
+    /** As co-owner of the host's computer: who waits for an answer to use a workspace there. Never this person's own request. */
+    const theirAsks = () => (window.CoOwner?.now(activeChannel)?.asks || []).filter(a => a.member !== Shared.joinedMe(activeChannel));
+    const theirChanges = () => (window.CoOwner?.now(activeChannel)?.changes || []).filter(r => r.member !== Shared.joinedMe(activeChannel));
     const note = text => { const e = el('span', '', text); e.title = text; return e; };
     const count = files => files.length === 1 ? '1 file' : `${files.length} files`;
     async function act(e, work, done) {
@@ -329,6 +346,11 @@
             if (open) row.append(button('See what changed', () => later(w, g.member, g.name)));
             row.append(button('Change…', () => allow(w, g.member, g.name, g)));
             if (!g.system) row.append(button('Remove access', e => act(e, () => ask('/answer', { channel, workspace: w.id, member: g.member, rights: null }), () => showToast(`${g.name} can’t use ${w.name} any more.`, 'success'))));
+            out.push(row);
+        }
+        if (w.system_log) {
+            const row = line(SYSTEM, 'What others did with it in this channel.');
+            row.append(button('Show list', e => act(e, () => showLog(channel))));
             out.push(row);
         }
         for (const s of w.system_stops || []) {
@@ -385,6 +407,19 @@
         d.addEventListener('close', () => d.remove());
         (over || document.body).append(d);
         return d;
+    }
+
+    /** For the owner: what people with Full system access did in this channel, newest first. */
+    async function showLog(name) {
+        const { entries } = await ask('/system-log?channel=' + encodeURIComponent(name));
+        const d = dialog(`Full system access in #${name}`), list = el('div', 'review-share-files'), foot = el('div', 'review-share-row');
+        const when = at => new Date(at * 1000).toLocaleString(), until = text => text.replace(/^until (\d+)$/, (_, at) => `until ${when(at)}`);
+        const titles = { given: `${SYSTEM} given`, ended: `${SYSTEM} ended`, order: 'order to an agent' };
+        list.append(...entries.map(e => e.what === 'did' ? line(e.detail, when(e.at)) : line(`${e.name}: ${titles[e.what] || e.what}`, `${when(e.at)} · ${until(e.detail)}`)));
+        if (!entries.length) list.append(el('p', 'review-dim', 'Nothing yet.'));
+        foot.append(el('span', 'review-words'), button('Close', () => d.close()));
+        d.append(list, foot);
+        d.showModal();
     }
 
     function syncFiles(origin, w, c) {
@@ -578,6 +613,10 @@
         wrong.setAttribute('role', 'status');
         say.setAttribute('aria-live', 'polite');
         for (const [key, [title, words]] of Object.entries(CHOICES)) {
+            if (key === 'system' && w.host) {
+                list.append(el('p', 'review-dim', `${SYSTEM}: only ${w.host} can give it.`));
+                continue;
+            }
             if (key === 'system' && !systemPossible(member)) {
                 list.append(el('p', 'review-dim', `${SYSTEM}: only available with the person who hosts this channel.`));
                 continue;
@@ -594,14 +633,14 @@
         more.append(el('summary', '', 'Customize'));
         const tick = (box, text) => { const row = el('label', 'review-share-file'); box.type = 'checkbox'; box.onchange = () => { pick(); update(); }; row.append(box, el('span', '', text)); more.append(row); };
         for (const k in TICKS) tick(ticks[k] = el('input'), TICKS[k]);
-        tick(before, 'Ask me before every change');
+        tick(before, `Ask ${w.host || 'me'} before every change`);
         const label = el('label', 'workspace-extra', 'Hidden files to open anyway, for example .env.example');
         label.append(extra);
         more.append(label);
         const warn = el('label', 'workspace-danger'), sure = el('input');
         sure.type = 'checkbox';
         sure.onchange = () => update();
-        warn.append(sure, el('span', '', `I trust ${name}. ${name} and ${name}’s agents can change and delete any file in ${w.name} without asking me.`));
+        warn.append(sure, el('span', '', `I trust ${name}. ${name} and ${name}’s agents can change and delete any file in ${w.name} without asking ${w.host || 'me'}.`));
         // Full system access: how long, and what it means. Nothing of it is chosen for the owner.
         const times = el('div', 'workspace-system'), length = el('label', 'workspace-extra', 'Length in minutes'), forever = el('label', 'review-share-file'), always = el('input');
         const field = Object.assign(el('input'), { type: 'number', min: '1', max: '1440', step: '1', required: true, value: '15' });
@@ -645,7 +684,7 @@
             if (system() && !always.checked && !field.reportValidity()) return update();
             ok.disabled = true;
             try {
-                await Busy.wait('Saving permissions…', ask('/answer', { channel, workspace: w.id, member, rights: rights(), ack_full: sure.checked,
+                await Busy.wait('Saving permissions…', w.host ? CoOwner.run(w.key, 'asks/answer', { workspace: w.id, member, rights: rights(), ack_full: sure.checked }) : ask('/answer', { channel, workspace: w.id, member, rights: rights(), ack_full: sure.checked,
                     ...(system() && { system: { minutes: minutes() }, ack_system: sure.checked }) }));
                 d.close();
                 showToast(`${name} can use ${w.name}: ${system() ? SYSTEM : nameOf(rights())}.`, 'success');
@@ -678,7 +717,7 @@
         const steps = files.map(f => ({ title: f.path.split('/').at(-1), note: f.note || why || 'No explanation was given.', path: f.path, agent: f.agent || name, state: 'matched', rows: (f.edits || []).map(e => e.row) }));
         Reviews.display({ id: '', title, problem: '', fix: words, agent: files.find(f => f.agent)?.agent || name, created: Date.now() / 1000, tests: [], questions: [], outdated: false, truncated: false, steps,
             files: files.map(f => ({ ...f, edits: (f.edits || []).map(e => ({ ...e, explained: true })) })) },
-        { file: async path => ({ ...files.find(f => f.path === path), steps: steps.filter(s => s.path === path) }), main: true, shared: true, action, note: `From ${name}${files.find(f => f.agent) ? `’s agent @${files.find(f => f.agent).agent}` : ''}, for your copy of ${w.name}.` });
+        { file: async path => ({ ...files.find(f => f.path === path), steps: steps.filter(s => s.path === path) }), main: true, shared: true, action, note: `From ${name}${files.find(f => f.agent) ? `’s agent @${files.find(f => f.agent).agent}` : ''}, for ${w.host ? `${w.host}’s` : 'your'} copy of ${w.name}.` });
     }
     function choose(files, title, words, yes, no, send, reason, trust) {
         const d = dialog(title, document.querySelector('.review-dialog')), list = el('div', 'review-share-files'), wrong = el('p', 'review-warn-text'), why = el('input'), always = el('input');
@@ -739,8 +778,8 @@
     }
     function suggestion(w, r) {
         look(w, r.name, r.files, r.note || `A change to ${w.name}`, `${r.name} suggests this. Nothing is written yet.`, ['Accept or decline…', () =>
-            choose(r.files, 'Accept this change?', 'The selected files are written to your folder. The others stay as they are.', 'Accept all', 'Decline',
-                (on, off, reason, always) => ask('/decide', { channel, workspace: w.id, request: r.id, paths: on, reason, always }), true, r.files.every(f => f.status !== 'deleted') && { w, name: r.name })], r.note);
+            choose(r.files, 'Accept this change?', `The selected files are written to ${w.host ? `${w.host}’s` : 'your'} folder. The others stay as they are.`, 'Accept all', 'Decline',
+                (on, off, reason, always) => w.host ? CoOwner.run(w.key, 'changes/decide', { workspace: w.id, request: r.id, paths: on, reason }) : ask('/decide', { channel, workspace: w.id, request: r.id, paths: on, reason, always }), true, !w.host && r.files.every(f => f.status !== 'deleted') && { w, name: r.name })], r.note);
     }
     async function later(w, member, name) {
         let r;
@@ -858,6 +897,7 @@
         for (const name of sharedNames()) if (name !== activeChannel) farSoon(name);
     }
     window.WorkspaceUse = { systemOf, systemGrants, own, enter, fileOf, fromLine, load, rows, changed, waiting, waits, holders, copies, follow, refresh };
+    Hub.on('co_owner', bar);
     Hub.on('workspace_access', e => {
         const channels = e.channels || [e.channel];
         if (channels.includes(activeChannel)) {

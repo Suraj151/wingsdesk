@@ -458,7 +458,7 @@
 .session-dock-state { color: var(--text-strong); }
 #session-new-top { display: none; }
 body:not(.channels-in-sidebar):not(.in-joined-channel) #session-new-top { display: block; margin-left: 8px; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: none; color: var(--text); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
-.in-joined-channel #session-new { display: none; }
+.in-joined-channel:not(.co-owner) #session-new { display: none; }
 
 .session-dock-title { margin: 8px 4px 0; font-size: 12px; font-weight: 600; color: var(--text); }
 .session-dock-past { border-color: transparent; }

@@ -383,13 +383,15 @@
         try {
             const result = await ask('/pending?channel=' + encodeURIComponent(channel), 'GET', null, controller.signal);
             if (controller !== pendingFetch || channel !== here()) return;
+            const theirs = window.Shared?.is(channel) && window.CoOwner?.now(channel)?.reminders || [];  // a co-owner sees those of the host's agents too
+            result.requests = [...result.requests, ...theirs.map(r => ({ ...r, host: Shared.host(channel), agent: Shared.host(channel) + '/' + r.agent }))];
             const gone = row => window.Recipients?.notHere(row.agent, channel) || '';  // taken out of the channel: its work stays listed, nobody waits for it
             const key = JSON.stringify([result, result.requests.map(gone)]);
             if (key === pendingData) return;
             pendingData = key;
             const groups = new Map();
             for (const row of result.requests) {
-                const id = row.job + '/' + row.request;
+                const id = (row.host ? 'host/' : '') + row.job + '/' + row.request;
                 if (!groups.has(id)) groups.set(id, []);
                 groups.get(id).push(row);
             }
@@ -412,7 +414,7 @@
                     showPending ||= window.toolPage(page);
                     page.dataset.order = id;
                     page.querySelector('#pending-title').textContent = '#' + channel + ' · ' + label;
-                    body.replaceChildren(el('p', 'expect-hint', 'Pending on this computer'));
+                    body.replaceChildren(el('p', 'expect-hint', first.host ? `Pending on the computer of ${first.host}` : 'Pending on this computer'));
                     for (const row of group) {
                         const status = row.phase === 'no_work' ? 'Classified as no work' : gone(row) ? gone(row) : row.phase === 'review' ? 'Awaiting independent review' : row.phase === 'reply' ? 'Awaiting a reply' : STATE[row.state];
                         const block = el('section', 'expect-point');
@@ -432,7 +434,8 @@
                         if (channel !== here()) return;
                         stop.disabled = true;
                         try {
-                            await ask('/stop', 'POST', {channel, room: result.room || '', job: first.job, request: first.request});
+                            if (first.host) await CoOwner.run(channel, 'reminder-stop', { job: first.job, request: first.request });
+                            else await ask('/stop', 'POST', {channel, room: result.room || '', job: first.job, request: first.request});
                             page.close();
                             pendingFetch?.abort();
                             refreshPending();
@@ -464,6 +467,7 @@
     }
     setInterval(() => { if (!document.hidden) refreshPending(); }, 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshPending(); });
+    window.Hub?.on('co_owner', refreshPending);  // what a co-owner sees of the host has changed
 
     window.Expect = {
         changed, decisions, schedule,

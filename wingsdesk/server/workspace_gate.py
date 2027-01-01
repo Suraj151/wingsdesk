@@ -184,6 +184,13 @@ def search_lines(text, locate, most=50):
     return rows
 
 
+def covers(grant, other):
+    """Does `grant` allow everything that `other` does?"""
+    order = ("before", "end", "full")
+    return (all(grant[k] or not other[k] for k in FLAGS) and order.index(grant["review"]) >= order.index(other["review"])
+            and set(other["exceptions"]) <= set(grant["exceptions"]))
+
+
 class Gate:
     def __init__(self, data_dir):
         self.data = Path(data_dir).resolve()
@@ -361,7 +368,9 @@ class Gate:
         except sqlite3.Error as exc:
             raise ChangesError(409, "Workspace or file unavailable. Refresh and try again.") from exc
 
-    def grant(self, link, member, rights, ack_full=False):
+    def grant(self, link, member, rights, ack_full=False, by=None):
+        """`by`: the Full system access of the co-owner who gives it. It counts as long as that one does (Transaction.given).
+        What the owner gave stays underneath (kind `under`), or stays in force when it allows all of this already."""
         check(member and isinstance(rights, dict) and set(rights) <= set(FLAGS) | {"review", "exceptions"})
         check(all(type(rights.get(k, False)) is bool for k in FLAGS))
         grant = DEFAULT | rights | dict(member=member, revision=uid())
@@ -376,9 +385,41 @@ class Gate:
             parts(path)
             check(not any(c in path for c in "*?[]"), "Use exact file names")
         with self.session(link, member) as tx:
+            under = None
+            if by:
+                check(system_access.counts(tx.db, by), "The access to decide this ended meanwhile.", 403)
+                grant["by"] = by
+                under = tx.owners(member)
+                if under and covers(under, grant):
+                    return under | {"dropped": tx.unlend(member)}
             dropped = tx.clear(member)
+            if under:
+                tx.save("under", under["revision"], under)
             tx.save("grant", grant["revision"], grant)
         return grant | {"dropped": dropped}
+
+    def unlend(self, link, member):
+        """A co-owner takes back what a co-owner gave. -> what the owner gave, if there is something"""
+        check(member)
+        with self.session(link, member) as tx:
+            return (tx.owners(member) or {}) | {"dropped": tx.unlend(member)}
+
+    def lent(self, key):
+        """The Full system access `key` ended, and with it every permission its holder gave. Without a look at the folders:
+        one may be gone. -> [dict(scope, workspace, link, member, rights: what the owner gave or None, dropped)]"""
+        ended = []
+        with closing(workspaces.database(self.data)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for link, root, member, by in db.execute("SELECT link,root,member,json_extract(data,'$.by') FROM gate_records WHERE kind='grant' "
+                                                     "AND json_extract(data,'$.by') IS NOT NULL").fetchall():
+                if by != key and not system_access.gone(db, by) or system_access.counts(db, by):
+                    continue
+                tx = Transaction(db, (link, root), None, self.data)
+                rights, dropped = tx.owners(member), tx.unlend(member)
+                row = db.execute("SELECT scope,workspace FROM links WHERE token=?", (link,)).fetchone()
+                if row:
+                    ended.append(dict(scope=row[0], workspace=row[1], link=link, member=member, rights=rights, dropped=dropped))
+        return ended
 
     def revoke(self, link, member):
         check(member)
@@ -1196,9 +1237,17 @@ class Gate:
                 tx.save("pending", record["id"], record)
             return dict(id=record["id"], status="applied" if direct else "pending", paths=paths)
 
-    def decide(self, link, request_id, paths, reason=""):
+    def pending(self, scope):
+        """Which suggestions wait in this channel: [(workspace, id)]. Cheap, for whoever only wants to know if it changed."""
+        with closing(workspaces.database(self.data)) as db:
+            return db.execute("""SELECT l.workspace,r.id FROM gate_records r JOIN links l ON l.token=r.link
+                WHERE l.scope=? AND l.folder IS NOT NULL AND r.kind='pending' ORDER BY r.rowid""", (scope,)).fetchall()
+
+    def decide(self, link, request_id, paths, reason="", by=None):
+        """`by`: the Full system access of the co-owner who decides. Looked at again in the same step that writes."""
         chosen = selection(paths)
         with self.session(link) as tx:
+            check(not by or system_access.counts(tx.db, by), "The access to decide this ended meanwhile.", 403)
             record = tx.one("pending", request_id)
             rights = tx.rights(record["member"], (record.get("also", ()), ()))
             check(rights["revision"] == record["revision"], "Permissions changed", 409)
@@ -1223,7 +1272,7 @@ class Gate:
                 history.append(dict(**info, paths=[f["path"] for f in r["files"]],
                                     open=[f["path"] for f in r["files"] if not f.get("closed")],
                                     undone=all(f.get("closed") == "undo" for f in r["files"])))
-            return dict(grants=[dict(g, open=counts.get(g["member"], 0)) for g in tx.rows("grant")], requests=requests, history=history, moved=tx.moved())
+            return dict(grants=[dict(g, open=counts.get(g["member"], 0)) for g in map(tx.stored, dict.fromkeys(r["member"] for r in tx.rows("grant"))) if g], requests=requests, history=history, moved=tx.moved())
 
     def waiting(self, scopes):
         """For many channels at once, read only: {scope: [dict(id, name, link, linked, requests)]}, `requests` the pending
@@ -1428,14 +1477,32 @@ class Transaction:
         self.db.execute("UPDATE gate_untagged SET told=1 WHERE link=? AND member=?", (self.scope[0], member))
         rows += self.db.execute("""DELETE FROM gate_left WHERE link=? AND member=? AND id NOT IN (SELECT id FROM gate_untagged)
             RETURNING id,kind""", (self.scope[0], member)).fetchall()
-        rows += self.db.execute("DELETE FROM gate_records WHERE link=? AND root<>? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
+        rows += self.db.execute("DELETE FROM gate_records WHERE link=? AND root<>? AND member=? AND kind IN ('grant','under','pending') RETURNING id,kind",
                                 (*self.scope, member)).fetchall()
         return [key for key, kind in rows if kind == "pending"]
 
     def clear(self, member):
         """Takes the permission back, and the suggestions that waited under it: their ids."""
-        return self.leave(member) + [key for key, kind in self.db.execute("DELETE FROM gate_records WHERE link=? AND member=? AND kind IN ('grant','pending') RETURNING id,kind",
+        return self.leave(member) + [key for key, kind in self.db.execute("DELETE FROM gate_records WHERE link=? AND member=? AND kind IN ('grant','under','pending') RETURNING id,kind",
                                                  (self.scope[0], member)).fetchall() if kind == "pending"]
+
+    def owners(self, member):
+        """What the owner of this folder gave, whatever a co-owner gave over it. None: nothing."""
+        return next((g for kind in ("grant", "under") for g in self.rows(kind, member) if not g.get("by")), None)
+
+    def stored(self, member):
+        """The stored level that counts now: a co-owner's only as long as the access it was given under."""
+        grant = next(self.rows("grant", member), None)
+        return grant if not grant or not grant.get("by") or system_access.counts(self.db, grant["by"]) else self.owners(member)
+
+    def unlend(self, member):
+        """What a co-owner gave goes, and the owner's is the one in force again. -> the suggestions that waited under it"""
+        if not any(g.get("by") for g in self.rows("grant", member)):
+            return []
+        where = (*self.scope, member)
+        self.db.execute("DELETE FROM gate_records WHERE link=? AND root=? AND member=? AND kind='grant'", where)
+        self.db.execute("UPDATE gate_records SET kind='grant' WHERE link=? AND root=? AND member=? AND kind='under'", where)
+        return [r[0] for r in self.db.execute("DELETE FROM gate_records WHERE link=? AND root=? AND member=? AND kind='pending' RETURNING id", where).fetchall()]
 
     def save(self, kind, key, data):
         self.db.execute("INSERT INTO gate_records VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,kind=excluded.kind",
@@ -1444,7 +1511,7 @@ class Transaction:
     def given(self, member):
         """The level that counts for this member now: the stored one, or all of it while Full system access lasts. That one
         lies over the stored level and has a revision of its own, so work that began under it does not go on after it."""
-        grant = next(self.rows("grant", member), DEFAULT)
+        grant = self.stored(member) or DEFAULT
         if system := system_access.for_link(self.db, self.scope[0], member):
             grant = dict(grant, **system_access.FULL, member=member, revision="system:" + system["id"])
         return grant

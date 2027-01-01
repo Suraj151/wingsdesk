@@ -126,6 +126,8 @@ async def trigger_agent_silent(request: Request):
     targets = [t for t in targets if channel_agents.allowed(channel, t)]
     if not targets:
         return JSONResponse({"error": "That agent is not in this channel. Add it in Members."}, status_code=409)
-    for target in targets:
-        await state.agents.trigger(target, message=message, channel=channel, prompt=custom_prompt, named=True)
-    return {"ok": True, "triggered": targets}
+    asked = [t for t in targets if await state.agents.trigger(
+        t, message=message, channel=channel, prompt=custom_prompt, named=True) is not False]
+    if not asked:
+        return JSONResponse({"error": "That agent can't be asked in this channel."}, status_code=409)
+    return {"ok": True, "triggered": asked}

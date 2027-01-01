@@ -7,6 +7,7 @@ import logging
 import os
 from pathlib import Path
 import random
+import shutil
 import socket
 import tempfile
 import time
@@ -27,6 +28,25 @@ DESKTOP = {"x-wingsdesk-desktop": "owner-window"}
 # On asyncio's own loop the listener's answers wait 40 ms each (test_sharing_stress.py, Delay). Not here: hundreds of requests.
 QUICK = SimpleNamespace(**{k: v for k, v in vars(socket).items() if not k.startswith("__")})
 QUICK.socket = lambda *a: socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+
+
+class Traces(logging.Handler):
+    """Keeps what the listener says about an error of its own, and puts it into the failure of the test that got the 500."""
+
+    def __init__(self, test, folder):
+        super().__init__(logging.ERROR)
+        self.found, self.folder = [], folder
+        log = logging.getLogger("uvicorn.error")
+        log.addHandler(self)
+        test.addCleanup(log.removeHandler, self)
+
+    def emit(self, record):
+        self.found.append(f"{time.strftime('%H:%M:%S')} {shutil.disk_usage(self.folder).free >> 20} MB free\n{self.format(record)}")
+
+    async def look(self, response):
+        if response.status_code == 500:
+            await asyncio.sleep(0)  # the answer leaves before the error is written down
+            raise AssertionError(f"500 from {response.request.method} {response.request.url.path}:\n" + "\n".join(self.found[-3:]))
 
 
 def agent(name):

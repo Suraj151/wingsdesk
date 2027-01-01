@@ -3,6 +3,7 @@ import os
 import subprocess
 import threading
 
+from . import system_access
 from .changes import ChangesError, _git
 from .workspace_files import check, identity
 
@@ -13,8 +14,9 @@ STALE = "Changes have moved on. Refresh Changed files and try again."
 def apply(gate, link, body, member=None):
     action = body.get("action")
     if member is not None:
-        check(action in ("stage", "unstage", "stage_all", "unstage_all"), "Owner only", 403)
         ticket, rights = gate.ticket(link, member)
+        # Full system access has the owner's terminal too: the same commit, with the owner's Git identity and hooks.
+        check(action in ("stage", "unstage", "stage_all", "unstage_all") or action == "commit" and system_access.whole(rights), "Owner only", 403)
         check(rights["read"] and rights["modify"] and rights["review"] in ("end", "full"), "Edit access required", 403)
     check(action in ("stage", "unstage", "stage_all", "unstage_all", "commit"))
     repo = body.get("repo", "")
@@ -69,7 +71,8 @@ def apply(gate, link, body, member=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(GIT_LITERAL_PATHSPECS="1", GIT_TERMINAL_PROMPT="0")
         if member is not None:
-            args[:0] = ["-c", "core.hooksPath=" + os.devnull]
+            if action != "commit":
+                args[:0] = ["-c", "core.hooksPath=" + os.devnull]
             check(gate.still(ticket), "Access changed. Refresh first.", 403)
         try:
             result = subprocess.run(["git", "--no-pager", "-c", "core.fsmonitor=false", *args],

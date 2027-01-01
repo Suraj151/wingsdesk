@@ -7,6 +7,7 @@ import base64
 import json
 from pathlib import Path
 import sys
+import time
 
 from live_harness import LiveRoom
 from page_tools import check, ready
@@ -28,6 +29,8 @@ def go(page, name):
 
 def shot(page, name):
     if SHOTS:
+        page.call("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)  # without the buttons of the message under the mouse
+        time.sleep(.3)
         (SHOTS / f"{name}.png").write_bytes(base64.b64decode(page.call("Page.captureScreenshot", format="png")["data"]))
 
 

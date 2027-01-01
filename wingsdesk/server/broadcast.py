@@ -2,12 +2,15 @@
 
 import asyncio
 import json
+import logging
 
 from wingsdesk.server import state
 from wingsdesk.server.channel_activity import Activity
 from wingsdesk.server.session_store import RUNNING
 from wingsdesk.server.settings import _page_settings
 
+
+log = logging.getLogger(__name__)
 
 # --- broadcasting ---
 
@@ -101,9 +104,35 @@ async def broadcast(msg: dict):
     await _broadcast(data)
 
 
+_running = set()  # the event loop itself keeps only a weak hold on a task
+
+
+def run(work, failed=None):
+    """Starts `work` on the server's event loop, from any thread. Nobody waits for it, so an error is written down here,
+    and `failed` can tell a person about it."""
+    loop = state._event_loop
+    if loop is None or loop.is_closed():
+        work.close()
+        return
+
+    def ended(task):
+        _running.discard(task)
+        if task.cancelled() or not (error := task.exception()):
+            return
+        log.error("Something started in the background failed", exc_info=error)
+        if failed:
+            failed(error)
+    try:
+        here = asyncio.get_running_loop() is loop
+    except RuntimeError:
+        here = False  # the thread of an agent's tool
+    task = loop.create_task(work) if here else asyncio.run_coroutine_threadsafe(work, loop)
+    _running.add(task)
+    task.add_done_callback(ended)
+
+
 def _schedule_status():
-    if state._event_loop and not state._event_loop.is_closed():
-        asyncio.run_coroutine_threadsafe(broadcast_status(), state._event_loop)
+    run(broadcast_status())
 
 
 async def broadcast_status():
@@ -159,11 +188,20 @@ async def broadcast_schedule(action: str, schedule: dict):
     schedule = _newest(state.schedules, action, schedule)
     if schedule is None:
         return
+    _co_owners(schedule)
     payload = json.dumps({"type": "schedule", "action": action, "data": schedule})
     await _broadcast(payload)
 
 
+def _co_owners(thing):
+    """Their pages look at it again, see server/co_owner.py."""
+    room = state.sharing.rooms.get(thing.get("channel")) if state.sharing else None
+    if room:
+        state.sharing.notify(room)
+
+
 async def broadcast_session(action: str, session: dict):
+    _co_owners(session)
     if action in ("create", "update") and state.session_store:
         session = _newest(state.session_store, action, session)
         if session is None or session["state"] not in RUNNING:

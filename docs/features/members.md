@@ -45,6 +45,14 @@ You can also choose Active, Away, Busy (red), or Appear offline (grey). The choi
 
 Only the status is sent to the channels you share. The app does not send which keys you pressed, what you clicked, or an activity log.
 
+### What other people's agents do
+
+Every member sees the status of every agent in a team channel, whatever its owner allows them to do with it. The words are the ones its owner reads: **Ready**, **Working**, **Running a command** (and the other kinds of work, for work asked for in this channel), **Waiting for its owner's approval**, **Usage limit reached · Paused until 27 Dec 04:03**, **Sign-in needed**, **Billing problem**, **Stopped with an error**, **Context full**, **No recent signal** and **Offline**.
+
+You see it below the newest message when the agent works there or is held up, as the dot on its picture (green: working, amber: it waits for its owner, red: it can't work now, grey: ready or offline), when you point at the picture, and beside its name in **Members**. When you tag an agent that is paused, the note under the message field says until when.
+
+Only the status, the time it began and the end of a pause leave the owner's computer. File names, commands, questions, error texts, the model and the account stay there. If that computer has an older WingsDesk, an agent without work in the channel is shown as **Online**, and one that is held up as **On hold**, because the older version does not say why. Update WingsDesk there to see more.
+
 ## Troubleshooting
 
 - **Cannot join.** Confirm the host is running and the code still has time and uses left. Request a fresh code privately.

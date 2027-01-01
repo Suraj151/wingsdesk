@@ -90,7 +90,7 @@ class Channels(Case):
         key = channel["key"]
         self.assertRegex(key, r"^shared-[0-9a-f]{16}$")
         self.assertIn(channel["status"], ("connecting", "live"))  # not "offline": nothing has failed
-        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_tags", "agent_access", "status", "live", "unsure", "deleted"})
+        self.assertEqual(set(channel), {"key", "channel", "owner", "me", "members", "allow_agents", "agent_tags", "agent_access", "status", "live", "unsure", "deleted", "cards", "own", "own_version"})
         self.assertEqual([m["text"] for m in (await self.guest.history(key, None, 100))["messages"]], ["Welcome"])
         sent = (await self.guest.post(key, "Hello <b>all</b>", "c1"))["message"]
         self.assertEqual((sent["sender"], sent["text"]), ("Ravi", "Hello <b>all</b>"))
@@ -586,7 +586,7 @@ class Server(Case):
                 patch.object(state.agents, "trigger", side_effect=AssertionError), \
                 patch("wingsdesk.server.dispatch._handle_new_message", side_effect=AssertionError):
             key = await self.join(room)
-            await self.shared.live.show(key, dict(typing=["Asha"], agents=[], presence={}))
+            await self.shared.live.show(key, dict(typing=["Asha"], agents=[], presence={}, states={}))
             messages = ("@all @claude @codex do this", "/clear", "/continue", "/hatmaking")
             for text in messages:
                 self.host.say(room, "Asha", text)
@@ -597,7 +597,7 @@ class Server(Case):
         for event in self.page:
             if event["type"] == "channel_live":
                 self.assertEqual(event["channel"], key)
-                self.assertEqual(set(event), {"type", "channel", "typing", "agents", "presence"})
+                self.assertEqual(set(event), {"type", "channel", "typing", "agents", "presence", "states"})
                 for text in messages:
                     self.assertNotIn(text, json.dumps(event))
         self.assertNotIn(key, state.room_settings["channels"])
@@ -694,7 +694,7 @@ class Server(Case):
                                    base_url="http://127.0.0.1:8300", headers={"x-session-token": "page"})
         self.addAsyncCleanup(remote.aclose)
         calls = [(m, r.path) for r in self.shared.routes.routes for m in r.methods]
-        self.assertEqual(len(calls), 20)
+        self.assertEqual(len(calls), 22)
         for method, path in calls:
             path = path.replace("{number}", "1")
             for client, headers in ((self.client, {"x-session-token": "no"}), (self.client, {"origin": "http://evil.example"}),
@@ -734,8 +734,8 @@ class Names(unittest.TestCase):
         tree = ast.parse((ROOT / "wingsdesk/sharing/guest.py").read_text("utf-8"))
         found = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         found |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.reads", "wingsdesk.sharing.safe_db", "wingsdesk.sharing.tags", "wingsdesk.channel_name", "wingsdesk.message_limits", "wingsdesk.reactions", "wingsdesk.usernames"})
-        for part in ("sharing/tags", "sharing/safe_db", "channel_name"):
+        self.assertEqual({n for n in found if n.startswith("wingsdesk")}, {"wingsdesk.team.credentials", "wingsdesk.sharing.network", "wingsdesk.sharing.reads", "wingsdesk.sharing.safe_db", "wingsdesk.sharing.tags", "wingsdesk.card_answer", "wingsdesk.channel_name", "wingsdesk.message_limits", "wingsdesk.reactions", "wingsdesk.usernames"})
+        for part in ("sharing/tags", "sharing/safe_db", "card_answer", "channel_name"):
             text = (ROOT / f"wingsdesk/{part}.py").read_text("utf-8")
             self.assertNotIn("import wingsdesk", text)
             self.assertNotIn("from wingsdesk", text)

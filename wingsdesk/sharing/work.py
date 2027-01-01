@@ -371,14 +371,22 @@ class HostedChannel(SharedChannel):
             )
         )
         own = {n.lower() for n, _, mid, _ in guests if mid == actor.id}
+        # Full system access counts for the person's own words only, as in the channel: not for a name in a quote or in code.
+        from wingsdesk.server.routes.workspace_use import unquoted
+        said = unquoted(text)
+        channel = next((c for c, room in h.rooms.items() if room == self.room), "")
         for key, a in agents.items():
-            if targeted(text, h.owner, a["name"], a["name"].lower() not in own) and (
+            own_tag = a["name"].lower() not in own
+            if targeted(text, h.owner, a["name"], own_tag) and (
                 actor.owner or (self.room, actor.id, key) in h.policy.permissions
+                or not actor.agent and targeted(said, h.owner, a["name"], own_tag) and h.policy.may(channel, actor.id, a["name"])
             ):
                 yield "owner", a["name"], key
-        permitted = {r["id"] for r in h.relay.access(self.room, actor.id) if r["state"] == "allowed"}
+        # What the host holds on a member's computer is the person's: an agent of the host gets nothing from it.
+        access = {r["id"]: r for r in h.relay.access(self.room, actor.id) if r["state"] == "allowed" and not (actor.agent and r.get("held"))}
         for name, key, mid, owner in guests:
-            if (mid == actor.id or key in permitted) and targeted(text, owner, name, mid == actor.id):
+            words = said if key in access and access[key].get("held") else text
+            if (mid == actor.id or key in access) and targeted(words, owner, name, mid == actor.id):
                 yield mid, name, key
 
     async def finish(self, channel, actor, jid, msg, data, notice=""):
@@ -405,6 +413,8 @@ class HostedChannel(SharedChannel):
         if actor.agent or "@" not in msg["text"]:
             return
         targets = list(self.targets(actor, msg["text"]))
+        from wingsdesk.server.routes.workspace_use import unquoted
+        ordered = {(target, key) for target, _, key in self.targets(actor, unquoted(msg["text"]))}
         if actor.owner:
             from wingsdesk.server import task_watch
             routed = {name for target, name, _ in targets if target == "owner"}
@@ -415,7 +425,7 @@ class HostedChannel(SharedChannel):
             if target == "owner":
                 from wingsdesk.server import task_watch
                 task_watch.assigned(channel, msg, name, jid)
-                await self.host.work_trigger(channel, name, jid, actor.id)
+                await self.host.work_trigger(channel, name, jid, actor.id, msg["id"] if (target, key) in ordered else None)
             else:
                 self.wakes.append(
                     dict(
@@ -425,6 +435,7 @@ class HostedChannel(SharedChannel):
                         job_id=jid,
                         version=self.version,
                         message_id=msg["id"],
+                        ordered=(target, key) in ordered,
                     )
                 )
             if asked != ():
@@ -782,7 +793,8 @@ class HostedChannel(SharedChannel):
                     raise HTTPException(404, "Message missing")
                 msg = job["messages"][idx]
                 if method == "DELETE" and not match[3]:
-                    if not actor.owner and (msg.get("member_id") != actor.id or msg.get("kind") == "agent"):
+                    if not actor.owner and (msg.get("member_id") != actor.id or msg.get("kind") == "agent") and (
+                            actor.agent or not self.host.policy.system(channel, actor.id)):
                         raise HTTPException(403, "Only the author or host can delete a message")
                     result = exists(await in_order(self.jobs.delete_message, jid, idx))
                     self.host.files.purge("room=? AND uid=?", (self.room, "job:" + msg["uid"]))
